@@ -90,6 +90,8 @@ jobs:
           targets: >-
             aarch64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf,
             x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl,
+            i686-unknown-linux-gnu, powerpc64le-unknown-linux-gnu, s390x-unknown-linux-gnu,
+            riscv64gc-unknown-linux-gnu, loongarch64-unknown-linux-gnu,
             x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-gnu
       # The header pack's libc++ needs clang 19; the runner's default is older.
       - name: Install clang 19
@@ -113,8 +115,8 @@ jobs:
           if-no-files-found: error
 
   # Every host runs what it can of the binaries all three hosts built: Linux
-  # under qemu-user (and x86_64 glibc 2.17 under CentOS 7's ld-2.17.so),
-  # macOS natively and under Rosetta, Windows natively.
+  # under qemu-user (glibc 2.17 under CentOS 7's own ld-2.17.so where CentOS 7
+  # had the architecture), macOS natively and under Rosetta, Windows natively.
   run:
     needs: build
     if: ${{ !cancelled() }}
@@ -130,7 +132,7 @@ jobs:
             os: windows-2025
     runs-on: ${{ matrix.os }}
     env:
-      GLIBC217_ROOT: ${{ github.workspace }}/.cache/centos7
+      CENTOS7_ROOT: ${{ github.workspace }}/.cache/centos7
     steps:
       - uses: actions/checkout@v5
       - name: Install qemu
@@ -139,22 +141,32 @@ jobs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             qemu-user rpm2cpio cpio \
-            libc6-arm64-cross libc6-armhf-cross libgcc-s1-arm64-cross libgcc-s1-armhf-cross
+            libc6-{arm64,armhf,i386,ppc64el,s390x,riscv64,loong64}-cross \
+            libgcc-s1-{arm64,armhf,i386,ppc64el,s390x,riscv64,loong64}-cross
       - name: Cache CentOS 7 glibc
         if: runner.os == 'Linux'
         id: centos7
         uses: actions/cache@v4
         with:
           path: .cache/centos7
-          key: centos7-glibc-2.17-317.el7-libgcc-4.8.5-44.el7
+          key: centos7-glibc-2.17-317.el7-libgcc-4.8.5-44.el7-5arch
       - name: Download CentOS 7 glibc
         if: runner.os == 'Linux' && steps.centos7.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$GLIBC217_ROOT" && cd "$GLIBC217_ROOT"
-          for p in glibc-2.17-317.el7.x86_64 libgcc-4.8.5-44.el7.x86_64; do
-            curl -sSfL --retry 3 "https://vault.centos.org/7.9.2009/os/x86_64/Packages/$p.rpm" | rpm2cpio | cpio -idm --quiet
-          done
-          test -x lib64/ld-2.17.so
+          # RPM arch, repository path, library dir
+          while read -r arch repo lib; do
+            mkdir -p "$CENTOS7_ROOT/$arch" && cd "$CENTOS7_ROOT/$arch"
+            for p in glibc-2.17-317.el7 libgcc-4.8.5-44.el7; do
+              curl -sSfL --retry 3 "https://vault.centos.org/$repo/Packages/$p.$arch.rpm" | rpm2cpio | cpio -idm --quiet
+            done
+            test -x "$lib/ld-2.17.so"
+          done <<'EOF'
+          x86_64 7.9.2009/os/x86_64 lib64
+          i686 7.9.2009/os/x86_64 lib
+          aarch64 altarch/7.9.2009/os/aarch64 lib64
+          armv7hl altarch/7.9.2009/os/armhfp lib
+          ppc64le altarch/7.9.2009/os/ppc64le lib64
+          EOF
       - name: Install Rosetta
         if: runner.os == 'macOS'
         run: sudo softwareupdate --install-rosetta --agree-to-license

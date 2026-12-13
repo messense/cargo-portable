@@ -6,15 +6,17 @@
 #        scripts/ci-test.sh run <dir>...        run each binary this host can run
 #
 # Any host (Linux, macOS, Windows) builds every target. Running depends on the
-# host: Linux runs the Linux binaries (under qemu-user for other architectures,
-# and x86_64 glibc 2.17 under CentOS 7's ld-2.17.so) and the Windows ones under
-# wine when it is installed; macOS runs the Darwin binaries (x86_64 under
+# host: Linux runs the Linux binaries (under qemu-user for other architectures;
+# glibc 2.17 ones under CentOS 7's own ld-2.17.so where CentOS 7 had that
+# architecture, the rest against Debian's cross glibc) and the Windows ones
+# under wine when it is installed; macOS runs the Darwin binaries (x86_64 under
 # Rosetta); Windows runs the Windows binaries.
 #
 # env: CARGO_PORTABLE_BIN  the cargo-portable executable (default target/release/cargo-portable)
 #      CARGO_PORTABLE_DATA the header pack, for the C/C++ fixtures
 #      CLANG               the clang to build them with (C++ needs clang 19 or newer)
-#      GLIBC217_ROOT       CentOS 7 glibc + libgcc extracted root, with lib64/ld-2.17.so (run on Linux)
+#      CENTOS7_ROOT        CentOS 7 glibc + libgcc RPMs extracted into one directory per
+#                          RPM arch (x86_64, i686, aarch64, armv7hl, ppc64le), for running on Linux
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,10 +33,15 @@ esac
 HELLO_TARGETS=(
     x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17
     x86_64-unknown-linux-gnu.2.34 aarch64-unknown-linux-gnu.2.34 armv7-unknown-linux-gnueabihf.2.34
+    i686-unknown-linux-gnu.2.17 powerpc64le-unknown-linux-gnu.2.17 s390x-unknown-linux-gnu.2.17
+    riscv64gc-unknown-linux-gnu.2.29 loongarch64-unknown-linux-gnu.2.36
     x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-    x86_64-pc-windows-gnu aarch64-apple-darwin x86_64-apple-darwin
+    x86_64-pc-windows-gnu aarch64-apple-darwin x86_64-apple-darwin universal2-apple-darwin
 )
-C_TARGETS=(aarch64-unknown-linux-gnu.2.17 x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-pc-windows-gnu)
+C_TARGETS=(
+    aarch64-unknown-linux-gnu.2.17 x86_64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17
+    i686-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-pc-windows-gnu
+)
 
 expected() {
     case $1 in
@@ -96,19 +103,45 @@ build() {
     done
 }
 
+# For a Linux target: its qemu-user ("-" when native), Debian cross libc
+# triple, and CentOS 7 RPM arch and library dir ("-" when CentOS 7 lacks it).
+linux_arch() {
+    case $1 in
+    x86_64-*) echo "- x86_64-linux-gnu x86_64 lib64" ;;
+    i686-*) echo "qemu-i386 i686-linux-gnu i686 lib" ;;
+    aarch64-*) echo "qemu-aarch64 aarch64-linux-gnu aarch64 lib64" ;;
+    armv7-*) echo "qemu-arm arm-linux-gnueabihf armv7hl lib" ;;
+    powerpc64le-*) echo "qemu-ppc64le powerpc64le-linux-gnu ppc64le lib64" ;;
+    s390x-*) echo "qemu-s390x s390x-linux-gnu - -" ;;
+    riscv64gc-*) echo "qemu-riscv64 riscv64-linux-gnu - -" ;;
+    loongarch64-*) echo "qemu-loongarch64 loongarch64-linux-gnu - -" ;;
+    esac
+}
+
 # How to run <target>'s binaries on this host; empty when it cannot.
 runner() {
     case $host:$1 in
-    linux:x86_64-unknown-linux-gnu.2.17)
-        : "${GLIBC217_ROOT:?set GLIBC217_ROOT to the extracted CentOS 7 glibc}"
-        echo "$GLIBC217_ROOT/lib64/ld-2.17.so --library-path $GLIBC217_ROOT/lib64" ;;
-    linux:x86_64-unknown-linux-*) echo "env" ;;
-    linux:aarch64-unknown-linux-gnu*) echo "qemu-aarch64 -L /usr/aarch64-linux-gnu" ;;
-    linux:aarch64-unknown-linux-musl) echo "qemu-aarch64" ;;
-    linux:armv7-unknown-linux-gnueabihf*) echo "qemu-arm -L /usr/arm-linux-gnueabihf" ;;
+    linux:*-linux-*)
+        local qemu deb c7 libdir
+        read -r qemu deb c7 libdir <<<"$(linux_arch "$1")"
+        [[ -n $qemu ]] || return 0
+        [[ $qemu == - ]] && qemu=""
+        if [[ $1 == *-musl ]]; then
+            echo "${qemu:-env}"
+        elif [[ $1 == *.2.17 && $c7 != - ]]; then
+            : "${CENTOS7_ROOT:?set CENTOS7_ROOT to the extracted CentOS 7 glibc RPMs}"
+            echo "$qemu $CENTOS7_ROOT/$c7/$libdir/ld-2.17.so --library-path $CENTOS7_ROOT/$c7/$libdir"
+        elif [[ -z $qemu ]]; then
+            echo "env"
+        else
+            echo "$qemu -L /usr/$deb"
+        fi
+        ;;
     linux:*windows*) if command -v wine >/dev/null; then echo "env WINEDEBUG=-all timeout 300 wine"; fi ;;
     macos:aarch64-apple-darwin) echo "env" ;;
     macos:x86_64-apple-darwin) echo "arch -x86_64" ;;
+    # The arm64 slice is the aarch64 build; run the fat file's x86_64 one.
+    macos:universal2-apple-darwin) echo "arch -x86_64" ;;
     windows:*windows*) echo "env" ;;
     esac
 }

@@ -11,13 +11,16 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
 The `.2.17` suffix pins the glibc version the binary needs; without it,
-glibc targets default to 2.17, the oldest version Rust supports.
+glibc targets default to the oldest version Rust supports: 2.17 on most
+architectures.
 
 | Targets | Status |
 | --- | --- |
-| `{x86_64,aarch64,armv7}-unknown-linux-gnu[eabihf][.<glibc>]` | glibc 2.17 to 2.44 |
+| `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]` | glibc 2.17 to 2.44 |
+| `riscv64gc-unknown-linux-gnu[.<glibc>]`, `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.29 / 2.36 (the oldest Rust supports there) to 2.44 |
 | `{x86_64,aarch64}-unknown-linux-musl` | static, via rustup's self-contained musl |
 | `{x86_64,aarch64}-apple-darwin` | `libSystem` only, on any host; frameworks need a real SDK in `SDKROOT` (see below) |
+| `universal2-apple-darwin` | builds both macOS targets; `build` merges each executable, dylib and static library into `target/universal2-apple-darwin/` |
 | `x86_64-pc-windows-gnu` | import libraries downloaded once from `static.rust-lang.org` |
 
 ## Commands
@@ -41,7 +44,10 @@ The `cross-sysroot` crate generates, per target and glibc version, stub
 `libc.so.6`, `libm.so.6` and the other glibc libraries from zig's `abilists`
 file (vendored in `crates/cross-sysroot/data`), exporting each symbol only at
 the versions that existed in that glibc release. It also writes `Scrt1.o`,
-`libc_nonshared.a` and a `libgcc_s.so.1` stub. Everything is assembled with
+`libc_nonshared.a` and a `libgcc_s.so.1` stub. `libc_nonshared.a` also
+carries the compiler-rt helpers clang-built C calls and Rust's
+`compiler_builtins` lacks: `__cpu_model` for `__builtin_cpu_supports` on x86,
+and `__clear_cache` on ARM. Everything is assembled with
 `rustc --emit=obj` and `global_asm!` and linked with `rust-lld`, and cached in
 `$CARGO_PORTABLE_CACHE_DIR` (default: the platform cache directory).
 
@@ -82,8 +88,9 @@ does not know; the generated SDK leaves that target out.
 
 `scripts/ci-test.sh build <dir>` builds the `hello`, `ctest` and `cpptest`
 fixtures for every target, and `scripts/ci-test.sh run <dir>...` runs the
-binaries the host can run: Linux binaries under qemu-user (x86_64 glibc 2.17
-under CentOS 7's `ld-2.17.so`) and Windows ones under wine on Linux, Darwin
+binaries the host can run: Linux binaries under qemu-user (glibc 2.17 ones
+under CentOS 7's own `ld-2.17.so` for x86_64, i686, aarch64, armv7 and
+ppc64le) and Windows ones under wine on Linux, Darwin
 binaries on macOS, Windows binaries on Windows. CI builds on Linux, macOS and
 Windows hosts and runs every host's binaries on all three;
 `.github/workflows/ci.yml` shows the setup each needs. C++ needs clang 19 or
@@ -92,3 +99,5 @@ newer (Apple clang 17).
 ## License
 
 MIT. The vendored data files keep their own licenses; see `crates/cross-sysroot/data/LICENSES`.
+The compiler-rt ports in `crates/cross-sysroot/src/rt` keep LLVM's (Apache-2.0
+WITH LLVM-exception, in `LICENSE.TXT` there).
