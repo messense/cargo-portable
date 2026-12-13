@@ -1,0 +1,4 @@
+# Keep LF endings on Windows checkouts (bash scripts break with CRLF), and
+# the vendored data byte-for-byte.
+* text=auto eol=lf
+crates/cross-sysroot/data/** -text

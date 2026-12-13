@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result};
+use cross_sysroot::Libc;
 
 use crate::link::{self, LinkEnv};
 use crate::wrapper::Config;
@@ -57,8 +58,35 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
         );
     }
     let mut cmd = Command::new(&config.rust_lld);
-    cmd.args(lld_args);
-    exec(cmd)
+    if lld_args.iter().map(|a| a.len() + 1).sum::<usize>() < 4096 {
+        cmd.args(lld_args);
+        return exec(cmd);
+    }
+    // Windows limits a command line to 32K characters, which a link line
+    // easily exceeds, so pass long ones in a response file. `-flavor` and
+    // MinGW's `-m` must stay on the command line, where lld looks for them.
+    let mingw = config.target.libc == Libc::Mingw;
+    let (head, rest) = lld_args.split_at(if mingw { 4 } else { 2 });
+    cmd.args(head);
+    // lld reads response files with Windows quoting on Windows hosts; ELF
+    // can be told otherwise, and Mach-O always uses GNU quoting.
+    let windows_quoting = cfg!(windows) && mingw;
+    if config.target.is_elf() {
+        cmd.arg("--rsp-quoting=posix");
+    }
+    let rsp = std::env::temp_dir().join(format!(
+        "cargo-portable-{}-{}.rsp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::write(&rsp, link::response_file(rest, windows_quoting))
+        .with_context(|| format!("failed to write {}", rsp.display()))?;
+    cmd.arg(format!("@{}", rsp.display()));
+    let code = exec(cmd);
+    let _ = std::fs::remove_file(&rsp);
+    code
 }
 
 fn exec(mut cmd: Command) -> Result<ExitCode> {

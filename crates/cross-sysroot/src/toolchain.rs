@@ -110,7 +110,7 @@ impl Toolchain {
         std::fs::write(&s, asm)?;
         let src = format!(
             "#![no_std]\ncore::arch::global_asm!(include_str!({:?}), options(raw));\n",
-            s.canonicalize()?
+            std::path::absolute(&s)?
         );
         self.compile_obj(triple, &src, dir, name)
     }

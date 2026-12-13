@@ -69,6 +69,46 @@ fn split_gcc(s: &str) -> Vec<String> {
     out
 }
 
+/// A response file holding `args`, quoted for lld's GNU tokenizer or, with
+/// `windows`, its Windows one (the MSVC C runtime's rules).
+pub fn response_file(args: &[String], windows: bool) -> String {
+    let mut out = String::new();
+    for a in args {
+        if windows {
+            out.push('"');
+            let mut backslashes = 0;
+            for c in a.chars() {
+                match c {
+                    '\\' => backslashes += 1,
+                    '"' => {
+                        out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                        out.push('"');
+                        backslashes = 0;
+                    }
+                    c => {
+                        out.extend(std::iter::repeat_n('\\', backslashes));
+                        out.push(c);
+                        backslashes = 0;
+                    }
+                }
+            }
+            out.extend(std::iter::repeat_n('\\', backslashes * 2));
+            out.push('"');
+        } else if a.is_empty() {
+            out.push_str("\"\"");
+        } else {
+            for c in a.chars() {
+                if c.is_whitespace() || matches!(c, '\\' | '"' | '\'') {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Flags a compiler driver accepts that mean nothing to the linker.
 fn is_driver_only(a: &str) -> bool {
     matches!(
@@ -259,6 +299,17 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn writes_response_files_lld_reads_back() {
+        let args = s(&["a b", "C:\\dir\\", "say \"hi\"", "", "plain"]);
+        // GNU quoting reads back with the same tokenizer as rustc's files.
+        assert_eq!(split_gcc(&response_file(&args, false)), args);
+        assert_eq!(
+            response_file(&args, true),
+            "\"a b\"\n\"C:\\dir\\\\\"\n\"say \\\"hi\\\"\"\n\"\"\n\"plain\"\n"
+        );
     }
 
     #[test]
