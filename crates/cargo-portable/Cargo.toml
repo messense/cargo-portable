@@ -10,3 +10,4 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 cross-sysroot.workspace = true
+fat-macho.workspace = true

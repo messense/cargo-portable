@@ -13,3 +13,4 @@ repository = "https://github.com/messense/cargo-portable"
 [workspace.dependencies]
 cross-sysroot = { path = "crates/cross-sysroot", version = "0.1.0" }
 anyhow = "1"
+fat-macho = { version = "0.5", default-features = false }

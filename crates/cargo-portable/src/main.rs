@@ -8,8 +8,9 @@ mod link;
 mod wrapper;
 
 use std::ffi::OsString;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
 use cross_sysroot::{Libc, Target, Toolchain};
@@ -23,8 +24,13 @@ usage:
   cargo portable sysroot --target <target>
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
-         <arch>-apple-darwin, x86_64-pc-windows-gnu
+         <arch>-apple-darwin, x86_64-pc-windows-gnu,
+         universal2-apple-darwin (builds both macOS targets; `build` merges
+         them into target/universal2-apple-darwin)
 ";
+
+/// Builds for both macOS architectures, then merges them with `lipo`.
+const UNIVERSAL2: &str = "universal2-apple-darwin";
 
 const CARGO_COMMANDS: &[&str] = &[
     "build", "b", "check", "c", "clippy", "test", "t", "run", "r", "rustc", "doc", "install",
@@ -90,7 +96,7 @@ fn real_main() -> Result<ExitCode> {
         }
         "env" => print_env(args),
         "sysroot" => {
-            let (targets, _) = take_targets(&args)?;
+            let (targets, _, _) = take_targets(&args)?;
             let tc = Toolchain::detect()?;
             for t in targets {
                 let sr = cross_sysroot::prepare(&tc, &t)?;
@@ -109,9 +115,10 @@ fn real_main() -> Result<ExitCode> {
     }
 }
 
-/// Pull every `--target X` / `--target=X` out of the cargo arguments.
-fn take_targets(args: &[String]) -> Result<(Vec<Target>, Vec<String>)> {
-    let (mut targets, mut rest) = (Vec::new(), Vec::new());
+/// Pull every `--target X` / `--target=X` out of the cargo arguments, and
+/// whether one of them was universal2.
+fn take_targets(args: &[String]) -> Result<(Vec<Target>, Vec<String>, bool)> {
+    let (mut specs, mut rest) = (Vec::new(), Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--" {
@@ -119,18 +126,32 @@ fn take_targets(args: &[String]) -> Result<(Vec<Target>, Vec<String>)> {
             rest.extend(it.by_ref().cloned());
             break;
         } else if a == "--target" {
-            let v = it.next().context("--target needs a value")?;
-            targets.push(Target::parse(v)?);
+            specs.push(it.next().context("--target needs a value")?.as_str());
         } else if let Some(v) = a.strip_prefix("--target=") {
-            targets.push(Target::parse(v)?);
+            specs.push(v);
         } else {
             rest.push(a.clone());
         }
     }
-    if targets.is_empty() {
+    if specs.is_empty() {
         bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
     }
-    Ok((targets, rest))
+    let universal = specs.contains(&UNIVERSAL2);
+    let mut targets: Vec<Target> = Vec::new();
+    for spec in specs {
+        let expanded = if spec == UNIVERSAL2 {
+            vec!["aarch64-apple-darwin", "x86_64-apple-darwin"]
+        } else {
+            vec![spec]
+        };
+        for s in expanded {
+            let t = Target::parse(s)?;
+            if !targets.iter().any(|x| x.triple == t.triple) {
+                targets.push(t);
+            }
+        }
+    }
+    Ok((targets, rest, universal))
 }
 
 /// The value of `--manifest-path` among cargo's arguments.
@@ -177,11 +198,34 @@ fn target_dir(manifest: Option<&str>) -> Result<PathBuf> {
 /// Read a top-level string field from cargo's JSON without a JSON parser.
 fn json_string_field(json: &str, key: &str) -> Option<String> {
     let start = json.find(&format!("\"{key}\":\""))? + key.len() + 4;
+    json_string(&json[start..]).map(|(s, _)| s)
+}
+
+/// Read a string array field, such as a cargo artifact's "filenames".
+fn json_string_array(json: &str, key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(start) = json.find(&format!("\"{key}\":[")) else {
+        return out;
+    };
+    let mut rest = &json[start + key.len() + 4..];
+    while let Some(s) = rest.strip_prefix('"') {
+        let Some((v, after)) = json_string(s) else {
+            break;
+        };
+        out.push(v);
+        rest = after.strip_prefix(',').unwrap_or(after);
+    }
+    out
+}
+
+/// Decode the JSON string starting just after its opening quote; returns it
+/// and the text after its closing quote.
+fn json_string(json: &str) -> Option<(String, &str)> {
     let mut out = String::new();
-    let mut chars = json[start..].chars();
+    let mut chars = json.chars();
     while let Some(c) = chars.next() {
         match c {
-            '"' => return Some(out),
+            '"' => return Some((out, chars.as_str())),
             '\\' => match chars.next()? {
                 'n' => out.push('\n'),
                 't' => out.push('\t'),
@@ -264,13 +308,30 @@ fn existing_rustflags() -> Vec<String> {
 }
 
 fn run_cargo(cmd: &str, args: Vec<String>) -> Result<ExitCode> {
-    let (targets, rest) = take_targets(&args)?;
+    let (targets, rest, universal) = take_targets(&args)?;
     let tc = Toolchain::detect()?;
     let root = target_dir(manifest_path(&rest).as_deref())?.join("cargo-portable");
     let s = setup(&tc, &targets, &root)?;
 
+    // To merge universal2 output we read cargo's artifact messages, which
+    // need a JSON message format. The user's own format, if JSON, is echoed.
+    let merge = universal && matches!(cmd, "build" | "b");
+    let user_format = rest
+        .iter()
+        .take_while(|a| *a != "--")
+        .find_map(|a| a.strip_prefix("--message-format"));
+    if merge && user_format.is_some_and(|f| !f.contains("json")) {
+        bail!("{UNIVERSAL2} needs a JSON --message-format, or none");
+    }
+
     let mut c = Command::new(cargo());
     c.arg(cmd);
+    if merge {
+        if user_format.is_none() {
+            c.arg("--message-format=json-render-diagnostics");
+        }
+        c.stdout(Stdio::piped());
+    }
     for t in &targets {
         c.args(["--target", &t.triple]);
     }
@@ -282,10 +343,54 @@ fn run_cargo(cmd: &str, args: Vec<String>) -> Result<ExitCode> {
         c.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
         c.env_remove("RUSTFLAGS");
     }
-    let status = c.status().context("failed to run cargo")?;
+    let mut child = c.spawn().context("failed to run cargo")?;
+    let mut artifacts = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines() {
+            let line = line?;
+            if user_format.is_some() {
+                println!("{line}");
+            }
+            if line.contains("\"reason\":\"compiler-artifact\"") {
+                artifacts.extend(json_string_array(&line, "filenames"));
+            }
+        }
+    }
+    let status = child.wait().context("failed to run cargo")?;
+    if status.success() && merge {
+        merge_universal2(&artifacts)?;
+    }
     Ok(ExitCode::from(
         status.code().unwrap_or(1).clamp(0, 255) as u8
     ))
+}
+
+/// lipo each aarch64-apple-darwin executable, dylib and static library with
+/// its x86_64 twin into the same place under `universal2-apple-darwin`.
+fn merge_universal2(artifacts: &[String]) -> Result<()> {
+    for f in artifacts.iter().map(Path::new) {
+        let ext = f.extension().and_then(|e| e.to_str());
+        if !matches!(ext, None | Some("dylib" | "a")) || !f.is_file() {
+            continue;
+        }
+        let Some(arm_dir) = f
+            .ancestors()
+            .find(|a| a.file_name().is_some_and(|n| n == "aarch64-apple-darwin"))
+        else {
+            continue;
+        };
+        let rel = f.strip_prefix(arm_dir)?;
+        let target_dir = arm_dir.parent().context("target dir")?;
+        let x86 = target_dir.join("x86_64-apple-darwin").join(rel);
+        let out = target_dir.join(UNIVERSAL2).join(rel);
+        let mut fat = fat_macho::FatWriter::new();
+        fat.add_file(&x86)?;
+        fat.add_file(f)?;
+        std::fs::create_dir_all(out.parent().context("output dir")?)?;
+        fat.write_to_file(&out)?;
+        eprintln!("{:>12} {}", "Universal2", out.display());
+    }
+    Ok(())
 }
 
 fn print_env(args: Vec<String>) -> Result<ExitCode> {
@@ -301,7 +406,7 @@ fn print_env(args: Vec<String>) -> Result<ExitCode> {
             filtered.push(a);
         }
     }
-    let (targets, rest) = take_targets(&filtered)?;
+    let (targets, rest, _) = take_targets(&filtered)?;
     let tc = Toolchain::detect()?;
     let root = target_dir(manifest_path(&rest).as_deref())?.join("cargo-portable");
     let s = setup(&tc, &targets, &root)?;
@@ -371,8 +476,33 @@ mod tests {
         ]
         .map(String::from)
         .into();
-        let (t, rest) = take_targets(&a).unwrap();
+        let (t, rest, universal) = take_targets(&a).unwrap();
         assert_eq!(t[0].triple, "aarch64-unknown-linux-gnu");
         assert_eq!(rest, ["--release", "--", "--target", "x"]);
+        assert!(!universal);
+    }
+
+    #[test]
+    fn universal2_builds_both_macos_targets_once() {
+        let a: Vec<String> = [
+            "--target=universal2-apple-darwin",
+            "--target",
+            "x86_64-apple-darwin",
+        ]
+        .map(String::from)
+        .into();
+        let (t, _, universal) = take_targets(&a).unwrap();
+        let triples: Vec<_> = t.iter().map(|t| t.triple.as_str()).collect();
+        assert_eq!(triples, ["aarch64-apple-darwin", "x86_64-apple-darwin"]);
+        assert!(universal);
+    }
+
+    #[test]
+    fn reads_artifact_filenames() {
+        let line = r#"{"reason":"compiler-artifact","filenames":["/t/a b/lib\"x\".a","/t/libx.rlib"],"executable":null}"#;
+        assert_eq!(
+            json_string_array(line, "filenames"),
+            ["/t/a b/lib\"x\".a", "/t/libx.rlib"]
+        );
     }
 }
