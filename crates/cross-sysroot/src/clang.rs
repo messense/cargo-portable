@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use anyhow::{Result, bail};
 
-use crate::{Libc, Target, data};
+use crate::{Libc, Target, cache, data};
 
 /// A clang driver: a stock clang, or zig's bundled one run as `zig clang`.
 pub struct Clang {
@@ -58,8 +58,18 @@ impl Clang {
     }
 
     /// The flags that point clang at the target and the pack's headers.
-    pub fn target_flags(&self, pack: &Path, target: &Target, cxx: bool) -> Vec<String> {
-        target_flags(pack, target, cxx, self.zig_builtins.as_deref())
+    pub fn target_flags(&self, pack: &Path, target: &Target, cxx: bool) -> Result<Vec<String>> {
+        let shims = match target.libc {
+            Libc::Darwin => Some(darwin_shims()?),
+            _ => None,
+        };
+        Ok(target_flags(
+            pack,
+            target,
+            cxx,
+            self.zig_builtins.as_deref(),
+            shims.as_deref(),
+        ))
     }
 
     /// `clang --version`'s first line, for cache keys.
@@ -80,7 +90,7 @@ impl Clang {
         }
         let pack = data::dir()?;
         let mut cmd = self.command();
-        cmd.args(self.target_flags(&pack, target, cxx));
+        cmd.args(self.target_flags(&pack, target, cxx)?);
         Ok(cmd)
     }
 
@@ -268,7 +278,35 @@ pub fn libcxx_defines(target: &Target) -> Vec<String> {
     d
 }
 
-fn target_flags(pack: &Path, target: &Target, cxx: bool, builtins: Option<&Path>) -> Vec<String> {
+/// macOS's math.h defines INFINITY and NAN through float.h's
+/// `__need_infinity_nan` when modules are on (C++20 and later). clang before
+/// 22 ignores it, and libc++'s guarded float.h skips it on a second include,
+/// so this math.h, searched between libc++'s and the SDK's, fills them in
+/// with clang's own definitions.
+const DARWIN_MATH_H: &str = "\
+#include_next <math.h>
+#ifndef INFINITY
+#define INFINITY (__builtin_inff())
+#endif
+#ifndef NAN
+#define NAN (__builtin_nanf(\"\"))
+#endif
+";
+
+fn darwin_shims() -> Result<PathBuf> {
+    let key = format!("darwin/include-{}", cache::hash(DARWIN_MATH_H.as_bytes()));
+    cache::entry(&key, |out| {
+        Ok(std::fs::write(out.join("math.h"), DARWIN_MATH_H)?)
+    })
+}
+
+fn target_flags(
+    pack: &Path,
+    target: &Target,
+    cxx: bool,
+    builtins: Option<&Path>,
+    shims: Option<&Path>,
+) -> Vec<String> {
     let mut f = vec![
         format!("--target={}", target.clang_triple()),
         "-nostdlibinc".to_string(),
@@ -282,13 +320,17 @@ fn target_flags(pack: &Path, target: &Target, cxx: bool, builtins: Option<&Path>
         }
         f.extend(libcxx_defines(target));
     }
-    // A stock clang searches its builtin headers here, between libc++ and libc.
-    for d in builtins
-        .into_iter()
-        .map(Path::to_path_buf)
-        .chain(libc_include_dirs(pack, target))
-    {
+    // The builtin headers (stddef.h, stdarg.h, ...) go between libc++ and
+    // libc: libc++'s stddef.h `#include_next`s the builtin one, and macOS's
+    // own stddef.h, found first, would leave size_t undefined. A stock clang
+    // searches its resource directory after every -isystem directory, so the
+    // libc ones go after it with -idirafter; zig's come from `builtins`.
+    for d in builtins.into_iter().chain(shims) {
         f.push("-isystem".into());
+        f.push(d.display().to_string());
+    }
+    for d in libc_include_dirs(pack, target) {
+        f.push("-idirafter".into());
         f.push(d.display().to_string());
     }
     match target.libc {
@@ -349,14 +391,14 @@ mod tests {
             std::fs::create_dir_all(pack.join(d)).unwrap();
         }
         let t = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
-        let f = target_flags(&pack, &t, true, Some(Path::new("/zig/lib/include")));
+        let f = target_flags(&pack, &t, true, Some(Path::new("/zig/lib/include")), None);
         let pos = |s: &str| f.iter().position(|a| a.ends_with(s)).unwrap();
         assert!(pos("libcxx/include") < pos("/zig/lib/include"));
         assert!(pos("/zig/lib/include") < pos("aarch64-linux-gnu"));
         assert!(pos("aarch64-linux-gnu") < pos("generic-glibc"));
         assert!(f.contains(&"-D__GLIBC_MINOR__=28".to_string()));
         assert!(
-            !target_flags(&pack, &t, false, None)
+            !target_flags(&pack, &t, false, None, None)
                 .iter()
                 .any(|a| a.contains("libcxx"))
         );

@@ -46,7 +46,7 @@ fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Resu
         .filter(|f| f != "src/cxa_noexception.cpp")
         .collect();
 
-    let mut common = clang.target_flags(pack, target, true);
+    let mut common = clang.target_flags(pack, target, true)?;
     common.extend(
         [
             "-w",

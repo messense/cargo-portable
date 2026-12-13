@@ -45,9 +45,8 @@ HELLO_TARGETS=(
 C_TARGETS=(
     aarch64-unknown-linux-gnu.2.17 x86_64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17
     i686-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+    aarch64-apple-darwin x86_64-apple-darwin
 )
-# Targets that build the C fixture only.
-C_ONLY_TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
 
 expected() {
     case $1 in
@@ -109,6 +108,7 @@ build_driver() {
     case $1 in
     *linux*) sys=Linux ;;
     *windows*) sys=Windows ;;
+    *darwin*) sys=Darwin ;;
     esac
     work=$(mktemp -d)
     # The wrappers' variables. Not `source <(...)`: macOS's bash 3.2 reads
@@ -151,9 +151,6 @@ build() {
         build_one cpptest "$t" "$clang_path" "$out"
         # Windows hosts have no make for CMake's Makefile generator.
         [[ $host == windows ]] || build_driver "$t" "$clang_path" "$out"
-    done
-    for t in "${C_ONLY_TARGETS[@]}"; do
-        build_one ctest "$t" "$clang_path" "$out"
     done
 }
 

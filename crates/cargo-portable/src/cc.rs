@@ -22,7 +22,7 @@ fn is_compile_only(args: &[String]) -> bool {
     args.iter().any(|a| {
         matches!(
             a.as_str(),
-            "-c" | "-E" | "-S" | "-M" | "-MM" | "--version" | "-"
+            "-c" | "-E" | "-S" | "-M" | "-MM" | "-fsyntax-only" | "--version" | "-"
         ) || (!inputs && matches!(a.as_str(), "-v" | "-###"))
             || a.starts_with("-print-")
             || a.starts_with("--print-")
