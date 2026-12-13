@@ -1,5 +1,5 @@
 //! The header data pack (C headers for Linux, macOS and mingw, plus the
-//! libc++/libc++abi sources), built by `cross-sysroot-data/build.py` from a
+//! libc++/libc++abi sources), built by `scripts/build-header-pack.py` from a
 //! pinned zig release and published as a release asset. It is downloaded on
 //! the first C or C++ build and unpacked into the cache.
 

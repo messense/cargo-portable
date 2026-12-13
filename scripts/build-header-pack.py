@@ -6,7 +6,7 @@ and mingw, the libc++/libc++abi sources and the lists of files zig compiles
 for them, and the upstream licenses. The zig binary is never run: only files
 from its lib/ directory, and src/libs/libcxx.zig from its source, are read.
 
-usage: build.py <zig version> <output dir>
+usage: scripts/build-header-pack.py <zig version> <output dir>
 writes <output dir>/cross-sysroot-data-<zig version>.tar.xz and prints its sha256
 """
 
@@ -35,7 +35,7 @@ LICENSES = {
 }
 
 NOTICE = """\
-This pack is built from zig {v}'s lib/ directory by cross-sysroot-data/build.py
+This pack is built from zig {v}'s lib/ directory by scripts/build-header-pack.py
 in https://github.com/messense/cargo-portable. Each part keeps its upstream
 license, in the licenses/ directory:
 

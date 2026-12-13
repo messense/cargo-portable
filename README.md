@@ -58,7 +58,7 @@ clang: `$CLANG`, else the newest `clang-NN` on `PATH`, else `clang`. Any
 stock clang works for C, and clang 19 or newer (Apple clang 17 or newer) for
 C++, whose libc++ needs it; it gets the target triple, `-nostdlibinc` and the header
 pack's include directories. The header pack (about 9 MB, built from a pinned
-zig release by `cross-sysroot-data/build.py`) downloads on the first C build.
+zig release by `scripts/build-header-pack.py`) downloads on the first C build.
 For C++, libc++ and libc++abi are built from the pack's sources once per
 target and libc version (about 15 seconds on 4 cores) and cached.
 
