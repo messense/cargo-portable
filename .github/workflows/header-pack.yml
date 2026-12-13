@@ -1,0 +1,103 @@
+name: Header pack
+
+on:
+  workflow_dispatch:
+    inputs:
+      zig_version:
+        description: "Zig version to build from (defaults to ZIG_VERSION in crates/cross-sysroot/src/data.rs)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: header-pack-${{ inputs.zig_version || 'default' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve Zig version
+        id: version
+        env:
+          INPUT_ZIG_VERSION: ${{ inputs.zig_version }}
+        run: |
+          set -euo pipefail
+          version="$INPUT_ZIG_VERSION"
+          if [ -z "$version" ]; then
+            version=$(sed -n 's/^pub const ZIG_VERSION: &str = "\([^"]*\)";$/\1/p' crates/cross-sysroot/src/data.rs)
+          fi
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)+([+-][0-9A-Za-z._+-]+)?$ || "$version" == *..* ]]; then
+            echo "Invalid zig_version: '$version'" >&2
+            exit 1
+          fi
+          echo "zig_version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=data-$version" >> "$GITHUB_OUTPUT"
+          echo "asset=cross-sysroot-data-$version.tar.xz" >> "$GITHUB_OUTPUT"
+
+      - name: Build header pack
+        id: build
+        env:
+          ZIG_VERSION: ${{ steps.version.outputs.zig_version }}
+          ASSET: ${{ steps.version.outputs.asset }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/build-header-pack.py "$ZIG_VERSION" dist
+          tarball="dist/$ASSET"
+          test -s "$tarball"
+          pack_version=$(tar -xOJf "$tarball" VERSION)
+          if [ "$pack_version" != "zig-$ZIG_VERSION" ]; then
+            echo "Unexpected VERSION in pack: '$pack_version'" >&2
+            exit 1
+          fi
+          (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
+          sha256=$(awk '{print $1}' "dist/$ASSET.sha256")
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIG_VERSION: ${{ steps.version.outputs.zig_version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          ASSET: ${{ steps.version.outputs.asset }}
+          SHA256: ${{ steps.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          title="Header pack (zig $ZIG_VERSION)"
+          notes=$(mktemp)
+          trap 'rm -f "$notes"' EXIT
+          cat > "$notes" <<EOF
+          C/C++ header pack built from Zig $ZIG_VERSION by \`scripts/build-header-pack.py\`.
+
+          - Asset: \`$ASSET\`
+          - SHA-256: \`$SHA256\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "dist/$ASSET" "dist/$ASSET.sha256"
+            gh release edit "$TAG" --title "$title" --notes-file "$notes" --draft=false --latest=false
+          else
+            gh release create "$TAG" "dist/$ASSET" "dist/$ASSET.sha256" \
+              --target "$GITHUB_SHA" \
+              --title "$title" \
+              --notes-file "$notes" \
+              --latest=false
+          fi
+
+          release_url=$(gh release view "$TAG" --json url --jq .url)
+          {
+            echo "### Header pack published"
+            echo ""
+            echo "- Release: $release_url"
+            echo "- Tag: \`$TAG\`"
+            echo "- Asset: \`$ASSET\`"
+            echo "- SHA-256: \`$SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
