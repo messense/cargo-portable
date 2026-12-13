@@ -160,10 +160,37 @@ pub fn target_flags(pack: &Path, target: &Target, cxx: bool) -> Vec<String> {
 /// A clang command ready to receive the user's compile arguments.
 pub fn command(_tc: &Toolchain, target: &Target, cxx: bool) -> Result<Command> {
     let clang = find(target)?;
+    if cxx {
+        check_cxx_version(&clang, target)?;
+    }
     let pack = data::dir()?;
     let mut cmd = Command::new(clang);
     cmd.args(target_flags(&pack, target, cxx));
     Ok(cmd)
+}
+
+/// The header pack's libc++ needs clang 19 (Apple clang 17 is based on it).
+pub fn check_cxx_version(clang: &Path, target: &Target) -> Result<()> {
+    let line = version(clang)?;
+    if let Some((apple, major)) = parse_version(&line) {
+        let min = if apple { 17 } else { 19 };
+        if major < min {
+            let kind = if apple { "Apple clang" } else { "clang" };
+            bail!(
+                "compiling C++ for {target} needs {kind} {min} or newer for libc++, but {} is `{line}`; \
+                 install a newer clang or set CLANG to one",
+                clang.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `(is Apple clang, major version)` from `clang --version`'s first line.
+fn parse_version(line: &str) -> Option<(bool, u32)> {
+    let rest = line.split("clang version ").nth(1)?;
+    let major = rest.split(['.', ' ']).next()?.parse().ok()?;
+    Some((line.contains("Apple"), major))
 }
 
 /// `clang --version`'s first line, for cache keys.
@@ -175,6 +202,24 @@ pub fn version(clang: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_clang_versions() {
+        assert_eq!(
+            parse_version("Ubuntu clang version 18.1.3 (1ubuntu1)"),
+            Some((false, 18))
+        );
+        assert_eq!(
+            parse_version("Debian clang version 19.1.7 (3+b1)"),
+            Some((false, 19))
+        );
+        assert_eq!(
+            parse_version("Apple clang version 17.0.0 (clang-1700.0.13.5)"),
+            Some((true, 17))
+        );
+        assert_eq!(parse_version("clang version 20.1.8"), Some((false, 20)));
+        assert_eq!(parse_version("something else"), None);
+    }
 
     #[test]
     fn libcxx_headers_come_before_libc_headers() {

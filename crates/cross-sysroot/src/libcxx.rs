@@ -15,6 +15,7 @@ use crate::{GlibcVersion, Libc, Target, Toolchain, ar, cache, clang, data};
 /// cc-rs's `-lc++` is enough) and `libc++abi.a`.
 pub fn prepare(_tc: &Toolchain, target: &Target) -> Result<PathBuf> {
     let clang = clang::find(target)?;
+    clang::check_cxx_version(&clang, target)?;
     let pack = data::dir()?;
     let key = format!(
         "libcxx/{}-{}-{}-{}",
