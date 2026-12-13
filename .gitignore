@@ -25,4 +25,4 @@ rustc-ice-*.txt
 
 # CI scratch directories
 /.cache/
-/darwin/
+/binaries/

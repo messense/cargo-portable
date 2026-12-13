@@ -1,40 +1,48 @@
 #!/usr/bin/env bash
-# Build the test fixtures with cargo-portable and run every binary.
+# Cross build the test fixtures for every target, and run the results.
 #
-# usage: scripts/ci-test.sh linux   # glibc/musl under qemu, windows-gnu under wine,
-#                                   # x86_64 glibc 2.17 under CentOS 7's ld-2.17.so;
-#                                   # Darwin binaries are built and copied to $DARWIN_OUT
-#        scripts/ci-test.sh macos   # runs $DARWIN_IN (built on Linux) and native builds
+# usage: scripts/ci-test.sh build <out dir>    build hello, ctest and cpptest for every
+#                                               target and copy them to <out dir>
+#        scripts/ci-test.sh run <dir>...        run each binary this host can run
+#
+# Any host (Linux, macOS, Windows) builds every target. Running depends on the
+# host: Linux runs the Linux binaries (under qemu-user for other architectures,
+# and x86_64 glibc 2.17 under CentOS 7's ld-2.17.so) and the Windows ones under
+# wine when it is installed; macOS runs the Darwin binaries (x86_64 under
+# Rosetta); Windows runs the Windows binaries.
 #
 # env: CARGO_PORTABLE_BIN  the cargo-portable executable (default target/release/cargo-portable)
-#      GLIBC217_ROOT       CentOS 7 glibc + libgcc extracted root, with lib64/ld-2.17.so (linux)
-#      CARGO_PORTABLE_DATA the header pack, for the C/C++ fixtures (linux)
-#      DARWIN_OUT/DARWIN_IN directory for the Darwin binaries
+#      CARGO_PORTABLE_DATA the header pack, for the C/C++ fixtures
+#      CLANG               the clang to build them with (C++ needs clang 19 or newer)
+#      GLIBC217_ROOT       CentOS 7 glibc + libgcc extracted root, with lib64/ld-2.17.so (run on Linux)
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 fixtures=$root/tests/fixtures
-bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
 failures=0
 
-HELLO="hello args=1 map=3 unwind_ok=true t=true"
-CTEST="sha256(abc)=[ba, 78, 16, bf] sqlite=3"
-CPPTEST="from C++: map=2 caught=1 thread_tls=3"
+case $(uname -s) in
+Linux) host=linux ;;
+Darwin) host=macos ;;
+MINGW* | MSYS* | CYGWIN*) host=windows ;;
+*) echo "unknown host $(uname -s)" >&2; exit 2 ;;
+esac
 
-# A PATH with cargo, rustc and cargo-portable, plus whatever tools are named.
-# Pure-Rust builds get no cc at all; C builds get clang as both clang and cc.
-make_path() {
-    local dir
-    dir=$(mktemp -d)
-    ln -s "$(command -v cargo)" "$(command -v rustc)" "$dir/"
-    ln -s "$bin" "$dir/cargo-portable"
-    for tool in "$@"; do
-        ln -s "$(command -v clang)" "$dir/$tool"
-    done
-    echo "$dir"
+HELLO_TARGETS=(
+    x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17
+    x86_64-unknown-linux-gnu.2.34 aarch64-unknown-linux-gnu.2.34 armv7-unknown-linux-gnueabihf.2.34
+    x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+    x86_64-pc-windows-gnu aarch64-apple-darwin x86_64-apple-darwin
+)
+C_TARGETS=(aarch64-unknown-linux-gnu.2.17 x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-pc-windows-gnu)
+
+expected() {
+    case $1 in
+    hello) echo "hello args=1 map=3 unwind_ok=true t=true" ;;
+    ctest) echo "sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
+    cpptest) echo "from C++: map=2 caught=1 thread_tls=3" ;;
+    esac
 }
-NOCC_PATH=$(make_path)
-CLANG_PATH=$(make_path clang cc)
 
 pass() { echo "ok   $1"; }
 fail() {
@@ -42,29 +50,66 @@ fail() {
     failures=$((failures + 1))
 }
 
-# build <fixture> <target> <PATH>
+# A PATH with cargo, rustc and cargo-portable, plus clang as clang and cc when
+# asked, so pure-Rust builds prove they need no C toolchain. Windows keeps its
+# PATH: it has no cc to hide, and MSVC (which links build scripts) needs it.
+make_path() {
+    if [[ $host == windows ]]; then
+        echo "$(dirname "$bin"):$PATH"
+        return
+    fi
+    local dir
+    dir=$(mktemp -d)
+    ln -s "$(command -v cargo)" "$(command -v rustc)" "$dir/"
+    ln -s "$bin" "$dir/cargo-portable"
+    for tool in "$@"; do
+        ln -s "${CLANG:-$(command -v clang)}" "$dir/$tool"
+    done
+    echo "$dir"
+}
+
+# build_one <fixture> <target> <PATH> <out dir>
+build_one() {
+    local name="$1 $2" triple=${2%%.2.*} ext=""
+    [[ $2 == *windows* ]] && ext=.exe
+    if (cd "$fixtures/$1" && PATH=$3 cargo portable build -q --release --target "$2"); then
+        cp "$fixtures/$1/target/$triple/release/$1$ext" "$4/$1--$2$ext"
+        pass "build $name"
+    else
+        fail "build $name" "build failed"
+    fi
+}
+
 build() {
-    (cd "$fixtures/$1" && PATH=$3 cargo portable build -q --release --target "$2")
+    local out=${1:?usage: $0 build <out dir>} t
+    bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
+    mkdir -p "$out"
+    local nocc clang_path
+    nocc=$(make_path)
+    clang_path=$(make_path clang cc)
+    for t in "${HELLO_TARGETS[@]}"; do
+        build_one hello "$t" "$nocc" "$out"
+    done
+    for t in "${C_TARGETS[@]}"; do
+        build_one ctest "$t" "$clang_path" "$out"
+        build_one cpptest "$t" "$clang_path" "$out"
+    done
 }
 
-exe() {
-    local triple=${2%%.2.*}
-    local path=$fixtures/$1/target/$triple/release/$1
-    [[ $triple == *windows* ]] && path=$path.exe
-    echo "$path"
-}
-
-# run <target> <binary>
-run() {
-    case $1 in
-    x86_64-unknown-linux-gnu.2.17)
-        "$GLIBC217_ROOT/lib64/ld-2.17.so" --library-path "$GLIBC217_ROOT/lib64" "$2" ;;
-    x86_64-unknown-linux-*) "$2" ;;
-    aarch64-unknown-linux-gnu*) qemu-aarch64 -L /usr/aarch64-linux-gnu "$2" ;;
-    aarch64-unknown-linux-musl) qemu-aarch64 "$2" ;;
-    armv7-unknown-linux-gnueabihf*) qemu-arm -L /usr/arm-linux-gnueabihf "$2" ;;
-    *windows*) WINEDEBUG=-all timeout 300 wine "$2" ;;
-    *) echo "don't know how to run $1" >&2; return 1 ;;
+# How to run <target>'s binaries on this host; empty when it cannot.
+runner() {
+    case $host:$1 in
+    linux:x86_64-unknown-linux-gnu.2.17)
+        : "${GLIBC217_ROOT:?set GLIBC217_ROOT to the extracted CentOS 7 glibc}"
+        echo "$GLIBC217_ROOT/lib64/ld-2.17.so --library-path $GLIBC217_ROOT/lib64" ;;
+    linux:x86_64-unknown-linux-*) echo "env" ;;
+    linux:aarch64-unknown-linux-gnu*) echo "qemu-aarch64 -L /usr/aarch64-linux-gnu" ;;
+    linux:aarch64-unknown-linux-musl) echo "qemu-aarch64" ;;
+    linux:armv7-unknown-linux-gnueabihf*) echo "qemu-arm -L /usr/arm-linux-gnueabihf" ;;
+    linux:*windows*) if command -v wine >/dev/null; then echo "env WINEDEBUG=-all timeout 300 wine"; fi ;;
+    macos:aarch64-apple-darwin) echo "env" ;;
+    macos:x86_64-apple-darwin) echo "arch -x86_64" ;;
+    windows:*windows*) echo "env" ;;
     esac
 }
 
@@ -73,91 +118,46 @@ check_glibc() {
     local want=${2#*-linux-gnu*.} max
     [[ $2 == *-linux-gnu*.* ]] || return 0
     max=$(readelf -V "$1" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n 1)
-    if [[ $(printf '%s\n%s\n' "$max" "$want" | sort -V | tail -n 1) != "$want" ]]; then
-        fail "$3" "needs GLIBC_$max, newer than $want"
+    [[ $(printf '%s\n%s\n' "$max" "$want" | sort -V | tail -n 1) == "$want" ]] || {
+        echo "needs GLIBC_$max, newer than $want"
         return 1
-    fi
+    }
 }
 
-# test_fixture <fixture> <target> <PATH> <expected output>
-test_fixture() {
-    local name="$1 $2" out path
-    if ! build "$1" "$2" "$3"; then
-        fail "$name" "build failed"
-        return
-    fi
-    path=$(exe "$1" "$2")
-    check_glibc "$path" "$2" "$name" || return
-    out=$(run "$2" "$path" 2>/dev/null) || true
-    if [[ $out == *"$4"* ]]; then
-        pass "$name"
-    else
-        fail "$name" "unexpected output: $out"
-    fi
-}
-
-linux() {
-    : "${GLIBC217_ROOT:?set GLIBC217_ROOT to the extracted CentOS 7 glibc}"
-    for t in x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17 \
-        x86_64-unknown-linux-gnu.2.34 aarch64-unknown-linux-gnu.2.34 armv7-unknown-linux-gnueabihf.2.34 \
-        x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu; do
-        test_fixture hello "$t" "$NOCC_PATH" "$HELLO"
-    done
-
-    mkdir -p "${DARWIN_OUT:?set DARWIN_OUT}"
-    for t in aarch64-apple-darwin x86_64-apple-darwin; do
-        if build hello "$t" "$NOCC_PATH"; then
-            cp "$(exe hello "$t")" "$DARWIN_OUT/hello-$t"
-            pass "hello $t (built; runs in the macOS job)"
-        else
-            fail "hello $t" "build failed"
-        fi
-    done
-
-    for t in aarch64-unknown-linux-gnu.2.17 x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-pc-windows-gnu; do
-        test_fixture ctest "$t" "$CLANG_PATH" "$CTEST"
-        test_fixture cpptest "$t" "$CLANG_PATH" "$CPPTEST"
-    done
-}
-
-# run_mac <name> <binary> [arch prefix...]
-run_mac() {
-    local name=$1 path=$2 out
-    shift 2
-    chmod +x "$path"
-    out=$("$@" "$path" 2>/dev/null) || true
-    if [[ $out == *"$HELLO"* ]]; then pass "$name"; else fail "$name" "unexpected output: $out"; fi
-}
-
-macos() {
-    # Cross-built on Linux.
-    run_mac "hello aarch64-apple-darwin (from Linux)" "${DARWIN_IN:?set DARWIN_IN}/hello-aarch64-apple-darwin"
-    run_mac "hello x86_64-apple-darwin (from Linux, Rosetta)" "$DARWIN_IN/hello-x86_64-apple-darwin" arch -x86_64
-    # Built on this Mac.
-    for t in aarch64-apple-darwin x86_64-apple-darwin; do
-        if build hello "$t" "$NOCC_PATH"; then
-            if [[ $t == x86_64* ]]; then
-                run_mac "hello $t (native)" "$(exe hello "$t")" arch -x86_64
-            else
-                run_mac "hello $t (native)" "$(exe hello "$t")"
+run() {
+    local dir path file fixture target how out err name ran=0
+    (($# > 0)) || { echo "usage: $0 run <dir>..." >&2; exit 2; }
+    for dir in "$@"; do
+        for path in "$dir"/*--*; do
+            file=$(basename "$path" .exe)
+            fixture=${file%%--*} target=${file#*--}
+            how=$(runner "$target")
+            [[ -n $how ]] || continue
+            name="run $fixture $target ($(basename "$dir"))"
+            if [[ $host == linux ]] && ! err=$(check_glibc "$path" "$target"); then
+                fail "$name" "$err"
+                continue
             fi
-        else
-            fail "hello $t (native)" "build failed"
-        fi
+            ran=$((ran + 1))
+            chmod +x "$path"
+            # shellcheck disable=SC2086 # $how is a command prefix
+            out=$($how "$path" 2>/dev/null) || true
+            if [[ $out == *"$(expected "$fixture")"* ]]; then
+                pass "$name"
+            else
+                fail "$name" "unexpected output: $out"
+            fi
+        done
     done
-    # A macOS host can build for Linux too; the result runs in the Linux job's setup only.
-    if build hello aarch64-unknown-linux-gnu.2.17 "$NOCC_PATH" &&
-        file "$(exe hello aarch64-unknown-linux-gnu)" | grep -q "ELF 64-bit LSB pie executable, ARM aarch64"; then
-        pass "hello aarch64-unknown-linux-gnu.2.17 (built on macOS)"
-    else
-        fail "hello aarch64-unknown-linux-gnu.2.17 (built on macOS)" "build failed"
-    fi
+    ((ran > 0)) || fail "run $*" "found nothing this host can run"
 }
 
-case ${1:-} in
-linux) linux ;;
-macos) macos ;;
-*) echo "usage: $0 linux|macos" >&2; exit 2 ;;
+cmd=${1:-}
+shift || true
+case $cmd in
+build) build "$@" ;;
+run) run "$@" ;;
+*) echo "usage: $0 build <out dir> | run <dir>..." >&2; exit 2 ;;
 esac
 
 if ((failures > 0)); then

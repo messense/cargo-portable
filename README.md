@@ -49,7 +49,8 @@ the versions that existed in that glibc release. It also writes `Scrt1.o`,
 
 Crates that compile C or C++ (through `cc-rs`, `cmake` and the like) need
 clang: `$CLANG`, else the newest `clang-NN` on `PATH`, else `clang`. Any
-stock clang works; it gets the target triple, `-nostdlibinc` and the header
+stock clang works for C, and clang 19 or newer (Apple clang 17 or newer) for
+C++, whose libc++ needs it; it gets the target triple, `-nostdlibinc` and the header
 pack's include directories. The header pack (about 9 MB, built from a pinned
 zig release by `cross-sysroot-data/build.py`) downloads on the first C build.
 For C++, libc++ and libc++abi are built from the pack's sources once per
@@ -79,10 +80,14 @@ does not know; the generated SDK leaves that target out.
 
 ## Testing
 
-`scripts/ci-test.sh linux` builds the `hello`, `ctest` and `cpptest` fixtures
-for every Linux and Windows target and runs them under qemu-user, wine and
-CentOS 7's glibc 2.17; `scripts/ci-test.sh macos` runs the Darwin binaries.
-`.github/workflows/ci.yml` shows the setup each needs.
+`scripts/ci-test.sh build <dir>` builds the `hello`, `ctest` and `cpptest`
+fixtures for every target, and `scripts/ci-test.sh run <dir>...` runs the
+binaries the host can run: Linux binaries under qemu-user (x86_64 glibc 2.17
+under CentOS 7's `ld-2.17.so`) and Windows ones under wine on Linux, Darwin
+binaries on macOS, Windows binaries on Windows. CI builds on Linux, macOS and
+Windows hosts and runs every host's binaries on all three;
+`.github/workflows/ci.yml` shows the setup each needs. C++ needs clang 19 or
+newer (Apple clang 17).
 
 ## License
 
