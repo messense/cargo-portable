@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Cross build the test fixtures for every target, and run the results.
 #
-# usage: scripts/ci-test.sh build <out dir>    build hello, ctest and cpptest for every
-#                                               target and copy them to <out dir>
+# usage: scripts/ci-test.sh build <out dir>    build hello, ctest, cpptest and cdriver for
+#                                               every target and copy them to <out dir>
 #        scripts/ci-test.sh build-c <out dir>  the same for ctest and cpptest only
 #        scripts/ci-test.sh run <dir>...        run each binary this host can run
 #
@@ -44,14 +44,17 @@ HELLO_TARGETS=(
 )
 C_TARGETS=(
     aarch64-unknown-linux-gnu.2.17 x86_64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17
-    i686-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-pc-windows-gnu
+    i686-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu
 )
+# Targets that build the C fixture only.
+C_ONLY_TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
 
 expected() {
     case $1 in
     hello) echo "hello args=1 map=3 unwind_ok=true t=true" ;;
     ctest) echo "sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
     cpptest) echo "from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
+    onestep | cmake) echo "cdriver add=5" ;;
     esac
 }
 
@@ -97,6 +100,38 @@ build_one() {
     fi
 }
 
+# build_driver <target> <PATH> <out dir>: the cdriver fixture with the wrappers
+# as plain compilers, the way build systems use them: one `c++ main.cpp util.c`
+# (autoconf's pattern), and CMake, whose checks link test programs.
+build_driver() {
+    local triple=${1%%.2.*} ext="" sys work cc cxx ar
+    [[ $1 == *windows* ]] && ext=.exe
+    case $1 in
+    *linux*) sys=Linux ;;
+    *windows*) sys=Windows ;;
+    esac
+    work=$(mktemp -d)
+    # shellcheck disable=SC1090 # the wrappers' variables
+    source <(cd "$fixtures/hello" && PATH=$2 cargo portable env --target "$1")
+    cc=CC_${triple//-/_} cxx=CXX_${triple//-/_} ar=AR_${triple//-/_}
+    if (cd "$work" && "${!cxx}" "$fixtures/cdriver/main.cpp" "$fixtures/cdriver/util.c" -o "onestep$ext"); then
+        cp "$work/onestep$ext" "$3/onestep--$1$ext"
+        pass "build onestep $1"
+    else
+        fail "build onestep $1" "build failed"
+    fi
+    if cmake -S "$fixtures/cdriver" -B "$work/cmake" -G "Unix Makefiles" -DCMAKE_SYSTEM_NAME="$sys" \
+        -DCMAKE_C_COMPILER="${!cc}" -DCMAKE_CXX_COMPILER="${!cxx}" -DCMAKE_AR="${!ar}" >"$work/log" 2>&1 &&
+        cmake --build "$work/cmake" >>"$work/log" 2>&1; then
+        cp "$work/cmake/cdriver$ext" "$3/cmake--$1$ext"
+        pass "build cmake $1"
+    else
+        cat "$work/log"
+        fail "build cmake $1" "build failed"
+    fi
+    rm -rf "$work"
+}
+
 # build <out dir> [c]: with c, only the C and C++ fixtures.
 build() {
     local out=${1:?usage: $0 build <out dir>} t
@@ -113,6 +148,11 @@ build() {
     for t in "${C_TARGETS[@]}"; do
         build_one ctest "$t" "$clang_path" "$out"
         build_one cpptest "$t" "$clang_path" "$out"
+        # Windows hosts have no make for CMake's Makefile generator.
+        [[ $host == windows ]] || build_driver "$t" "$clang_path" "$out"
+    done
+    for t in "${C_ONLY_TARGETS[@]}"; do
+        build_one ctest "$t" "$clang_path" "$out"
     done
 }
 

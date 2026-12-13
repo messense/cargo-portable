@@ -497,6 +497,18 @@ unsafe extern "C" {
             include_str!("rt/clear_cache.rs").into(),
         );
     }
+    // On 32-bit ARM, compiler_builtins' unwind tables name Rust's personality
+    // routine, which C programs linked without std lack. Nothing unwinds
+    // through those helpers, so a weak one that fails (_URC_FAILURE) is
+    // enough; std's own definition wins in Rust programs.
+    if a.starts_with("arm") || a.starts_with("thumb") {
+        let asm = ".syntax unified\n.weak rust_eh_personality\n.hidden rust_eh_personality\n\
+                   .type rust_eh_personality,%function\nrust_eh_personality:\n  mov r0, #9\n  bx lr\n";
+        sources.insert(
+            "eh_personality".into(),
+            format!("#![no_std]\ncore::arch::global_asm!({asm:?}, options(raw));\n"),
+        );
+    }
     for (name, asm) in arch.nonshared_asm {
         sources.insert(
             name.to_string(),

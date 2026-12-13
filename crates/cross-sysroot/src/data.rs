@@ -14,7 +14,7 @@ use crate::{cache, download};
 /// The zig release the pack is built from.
 pub const ZIG_VERSION: &str = "0.17.1";
 /// sha256 of `cross-sysroot-data-<ZIG_VERSION>.tar.xz`.
-pub const SHA256: &str = "04d4174b2899c2516c6159f047e5430cbd8875129f29a8e5ea52909e9a99e674";
+pub const SHA256: &str = "4a1b077437646e1445c2d072f34bc487bc3bf5eea78e060699cc881f2a6aa646";
 pub const URL: &str = "https://github.com/messense/cargo-portable/releases/download/data-0.17.1/cross-sysroot-data-0.17.1.tar.xz";
 
 /// Return the unpacked pack directory. `$CARGO_PORTABLE_DATA` may name an
@@ -55,7 +55,7 @@ fn unpack(data: &[u8], out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn hex_sha256(data: &[u8]) -> String {
+pub(crate) fn hex_sha256(data: &[u8]) -> String {
     Sha256::digest(data)
         .iter()
         .map(|b| format!("{b:02x}"))

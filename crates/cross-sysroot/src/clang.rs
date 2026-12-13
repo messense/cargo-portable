@@ -4,22 +4,25 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use anyhow::{Result, bail};
 
-use crate::{Libc, Target, Toolchain, data};
+use crate::{Libc, Target, data};
 
 /// A clang driver: a stock clang, or zig's bundled one run as `zig clang`.
 pub struct Clang {
-    exe: PathBuf,
+    pub exe: PathBuf,
     /// For zig, `<zig lib dir>/include`: clang's builtin headers
     /// (`stddef.h`, `stdarg.h`, the intrinsics), which `zig clang` cannot
     /// find on its own because zig has no clang resource directory.
-    zig_builtins: Option<PathBuf>,
+    pub zig_builtins: Option<PathBuf>,
+    version: OnceLock<String>,
 }
 
 impl Clang {
-    fn new(exe: PathBuf) -> Result<Self> {
+    /// A clang driver at `exe`; runs `zig env` when it is zig.
+    pub fn new(exe: PathBuf) -> Result<Self> {
         let is_zig = exe
             .file_stem()
             .is_some_and(|s| s.eq_ignore_ascii_case("zig"));
@@ -28,7 +31,21 @@ impl Clang {
         } else {
             None
         };
-        Ok(Self { exe, zig_builtins })
+        Ok(Self::from_parts(exe, zig_builtins, None))
+    }
+
+    /// A clang driver already resolved, with its `version()` line if known,
+    /// so using it runs nothing but clang itself.
+    pub fn from_parts(
+        exe: PathBuf,
+        zig_builtins: Option<PathBuf>,
+        version: Option<String>,
+    ) -> Self {
+        Self {
+            exe,
+            zig_builtins,
+            version: version.map(OnceLock::from).unwrap_or_default(),
+        }
     }
 
     /// A command running the clang driver, with no arguments yet.
@@ -47,8 +64,24 @@ impl Clang {
 
     /// `clang --version`'s first line, for cache keys.
     pub fn version(&self) -> Result<String> {
+        if let Some(v) = self.version.get() {
+            return Ok(v.clone());
+        }
         let out = crate::toolchain::output(self.command().arg("--version"))?;
-        Ok(out.lines().next().unwrap_or_default().to_string())
+        let line = out.lines().next().unwrap_or_default().to_string();
+        Ok(self.version.get_or_init(|| line).clone())
+    }
+
+    /// A clang command for `target` with the header pack's include
+    /// directories, ready to receive the user's compile arguments.
+    pub fn compile_command(&self, target: &Target, cxx: bool) -> Result<Command> {
+        if cxx {
+            self.check_cxx_version(target)?;
+        }
+        let pack = data::dir()?;
+        let mut cmd = self.command();
+        cmd.args(self.target_flags(&pack, target, cxx));
+        Ok(cmd)
     }
 
     /// The header pack's libc++ needs clang 19 (Apple clang 17 is based on it).
@@ -266,18 +299,6 @@ fn target_flags(pack: &Path, target: &Target, cxx: bool, builtins: Option<&Path>
         _ => {}
     }
     f
-}
-
-/// A clang command ready to receive the user's compile arguments.
-pub fn command(_tc: &Toolchain, target: &Target, cxx: bool) -> Result<Command> {
-    let clang = find(target)?;
-    if cxx {
-        clang.check_cxx_version(target)?;
-    }
-    let pack = data::dir()?;
-    let mut cmd = clang.command();
-    cmd.args(clang.target_flags(&pack, target, cxx));
-    Ok(cmd)
 }
 
 /// `(is Apple clang, major version)` from `clang --version`'s first line.

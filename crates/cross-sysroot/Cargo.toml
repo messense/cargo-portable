@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license = "MIT AND Apache-2.0 WITH LLVM-exception"
 repository.workspace = true
-include = ["src/**/*", "data/**/*", "README.md"]
+include = ["build.rs", "src/**/*", "data/**/*", "README.md"]
 
 [dependencies]
 anyhow.workspace = true

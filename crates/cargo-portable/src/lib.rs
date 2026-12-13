@@ -115,11 +115,11 @@ pub fn expand_targets<S: AsRef<str>>(specs: &[S]) -> Result<(Vec<Target>, bool)>
     Ok((targets, universal))
 }
 
-/// Everything plain cargo needs to build for a set of targets.
+/// Everything plain cargo needs to build for a set of targets: environment
+/// variables scoped to each target, and `SDKROOT` off macOS.
 #[derive(Clone, Debug)]
 pub struct Setup {
     pub env: Vec<(String, String)>,
-    pub rustflags: Vec<String>,
 }
 
 impl Setup {
@@ -138,11 +138,15 @@ impl Setup {
         exe: &Path,
     ) -> Result<Self> {
         let mut env = Vec::new();
-        let mut rustflags = Vec::new();
+        // Resolve clang once, so the wrappers need not search for it on each
+        // compile. Pure Rust builds need none.
+        let clang = targets
+            .first()
+            .and_then(|t| cross_sysroot::clang::find(t).ok());
         for t in targets {
             let sysroot = cross_sysroot::prepare(tc, t)?;
             let dir = wrapper_root.join(t.spec());
-            let config = wrapper::Config::new(tc, &sysroot);
+            let config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
             wrapper::create_for_exe(&dir, &config, exe)?;
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
             let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
@@ -154,73 +158,34 @@ impl Setup {
             env.push((format!("RANLIB_{lower}"), tool_path(Tool::Ranlib)));
             // We build and ship libc++ for every target.
             env.push((format!("CXXSTDLIB_{lower}"), "c++".into()));
-            match t.libc {
-                Libc::Musl | Libc::Mingw => {
-                    rustflags.push("-Clink-self-contained=yes".to_string());
-                }
-                Libc::Darwin
-                    if std::env::var_os("SDKROOT").is_none()
-                        && !env.iter().any(|(k, _)| k == "SDKROOT") =>
-                {
-                    // Use the generated SDK on every host. Otherwise rustc asks
-                    // xcrun, which fails off macOS, and on macOS picks Xcode's
-                    // SDK, whose .tbd files rust-lld may not be able to read.
-                    // A user-set SDKROOT (needed for frameworks) wins.
-                    env.push((
-                        "SDKROOT".into(),
-                        sysroot.dir.as_ref().unwrap().display().to_string(),
-                    ));
-                }
-                _ => {}
+            // The link driver uses the generated SDK unless the user set
+            // SDKROOT (needed for frameworks). Off macOS, exporting it also
+            // stops rustc from asking xcrun, which does not exist there, and
+            // no host compiler reads it. On macOS host C compiles (build
+            // scripts) need Xcode's SDK, so leave SDKROOT alone there.
+            if t.libc == Libc::Darwin
+                && !cfg!(target_os = "macos")
+                && std::env::var_os("SDKROOT").is_none()
+                && !env.iter().any(|(k, _)| k == "SDKROOT")
+            {
+                env.push((
+                    "SDKROOT".into(),
+                    sysroot.dir.as_ref().unwrap().display().to_string(),
+                ));
             }
         }
-        rustflags.dedup();
-        Ok(Self { env, rustflags })
+        Ok(Self { env })
     }
 
-    /// Combine existing `CARGO_ENCODED_RUSTFLAGS`/`RUSTFLAGS` with our
-    /// rustflags, encoded with `\x1f`. Returns `None` when we add no flags.
-    pub fn merged_rustflags(&self) -> Option<String> {
-        if self.rustflags.is_empty() {
-            return None;
-        }
-        let mut flags = existing_rustflags();
-        flags.extend(self.rustflags.iter().cloned());
-        Some(flags.join("\x1f"))
-    }
-
-    /// All environment variables to export, including `CARGO_ENCODED_RUSTFLAGS`
-    /// when rustflags are needed.
+    /// All environment variables to export.
     pub fn env_vars(&self) -> Vec<(String, String)> {
-        let mut vars = self.env.clone();
-        if let Some(flags) = self.merged_rustflags() {
-            vars.push(("CARGO_ENCODED_RUSTFLAGS".into(), flags));
-        }
-        vars
+        self.env.clone()
     }
 
     /// Apply this setup's environment variables to a command.
     pub fn apply(&self, cmd: &mut Command) {
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
-        if let Some(flags) = self.merged_rustflags() {
-            cmd.env("CARGO_ENCODED_RUSTFLAGS", flags);
-            cmd.env_remove("RUSTFLAGS");
-        }
     }
-}
-
-fn existing_rustflags() -> Vec<String> {
-    if let Ok(v) = std::env::var("CARGO_ENCODED_RUSTFLAGS") {
-        return v
-            .split('\x1f')
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect();
-    }
-    if let Ok(v) = std::env::var("RUSTFLAGS") {
-        return v.split_whitespace().map(String::from).collect();
-    }
-    Vec::new()
 }
 
 /// Merge each `aarch64-apple-darwin` executable, dylib and static library with

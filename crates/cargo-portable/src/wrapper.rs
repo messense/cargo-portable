@@ -7,38 +7,66 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use cross_sysroot::clang::Clang;
 use cross_sysroot::{Sysroot, Target, Toolchain};
 
 use crate::Tool;
 
-/// What a wrapper needs to know, written next to the links.
+/// What a wrapper needs to know, written next to the links. Everything is
+/// resolved when the wrappers are created, so a compile or link runs only
+/// clang or `rust-lld`.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub target: Target,
     pub sysroot: Option<PathBuf>,
-    pub rustc: PathBuf,
+    /// For macOS targets, the `SDKROOT` the user set when the wrappers were
+    /// created; it replaces the generated SDK.
+    pub sdkroot: Option<PathBuf>,
+    /// `rustc --print sysroot`, for the target's crt objects and
+    /// `compiler_builtins`.
+    pub rust_sysroot: PathBuf,
     pub rust_lld: PathBuf,
+    /// The clang found at setup: its path, zig's builtin header directory
+    /// when it is zig, and its version line.
+    pub clang: Option<(PathBuf, Option<PathBuf>, String)>,
 }
 
 impl Config {
-    pub fn new(tc: &Toolchain, sysroot: &Sysroot) -> Self {
+    pub fn new(tc: &Toolchain, sysroot: &Sysroot, clang: Option<&Clang>) -> Self {
         Self {
             target: sysroot.target.clone(),
             sysroot: sysroot.dir.clone(),
-            rustc: tc.rustc.clone(),
+            sdkroot: (sysroot.target.libc == cross_sysroot::Libc::Darwin)
+                .then(|| std::env::var_os("SDKROOT").map(PathBuf::from))
+                .flatten(),
+            rust_sysroot: tc.sysroot.clone(),
             rust_lld: tc.rust_lld(),
+            clang: clang
+                .and_then(|c| Some((c.exe.clone(), c.zig_builtins.clone(), c.version().ok()?))),
         }
     }
 
     fn write(&self, path: &Path) -> Result<()> {
         let mut s = format!(
-            "target={}\nrustc={}\nrust_lld={}\n",
+            "target={}\nrust_sysroot={}\nrust_lld={}\n",
             self.target,
-            self.rustc.display(),
+            self.rust_sysroot.display(),
             self.rust_lld.display()
         );
         if let Some(sr) = &self.sysroot {
             s.push_str(&format!("sysroot={}\n", sr.display()));
+        }
+        if let Some(sdk) = &self.sdkroot {
+            s.push_str(&format!("sdkroot={}\n", sdk.display()));
+        }
+        if let Some((exe, zig_builtins, version)) = &self.clang {
+            s.push_str(&format!(
+                "clang={}\nclang_version={version}\n",
+                exe.display()
+            ));
+            if let Some(d) = zig_builtins {
+                s.push_str(&format!("clang_zig_builtins={}\n", d.display()));
+            }
         }
         write_if_changed(path, s.as_bytes())
     }
@@ -52,17 +80,45 @@ impl Config {
                 .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
                 .map(str::to_string)
         };
+        let clang = match (get("clang"), get("clang_version")) {
+            (Some(exe), Some(version)) => Some((
+                exe.into(),
+                get("clang_zig_builtins").map(PathBuf::from),
+                version,
+            )),
+            _ => None,
+        };
         Ok(Self {
             target: Target::parse(&get("target").context("config has no target")?)?,
             sysroot: get("sysroot").map(PathBuf::from),
-            rustc: get("rustc").context("config has no rustc")?.into(),
+            sdkroot: get("sdkroot").map(PathBuf::from),
+            rust_sysroot: get("rust_sysroot")
+                .context("config has no rust_sysroot; rerun cargo portable")?
+                .into(),
             rust_lld: get("rust_lld").context("config has no rust_lld")?.into(),
+            clang,
         })
     }
 
-    /// A toolchain description without running rustc again.
-    pub fn toolchain(&self) -> Result<Toolchain> {
-        Toolchain::with_rustc(self.rustc.clone())
+    /// The clang to compile with: `$CLANG` when it names another clang than
+    /// the one found at setup, else that one, else a fresh search.
+    pub fn clang(&self) -> Result<Clang> {
+        let env = std::env::var_os("CLANG").filter(|c| !c.is_empty());
+        match &self.clang {
+            Some((exe, zig, version)) if env.is_none_or(|e| Path::new(&e) == exe) => Ok(
+                Clang::from_parts(exe.clone(), zig.clone(), Some(version.clone())),
+            ),
+            _ => cross_sysroot::clang::find(&self.target),
+        }
+    }
+
+    /// The target's standard library directory, holding `compiler_builtins`
+    /// and the `self-contained` crt objects.
+    pub fn target_libdir(&self) -> PathBuf {
+        self.rust_sysroot
+            .join("lib/rustlib")
+            .join(&self.target.triple)
+            .join("lib")
     }
 }
 
@@ -106,9 +162,10 @@ fn link_exe(exe: &Path, link: &Path) -> Result<()> {
 
 #[cfg(not(unix))]
 fn link_exe(exe: &Path, link: &Path) -> Result<()> {
-    // argv[0] keeps the link's name for hard links and copies alike.
-    let same = fs::metadata(link).ok().map(|m| m.len()) == fs::metadata(exe).ok().map(|m| m.len());
-    if same {
+    // argv[0] keeps the link's name for hard links and copies alike. An
+    // upgrade can keep the size, so compare the contents.
+    let (old, new) = (fs::metadata(link), fs::metadata(exe)?);
+    if old.is_ok_and(|m| m.len() == new.len()) && fs::read(link)? == fs::read(exe)? {
         return Ok(());
     }
     let _ = fs::remove_file(link);

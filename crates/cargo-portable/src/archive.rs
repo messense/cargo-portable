@@ -20,17 +20,9 @@ fn kind(config: &Config) -> ar::Kind {
     }
 }
 
-fn strings(args: Vec<OsString>) -> Result<Vec<String>> {
-    args.into_iter()
-        .map(|a| {
-            a.into_string()
-                .map_err(|a| anyhow::anyhow!("non-UTF-8 argument {a:?}"))
-        })
-        .collect()
-}
-
 pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    let args = strings(args)?;
+    // CMake passes long member lists in @response files.
+    let args = crate::link::expand_response_files(args)?;
     // Skip llvm-ar style options such as --format=gnu or -D before the op.
     let mut it = args
         .iter()
@@ -81,6 +73,10 @@ pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
         'x' => {
             for (name, data) in ar::read(path)? {
                 if files.is_empty() || files.iter().any(|f| **f == name) {
+                    // Members are plain file names; refuse any path.
+                    if Path::new(&name).file_name() != Some(name.as_ref()) {
+                        bail!("ar: refusing to extract member `{name}`");
+                    }
                     fs::write(&name, data)?;
                 }
             }
@@ -93,7 +89,10 @@ pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 
 /// Rewrite each archive with a fresh symbol index.
 pub fn ranlib(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    for a in strings(args)?.iter().filter(|a| !a.starts_with('-')) {
+    for a in crate::link::expand_response_files(args)?
+        .iter()
+        .filter(|a| !a.starts_with('-'))
+    {
         let path = Path::new(a);
         ar::write(path, &ar::read(path)?, kind(config))?;
     }

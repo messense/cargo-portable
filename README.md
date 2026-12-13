@@ -34,9 +34,21 @@ cargo portable sysroot --target <target>                             # prepare a
 For each target, cargo-portable sets `CARGO_TARGET_<T>_LINKER`, `CC_<t>`,
 `CXX_<t>`, `AR_<t>` and `RANLIB_<t>` to links to itself under
 `target/cargo-portable/<target>/`. Invoked as `cc`, the executable turns
-rustc's gcc-style link line into a `rust-lld` command; as `ar` and `ranlib`
-it writes archives itself. Build scripts and proc macros still build for the
-host with the host's own toolchain.
+gcc-style link lines into a `rust-lld` command; as `ar` and `ranlib` it
+writes archives itself. Build scripts and proc macros still build for the
+host with the host's own toolchain. Nothing else changes in cargo's
+environment: your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply as
+usual, and off macOS `SDKROOT` is set when building for macOS.
+
+The wrappers also work as plain compilers for CMake, autotools and other
+build systems: like gcc, `cc` adds the startup files and default libraries
+(libc, and libc++ for `c++`) unless given `-nostartfiles`, `-nodefaultlibs`
+or `-nostdlib`, and `cc x.c -o x` compiles with clang and links with
+`rust-lld`.
+
+Every glibc version of a target builds into the same `target/<triple>/`
+directory, so building `.2.17` after `.2.28` replaces its artifacts; use a
+separate `--target-dir` to keep both.
 
 ## How glibc pinning works
 
@@ -82,7 +94,9 @@ rust-mingw's import libraries.
 
 Darwin targets link against a generated SDK holding only `libSystem.tbd`, on
 macOS hosts too, so the result does not depend on the installed Xcode. Setting
-`SDKROOT` uses that SDK instead. The `rust-lld` in Rust 1.99 and older cannot
+`SDKROOT` when running cargo-portable uses that SDK instead. On macOS hosts
+cargo-portable leaves `SDKROOT` unset, so build scripts still compile for the
+host with Xcode's SDK. The `rust-lld` in Rust 1.99 and older cannot
 read the `.tbd` files of Xcode 27 SDKs, which list an `arm64e.x1` target it
 does not know; the generated SDK leaves that target out.
 

@@ -11,8 +11,47 @@ use cross_sysroot::{GlibcVersion, Libc, Target};
 pub struct LinkEnv<'a> {
     pub target: &'a Target,
     pub sysroot: Option<&'a Path>,
+    /// A macOS SDK the user chose with `SDKROOT`, which wins over the
+    /// generated one (and over the `-isysroot` rustc passes on macOS).
+    pub sdkroot: Option<&'a Path>,
+    /// rustup's library directory for the target: `compiler_builtins` and
+    /// the `self-contained` crt objects.
+    pub rust_libdir: &'a Path,
     /// Extra `-L` directories, such as the cached libc++.
     pub extra_lib_dirs: Vec<PathBuf>,
+    /// Invoked as `c++`, so the default libraries include libc++.
+    pub cxx: bool,
+}
+
+/// Whether to add the startup files and the default libraries, as gcc does
+/// unless told otherwise. rustc always passes `-nodefaultlibs`, and
+/// `-nostartfiles` when it adds crt objects itself.
+fn defaults(args: &[String]) -> (bool, bool) {
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let nostdlib = has("-nostdlib");
+    (
+        !nostdlib && !has("-nostartfiles"),
+        !nostdlib && !has("-nodefaultlibs"),
+    )
+}
+
+/// Rust's `compiler_builtins`, which stands in for libgcc: the helpers
+/// clang-built code calls, such as `__udivti3`.
+fn compiler_builtins(libdir: &Path) -> Option<String> {
+    std::fs::read_dir(libdir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("libcompiler_builtins-") && n.ends_with(".rlib"))
+        })
+        .map(|p| p.display().to_string())
+}
+
+fn path(p: PathBuf) -> String {
+    p.display().to_string()
 }
 
 /// Expand `@file` response files (gcc quoting: whitespace separates
@@ -181,20 +220,72 @@ fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
 }
 
 fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+    let (start, libs) = defaults(args);
+    let pie = args.iter().any(|a| a == "-pie" || a == "-static-pie");
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
     let mut out = vec!["-flavor".to_string(), "gnu".to_string()];
-    if let (Libc::Glibc(_), Some(sr)) = (env.target.libc, env.sysroot) {
-        let arch = cross_sysroot::glibc::ldso(env.target)?;
-        if !shared {
-            out.push(sr.join("Scrt1.o").display().to_string());
-            if !is_static {
-                out.push(format!("--dynamic-linker={arch}"));
+    let mut tail = Vec::new();
+    match env.target.libc {
+        Libc::Glibc(_) => {
+            if let Some(sr) = env.sysroot {
+                if !shared {
+                    if start {
+                        out.push(path(sr.join("Scrt1.o")));
+                    }
+                    if !is_static {
+                        let ldso = cross_sysroot::glibc::ldso(env.target)?;
+                        out.push(format!("--dynamic-linker={ldso}"));
+                        // Like clang and gcc today, link PIE unless told
+                        // otherwise; rustc always says.
+                        if !args.iter().any(|a| a == "-pie" || a == "-no-pie") {
+                            out.push("-pie".into());
+                        }
+                    }
+                }
+                // __dso_handle, needed by atexit and Rust's thread-local destructors.
+                if start {
+                    out.push(path(sr.join("crtbeginS.o")));
+                }
+                out.push(format!("-L{}", sr.display()));
+            }
+            if libs {
+                tail.push("--as-needed".into());
+                if env.cxx {
+                    tail.extend(["-lc++", "-lm"].map(String::from));
+                }
+                if env.cxx || args.iter().any(|a| a == "-pthread") {
+                    tail.push("-lpthread".into());
+                }
+                tail.extend(["-lgcc_s", "--no-as-needed", "-lc"].map(String::from));
+                tail.extend(compiler_builtins(env.rust_libdir));
             }
         }
-        // __dso_handle, needed by atexit and Rust's thread-local destructors.
-        out.push(sr.join("crtbeginS.o").display().to_string());
-        out.push(format!("-L{}", sr.display()));
+        Libc::Musl => {
+            // rustup's self-contained musl: crt objects, libc.a, libunwind.a.
+            let sc = env.rust_libdir.join("self-contained");
+            if start || libs {
+                out.push(format!("-L{}", sc.display()));
+            }
+            if libs {
+                if env.cxx {
+                    tail.extend(["-lc++", "-lunwind"].map(String::from));
+                }
+                tail.push("-lc".into());
+                tail.extend(compiler_builtins(env.rust_libdir));
+            }
+            if start {
+                let s = if shared || pie { "S" } else { "" };
+                if !shared {
+                    out.push(path(sc.join(if pie { "rcrt1.o" } else { "crt1.o" })));
+                }
+                out.push(path(sc.join("crti.o")));
+                out.push(path(sc.join(format!("crtbegin{s}.o"))));
+                tail.push(path(sc.join(format!("crtend{s}.o"))));
+                tail.push(path(sc.join("crtn.o")));
+            }
+        }
+        _ => unreachable!(),
     }
     out.extend(
         env.extra_lib_dirs
@@ -202,6 +293,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             .map(|d| format!("-L{}", d.display())),
     );
     out.extend(user);
+    out.extend(tail);
     // rust-lld puts .ARM.exidx between .rel.dyn and .rel.plt. With BIND_NOW,
     // ld.so before glibc 2.23 (bug 14341) reads them as one table and treats
     // unwind entries as relocations, so fall back to lazy binding there.
@@ -225,8 +317,9 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         "thumbv7a" => "thumb2pe",
         a => anyhow::bail!("unsupported windows-gnu architecture {a}"),
     };
+    let (start, libs) = defaults(args);
     let mut user = Vec::new();
-    gnu_common(args, &mut user);
+    let (shared, _) = gnu_common(args, &mut user);
     let mut out = vec![
         "-flavor".to_string(),
         "gnu".to_string(),
@@ -241,15 +334,37 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             .iter()
             .map(|d| format!("-L{}", d.display())),
     );
+    if start {
+        let crt = if shared { "dllcrt2.o" } else { "crt2.o" };
+        out.push(path(env.rust_libdir.join("self-contained").join(crt)));
+    }
     out.extend(user);
+    if libs {
+        if env.cxx {
+            out.push("-lc++".into());
+        }
+        out.extend(
+            [
+                "-lmingw32",
+                "-lgcc",
+                "-lgcc_eh",
+                "-lmoldname",
+                "-lmingwex",
+                "-lmsvcrt",
+                "-lkernel32",
+                "-ladvapi32",
+                "-lshell32",
+                "-luser32",
+            ]
+            .map(String::from),
+        );
+    }
     Ok(out)
 }
 
 fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+    let (_, libs) = defaults(args);
     let mut user = Vec::new();
-    let mut sdk = std::env::var_os("SDKROOT")
-        .map(PathBuf::from)
-        .or(env.sysroot.map(Path::to_path_buf));
     let mut min = env.target.macos_deployment_target();
     let mut arch = if env.target.arch() == "aarch64" {
         "arm64".to_string()
@@ -264,9 +379,10 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         } else if a == "-Xlinker" {
             user.extend(it.next().cloned());
         } else if a == "-isysroot" || a == "--sysroot" {
-            sdk = it.next().map(PathBuf::from);
-        } else if let Some(s) = a.strip_prefix("--sysroot=") {
-            sdk = Some(s.into());
+            // rustc's -isysroot names Xcode's SDK on macOS, whose .tbd files
+            // rust-lld may not read; the SDK comes from LinkEnv instead.
+            it.next();
+        } else if a.starts_with("--sysroot=") {
         } else if let Some(v) = a.strip_prefix("-mmacosx-version-min=") {
             min = v.to_string();
         } else if a == "-arch" {
@@ -280,8 +396,11 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             user.push(a.into());
         }
     }
-    let sdk = sdk.context("no macOS SDK: set SDKROOT")?;
-    let sdk_version = cross_sysroot::darwin_sdk_version(&sdk).unwrap_or_else(|_| min.clone());
+    let sdk = env
+        .sdkroot
+        .or(env.sysroot)
+        .context("no macOS SDK: set SDKROOT")?;
+    let sdk_version = cross_sysroot::darwin_sdk_version(sdk).unwrap_or_else(|_| min.clone());
     let mut out: Vec<String> = [
         "-flavor",
         "darwin",
@@ -302,6 +421,12 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             .map(|d| format!("-L{}", d.display())),
     );
     out.extend(user);
+    if libs {
+        if env.cxx {
+            out.push("-lc++".into());
+        }
+        out.push("-lSystem".into());
+    }
     Ok(out)
 }
 
@@ -338,7 +463,10 @@ mod tests {
         let env = LinkEnv {
             target: &t,
             sysroot: Some(Path::new("/sr")),
+            sdkroot: None,
+            rust_libdir: Path::new("/rust/lib"),
             extra_lib_dirs: vec![],
+            cxx: false,
         };
         let out = lld_args(
             &env,
@@ -373,10 +501,17 @@ mod tests {
                 "out"
             ])
         );
-        let out = lld_args(&env, &s(&["-shared", "x.o"])).unwrap();
+        let out = lld_args(&env, &s(&["-shared", "x.o", "-nodefaultlibs"])).unwrap();
         assert!(
             !out.iter()
                 .any(|a| a.contains("Scrt1") || a.contains("dynamic-linker"))
         );
+        // Without rustc behind it, a link gets gcc's defaults, as CMake's
+        // compiler check expects; -nostartfiles drops only the crt objects.
+        let out = lld_args(&env, &s(&["x.o", "-o", "out"])).unwrap();
+        assert!(out.contains(&"/sr/Scrt1.o".into()) && out.contains(&"-lc".into()));
+        assert!(out.iter().position(|a| a == "x.o") < out.iter().position(|a| a == "-lc"));
+        let out = lld_args(&env, &s(&["-nostartfiles", "x.o"])).unwrap();
+        assert!(!out.iter().any(|a| a.contains("crt")) && out.contains(&"-lc".into()));
     }
 }

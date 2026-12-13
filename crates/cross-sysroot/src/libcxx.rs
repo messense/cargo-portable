@@ -8,12 +8,11 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 
-use crate::{GlibcVersion, Libc, Target, Toolchain, ar, cache, clang, data};
+use crate::{GlibcVersion, Libc, Target, ar, cache, clang, data};
 
 /// Return a directory holding `libc++.a` (libc++ and libc++abi together, so
 /// cc-rs's `-lc++` is enough) and `libc++abi.a`.
-pub fn prepare(_tc: &Toolchain, target: &Target) -> Result<PathBuf> {
-    let clang = clang::find(target)?;
+pub fn prepare(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
     clang.check_cxx_version(target)?;
     let pack = data::dir()?;
     let key = format!(
@@ -23,7 +22,7 @@ pub fn prepare(_tc: &Toolchain, target: &Target) -> Result<PathBuf> {
         data::id(&pack),
         cache::hash(clang.version()?.as_bytes())
     );
-    cache::entry(&key, |out| build(&clang, &pack, target, out))
+    cache::entry(&key, |out| build(clang, &pack, target, out))
 }
 
 fn file_list(pack: &Path, name: &str) -> Result<Vec<String>> {

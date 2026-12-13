@@ -21,8 +21,13 @@ use anyhow::{Context, Result};
 pub use target::{GlibcVersion, Libc, Target};
 pub use toolchain::Toolchain;
 
-/// The cache layout version. Bump it when generated files change.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The cache layout version: the crate version and a hash of its sources,
+/// so changed generators never reuse stale cache entries.
+pub const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    "-",
+    env!("CROSS_SYSROOT_SRC_HASH")
+);
 
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
 static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");

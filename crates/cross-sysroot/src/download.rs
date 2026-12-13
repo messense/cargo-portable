@@ -87,7 +87,7 @@ fn fetch_rust_mingw(tc: &Toolchain, triple: &str) -> Result<Vec<u8>> {
     } else if release.contains("beta") {
         "beta"
     } else {
-        return fetch(&format!("{DIST}/rust-mingw-{release}-{triple}.tar.xz"));
+        return fetch_checked(&format!("{DIST}/rust-mingw-{release}-{triple}.tar.xz"));
     };
     // Nightly and beta artifacts live under the date they were published,
     // which is usually the day after the commit date.
@@ -100,12 +100,25 @@ fn fetch_rust_mingw(tc: &Toolchain, triple: &str) -> Result<Vec<u8>> {
         .into_iter()
         .flatten()
     {
-        match fetch(&format!("{DIST}/{d}/rust-mingw-{channel}-{triple}.tar.xz")) {
+        match fetch_checked(&format!("{DIST}/{d}/rust-mingw-{channel}-{triple}.tar.xz")) {
             Ok(b) => return Ok(b),
             Err(e) => last_err = Some(e),
         }
     }
     Err(last_err.unwrap())
+}
+
+/// Fetch a dist artifact and check it against the `.sha256` file published
+/// next to it.
+fn fetch_checked(url: &str) -> Result<Vec<u8>> {
+    let data = fetch(url)?;
+    let sums = String::from_utf8(fetch(&format!("{url}.sha256"))?)?;
+    let want = sums.split_whitespace().next().unwrap_or_default();
+    let got = crate::data::hex_sha256(&data);
+    if !want.eq_ignore_ascii_case(&got) {
+        bail!("{url} has sha256 {got}, but {url}.sha256 says {want}");
+    }
+    Ok(data)
 }
 
 fn next_day(date: &str) -> Option<String> {

@@ -14,42 +14,183 @@ const SOURCE_EXTS: &[&str] = &[
     "c", "cc", "cpp", "cxx", "c++", "C", "m", "mm", "s", "S", "asm", "i", "ii",
 ];
 
-/// Whether this invocation compiles or preprocesses rather than links.
-fn is_compile(args: &[String]) -> bool {
+/// Whether this invocation only compiles, preprocesses or queries, so clang
+/// handles all of it.
+fn is_compile_only(args: &[String]) -> bool {
+    // `-v` with inputs, as in CMake's ABI check, still links.
+    let inputs = args.iter().any(|a| !a.starts_with('-'));
     args.iter().any(|a| {
         matches!(
             a.as_str(),
-            "-c" | "-E" | "-S" | "-M" | "-MM" | "--version" | "-v" | "-###" | "-"
-        ) || a.starts_with("-print-")
+            "-c" | "-E" | "-S" | "-M" | "-MM" | "--version" | "-"
+        ) || (!inputs && matches!(a.as_str(), "-v" | "-###"))
+            || a.starts_with("-print-")
             || a.starts_with("--print-")
-            || (!a.starts_with('-')
-                && std::path::Path::new(a)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| SOURCE_EXTS.contains(&e)))
     })
+}
+
+/// Options whose value is the next argument.
+fn takes_value(a: &str) -> bool {
+    matches!(
+        a,
+        "-o" | "-x"
+            | "-include"
+            | "-imacros"
+            | "-isystem"
+            | "-iquote"
+            | "-idirafter"
+            | "-isysroot"
+            | "-MF"
+            | "-MT"
+            | "-MQ"
+            | "-Xlinker"
+            | "-target"
+            | "--target"
+            | "-arch"
+            | "-u"
+    )
+}
+
+/// Indices of the source files among `args`.
+fn sources(args: &[String]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if takes_value(a) {
+            i += 1;
+        } else if !a.starts_with('-')
+            && std::path::Path::new(a)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| SOURCE_EXTS.contains(&e))
+        {
+            out.push(i);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `args` without any `--target`: ours names the target, and cc-rs's can
+/// differ (it passes `arm-unknown-linux-gnueabihf` for armv7).
+fn without_target(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "-target" || a == "--target" {
+            it.next();
+        } else if !a.starts_with("--target=") {
+            out.push(a.clone());
+        }
+    }
+    out
+}
+
+/// Whether an argument only matters when linking.
+fn is_link_only(a: &str) -> bool {
+    a.starts_with("-l")
+        || a.starts_with("-L")
+        || a.starts_with("-Wl,")
+        || matches!(
+            a,
+            "-shared"
+                | "-static"
+                | "-static-pie"
+                | "-pie"
+                | "-no-pie"
+                | "-rdynamic"
+                | "-dynamiclib"
+                | "-nostdlib"
+                | "-nodefaultlibs"
+                | "-nostartfiles"
+        )
+        || (!a.starts_with('-')
+            && [".o", ".obj", ".a", ".lib", ".so", ".dylib", ".tbd"]
+                .iter()
+                .any(|e| a.ends_with(e) || a.contains(".so.")))
 }
 
 pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
     let args = link::expand_response_files(args)?;
-    if is_compile(&args) {
-        let tc = config.toolchain()?;
-        let mut cmd = cross_sysroot::clang::command(&tc, &config.target, cxx)?;
-        cmd.args(&args);
+    if is_compile_only(&args) {
+        let mut cmd = config.clang()?.compile_command(&config.target, cxx)?;
+        cmd.args(without_target(&args));
         return exec(cmd);
     }
+    let srcs = sources(&args);
+    if srcs.is_empty() {
+        return link(config, &args, cxx);
+    }
+    // `cc x.c -o x`, as autoconf and CMake's compiler checks run it: compile
+    // each source to a temporary object, then link those with our linker.
+    let clang = config.clang()?;
+    let tmp = std::env::temp_dir().join(format!(
+        "cargo-portable-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp)?;
+    let result = (|| {
+        let mut compile = Vec::new();
+        let mut it = without_target(&args).into_iter().enumerate();
+        while let Some((_, a)) = it.next() {
+            if a == "-o" || a == "-Xlinker" || a == "-u" {
+                it.next();
+            } else if !is_link_only(&a) {
+                compile.push(a);
+            }
+        }
+        compile.retain(|a| !srcs.iter().any(|&i| args[i] == *a));
+        let mut link_args = args.clone();
+        for (n, &i) in srcs.iter().enumerate() {
+            let obj = tmp.join(format!("{n}.o")).display().to_string();
+            let mut cmd = clang.compile_command(&config.target, cxx)?;
+            cmd.args(&compile).args(["-c", &args[i], "-o", &obj]);
+            let code = exec(cmd)?;
+            if code != ExitCode::SUCCESS {
+                return Ok(code);
+            }
+            link_args[i] = obj;
+        }
+        // Drop what only the compile needed.
+        let mut out = Vec::new();
+        let mut it = link_args.into_iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "-x" | "-include" | "-imacros" | "-isystem" | "-iquote" | "-idirafter" | "-MF"
+                | "-MT" | "-MQ" => {
+                    it.next();
+                }
+                "-MD" | "-MMD" | "-MP" => {}
+                _ => out.push(a),
+            }
+        }
+        link(config, &out, cxx)
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    result
+}
+
+fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     let mut extra_lib_dirs = Vec::new();
     // Prepare libc++ only when the link asks for it.
     if args.iter().any(|a| a == "-lc++" || a == "-lc++abi") || cxx {
-        let tc = config.toolchain()?;
-        extra_lib_dirs.push(cross_sysroot::libcxx::prepare(&tc, &config.target)?);
+        let clang = config.clang()?;
+        extra_lib_dirs.push(cross_sysroot::libcxx::prepare(&clang, &config.target)?);
     }
+    let rust_libdir = config.target_libdir();
     let env = LinkEnv {
         target: &config.target,
         sysroot: config.sysroot.as_deref(),
+        sdkroot: config.sdkroot.as_deref(),
+        rust_libdir: &rust_libdir,
         extra_lib_dirs,
+        cxx,
     };
-    let lld_args = link::lld_args(&env, &args)?;
+    let lld_args = link::lld_args(&env, args)?;
     if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
         eprintln!(
             "cargo-portable: {} {}",

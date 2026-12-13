@@ -367,9 +367,27 @@ fn target_dir(manifest: Option<&Path>) -> Result<PathBuf> {
 }
 
 /// Read a top-level string field from cargo's JSON without a JSON parser.
+/// Nested objects, such as a package's `metadata`, may use the same key.
 fn json_string_field(json: &str, key: &str) -> Option<String> {
-    let start = json.find(&format!("\"{key}\":\""))? + key.len() + 4;
-    json_string(&json[start..]).map(|(s, _)| s)
+    let mut depth = 0;
+    let mut rest = json;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth -= 1,
+            '"' => {
+                let (s, after) = json_string(rest)?;
+                rest = after;
+                if depth == 1 && s == key {
+                    let value = rest.trim_start().strip_prefix(':')?.trim_start();
+                    return json_string(value.strip_prefix('"')?).map(|(v, _)| v);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Read a string array field, such as a cargo artifact's "filenames".
@@ -400,9 +418,24 @@ fn json_string(json: &str) -> Option<(String, &str)> {
             '\\' => match chars.next()? {
                 'n' => out.push('\n'),
                 't' => out.push('\t'),
+                'r' => out.push('\r'),
+                'b' => out.push('\u{8}'),
+                'f' => out.push('\u{c}'),
                 'u' => {
-                    let hex: String = chars.by_ref().take(4).collect();
-                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                    fn unit(chars: &mut std::str::Chars) -> Option<u32> {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        u32::from_str_radix(&hex, 16).ok()
+                    }
+                    let mut c = unit(&mut chars)?;
+                    // A UTF-16 surrogate pair: \uD83D\uDE00.
+                    if (0xD800..0xDC00).contains(&c) {
+                        if chars.next()? != '\\' || chars.next()? != 'u' {
+                            return None;
+                        }
+                        let low = unit(&mut chars)?;
+                        c = 0x10000 + ((c - 0xD800) << 10) + low.checked_sub(0xDC00)?;
+                    }
+                    out.push(char::from_u32(c)?);
                 }
                 c => out.push(c),
             },
@@ -544,6 +577,12 @@ mod tests {
         assert_eq!(
             json_string_field(json, "target_directory").unwrap(),
             "C:\\work\\t \"x\"é"
+        );
+        // A package's metadata may use the key; only the top level counts.
+        let json = r#"{"packages":[{"metadata":{"target_directory":"/wrong"}}],"target_directory":"/a\r\ud83d\ude00","version":1}"#;
+        assert_eq!(
+            json_string_field(json, "target_directory").unwrap(),
+            "/a\r😀"
         );
     }
 
