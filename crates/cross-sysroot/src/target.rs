@@ -145,8 +145,133 @@ INIT_LIT
 .Lmain: .word main - (.Lp2 + 8)
 "#;
 
-// libgcc_s unwinder ABI, checked against real libgcc_s.so.1 files
-// (CentOS 7 x86_64 gcc 4.8.5, Debian arm64 and armhf).
+// i386: the PIC (Scrt1.o) variant, which finds the GOT through %ebx.
+const I686_START: &str = r#"
+.att_syntax prefix
+.text
+.globl _start
+.type _start,%function
+_start:
+    xorl %ebp, %ebp
+    popl %esi
+    movl %esp, %ecx
+    andl $0xfffffff0, %esp
+    pushl %eax
+    pushl %esp
+    pushl %edx
+    call .Lget_pc
+    addl $_GLOBAL_OFFSET_TABLE_, %ebx
+    pushl $0
+    INIT_LOAD
+    pushl %ecx
+    pushl %esi
+    pushl main@GOT(%ebx)
+    call __libc_start_main@PLT
+    hlt
+.Lget_pc:
+    movl (%esp), %ebx
+    ret
+.section .rodata
+.globl _fp_hw
+.type _fp_hw,%object
+.size _fp_hw, 4
+_fp_hw: .long 3
+"#;
+
+// powerpc64le (ELFv2): __libc_start_main gets a pointer to
+// { sda_base, main, init, fini } instead of main itself. The global entry
+// point derives the TOC pointer from r12, which ld.so sets to _start.
+const PPC64LE_START: &str = r#"
+.section .data.rel.ro.local,"aw"
+.balign 8
+.Lstart_addresses:
+    .quad 0
+    .quad main
+    INIT_LIT
+    .quad 0
+.text
+.globl _start
+.type _start,%function
+_start:
+0:  addis 2, 12, .TOC.-0b@ha
+    addi 2, 2, .TOC.-0b@l
+    .localentry _start, .-_start
+    mr 9, 1
+    clrrdi 1, 1, 4
+    li 0, 0
+    stdu 1, -128(1)
+    mtlr 0
+    std 0, 0(1)
+    addis 8, 2, .Lstart_addresses@toc@ha
+    addi 8, 8, .Lstart_addresses@toc@l
+    b __libc_start_main
+    nop
+"#;
+
+const S390X_START: &str = r#"
+.text
+.globl _start
+.type _start,%function
+_start:
+    la %r4, 8(%r15)
+    lg %r3, 0(%r15)
+    lghi %r0, -16
+    ngr %r15, %r0
+    aghi %r15, -176
+    xc 0(8,%r15), 0(%r15)
+    stmg %r14, %r15, 160(%r15)
+    la %r7, 160(%r15)
+    lghi %r6, 0
+    INIT_LOAD
+    larl %r2, main@GOTENT
+    lg %r2, 0(%r2)
+    brasl %r14, __libc_start_main@plt
+    .word 0
+"#;
+
+// lld does not relax against gp unless asked, but set it as glibc does.
+const RISCV64_START: &str = r#"
+.text
+.globl _start
+.type _start,%function
+_start:
+.option push
+.option norelax
+    lla gp, __global_pointer$
+.option pop
+    mv a5, a0
+.Lmain:
+    auipc a0, %got_pcrel_hi(main)
+    ld a0, %pcrel_lo(.Lmain)(a0)
+    ld a1, 0(sp)
+    addi a2, sp, 8
+    andi sp, sp, -16
+    INIT_LOAD
+    li a4, 0
+    mv a6, sp
+    call __libc_start_main@plt
+    ebreak
+"#;
+
+const LOONGARCH64_START: &str = r#"
+.text
+.globl _start
+.type _start,%function
+_start:
+    or $a5, $a0, $zero
+    la.got $a0, main
+    ld.d $a1, $sp, 0
+    addi.d $a2, $sp, 8
+    bstrins.d $sp, $zero, 3, 0
+    move $a3, $zero
+    move $a4, $zero
+    or $a6, $sp, $zero
+    bl __libc_start_main
+    bl abort
+"#;
+
+// libgcc_s unwinder ABI, checked against real libgcc_s.so.1 files (CentOS 7
+// x86_64 gcc 4.8.5; Debian arm64, i386, ppc64el, s390x, riscv64, loong64).
 const GCC_S: &[(&str, &str)] = &[
     ("_Unwind_Backtrace", "GCC_3.3"),
     ("_Unwind_DeleteException", "GCC_3.0"),
@@ -269,6 +394,79 @@ pub(crate) const GNU_ARCHES: &[GnuArch] = &[
         nonshared_asm: ARM_NONSHARED,
         min_glibc: GlibcVersion::new(2, 17, 0),
     },
+    GnuArch {
+        rust: &["i686-unknown-linux-gnu", "i586-unknown-linux-gnu"],
+        abilists: "x86-linux-gnu",
+        ldso: "/lib/ld-linux.so.2",
+        ptr64: false,
+        stat_ver: 3,
+        mknod_ver: 1,
+        start: I686_START,
+        init_load: (
+            "leal __libc_csu_init@GOTOFF(%ebx), %eax\n    pushl %eax",
+            "pushl $0",
+        ),
+        init_lit: ("", ""),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+    GnuArch {
+        rust: &["powerpc64le-unknown-linux-gnu"],
+        abilists: "powerpc64le-linux-gnu",
+        ldso: "/lib64/ld64.so.2",
+        ptr64: true,
+        stat_ver: 1,
+        mknod_ver: 1,
+        start: PPC64LE_START,
+        init_load: ("", ""),
+        init_lit: (".quad __libc_csu_init", ".quad 0"),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+    GnuArch {
+        rust: &["s390x-unknown-linux-gnu"],
+        abilists: "s390x-linux-gnu",
+        ldso: "/lib/ld64.so.1",
+        ptr64: true,
+        stat_ver: 1,
+        mknod_ver: 0,
+        start: S390X_START,
+        init_load: ("larl %r5, __libc_csu_init", "lghi %r5, 0"),
+        init_lit: ("", ""),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+    GnuArch {
+        rust: &["riscv64gc-unknown-linux-gnu"],
+        abilists: "riscv64-linux-gnu",
+        ldso: "/lib/ld-linux-riscv64-lp64d.so.1",
+        ptr64: true,
+        stat_ver: 0,
+        mknod_ver: 0,
+        start: RISCV64_START,
+        init_load: ("lla a3, __libc_csu_init", "li a3, 0"),
+        init_lit: ("", ""),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 29, 0),
+    },
+    GnuArch {
+        rust: &["loongarch64-unknown-linux-gnu"],
+        abilists: "loongarch64-linux-gnu",
+        ldso: "/lib64/ld-linux-loongarch-lp64d.so.1",
+        ptr64: true,
+        stat_ver: 0,
+        mknod_ver: 0,
+        start: LOONGARCH64_START,
+        init_load: ("", ""),
+        init_lit: ("", ""),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 36, 0),
+    },
 ];
 
 /// A target as given to `--target`: a Rust triple, plus a glibc version
@@ -341,7 +539,8 @@ impl Target {
                 format!("{arch}-apple-macosx{}", self.macos_deployment_target())
             }
             Libc::Mingw => format!("{}-w64-windows-gnu", self.arch()),
-            _ => self.triple.clone(),
+            // clang has no "riscv64gc" arch; rv64gc is its riscv64 default.
+            _ => self.triple.replacen("riscv64gc-", "riscv64-", 1),
         }
     }
 
