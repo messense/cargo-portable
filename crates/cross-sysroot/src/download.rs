@@ -9,9 +9,7 @@ use anyhow::{Context, Result, bail};
 use crate::toolchain::Toolchain;
 
 /// Fetch a URL into memory, honoring the usual proxy environment variables.
-#[allow(deprecated)] // the ring provider lacks post-quantum key exchange; fine for downloads
 pub(crate) fn fetch(url: &str) -> Result<Vec<u8>> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(ureq::Proxy::try_from_env())
         .build()
