@@ -50,8 +50,9 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
         }
         Libc::Musl => None,
         Libc::Darwin => {
-            let key = format!("darwin/sdk-{VERSION}-{}", cache::hash(LIBSYSTEM_TBD));
-            Some(cache::entry(&key, build_darwin_sdk)?)
+            let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
+            let key = format!("darwin/sdk-{VERSION}-{}", cache::hash(tbd.as_bytes()));
+            Some(cache::entry(&key, |out| build_darwin_sdk(&tbd, out))?)
         }
         Libc::Mingw => {
             let key = format!("mingw/{}-{}-{VERSION}", target.triple, tc.release);
@@ -70,10 +71,10 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
 
 /// A minimal macOS SDK: `libSystem.tbd` (from zig) with the aliases rustc
 /// and C code link against. Frameworks need a real SDK via `SDKROOT`.
-fn build_darwin_sdk(out: &Path) -> Result<()> {
+fn build_darwin_sdk(tbd: &str, out: &Path) -> Result<()> {
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
-    fs::write(lib.join("libSystem.tbd"), LIBSYSTEM_TBD)?;
+    fs::write(lib.join("libSystem.tbd"), tbd)?;
     for alias in [
         "libc",
         "libm",
@@ -82,10 +83,35 @@ fn build_darwin_sdk(out: &Path) -> Result<()> {
         "libdl",
         "libresolv",
     ] {
-        fs::write(lib.join(format!("{alias}.tbd")), LIBSYSTEM_TBD)?;
+        fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
     fs::write(out.join("SDKSettings.json"), SDK_SETTINGS)?;
     Ok(())
+}
+
+/// Remove targets starting with `prefix` from every `targets: [ ... ]` list.
+/// The `rust-lld` in rustc 1.99 and older rejects the whole file when it
+/// meets a target it does not know, such as zig 0.17.1's `arm64e.x1-macos`.
+fn drop_tbd_targets(tbd: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(tbd.len());
+    let mut rest = tbd;
+    while let Some(i) = rest.find("targets:") {
+        let (head, tail) = rest.split_at(i);
+        out.push_str(head);
+        let (Some(open), Some(close)) = (tail.find('['), tail.find(']')) else {
+            break;
+        };
+        let kept: Vec<&str> = tail[open + 1..close]
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.starts_with(prefix))
+            .collect();
+        out.push_str(&tail[..open]);
+        out.push_str(&format!("[ {} ]", kept.join(", ")));
+        rest = &tail[close + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The header pack's mingw-w64 headers are newer than the mingw-w64 that
@@ -203,4 +229,21 @@ pub fn darwin_sdk_version(sdk: &Path) -> Result<String> {
         .nth(1)
         .context("bad SDKSettings.json")?
         .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_unknown_tbd_targets_only_from_target_lists() {
+        let tbd = "targets:         [ x86_64-macos, arm64e-macos,\n    arm64e.x1-macos, arm64e.x1-maccatalyst ]\nsymbols: [ _a, _b ]\n  - targets: [ arm64e.x1-macos, arm64-macos ]\n";
+        assert_eq!(
+            drop_tbd_targets(tbd, "arm64e.x1-"),
+            "targets:         [ x86_64-macos, arm64e-macos ]\nsymbols: [ _a, _b ]\n  - targets: [ arm64-macos ]\n"
+        );
+        let full = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD).unwrap(), "arm64e.x1-");
+        assert!(!full.contains("arm64e.x1"));
+        assert!(full.contains("_pthread_mutex_trylock"));
+    }
 }

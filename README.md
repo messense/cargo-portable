@@ -17,7 +17,7 @@ glibc targets default to 2.17, the oldest version Rust supports.
 | --- | --- |
 | `{x86_64,aarch64,armv7}-unknown-linux-gnu[eabihf][.<glibc>]` | glibc 2.17 to 2.44 |
 | `{x86_64,aarch64}-unknown-linux-musl` | static, via rustup's self-contained musl |
-| `{x86_64,aarch64}-apple-darwin` | `libSystem` only; frameworks need a real SDK in `SDKROOT` |
+| `{x86_64,aarch64}-apple-darwin` | `libSystem` only, on any host; frameworks need a real SDK in `SDKROOT` (see below) |
 | `x86_64-pc-windows-gnu` | import libraries downloaded once from `static.rust-lang.org` |
 
 ## Commands
@@ -68,6 +68,14 @@ rust-mingw's import libraries.
 | `CARGO_PORTABLE_DATA_URL` | another URL for the header pack |
 | `CARGO_PORTABLE_RUST_MINGW` | a local `rust-mingw-*.tar.xz` instead of downloading |
 | `CARGO_PORTABLE_VERBOSE` | print each `rust-lld` command |
+
+## macOS SDKs
+
+Darwin targets link against a generated SDK holding only `libSystem.tbd`, on
+macOS hosts too, so the result does not depend on the installed Xcode. Setting
+`SDKROOT` uses that SDK instead. The `rust-lld` in Rust 1.99 and older cannot
+read the `.tbd` files of Xcode 27 SDKs, which list an `arm64e.x1` target it
+does not know; the generated SDK leaves that target out.
 
 ## License
 

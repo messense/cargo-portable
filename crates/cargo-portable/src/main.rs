@@ -206,7 +206,6 @@ struct Setup {
 fn setup(tc: &Toolchain, targets: &[Target], wrapper_root: &Path) -> Result<Setup> {
     let mut env = Vec::new();
     let mut rustflags = Vec::new();
-    let host_is_apple = tc.host.contains("apple");
     for t in targets {
         let sysroot = cross_sysroot::prepare(tc, t)?;
         let dir = wrapper_root.join(t.spec());
@@ -232,8 +231,11 @@ fn setup(tc: &Toolchain, targets: &[Target], wrapper_root: &Path) -> Result<Setu
         env.push((format!("CXXSTDLIB_{lower}"), "c++".into()));
         match t.libc {
             Libc::Musl | Libc::Mingw => rustflags.push("-Clink-self-contained=yes".to_string()),
-            Libc::Darwin if !host_is_apple => {
-                // Otherwise rustc asks xcrun, which only exists on macOS.
+            Libc::Darwin if std::env::var_os("SDKROOT").is_none() => {
+                // Use the generated SDK on every host. Otherwise rustc asks
+                // xcrun, which fails off macOS, and on macOS picks Xcode's
+                // SDK, whose .tbd files rust-lld may not be able to read.
+                // A user-set SDKROOT (needed for frameworks) wins.
                 env.push((
                     "SDKROOT".into(),
                     sysroot.dir.as_ref().unwrap().display().to_string(),
