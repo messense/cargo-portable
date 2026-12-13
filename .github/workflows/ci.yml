@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # The header pack is built from this zig release; keep it in sync with
+  # crates/cross-sysroot/src/data.rs.
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  msrv:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read rust-version
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - run: cargo check --workspace --locked
+
+  # Builds the fixtures for every Linux and Windows target and runs them:
+  # glibc and musl under qemu-user, windows-gnu under wine, and x86_64 glibc
+  # 2.17 under CentOS 7's own ld-2.17.so.
+  linux:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
+      GLIBC217_ROOT: ${{ github.workspace }}/.cache/centos7
+      CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack/cross-sysroot-data-0.17.1.tar.xz
+      DARWIN_OUT: ${{ github.workspace }}/darwin
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: >-
+            aarch64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf,
+            x86_64-unknown-linux-musl, aarch64-unknown-linux-musl,
+            x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-gnu
+      - name: Install qemu, wine and clang
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            qemu-user wine wine64 clang lld llvm rpm2cpio cpio \
+            libc6-arm64-cross libc6-armhf-cross libgcc-s1-arm64-cross libgcc-s1-armhf-cross
+
+      - name: Cache CentOS 7 glibc
+        id: centos7
+        uses: actions/cache@v4
+        with:
+          path: .cache/centos7
+          key: centos7-glibc-2.17-317.el7-libgcc-4.8.5-44.el7
+      - name: Download CentOS 7 glibc
+        if: steps.centos7.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$GLIBC217_ROOT" && cd "$GLIBC217_ROOT"
+          for p in glibc-2.17-317.el7.x86_64 libgcc-4.8.5-44.el7.x86_64; do
+            curl -sSfL --retry 3 "https://vault.centos.org/7.9.2009/os/x86_64/Packages/$p.rpm" | rpm2cpio | cpio -idm --quiet
+          done
+          test -x lib64/ld-2.17.so
+
+      - name: Cache header pack
+        id: pack
+        uses: actions/cache@v4
+        with:
+          path: .cache/pack
+          key: header-pack-${{ env.ZIG_VERSION }}-${{ hashFiles('cross-sysroot-data/build.py') }}
+      - name: Build header pack
+        if: steps.pack.outputs.cache-hit != 'true'
+        run: python3 -I cross-sysroot-data/build.py "$ZIG_VERSION" .cache/pack
+
+      - run: cargo build --release --locked
+      - run: scripts/ci-test.sh linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darwin-binaries
+          path: darwin/
+
+  # Runs the Darwin binaries built on Linux, arm64 natively and x86_64 under
+  # Rosetta, and checks that a macOS host can build for Darwin and Linux.
+  macos:
+    needs: linux
+    runs-on: macos-15
+    env:
+      CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
+      DARWIN_IN: ${{ github.workspace }}/darwin
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin, aarch64-unknown-linux-gnu
+      - name: Install Rosetta
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+      - uses: actions/download-artifact@v4
+        with:
+          name: darwin-binaries
+          path: darwin/
+      - run: cargo build --release --locked
+      - run: scripts/ci-test.sh macos

@@ -77,6 +77,13 @@ macOS hosts too, so the result does not depend on the installed Xcode. Setting
 read the `.tbd` files of Xcode 27 SDKs, which list an `arm64e.x1` target it
 does not know; the generated SDK leaves that target out.
 
+## Testing
+
+`scripts/ci-test.sh linux` builds the `hello`, `ctest` and `cpptest` fixtures
+for every Linux and Windows target and runs them under qemu-user, wine and
+CentOS 7's glibc 2.17; `scripts/ci-test.sh macos` runs the Darwin binaries.
+`.github/workflows/ci.yml` shows the setup each needs.
+
 ## License
 
 MIT. The vendored data files keep their own licenses; see `crates/cross-sysroot/data/LICENSES`.
