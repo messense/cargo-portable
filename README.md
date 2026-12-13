@@ -45,6 +45,30 @@ the versions that existed in that glibc release. It also writes `Scrt1.o`,
 `rustc --emit=obj` and `global_asm!` and linked with `rust-lld`, and cached in
 `$CARGO_PORTABLE_CACHE_DIR` (default: the platform cache directory).
 
+## C and C++
+
+Crates that compile C or C++ (through `cc-rs`, `cmake` and the like) need
+clang: `$CLANG`, else the newest `clang-NN` on `PATH`, else `clang`. Any
+stock clang works; it gets the target triple, `-nostdlibinc` and the header
+pack's include directories. The header pack (about 9 MB, built from a pinned
+zig release by `cross-sysroot-data/build.py`) downloads on the first C build.
+For C++, libc++ and libc++abi are built from the pack's sources once per
+target and libc version (about 15 seconds on 4 cores) and cached.
+
+Rust's windows-gnu target links `msvcrt.dll`, so C code for it compiles
+against msvcrt (`__MSVCRT_VERSION__=0x600`), and cargo-portable adds the
+`__imp_` pointers and helpers the newer mingw-w64 headers expect to
+rust-mingw's import libraries.
+
+| Variable | Effect |
+| --- | --- |
+| `CLANG` | clang to use |
+| `CARGO_PORTABLE_CACHE_DIR` | cache location |
+| `CARGO_PORTABLE_DATA` | a local header pack (`.tar.xz` or unpacked directory) instead of downloading |
+| `CARGO_PORTABLE_DATA_URL` | another URL for the header pack |
+| `CARGO_PORTABLE_RUST_MINGW` | a local `rust-mingw-*.tar.xz` instead of downloading |
+| `CARGO_PORTABLE_VERBOSE` | print each `rust-lld` command |
+
 ## License
 
 MIT. The vendored data files keep their own licenses; see `crates/cross-sysroot/data/LICENSES`.

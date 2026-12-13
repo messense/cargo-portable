@@ -1,11 +1,201 @@
-//! Clang discovery and the compile command line (milestone 3).
+//! Clang discovery and the compile command line. The include directories
+//! follow zig's `LibCDirs.detectFromBuilding`, and the libc++ defines its
+//! `libcxx.zig` (`addCxxArgs`).
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Result, bail};
 
-use crate::{Target, Toolchain};
+use crate::{Libc, Target, Toolchain, data};
 
-pub fn command(_tc: &Toolchain, target: &Target, _cxx: bool) -> Result<Command> {
-    bail!("compiling C/C++ for {target} is not implemented yet")
+/// Find clang: `$CLANG`, then the newest `clang-NN` on `PATH`, then `clang`.
+pub fn find(target: &Target) -> Result<PathBuf> {
+    if let Some(c) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) {
+        return Ok(PathBuf::from(c));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut best: Option<(u32, PathBuf)> = None;
+    for dir in std::env::split_paths(&path) {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let stem = name.strip_suffix(".exe").unwrap_or(&name);
+            if let Some(v) = stem
+                .strip_prefix("clang-")
+                .and_then(|v| v.parse::<u32>().ok())
+                && best.as_ref().is_none_or(|b| v > b.0)
+            {
+                best = Some((v, e.path()));
+            }
+        }
+    }
+    if let Some((_, p)) = best {
+        return Ok(p);
+    }
+    if let Some(p) = crate::toolchain::which("clang") {
+        return Ok(p);
+    }
+    bail!(
+        "compiling C or C++ for {target} needs clang, which was not found; install clang \
+         (any version, for example `apt install clang` or `brew install llvm`) or set CLANG to its path"
+    )
+}
+
+fn glibc_arch(arch: &str) -> &str {
+    match arch {
+        "x86_64" | "i686" | "i586" => "x86",
+        a if a.starts_with("arm") || a.starts_with("thumb") => "arm",
+        a if a.starts_with("riscv") => "riscv",
+        "powerpc64le" | "powerpc64" | "powerpc" => "powerpc",
+        "loongarch64" => "loongarch",
+        a => a,
+    }
+}
+
+fn musl_arch(arch: &str) -> &str {
+    match arch {
+        "i686" | "i586" => "x86",
+        a if a.starts_with("arm") || a.starts_with("thumb") => "arm",
+        "powerpc64le" => "powerpc64",
+        a => a,
+    }
+}
+
+/// The libc include directories for `target`, most specific first.
+pub fn libc_include_dirs(pack: &Path, target: &Target) -> Vec<PathBuf> {
+    let inc = pack.join("include");
+    let arch = target.arch();
+    let names: Vec<String> = match target.libc {
+        Libc::Glibc(_) => {
+            let a = glibc_arch(arch);
+            vec![
+                format!("{a}-linux-gnu"),
+                "generic-glibc".into(),
+                format!("{a}-linux-any"),
+                "any-linux-any".into(),
+            ]
+        }
+        Libc::Musl => vec![
+            format!("{}-linux-musl", musl_arch(arch)),
+            "generic-musl".into(),
+            format!("{}-linux-any", glibc_arch(arch)),
+            "any-linux-any".into(),
+        ],
+        Libc::Darwin => vec!["any-darwin-any".into()],
+        Libc::Mingw => vec!["any-windows-any".into()],
+    };
+    names
+        .into_iter()
+        .map(|n| inc.join(n))
+        .filter(|d| d.is_dir())
+        .collect()
+}
+
+/// libc++ configuration defines, shared by user code and the libc++ build.
+pub fn libcxx_defines(target: &Target) -> Vec<String> {
+    let mut d: Vec<String> = [
+        "-D_LIBCPP_ABI_VERSION=1",
+        "-D_LIBCPP_ABI_NAMESPACE=__1",
+        "-D_LIBCPP_HAS_THREADS=1",
+        "-D_LIBCPP_HAS_MONOTONIC_CLOCK",
+        "-D_LIBCPP_HAS_TERMINAL",
+        "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS",
+        "-D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS",
+        "-D_LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS=0",
+        "-D_LIBCPP_HAS_FILESYSTEM=1",
+        "-D_LIBCPP_HAS_RANDOM_DEVICE",
+        "-D_LIBCPP_HAS_LOCALIZATION",
+        "-D_LIBCPP_HAS_UNICODE",
+        "-D_LIBCPP_HAS_WIDE_CHARACTERS",
+        "-D_LIBCPP_HAS_NO_STD_MODULES",
+        "-D_LIBCPP_PSTL_BACKEND_SERIAL",
+        "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_NONE",
+        "-D_LIBCPP_ASSERTION_SEMANTIC_DEFAULT=_LIBCPP_ASSERTION_SEMANTIC_IGNORE",
+    ]
+    .map(String::from)
+    .into();
+    d.push(format!(
+        "-D_LIBCPP_HAS_MUSL_LIBC={}",
+        u8::from(target.libc == Libc::Musl)
+    ));
+    if target.is_elf() {
+        d.push("-D_LIBCPP_HAS_TIME_ZONE_DATABASE".into());
+    }
+    d
+}
+
+/// The flags that point clang at the target and the pack's headers.
+pub fn target_flags(pack: &Path, target: &Target, cxx: bool) -> Vec<String> {
+    let mut f = vec![
+        format!("--target={}", target.clang_triple()),
+        "-nostdlibinc".to_string(),
+    ];
+    if cxx {
+        // libc++'s headers wrap the libc ones, so they must come first.
+        f.push("-nostdinc++".into());
+        for d in ["libcxx/include", "libcxxabi/include"] {
+            f.push("-isystem".into());
+            f.push(pack.join(d).display().to_string());
+        }
+        f.extend(libcxx_defines(target));
+    }
+    for d in libc_include_dirs(pack, target) {
+        f.push("-isystem".into());
+        f.push(d.display().to_string());
+    }
+    match target.libc {
+        Libc::Glibc(v) => f.push(format!("-D__GLIBC_MINOR__={}", v.minor)),
+        // zig's mingw headers default to UCRT; Rust's windows-gnu links the
+        // system msvcrt.dll, which these headers call version 0x600.
+        Libc::Mingw => f.push("-D__MSVCRT_VERSION__=0x600".into()),
+        _ => {}
+    }
+    f
+}
+
+/// A clang command ready to receive the user's compile arguments.
+pub fn command(_tc: &Toolchain, target: &Target, cxx: bool) -> Result<Command> {
+    let clang = find(target)?;
+    let pack = data::dir()?;
+    let mut cmd = Command::new(clang);
+    cmd.args(target_flags(&pack, target, cxx));
+    Ok(cmd)
+}
+
+/// `clang --version`'s first line, for cache keys.
+pub fn version(clang: &Path) -> Result<String> {
+    let out = crate::toolchain::output(Command::new(clang).arg("--version"))?;
+    Ok(out.lines().next().unwrap_or_default().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libcxx_headers_come_before_libc_headers() {
+        let pack = std::env::temp_dir().join("cross-sysroot-test-pack");
+        for d in [
+            "include/aarch64-linux-gnu",
+            "include/generic-glibc",
+            "include/any-linux-any",
+        ] {
+            std::fs::create_dir_all(pack.join(d)).unwrap();
+        }
+        let t = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
+        let f = target_flags(&pack, &t, true);
+        let pos = |s: &str| f.iter().position(|a| a.ends_with(s)).unwrap();
+        assert!(pos("libcxx/include") < pos("aarch64-linux-gnu"));
+        assert!(pos("aarch64-linux-gnu") < pos("generic-glibc"));
+        assert!(f.contains(&"-D__GLIBC_MINOR__=28".to_string()));
+        assert!(
+            !target_flags(&pack, &t, false)
+                .iter()
+                .any(|a| a.contains("libcxx"))
+        );
+    }
 }

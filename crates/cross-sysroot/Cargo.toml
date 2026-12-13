@@ -11,7 +11,7 @@ include = ["src/**/*", "data/**/*", "README.md"]
 [dependencies]
 anyhow.workspace = true
 ar_archive_writer = "0.5"
-object = { version = "0.39", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "std"] }
+object = { version = "0.39", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "std", "write_core"] }
 dirs = "7"
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }

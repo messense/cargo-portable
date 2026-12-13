@@ -520,3 +520,37 @@ unsafe extern "C" {
 pub fn ldso(target: &Target) -> Result<&'static str> {
     Ok(target.gnu_arch()?.ldso)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn libc_asm(arch: &str, v: GlibcVersion) -> String {
+        let abi = Abilists::parse(ABILISTS).unwrap();
+        let ti = abi.targets.iter().position(|t| *t == arch).unwrap();
+        let tv = abi.versions.iter().position(|x| *x == v).unwrap();
+        stub_asm(&abi, &abi.symbols(1, ti, tv).unwrap(), true, true)
+    }
+
+    #[test]
+    fn picks_newest_version_up_to_the_target_as_default() {
+        // memcpy got a new version in 2.14; the 2.2.5 one stays as a compat symbol.
+        let old = libc_asm("x86_64-linux-gnu", GlibcVersion::new(2, 13, 0));
+        assert!(old.contains("memcpy@@GLIBC_2.2.5"));
+        assert!(!old.contains("GLIBC_2.14"));
+        let new = libc_asm("x86_64-linux-gnu", GlibcVersion::new(2, 17, 0));
+        assert!(new.contains("memcpy@@GLIBC_2.14"));
+        assert!(new.contains("memcpy@GLIBC_2.2.5,"));
+        // Functions added after the target version are absent.
+        assert!(!new.contains("getrandom"));
+        assert!(
+            libc_asm("x86_64-linux-gnu", GlibcVersion::new(2, 25, 0))
+                .contains("getrandom@@GLIBC_2.25")
+        );
+        // aarch64 starts at 2.17.
+        assert!(
+            libc_asm("aarch64-linux-gnu", GlibcVersion::new(2, 17, 0))
+                .contains("memcpy@@GLIBC_2.17")
+        );
+    }
+}
