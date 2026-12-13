@@ -66,7 +66,10 @@ jobs:
           name: header-pack
           path: .cache/pack/
 
-  # Every host cross builds the fixtures for every target.
+  # Every host cross builds the fixtures for every target. The -zig hosts
+  # build only the C/C++ fixtures, with zig's clang from the ziglang Python
+  # package: found through python3 on Linux, where PATH has no clang, and
+  # given as CLANG on Windows, whose PATH has LLVM's clang.
   build:
     needs: pack
     strategy:
@@ -79,6 +82,12 @@ jobs:
             os: macos-15
           - host: windows
             os: windows-2025
+          - host: linux-zig
+            os: ubuntu-24.04
+            zig: true
+          - host: windows-zig
+            os: windows-2025
+            zig: true
     runs-on: ${{ matrix.os }}
     env:
       CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
@@ -95,18 +104,33 @@ jobs:
             x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-gnu
       # The header pack's libc++ needs clang 19; the runner's default is older.
       - name: Install clang 19
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !matrix.zig
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends clang-19
           echo CLANG=/usr/bin/clang-19 >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        if: matrix.zig
+        with:
+          python-version: '3.x'
+      - name: Install zig from PyPI
+        if: matrix.zig
+        run: |
+          python -m pip install -q "ziglang==$ZIG_VERSION"
+          python -m ziglang version
+          if [[ $RUNNER_OS == Windows ]]; then
+            python -c 'import os, ziglang; print("CLANG=" + os.path.join(os.path.dirname(ziglang.__file__), "zig.exe"))' >> "$GITHUB_ENV"
+          else
+            echo "ZIGLANG_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: header-pack
           path: .cache/pack/
       - run: '"${CLANG:-clang}" --version'
+        if: ${{ !matrix.zig }}
       - run: cargo build --release --locked
-      - run: scripts/ci-test.sh build "binaries/${{ matrix.host }}"
+      - run: scripts/ci-test.sh ${{ matrix.zig && 'build-c' || 'build' }} "binaries/${{ matrix.host }}"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -174,4 +198,4 @@ jobs:
         with:
           pattern: binaries-*
           path: binaries/
-      - run: scripts/ci-test.sh run binaries/binaries-linux binaries/binaries-macos binaries/binaries-windows
+      - run: scripts/ci-test.sh run binaries/binaries-*/

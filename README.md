@@ -2,8 +2,8 @@
 
 Cross compile Rust projects to other targets and older glibc versions using
 only the rustup toolchain: `rustc` is the assembler and `rust-lld` the
-linker. Crates that build C or C++ also need a stock `clang`. No zig, Docker,
-gcc or cross toolchain is involved.
+linker. Crates that build C or C++ also need a stock `clang`, or zig's
+bundled one. No Docker, gcc or cross toolchain is involved.
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
@@ -54,8 +54,10 @@ and `__clear_cache` on ARM. Everything is assembled with
 ## C and C++
 
 Crates that compile C or C++ (through `cc-rs`, `cmake` and the like) need
-clang: `$CLANG`, else the newest `clang-NN` on `PATH`, else `clang`. Any
-stock clang works for C, and clang 19 or newer (Apple clang 17 or newer) for
+clang: `$CLANG`, else the newest `clang-NN` on `PATH`, else `clang`, else
+`zig` on `PATH` (run as `zig clang`), else the zig of the `ziglang` Python
+package (`pip install ziglang`). Any
+stock clang works for C, and clang 19 or newer (Apple clang 17 or newer, zig 0.14 or newer) for
 C++, whose libc++ needs it; it gets the target triple, `-nostdlibinc` and the header
 pack's include directories. The header pack (about 9 MB, built from a pinned
 zig release by `scripts/build-header-pack.py`) downloads on the first C build.
@@ -69,7 +71,7 @@ rust-mingw's import libraries.
 
 | Variable | Effect |
 | --- | --- |
-| `CLANG` | clang to use |
+| `CLANG` | clang to use, or a `zig` executable to run as `zig clang` |
 | `CARGO_PORTABLE_CACHE_DIR` | cache location |
 | `CARGO_PORTABLE_DATA` | a local header pack (`.tar.xz` or unpacked directory) instead of downloading |
 | `CARGO_PORTABLE_DATA_URL` | another URL for the header pack |

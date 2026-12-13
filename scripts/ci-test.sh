@@ -3,6 +3,7 @@
 #
 # usage: scripts/ci-test.sh build <out dir>    build hello, ctest and cpptest for every
 #                                               target and copy them to <out dir>
+#        scripts/ci-test.sh build-c <out dir>  the same for ctest and cpptest only
 #        scripts/ci-test.sh run <dir>...        run each binary this host can run
 #
 # Any host (Linux, macOS, Windows) builds every target. Running depends on the
@@ -15,6 +16,9 @@
 # env: CARGO_PORTABLE_BIN  the cargo-portable executable (default target/release/cargo-portable)
 #      CARGO_PORTABLE_DATA the header pack, for the C/C++ fixtures
 #      CLANG               the clang to build them with (C++ needs clang 19 or newer)
+#      ZIGLANG_PYTHON      a python with the `ziglang` package: on Linux and macOS the C
+#                          fixtures then build with no clang on PATH, so cargo-portable
+#                          must find zig through this python
 #      CENTOS7_ROOT        CentOS 7 glibc + libgcc RPMs extracted into one directory per
 #                          RPM arch (x86_64, i686, aarch64, armv7hl, ppc64le), for running on Linux
 set -euo pipefail
@@ -69,6 +73,12 @@ make_path() {
     dir=$(mktemp -d)
     ln -s "$(command -v cargo)" "$(command -v rustc)" "$dir/"
     ln -s "$bin" "$dir/cargo-portable"
+    if [[ -n ${ZIGLANG_PYTHON:-} && $# -gt 0 ]]; then
+        # Build scripts still link for the host with cc.
+        ln -s "$(command -v cc)" "$dir/cc"
+        echo "$dir:$(dirname "$ZIGLANG_PYTHON")"
+        return
+    fi
     for tool in "$@"; do
         ln -s "${CLANG:-$(command -v clang)}" "$dir/$tool"
     done
@@ -87,6 +97,7 @@ build_one() {
     fi
 }
 
+# build <out dir> [c]: with c, only the C and C++ fixtures.
 build() {
     local out=${1:?usage: $0 build <out dir>} t
     bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
@@ -94,9 +105,11 @@ build() {
     local nocc clang_path
     nocc=$(make_path)
     clang_path=$(make_path clang cc)
-    for t in "${HELLO_TARGETS[@]}"; do
-        build_one hello "$t" "$nocc" "$out"
-    done
+    if [[ ${2:-} != c ]]; then
+        for t in "${HELLO_TARGETS[@]}"; do
+            build_one hello "$t" "$nocc" "$out"
+        done
+    fi
     for t in "${C_TARGETS[@]}"; do
         build_one ctest "$t" "$clang_path" "$out"
         build_one cpptest "$t" "$clang_path" "$out"
@@ -189,8 +202,9 @@ cmd=${1:-}
 shift || true
 case $cmd in
 build) build "$@" ;;
+build-c) build "${1:-}" c ;;
 run) run "$@" ;;
-*) echo "usage: $0 build <out dir> | run <dir>..." >&2; exit 2 ;;
+*) echo "usage: $0 build|build-c <out dir> | run <dir>..." >&2; exit 2 ;;
 esac
 
 if ((failures > 0)); then

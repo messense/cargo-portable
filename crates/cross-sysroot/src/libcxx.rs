@@ -4,7 +4,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
@@ -15,14 +14,14 @@ use crate::{GlibcVersion, Libc, Target, Toolchain, ar, cache, clang, data};
 /// cc-rs's `-lc++` is enough) and `libc++abi.a`.
 pub fn prepare(_tc: &Toolchain, target: &Target) -> Result<PathBuf> {
     let clang = clang::find(target)?;
-    clang::check_cxx_version(&clang, target)?;
+    clang.check_cxx_version(target)?;
     let pack = data::dir()?;
     let key = format!(
         "libcxx/{}-{}-{}-{}",
         target.spec(),
         crate::VERSION,
         data::id(&pack),
-        cache::hash(clang::version(&clang)?.as_bytes())
+        cache::hash(clang.version()?.as_bytes())
     );
     cache::entry(&key, |out| build(&clang, &pack, target, out))
 }
@@ -37,7 +36,7 @@ fn file_list(pack: &Path, name: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn build(clang: &Path, pack: &Path, target: &Target, out: &Path) -> Result<()> {
+fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Result<()> {
     let windows = target.libc == Libc::Mingw;
     let cxx_files: Vec<String> = file_list(pack, "libcxx-files.txt")?
         .into_iter()
@@ -48,7 +47,7 @@ fn build(clang: &Path, pack: &Path, target: &Target, out: &Path) -> Result<()> {
         .filter(|f| f != "src/cxa_noexception.cpp")
         .collect();
 
-    let mut common = clang::target_flags(pack, target, true);
+    let mut common = clang.target_flags(pack, target, true);
     common.extend(
         [
             "-w",
@@ -131,7 +130,8 @@ fn build(clang: &Path, pack: &Path, target: &Target, out: &Path) -> Result<()> {
                     let Some((src, obj, flags, _)) = queue.lock().unwrap().next() else {
                         break;
                     };
-                    let res = Command::new(clang)
+                    let res = clang
+                        .command()
                         .args(flags.iter())
                         .arg("-c")
                         .arg(pack.join(src))

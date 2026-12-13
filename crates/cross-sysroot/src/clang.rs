@@ -9,8 +9,111 @@ use anyhow::{Result, bail};
 
 use crate::{Libc, Target, Toolchain, data};
 
-/// Find clang: `$CLANG`, then the newest `clang-NN` on `PATH`, then `clang`.
-pub fn find(target: &Target) -> Result<PathBuf> {
+/// A clang driver: a stock clang, or zig's bundled one run as `zig clang`.
+pub struct Clang {
+    exe: PathBuf,
+    /// For zig, `<zig lib dir>/include`: clang's builtin headers
+    /// (`stddef.h`, `stdarg.h`, the intrinsics), which `zig clang` cannot
+    /// find on its own because zig has no clang resource directory.
+    zig_builtins: Option<PathBuf>,
+}
+
+impl Clang {
+    fn new(exe: PathBuf) -> Result<Self> {
+        let is_zig = exe
+            .file_stem()
+            .is_some_and(|s| s.eq_ignore_ascii_case("zig"));
+        let zig_builtins = if is_zig {
+            Some(zig_lib_dir(&exe)?.join("include"))
+        } else {
+            None
+        };
+        Ok(Self { exe, zig_builtins })
+    }
+
+    /// A command running the clang driver, with no arguments yet.
+    pub fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.exe);
+        if self.zig_builtins.is_some() {
+            cmd.arg("clang");
+        }
+        cmd
+    }
+
+    /// The flags that point clang at the target and the pack's headers.
+    pub fn target_flags(&self, pack: &Path, target: &Target, cxx: bool) -> Vec<String> {
+        target_flags(pack, target, cxx, self.zig_builtins.as_deref())
+    }
+
+    /// `clang --version`'s first line, for cache keys.
+    pub fn version(&self) -> Result<String> {
+        let out = crate::toolchain::output(self.command().arg("--version"))?;
+        Ok(out.lines().next().unwrap_or_default().to_string())
+    }
+
+    /// The header pack's libc++ needs clang 19 (Apple clang 17 is based on it).
+    pub fn check_cxx_version(&self, target: &Target) -> Result<()> {
+        let line = self.version()?;
+        if let Some((apple, major)) = parse_version(&line) {
+            let min = if apple { 17 } else { 19 };
+            if major < min {
+                let kind = if apple { "Apple clang" } else { "clang" };
+                bail!(
+                    "compiling C++ for {target} needs {kind} {min} or newer for libc++, but {} is `{line}`; \
+                     install a newer clang (or zig 0.14 or newer) or set CLANG to one",
+                    self.exe.display()
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// zig's lib directory, from `zig env` (JSON before zig 0.14, ZON since).
+fn zig_lib_dir(zig: &Path) -> Result<PathBuf> {
+    let out = crate::toolchain::output(Command::new(zig).arg("env"))?;
+    match parse_zig_lib_dir(&out) {
+        Some(dir) => Ok(dir),
+        None => bail!("`{} env` printed no lib_dir:\n{out}", zig.display()),
+    }
+}
+
+fn parse_zig_lib_dir(env: &str) -> Option<PathBuf> {
+    let line = env.lines().find(|l| l.contains("lib_dir"))?;
+    let (_, rest) = line.split_once(['=', ':'])?;
+    let value = rest
+        .trim()
+        .trim_end_matches(',')
+        .strip_prefix('"')?
+        .strip_suffix('"')?;
+    Some(PathBuf::from(value.replace("\\\\", "\\")))
+}
+
+/// The `zig` executable of the `ziglang` Python package, if `python3` has it.
+fn python_ziglang() -> Option<PathBuf> {
+    let python = ["python3", "python"]
+        .into_iter()
+        .find_map(crate::toolchain::which)?;
+    let dir = crate::toolchain::output(Command::new(python).args([
+        "-c",
+        "import os, ziglang; print(os.path.dirname(ziglang.__file__))",
+    ]))
+    .ok()?;
+    let dir = PathBuf::from(dir.trim());
+    ["zig", "zig.exe"]
+        .into_iter()
+        .map(|n| dir.join(n))
+        .find(|p| p.is_file())
+}
+
+/// Find clang: `$CLANG` (a clang, or a `zig` to run as `zig clang`), then the
+/// newest `clang-NN` on `PATH`, then `clang`, then `zig`, then the `ziglang`
+/// Python package's zig.
+pub fn find(target: &Target) -> Result<Clang> {
+    Clang::new(find_exe(target)?)
+}
+
+fn find_exe(target: &Target) -> Result<PathBuf> {
     if let Some(c) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) {
         return Ok(PathBuf::from(c));
     }
@@ -39,9 +142,13 @@ pub fn find(target: &Target) -> Result<PathBuf> {
     if let Some(p) = crate::toolchain::which("clang") {
         return Ok(p);
     }
+    if let Some(p) = crate::toolchain::which("zig").or_else(python_ziglang) {
+        return Ok(p);
+    }
     bail!(
         "compiling C or C++ for {target} needs clang, which was not found; install clang \
-         (any version, for example `apt install clang` or `brew install llvm`) or set CLANG to its path"
+         (any version, for example `apt install clang` or `brew install llvm`) or zig \
+         (for example `pip install ziglang`), or set CLANG to its path"
     )
 }
 
@@ -128,8 +235,7 @@ pub fn libcxx_defines(target: &Target) -> Vec<String> {
     d
 }
 
-/// The flags that point clang at the target and the pack's headers.
-pub fn target_flags(pack: &Path, target: &Target, cxx: bool) -> Vec<String> {
+fn target_flags(pack: &Path, target: &Target, cxx: bool, builtins: Option<&Path>) -> Vec<String> {
     let mut f = vec![
         format!("--target={}", target.clang_triple()),
         "-nostdlibinc".to_string(),
@@ -143,7 +249,12 @@ pub fn target_flags(pack: &Path, target: &Target, cxx: bool) -> Vec<String> {
         }
         f.extend(libcxx_defines(target));
     }
-    for d in libc_include_dirs(pack, target) {
+    // A stock clang searches its builtin headers here, between libc++ and libc.
+    for d in builtins
+        .into_iter()
+        .map(Path::to_path_buf)
+        .chain(libc_include_dirs(pack, target))
+    {
         f.push("-isystem".into());
         f.push(d.display().to_string());
     }
@@ -161,29 +272,12 @@ pub fn target_flags(pack: &Path, target: &Target, cxx: bool) -> Vec<String> {
 pub fn command(_tc: &Toolchain, target: &Target, cxx: bool) -> Result<Command> {
     let clang = find(target)?;
     if cxx {
-        check_cxx_version(&clang, target)?;
+        clang.check_cxx_version(target)?;
     }
     let pack = data::dir()?;
-    let mut cmd = Command::new(clang);
-    cmd.args(target_flags(&pack, target, cxx));
+    let mut cmd = clang.command();
+    cmd.args(clang.target_flags(&pack, target, cxx));
     Ok(cmd)
-}
-
-/// The header pack's libc++ needs clang 19 (Apple clang 17 is based on it).
-pub fn check_cxx_version(clang: &Path, target: &Target) -> Result<()> {
-    let line = version(clang)?;
-    if let Some((apple, major)) = parse_version(&line) {
-        let min = if apple { 17 } else { 19 };
-        if major < min {
-            let kind = if apple { "Apple clang" } else { "clang" };
-            bail!(
-                "compiling C++ for {target} needs {kind} {min} or newer for libc++, but {} is `{line}`; \
-                 install a newer clang or set CLANG to one",
-                clang.display()
-            );
-        }
-    }
-    Ok(())
 }
 
 /// `(is Apple clang, major version)` from `clang --version`'s first line.
@@ -191,12 +285,6 @@ fn parse_version(line: &str) -> Option<(bool, u32)> {
     let rest = line.split("clang version ").nth(1)?;
     let major = rest.split(['.', ' ']).next()?.parse().ok()?;
     Some((line.contains("Apple"), major))
-}
-
-/// `clang --version`'s first line, for cache keys.
-pub fn version(clang: &Path) -> Result<String> {
-    let out = crate::toolchain::output(Command::new(clang).arg("--version"))?;
-    Ok(out.lines().next().unwrap_or_default().to_string())
 }
 
 #[cfg(test)]
@@ -222,6 +310,14 @@ mod tests {
     }
 
     #[test]
+    fn parses_zig_env() {
+        let zon = ".{\n    .zig_exe = \"/z/bin/zig\",\n    .lib_dir = \"/z/lib/zig\",\n}";
+        assert_eq!(parse_zig_lib_dir(zon), Some(PathBuf::from("/z/lib/zig")));
+        let json = "{\n \"zig_exe\": \"C:\\\\z\\\\zig.exe\",\n \"lib_dir\": \"C:\\\\z\\\\lib\",\n}";
+        assert_eq!(parse_zig_lib_dir(json), Some(PathBuf::from("C:\\z\\lib")));
+    }
+
+    #[test]
     fn libcxx_headers_come_before_libc_headers() {
         let pack = std::env::temp_dir().join("cross-sysroot-test-pack");
         for d in [
@@ -232,13 +328,14 @@ mod tests {
             std::fs::create_dir_all(pack.join(d)).unwrap();
         }
         let t = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
-        let f = target_flags(&pack, &t, true);
+        let f = target_flags(&pack, &t, true, Some(Path::new("/zig/lib/include")));
         let pos = |s: &str| f.iter().position(|a| a.ends_with(s)).unwrap();
-        assert!(pos("libcxx/include") < pos("aarch64-linux-gnu"));
+        assert!(pos("libcxx/include") < pos("/zig/lib/include"));
+        assert!(pos("/zig/lib/include") < pos("aarch64-linux-gnu"));
         assert!(pos("aarch64-linux-gnu") < pos("generic-glibc"));
         assert!(f.contains(&"-D__GLIBC_MINOR__=28".to_string()));
         assert!(
-            !target_flags(&pack, &t, false)
+            !target_flags(&pack, &t, false, None)
                 .iter()
                 .any(|a| a.contains("libcxx"))
         );
