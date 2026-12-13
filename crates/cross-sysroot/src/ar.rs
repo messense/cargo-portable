@@ -1,0 +1,55 @@
+//! Static archives with a symbol index, for any object format, so neither
+//! `ar` nor `llvm-ar` is needed.
+
+use std::io::Cursor;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use ar_archive_writer::{ArchiveKind, DEFAULT_OBJECT_READER, NewArchiveMember};
+use object::read::archive::ArchiveFile;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// ELF and COFF (mingw) archives.
+    Gnu,
+    /// Mach-O archives.
+    Darwin,
+}
+
+impl Kind {
+    fn writer_kind(self) -> ArchiveKind {
+        match self {
+            Kind::Gnu => ArchiveKind::Gnu,
+            Kind::Darwin => ArchiveKind::Darwin,
+        }
+    }
+}
+
+/// Write an archive of `(member name, contents)` pairs.
+pub fn write(path: &Path, members: &[(String, Vec<u8>)], kind: Kind) -> Result<()> {
+    let new: Vec<_> = members
+        .iter()
+        .map(|(name, data)| {
+            NewArchiveMember::new(data.as_slice(), &DEFAULT_OBJECT_READER, name.clone())
+        })
+        .collect();
+    let mut buf = Cursor::new(Vec::new());
+    ar_archive_writer::write_archive_to_stream(&mut buf, &new, kind.writer_kind(), false, None)?;
+    std::fs::write(path, buf.into_inner())
+        .with_context(|| format!("failed to write {}", path.display()))
+}
+
+/// Read the members of an existing archive.
+pub fn read(path: &Path) -> Result<Vec<(String, Vec<u8>)>> {
+    let data = std::fs::read(path)?;
+    let archive = ArchiveFile::parse(data.as_slice())
+        .with_context(|| format!("{} is not an archive", path.display()))?;
+    archive
+        .members()
+        .map(|m| {
+            let m = m?;
+            let name = String::from_utf8_lossy(m.name()).into_owned();
+            Ok((name, m.data(data.as_slice())?.to_vec()))
+        })
+        .collect()
+}

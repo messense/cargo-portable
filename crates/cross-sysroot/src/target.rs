@@ -1,0 +1,418 @@
+//! The target model: a Rust target triple, an optional glibc version suffix,
+//! and the per-architecture facts the sysroot generator needs.
+
+use std::fmt;
+use std::str::FromStr;
+
+use anyhow::{Context, Result, bail};
+
+/// A glibc version such as `2.17` or `2.2.5`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct GlibcVersion {
+    pub major: u8,
+    pub minor: u8,
+    pub patch: u8,
+}
+
+impl GlibcVersion {
+    pub const fn new(major: u8, minor: u8, patch: u8) -> Self {
+        Self {
+            major,
+            minor,
+            patch,
+        }
+    }
+}
+
+impl fmt::Display for GlibcVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.patch == 0 {
+            write!(f, "{}.{}", self.major, self.minor)
+        } else {
+            write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        }
+    }
+}
+
+impl FromStr for GlibcVersion {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        let parts = s
+            .split('.')
+            .map(|p| p.parse::<u8>())
+            .collect::<Result<Vec<_>, _>>()
+            .with_context(|| format!("invalid glibc version `{s}`"))?;
+        match parts[..] {
+            [major, minor] => Ok(Self::new(major, minor, 0)),
+            [major, minor, patch] => Ok(Self::new(major, minor, patch)),
+            _ => bail!("invalid glibc version `{s}`, expected something like 2.17"),
+        }
+    }
+}
+
+/// Which C library (and object format) a target uses.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Libc {
+    Glibc(GlibcVersion),
+    Musl,
+    Darwin,
+    Mingw,
+}
+
+/// Facts about a glibc architecture. The `_start` code is a port of glibc's
+/// `sysdeps/<arch>/start.S`; `INIT_LOAD`/`INIT_LIT` are replaced depending on
+/// whether `__libc_start_main` still takes an init callback (glibc < 2.34).
+pub(crate) struct GnuArch {
+    /// Rust target triples that map to this entry.
+    pub rust: &'static [&'static str],
+    /// Target name in zig's `abilists`.
+    pub abilists: &'static str,
+    pub ldso: &'static str,
+    pub ptr64: bool,
+    pub stat_ver: i32,
+    pub mknod_ver: i32,
+    pub start: &'static str,
+    /// `(init present, init absent)` replacements for `INIT_LOAD` and `INIT_LIT`.
+    pub init_load: (&'static str, &'static str),
+    pub init_lit: (&'static str, &'static str),
+    pub gcc_s: &'static [(&'static str, &'static str)],
+    /// Extra assembly for `libc_nonshared.a` (helpers libgcc.a would provide).
+    pub nonshared_asm: &'static [(&'static str, &'static str)],
+    /// The oldest glibc Rust's standard library supports on this arch.
+    pub min_glibc: GlibcVersion,
+}
+
+const X86_64_START: &str = r#"
+.att_syntax prefix
+.text
+.globl _start
+.type _start,%function
+_start:
+    xor %ebp, %ebp
+    mov %rdx, %r9
+    pop %rsi
+    mov %rsp, %rdx
+    and $-16, %rsp
+    push %rax
+    push %rsp
+    xor %r8d, %r8d
+    INIT_LOAD
+    mov main@GOTPCREL(%rip), %rdi
+    call *__libc_start_main@GOTPCREL(%rip)
+    hlt
+"#;
+
+const AARCH64_START: &str = r#"
+.text
+.globl _start
+.type _start,%function
+_start:
+    mov x29, #0
+    mov x30, #0
+    mov x5, x0
+    ldr x1, [sp]
+    add x2, sp, #8
+    mov x6, sp
+    adrp x0, :got:main
+    ldr x0, [x0, :got_lo12:main]
+    INIT_LOAD
+    mov x4, #0
+    bl __libc_start_main
+    bl abort
+"#;
+
+// PC-relative literals only: absolute ones fail PIE links with R_ARM_ABS32.
+const ARM_START: &str = r#"
+.text
+.syntax unified
+.arm
+.globl _start
+.type _start,%function
+_start:
+    mov fp, #0
+    mov lr, #0
+    pop {a2}
+    mov a3, sp
+    push {a3}
+    push {a1}
+    INIT_LOAD
+    ldr a1, .Lmain
+.Lp2: add a1, pc, a1
+    bl __libc_start_main
+    bl abort
+INIT_LIT
+.Lmain: .word main - (.Lp2 + 8)
+"#;
+
+// libgcc_s unwinder ABI, checked against real libgcc_s.so.1 files
+// (CentOS 7 x86_64 gcc 4.8.5, Debian arm64 and armhf).
+const GCC_S: &[(&str, &str)] = &[
+    ("_Unwind_Backtrace", "GCC_3.3"),
+    ("_Unwind_DeleteException", "GCC_3.0"),
+    ("_Unwind_FindEnclosingFunction", "GCC_3.3"),
+    ("_Unwind_Find_FDE", "GCC_3.0"),
+    ("_Unwind_ForcedUnwind", "GCC_3.0"),
+    ("_Unwind_GetCFA", "GCC_3.3"),
+    ("_Unwind_GetDataRelBase", "GCC_3.0"),
+    ("_Unwind_GetGR", "GCC_3.0"),
+    ("_Unwind_GetIP", "GCC_3.0"),
+    ("_Unwind_GetIPInfo", "GCC_4.2.0"),
+    ("_Unwind_GetLanguageSpecificData", "GCC_3.0"),
+    ("_Unwind_GetRegionStart", "GCC_3.0"),
+    ("_Unwind_GetTextRelBase", "GCC_3.0"),
+    ("_Unwind_RaiseException", "GCC_3.0"),
+    ("_Unwind_Resume", "GCC_3.0"),
+    ("_Unwind_Resume_or_Rethrow", "GCC_3.3"),
+    ("_Unwind_SetGR", "GCC_3.0"),
+    ("_Unwind_SetIP", "GCC_3.0"),
+    ("__gcc_personality_v0", "GCC_3.3.1"),
+];
+
+// ARM EHABI: most symbols are GCC_3.0, the EHABI-specific ones GCC_3.5.
+const GCC_S_ARM: &[(&str, &str)] = &[
+    ("_Unwind_Backtrace", "GCC_4.3.0"),
+    ("_Unwind_Complete", "GCC_3.5"),
+    ("_Unwind_DeleteException", "GCC_3.0"),
+    ("_Unwind_ForcedUnwind", "GCC_3.0"),
+    ("_Unwind_GetCFA", "GCC_3.3"),
+    ("_Unwind_GetDataRelBase", "GCC_3.0"),
+    ("_Unwind_GetLanguageSpecificData", "GCC_3.0"),
+    ("_Unwind_GetRegionStart", "GCC_3.0"),
+    ("_Unwind_GetTextRelBase", "GCC_3.0"),
+    ("_Unwind_RaiseException", "GCC_3.0"),
+    ("_Unwind_Resume", "GCC_3.0"),
+    ("_Unwind_Resume_or_Rethrow", "GCC_3.3"),
+    ("_Unwind_VRS_Get", "GCC_3.5"),
+    ("_Unwind_VRS_Pop", "GCC_3.5"),
+    ("_Unwind_VRS_Set", "GCC_3.5"),
+    ("__aeabi_unwind_cpp_pr0", "GCC_3.5"),
+    ("__aeabi_unwind_cpp_pr1", "GCC_3.5"),
+    ("__aeabi_unwind_cpp_pr2", "GCC_3.5"),
+    ("__gnu_unwind_frame", "GCC_3.5"),
+    ("__gcc_personality_v0", "GCC_3.3.1"),
+];
+
+// __aeabi_read_tp normally comes from libgcc.a; compiler_builtins lacks it.
+const ARM_NONSHARED: &[(&str, &str)] = &[(
+    "__aeabi_read_tp",
+    ".text\n.globl __aeabi_read_tp\n.hidden __aeabi_read_tp\n.type __aeabi_read_tp,%function\n__aeabi_read_tp:\n    mrc p15, 0, r0, c13, c0, 3\n    bx lr\n",
+)];
+
+const ARM_INIT_LOAD: (&str, &str) = (
+    "ldr ip, .Linit\n.Lp1: add ip, pc, ip\n    mov a4, #0\n    push {a4}\n    mov a4, ip",
+    "mov a4, #0\n    push {a4}",
+);
+const ARM_INIT_LIT: (&str, &str) = (".Linit: .word __libc_csu_init - (.Lp1 + 8)", "");
+
+pub(crate) const GNU_ARCHES: &[GnuArch] = &[
+    GnuArch {
+        rust: &["x86_64-unknown-linux-gnu"],
+        abilists: "x86_64-linux-gnu",
+        ldso: "/lib64/ld-linux-x86-64.so.2",
+        ptr64: true,
+        stat_ver: 1,
+        mknod_ver: 0,
+        start: X86_64_START,
+        init_load: ("lea __libc_csu_init(%rip), %rcx", "xor %ecx, %ecx"),
+        init_lit: ("", ""),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+    GnuArch {
+        rust: &["aarch64-unknown-linux-gnu"],
+        abilists: "aarch64-linux-gnu",
+        ldso: "/lib/ld-linux-aarch64.so.1",
+        ptr64: true,
+        stat_ver: 0,
+        mknod_ver: 0,
+        start: AARCH64_START,
+        init_load: (
+            "adrp x3, __libc_csu_init\n    add x3, x3, :lo12:__libc_csu_init",
+            "mov x3, #0",
+        ),
+        init_lit: ("", ""),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+    GnuArch {
+        rust: &[
+            "armv7-unknown-linux-gnueabihf",
+            "arm-unknown-linux-gnueabihf",
+            "thumbv7neon-unknown-linux-gnueabihf",
+        ],
+        abilists: "arm-linux-gnueabihf",
+        ldso: "/lib/ld-linux-armhf.so.3",
+        ptr64: false,
+        stat_ver: 3,
+        mknod_ver: 1,
+        start: ARM_START,
+        init_load: ARM_INIT_LOAD,
+        init_lit: ARM_INIT_LIT,
+        gcc_s: GCC_S_ARM,
+        nonshared_asm: ARM_NONSHARED,
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+    GnuArch {
+        rust: &["armv7-unknown-linux-gnueabi", "arm-unknown-linux-gnueabi"],
+        abilists: "arm-linux-gnueabi",
+        ldso: "/lib/ld-linux.so.3",
+        ptr64: false,
+        stat_ver: 3,
+        mknod_ver: 1,
+        start: ARM_START,
+        init_load: ARM_INIT_LOAD,
+        init_lit: ARM_INIT_LIT,
+        gcc_s: GCC_S_ARM,
+        nonshared_asm: ARM_NONSHARED,
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+];
+
+/// A target as given to `--target`: a Rust triple, plus a glibc version
+/// suffix for `*-linux-gnu*` targets (`aarch64-unknown-linux-gnu.2.17`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Target {
+    /// The Rust target triple, without the glibc suffix.
+    pub triple: String,
+    pub libc: Libc,
+}
+
+impl Target {
+    /// Parse `<triple>[.<glibc version>]`. Without a suffix, glibc targets use
+    /// the oldest version Rust supports on that architecture (2.17).
+    pub fn parse(spec: &str) -> Result<Self> {
+        let (triple, version) = match spec.split_once('.') {
+            Some((t, v)) => (t, Some(v)),
+            None => (spec, None),
+        };
+        let libc = if triple.contains("-linux-gnu") {
+            let arch = gnu_arch(triple)?;
+            let v = match version {
+                Some(v) => v.parse()?,
+                None => arch.min_glibc,
+            };
+            Libc::Glibc(v)
+        } else if version.is_some() {
+            bail!("`{spec}`: only *-linux-gnu targets take a glibc version suffix");
+        } else if triple.contains("-linux-musl") {
+            Libc::Musl
+        } else if triple.ends_with("-apple-darwin") {
+            Libc::Darwin
+        } else if triple.ends_with("-pc-windows-gnu") || triple.ends_with("-pc-windows-gnullvm") {
+            Libc::Mingw
+        } else {
+            bail!(
+                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, *-apple-darwin and *-pc-windows-gnu"
+            );
+        };
+        Ok(Self {
+            triple: triple.to_string(),
+            libc,
+        })
+    }
+
+    pub fn arch(&self) -> &str {
+        self.triple.split('-').next().unwrap()
+    }
+
+    pub fn glibc(&self) -> Option<GlibcVersion> {
+        match self.libc {
+            Libc::Glibc(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn gnu_arch(&self) -> Result<&'static GnuArch> {
+        gnu_arch(&self.triple)
+    }
+
+    /// The triple clang should compile for.
+    pub fn clang_triple(&self) -> String {
+        match self.libc {
+            Libc::Darwin => {
+                let arch = if self.arch() == "aarch64" {
+                    "arm64"
+                } else {
+                    self.arch()
+                };
+                format!("{arch}-apple-macosx{}", self.macos_deployment_target())
+            }
+            Libc::Mingw => format!("{}-w64-windows-gnu", self.arch()),
+            _ => self.triple.clone(),
+        }
+    }
+
+    /// `MACOSX_DEPLOYMENT_TARGET`, or rustc's default for the arch.
+    pub fn macos_deployment_target(&self) -> String {
+        std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| {
+            if self.arch() == "aarch64" {
+                "11.0"
+            } else {
+                "10.12"
+            }
+            .to_string()
+        })
+    }
+
+    /// The spec string without defaults filled in, used for directory names.
+    pub fn spec(&self) -> String {
+        match self.libc {
+            Libc::Glibc(v) => format!("{}.{v}", self.triple),
+            _ => self.triple.clone(),
+        }
+    }
+
+    /// Whether the target is an ELF platform linked with `rust-lld -flavor gnu`.
+    pub fn is_elf(&self) -> bool {
+        matches!(self.libc, Libc::Glibc(_) | Libc::Musl)
+    }
+}
+
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.spec())
+    }
+}
+
+fn gnu_arch(triple: &str) -> Result<&'static GnuArch> {
+    GNU_ARCHES
+        .iter()
+        .find(|a| a.rust.contains(&triple))
+        .with_context(|| {
+            let known: Vec<_> = GNU_ARCHES
+                .iter()
+                .flat_map(|a| a.rust.iter().copied())
+                .collect();
+            format!(
+                "glibc target `{triple}` is not supported yet (supported: {})",
+                known.join(", ")
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_specs() {
+        let t = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();
+        assert_eq!(t.triple, "aarch64-unknown-linux-gnu");
+        assert_eq!(t.glibc(), Some(GlibcVersion::new(2, 17, 0)));
+        let t = Target::parse("x86_64-unknown-linux-gnu.2.2.5").unwrap();
+        assert_eq!(t.glibc(), Some(GlibcVersion::new(2, 2, 5)));
+        assert_eq!(t.spec(), "x86_64-unknown-linux-gnu.2.2.5");
+        let t = Target::parse("armv7-unknown-linux-gnueabihf").unwrap();
+        assert_eq!(t.glibc(), Some(GlibcVersion::new(2, 17, 0)));
+        assert_eq!(
+            Target::parse("aarch64-apple-darwin").unwrap().libc,
+            Libc::Darwin
+        );
+        assert!(Target::parse("aarch64-apple-darwin.2.17").is_err());
+        assert!(Target::parse("x86_64-unknown-linux-gnu.2").is_err());
+        assert!(Target::parse("x86_64-pc-windows-msvc").is_err());
+    }
+}

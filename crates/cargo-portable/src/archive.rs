@@ -1,0 +1,101 @@
+//! `ar` and `ranlib` drivers, written in Rust so no binutils or llvm-ar is
+//! needed. They cover what cc-rs, cmake and autotools use: `crs`, `rcs`,
+//! `cq`, `q`, `r`, `s`, `t`, `x`, `d`, and plain `ranlib lib.a`.
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+use anyhow::{Context, Result, bail};
+use cross_sysroot::{Libc, ar};
+
+use crate::wrapper::Config;
+
+fn kind(config: &Config) -> ar::Kind {
+    if config.target.libc == Libc::Darwin {
+        ar::Kind::Darwin
+    } else {
+        ar::Kind::Gnu
+    }
+}
+
+fn strings(args: Vec<OsString>) -> Result<Vec<String>> {
+    args.into_iter()
+        .map(|a| {
+            a.into_string()
+                .map_err(|a| anyhow::anyhow!("non-UTF-8 argument {a:?}"))
+        })
+        .collect()
+}
+
+pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
+    let args = strings(args)?;
+    // Skip llvm-ar style options such as --format=gnu or -D before the op.
+    let mut it = args
+        .iter()
+        .filter(|a| !a.starts_with("--") && *a != "-D" && *a != "-U");
+    let ops = it
+        .next()
+        .context("usage: ar <operation>[modifiers] archive [files...]")?;
+    let ops = ops.trim_start_matches('-');
+    let archive = it.next().context("ar: missing archive name")?;
+    let files: Vec<&String> = it.collect();
+    let path = Path::new(archive);
+    let existing = || -> Result<Vec<(String, Vec<u8>)>> {
+        if path.exists() {
+            ar::read(path)
+        } else {
+            Ok(vec![])
+        }
+    };
+
+    let op = ops.chars().find(|c| "rqdtxsm".contains(*c)).unwrap_or('s');
+    match op {
+        'r' | 'q' => {
+            let mut members = existing()?;
+            for f in files {
+                let name = Path::new(f)
+                    .file_name()
+                    .context("bad member path")?
+                    .to_string_lossy()
+                    .into_owned();
+                let data = fs::read(f).with_context(|| format!("ar: {f}"))?;
+                match members.iter_mut().find(|m| op == 'r' && m.0 == name) {
+                    Some(m) => m.1 = data,
+                    None => members.push((name, data)),
+                }
+            }
+            ar::write(path, &members, kind(config))?;
+        }
+        'd' => {
+            let mut members = existing()?;
+            members.retain(|m| !files.contains(&&m.0));
+            ar::write(path, &members, kind(config))?;
+        }
+        't' => {
+            for (name, _) in ar::read(path)? {
+                println!("{name}");
+            }
+        }
+        'x' => {
+            for (name, data) in ar::read(path)? {
+                if files.is_empty() || files.iter().any(|f| **f == name) {
+                    fs::write(&name, data)?;
+                }
+            }
+        }
+        's' => ar::write(path, &existing()?, kind(config))?,
+        _ => bail!("ar: unsupported operation `{ops}`"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Rewrite each archive with a fresh symbol index.
+pub fn ranlib(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
+    for a in strings(args)?.iter().filter(|a| !a.starts_with('-')) {
+        let path = Path::new(a);
+        ar::write(path, &ar::read(path)?, kind(config))?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
