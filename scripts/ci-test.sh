@@ -40,7 +40,7 @@ expected() {
     case $1 in
     hello) echo "hello args=1 map=3 unwind_ok=true t=true" ;;
     ctest) echo "sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
-    cpptest) echo "from C++: map=2 caught=1 thread_tls=3" ;;
+    cpptest) echo "from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
     esac
 }
 

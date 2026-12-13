@@ -486,6 +486,17 @@ unsafe extern "C" {
             ),
         );
     }
+    // compiler-rt helpers that clang-built C calls and rustc's
+    // compiler_builtins lacks.
+    let a = target.arch();
+    if matches!(a, "x86_64" | "i686" | "i586") {
+        sources.insert("cpu_model".into(), include_str!("rt/cpu_model.rs").into());
+    } else if a == "aarch64" || a.starts_with("arm") || a.starts_with("thumb") {
+        sources.insert(
+            "clear_cache".into(),
+            include_str!("rt/clear_cache.rs").into(),
+        );
+    }
     for (name, asm) in arch.nonshared_asm {
         sources.insert(
             name.to_string(),
