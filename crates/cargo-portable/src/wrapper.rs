@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use cross_sysroot::{Sysroot, Target, Toolchain};
 
-pub const TOOLS: &[&str] = &["cc", "c++", "ar", "ranlib"];
+use crate::Tool;
 
 /// What a wrapper needs to know, written next to the links.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Config {
     pub target: Target,
     pub sysroot: Option<PathBuf>,
@@ -75,18 +75,19 @@ fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Create (or refresh) the wrapper directory for one target.
+/// Create (or refresh) the wrapper directory for one target using the current
+/// executable.
 pub fn create(dir: &Path, config: &Config) -> Result<()> {
-    fs::create_dir_all(dir)?;
     let exe = std::env::current_exe().context("cannot locate the cargo-portable executable")?;
-    for tool in TOOLS {
-        let name = if cfg!(windows) {
-            format!("{tool}.exe")
-        } else {
-            tool.to_string()
-        };
-        let link = dir.join(name);
-        link_exe(&exe, &link).with_context(|| format!("failed to create {}", link.display()))?;
+    create_for_exe(dir, config, &exe)
+}
+
+/// Create (or refresh) the wrapper directory for one target, linking to `exe`.
+pub fn create_for_exe(dir: &Path, config: &Config, exe: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    for tool in Tool::ALL {
+        let link = dir.join(tool.exe_name());
+        link_exe(exe, &link).with_context(|| format!("failed to create {}", link.display()))?;
     }
     config.write(&dir.join("config"))
 }

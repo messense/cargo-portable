@@ -2,25 +2,20 @@
 //! stock clang for C/C++). The same executable is the `cc`, `c++`, `ar` and
 //! `ranlib` driver, chosen by the name it is invoked as.
 
-mod archive;
-mod cc;
-mod link;
-mod wrapper;
-
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
-use cross_sysroot::{Libc, Target, Toolchain};
+use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 
 const USAGE: &str = "\
 cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
 usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [cargo args]
-  cargo portable env --target <target> [--shell sh|fish|powershell]
+  cargo portable env --target <target> [--shell sh|fish|powershell] [--manifest-path <path>]
   cargo portable sysroot --target <target>
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
@@ -29,13 +24,69 @@ targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          them into target/universal2-apple-darwin)
 ";
 
-/// Builds for both macOS architectures, then merges them with `lipo`.
-const UNIVERSAL2: &str = "universal2-apple-darwin";
+const ENV_USAGE: &str = "\
+Print environment variables to cross compile with plain cargo
+
+usage:
+  cargo portable env --target <target> [--shell sh|fish|powershell] [--manifest-path <path>]
+";
+
+const SYSROOT_USAGE: &str = "\
+Prepare and print the sysroot path for each target
+
+usage:
+  cargo portable sysroot --target <target>
+";
 
 const CARGO_COMMANDS: &[&str] = &[
     "build", "b", "check", "c", "clippy", "test", "t", "run", "r", "rustc", "doc", "install",
     "bench",
 ];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Shell {
+    Sh,
+    Fish,
+    Powershell,
+}
+
+impl Shell {
+    fn parse(s: &str) -> Result<Self> {
+        match s {
+            "sh" => Ok(Self::Sh),
+            "fish" => Ok(Self::Fish),
+            "powershell" | "pwsh" => Ok(Self::Powershell),
+            other => bail!("unsupported shell `{other}` (expected sh, fish, or powershell)"),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    UsageError,
+    Help(&'static str),
+    Version,
+    Sysroot {
+        targets: Vec<Target>,
+    },
+    Env {
+        targets: Vec<Target>,
+        shell: Shell,
+        manifest_path: Option<PathBuf>,
+    },
+    CargoPassthrough {
+        subcommand: String,
+        args: Vec<OsString>,
+    },
+    Cargo {
+        subcommand: String,
+        targets: Vec<Target>,
+        rest: Vec<OsString>,
+        universal: bool,
+        manifest_path: Option<PathBuf>,
+        user_message_format: Option<String>,
+    },
+}
 
 fn main() -> ExitCode {
     match real_main() {
@@ -48,124 +99,244 @@ fn main() -> ExitCode {
 }
 
 fn real_main() -> Result<ExitCode> {
-    let mut args: Vec<OsString> = std::env::args_os().collect();
-    let argv0 = PathBuf::from(args.remove(0));
-    let name = argv0
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_string();
-    if wrapper::TOOLS.contains(&name.as_str()) {
-        // Resolve the wrapper directory from the link itself, not its target.
-        let dir = argv0
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let config = wrapper::Config::read(dir)?;
-        return match name.as_str() {
-            "cc" => cc::run(&config, args, false),
-            "c++" => cc::run(&config, args, true),
-            "ar" => archive::ar(&config, args),
-            _ => archive::ranlib(&config, args),
-        };
+    if let Some(code) = cargo_portable::try_run_from_argv0()? {
+        return Ok(code);
     }
 
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    match parse_cli(args)? {
+        CliAction::UsageError => {
+            eprint!("{USAGE}");
+            Ok(ExitCode::FAILURE)
+        }
+        CliAction::Help(text) => {
+            print!("{text}");
+            Ok(ExitCode::SUCCESS)
+        }
+        CliAction::Version => {
+            println!("cargo-portable {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        CliAction::Sysroot { targets } => run_sysroot(targets),
+        CliAction::Env {
+            targets,
+            shell,
+            manifest_path,
+        } => print_env(targets, shell, manifest_path),
+        CliAction::CargoPassthrough { subcommand, args } => {
+            let status = Command::new(cargo())
+                .arg(subcommand)
+                .args(args)
+                .status()
+                .context("failed to run cargo")?;
+            Ok(ExitCode::from(
+                status.code().unwrap_or(1).clamp(0, 255) as u8
+            ))
+        }
+        CliAction::Cargo {
+            subcommand,
+            targets,
+            rest,
+            universal,
+            manifest_path,
+            user_message_format,
+        } => run_cargo(
+            &subcommand,
+            targets,
+            rest,
+            universal,
+            manifest_path,
+            user_message_format,
+        ),
+    }
+}
+
+fn strip_os_prefix<'a>(arg: &'a OsStr, prefix: &str) -> Option<&'a OsStr> {
+    let rest = arg.as_encoded_bytes().strip_prefix(prefix.as_bytes())?;
+    // SAFETY: `prefix` is valid UTF-8, so splitting immediately after it
+    // preserves the OsStr encoding invariant guaranteed by `as_encoded_bytes`.
+    Some(unsafe { OsStr::from_encoded_bytes_unchecked(rest) })
+}
+
+fn os_to_utf8(val: &OsStr, flag: &str) -> Result<String> {
+    val.to_str()
+        .map(str::to_string)
+        .ok_or_else(|| anyhow::anyhow!("non-UTF-8 value for {flag}: {val:?}"))
+}
+
+fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
     // `cargo portable ...` passes "portable" as the first argument.
     if args.first().is_some_and(|a| a == "portable") {
         args.remove(0);
     }
-    let mut args: Vec<String> = args
-        .into_iter()
-        .map(|a| {
-            a.into_string()
-                .map_err(|a| anyhow::anyhow!("non-UTF-8 argument {a:?}"))
-        })
-        .collect::<Result<_>>()?;
-    let Some(cmd) = (!args.is_empty()).then(|| args.remove(0)) else {
-        eprint!("{USAGE}");
-        return Ok(ExitCode::FAILURE);
-    };
+    if args.is_empty() {
+        return Ok(CliAction::UsageError);
+    }
+    let cmd = args
+        .remove(0)
+        .into_string()
+        .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
     match cmd.as_str() {
-        "-h" | "--help" | "help" => {
-            print!("{USAGE}");
-            Ok(ExitCode::SUCCESS)
-        }
-        "-V" | "--version" => {
-            println!("cargo-portable {}", env!("CARGO_PKG_VERSION"));
-            Ok(ExitCode::SUCCESS)
-        }
-        "env" => print_env(args),
-        "sysroot" => {
-            let (targets, _, _) = take_targets(&args)?;
-            let tc = Toolchain::detect()?;
-            for t in targets {
-                let sr = cross_sysroot::prepare(&tc, &t)?;
-                match sr.dir {
-                    Some(d) => println!("{}", d.display()),
-                    None => println!(
-                        "{}",
-                        tc.target_libdir(&t.triple).join("self-contained").display()
-                    ),
-                }
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        c if CARGO_COMMANDS.contains(&c) => run_cargo(c, args),
+        "-h" | "--help" => Ok(CliAction::Help(USAGE)),
+        "help" => parse_help(args),
+        "-V" | "--version" => Ok(CliAction::Version),
+        "sysroot" => parse_sysroot(args),
+        "env" => parse_env(args),
+        c if CARGO_COMMANDS.contains(&c) => parse_cargo(c, args),
         other => bail!("unknown command `{other}`\n\n{USAGE}"),
     }
 }
 
-/// Pull every `--target X` / `--target=X` out of the cargo arguments, and
-/// whether one of them was universal2.
-fn take_targets(args: &[String]) -> Result<(Vec<Target>, Vec<String>, bool)> {
-    let (mut specs, mut rest) = (Vec::new(), Vec::new());
-    let mut it = args.iter();
+fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
+    let mut it = args.into_iter();
+    let Some(topic) = it.next() else {
+        return Ok(CliAction::Help(USAGE));
+    };
+    if let Some(extra) = it.next() {
+        bail!(
+            "unexpected argument `{}` for `help`",
+            extra.to_string_lossy()
+        );
+    }
+    let topic = topic
+        .into_string()
+        .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
+    match topic.as_str() {
+        "env" => Ok(CliAction::Help(ENV_USAGE)),
+        "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
+        c if CARGO_COMMANDS.contains(&c) => Ok(CliAction::CargoPassthrough {
+            subcommand: c.to_string(),
+            args: vec![OsString::from("--help")],
+        }),
+        other => bail!("unknown command `{other}`\n\n{USAGE}"),
+    }
+}
+
+fn parse_sysroot(args: Vec<OsString>) -> Result<CliAction> {
+    let mut specs = Vec::new();
+    let mut it = args.into_iter();
     while let Some(a) = it.next() {
-        if a == "--" {
-            rest.push(a.clone());
-            rest.extend(it.by_ref().cloned());
-            break;
+        if a == "-h" || a == "--help" {
+            return Ok(CliAction::Help(SYSROOT_USAGE));
         } else if a == "--target" {
-            specs.push(it.next().context("--target needs a value")?.as_str());
-        } else if let Some(v) = a.strip_prefix("--target=") {
-            specs.push(v);
+            let v = it.next().context("--target needs a value")?;
+            specs.push(os_to_utf8(&v, "--target")?);
+        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
+            specs.push(os_to_utf8(v, "--target")?);
         } else {
-            rest.push(a.clone());
+            bail!(
+                "unexpected argument `{}` for `sysroot`\n\n{SYSROOT_USAGE}",
+                a.to_string_lossy()
+            );
         }
     }
     if specs.is_empty() {
         bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
     }
-    let universal = specs.contains(&UNIVERSAL2);
-    let mut targets: Vec<Target> = Vec::new();
-    for spec in specs {
-        let expanded = if spec == UNIVERSAL2 {
-            vec!["aarch64-apple-darwin", "x86_64-apple-darwin"]
-        } else {
-            vec![spec]
-        };
-        for s in expanded {
-            let t = Target::parse(s)?;
-            if !targets.iter().any(|x| x.triple == t.triple) {
-                targets.push(t);
-            }
-        }
-    }
-    Ok((targets, rest, universal))
+    let (targets, _) = expand_targets(&specs)?;
+    Ok(CliAction::Sysroot { targets })
 }
 
-/// The value of `--manifest-path` among cargo's arguments.
-fn manifest_path(args: &[String]) -> Option<String> {
-    let mut it = args.iter().take_while(|a| *a != "--");
+fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
+    let mut specs = Vec::new();
+    let mut shell = Shell::Sh;
+    let mut manifest_path = None;
+    let mut it = args.into_iter();
     while let Some(a) = it.next() {
-        if a == "--manifest-path" {
-            return it.next().cloned();
-        }
-        if let Some(v) = a.strip_prefix("--manifest-path=") {
-            return Some(v.to_string());
+        if a == "-h" || a == "--help" {
+            return Ok(CliAction::Help(ENV_USAGE));
+        } else if a == "--target" {
+            let v = it.next().context("--target needs a value")?;
+            specs.push(os_to_utf8(&v, "--target")?);
+        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
+            specs.push(os_to_utf8(v, "--target")?);
+        } else if a == "--shell" {
+            let v = it.next().context("--shell needs a value")?;
+            shell = Shell::parse(&os_to_utf8(&v, "--shell")?)?;
+        } else if let Some(v) = strip_os_prefix(&a, "--shell=") {
+            shell = Shell::parse(&os_to_utf8(v, "--shell")?)?;
+        } else if a == "--manifest-path" {
+            let v = it.next().context("--manifest-path needs a value")?;
+            manifest_path = Some(PathBuf::from(v));
+        } else if let Some(v) = strip_os_prefix(&a, "--manifest-path=") {
+            manifest_path = Some(PathBuf::from(v));
+        } else {
+            bail!(
+                "unexpected argument `{}` for `env`\n\n{ENV_USAGE}",
+                a.to_string_lossy()
+            );
         }
     }
-    None
+    if specs.is_empty() {
+        bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
+    }
+    let (targets, _) = expand_targets(&specs)?;
+    Ok(CliAction::Env {
+        targets,
+        shell,
+        manifest_path,
+    })
+}
+
+fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
+    if args
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "-h" || a == "--help")
+    {
+        return Ok(CliAction::CargoPassthrough {
+            subcommand: subcommand.to_string(),
+            args,
+        });
+    }
+
+    let mut specs = Vec::new();
+    let mut rest = Vec::new();
+    let mut manifest_path = None;
+    let mut user_message_format = None;
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            rest.push(a);
+            rest.extend(it);
+            break;
+        } else if a == "--target" {
+            let v = it.next().context("--target needs a value")?;
+            specs.push(os_to_utf8(&v, "--target")?);
+        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
+            specs.push(os_to_utf8(v, "--target")?);
+        } else if a == "--manifest-path" {
+            let v = it.next().context("--manifest-path needs a value")?;
+            manifest_path = Some(PathBuf::from(&v));
+            rest.push(a);
+            rest.push(v);
+        } else if let Some(v) = strip_os_prefix(&a, "--manifest-path=") {
+            manifest_path = Some(PathBuf::from(v));
+            rest.push(a);
+        } else if a == "--message-format" {
+            let v = it.next().context("--message-format needs a value")?;
+            user_message_format = Some(os_to_utf8(&v, "--message-format")?);
+            rest.push(a);
+            rest.push(v);
+        } else if let Some(v) = strip_os_prefix(&a, "--message-format=") {
+            user_message_format = Some(os_to_utf8(v, "--message-format")?);
+            rest.push(a);
+        } else {
+            rest.push(a);
+        }
+    }
+    if specs.is_empty() {
+        bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
+    }
+    let (targets, universal) = expand_targets(&specs)?;
+    Ok(CliAction::Cargo {
+        subcommand: subcommand.to_string(),
+        targets,
+        rest,
+        universal,
+        manifest_path,
+        user_message_format,
+    })
 }
 
 fn cargo() -> OsString {
@@ -173,14 +344,14 @@ fn cargo() -> OsString {
 }
 
 /// The cargo target directory, where the wrapper links live.
-fn target_dir(manifest: Option<&str>) -> Result<PathBuf> {
+fn target_dir(manifest: Option<&Path>) -> Result<PathBuf> {
     if let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
         return Ok(std::path::absolute(PathBuf::from(d))?);
     }
     let mut cmd = Command::new(cargo());
     cmd.args(["metadata", "--no-deps", "--format-version", "1"]);
     if let Some(m) = manifest {
-        cmd.args(["--manifest-path", m]);
+        cmd.arg("--manifest-path").arg(m);
     }
     let out = cmd.output().context("failed to run `cargo metadata`")?;
     if !out.status.success() {
@@ -241,93 +412,48 @@ fn json_string(json: &str) -> Option<(String, &str)> {
     None
 }
 
-/// Everything plain cargo needs to build for `targets`.
-struct Setup {
-    env: Vec<(String, String)>,
-    rustflags: Vec<String>,
-}
-
-fn setup(tc: &Toolchain, targets: &[Target], wrapper_root: &Path) -> Result<Setup> {
-    let mut env = Vec::new();
-    let mut rustflags = Vec::new();
+fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
+    let tc = Toolchain::detect()?;
     for t in targets {
-        let sysroot = cross_sysroot::prepare(tc, t)?;
-        let dir = wrapper_root.join(t.spec());
-        let config = wrapper::Config::new(tc, &sysroot);
-        wrapper::create(&dir, &config)?;
-        let exe = |tool: &str| {
-            dir.join(if cfg!(windows) {
-                format!("{tool}.exe")
-            } else {
-                tool.to_string()
-            })
-            .display()
-            .to_string()
-        };
-        let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
-        let lower = t.triple.replace('-', "_");
-        env.push((format!("CARGO_TARGET_{upper}_LINKER"), exe("cc")));
-        env.push((format!("CC_{lower}"), exe("cc")));
-        env.push((format!("CXX_{lower}"), exe("c++")));
-        env.push((format!("AR_{lower}"), exe("ar")));
-        env.push((format!("RANLIB_{lower}"), exe("ranlib")));
-        // We build and ship libc++ for every target.
-        env.push((format!("CXXSTDLIB_{lower}"), "c++".into()));
-        match t.libc {
-            Libc::Musl | Libc::Mingw => rustflags.push("-Clink-self-contained=yes".to_string()),
-            Libc::Darwin if std::env::var_os("SDKROOT").is_none() => {
-                // Use the generated SDK on every host. Otherwise rustc asks
-                // xcrun, which fails off macOS, and on macOS picks Xcode's
-                // SDK, whose .tbd files rust-lld may not be able to read.
-                // A user-set SDKROOT (needed for frameworks) wins.
-                env.push((
-                    "SDKROOT".into(),
-                    sysroot.dir.as_ref().unwrap().display().to_string(),
-                ));
-            }
-            _ => {}
+        let sr = cross_sysroot::prepare(&tc, &t)?;
+        match sr.dir {
+            Some(d) => println!("{}", d.display()),
+            None => println!(
+                "{}",
+                tc.target_libdir(&t.triple).join("self-contained").display()
+            ),
         }
     }
-    rustflags.dedup();
-    Ok(Setup { env, rustflags })
+    Ok(ExitCode::SUCCESS)
 }
 
-/// Existing rustflags from the environment, which ours are appended to.
-fn existing_rustflags() -> Vec<String> {
-    if let Ok(v) = std::env::var("CARGO_ENCODED_RUSTFLAGS") {
-        return v
-            .split('\x1f')
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect();
-    }
-    if let Ok(v) = std::env::var("RUSTFLAGS") {
-        return v.split_whitespace().map(String::from).collect();
-    }
-    Vec::new()
-}
-
-fn run_cargo(cmd: &str, args: Vec<String>) -> Result<ExitCode> {
-    let (targets, rest, universal) = take_targets(&args)?;
-    let tc = Toolchain::detect()?;
-    let root = target_dir(manifest_path(&rest).as_deref())?.join("cargo-portable");
-    let s = setup(&tc, &targets, &root)?;
-
+fn run_cargo(
+    cmd: &str,
+    targets: Vec<Target>,
+    rest: Vec<OsString>,
+    universal: bool,
+    manifest_path: Option<PathBuf>,
+    user_message_format: Option<String>,
+) -> Result<ExitCode> {
     // To merge universal2 output we read cargo's artifact messages, which
     // need a JSON message format. The user's own format, if JSON, is echoed.
     let merge = universal && matches!(cmd, "build" | "b");
-    let user_format = rest
-        .iter()
-        .take_while(|a| *a != "--")
-        .find_map(|a| a.strip_prefix("--message-format"));
-    if merge && user_format.is_some_and(|f| !f.contains("json")) {
+    if merge
+        && user_message_format
+            .as_deref()
+            .is_some_and(|f| !f.contains("json"))
+    {
         bail!("{UNIVERSAL2} needs a JSON --message-format, or none");
     }
+
+    let tc = Toolchain::detect()?;
+    let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
+    let s = Setup::prepare(&tc, &targets, &root)?;
 
     let mut c = Command::new(cargo());
     c.arg(cmd);
     if merge {
-        if user_format.is_none() {
+        if user_message_format.is_none() {
             c.arg("--message-format=json-render-diagnostics");
         }
         c.stdout(Stdio::piped());
@@ -336,19 +462,13 @@ fn run_cargo(cmd: &str, args: Vec<String>) -> Result<ExitCode> {
         c.args(["--target", &t.triple]);
     }
     c.args(&rest);
-    c.envs(s.env.iter().map(|(k, v)| (k, v)));
-    if !s.rustflags.is_empty() {
-        let mut flags = existing_rustflags();
-        flags.extend(s.rustflags);
-        c.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
-        c.env_remove("RUSTFLAGS");
-    }
+    s.apply(&mut c);
     let mut child = c.spawn().context("failed to run cargo")?;
     let mut artifacts = Vec::new();
     if let Some(out) = child.stdout.take() {
         for line in BufReader::new(out).lines() {
             let line = line?;
-            if user_format.is_some() {
+            if user_message_format.is_some() {
                 println!("{line}");
             }
             if line.contains("\"reason\":\"compiler-artifact\"") {
@@ -358,75 +478,34 @@ fn run_cargo(cmd: &str, args: Vec<String>) -> Result<ExitCode> {
     }
     let status = child.wait().context("failed to run cargo")?;
     if status.success() && merge {
-        merge_universal2(&artifacts)?;
+        for out in cargo_portable::merge_universal2(&artifacts)? {
+            eprintln!("{:>12} {}", "Universal2", out.display());
+        }
     }
     Ok(ExitCode::from(
         status.code().unwrap_or(1).clamp(0, 255) as u8
     ))
 }
 
-/// lipo each aarch64-apple-darwin executable, dylib and static library with
-/// its x86_64 twin into the same place under `universal2-apple-darwin`.
-fn merge_universal2(artifacts: &[String]) -> Result<()> {
-    for f in artifacts.iter().map(Path::new) {
-        let ext = f.extension().and_then(|e| e.to_str());
-        if !matches!(ext, None | Some("dylib" | "a")) || !f.is_file() {
-            continue;
-        }
-        let Some(arm_dir) = f
-            .ancestors()
-            .find(|a| a.file_name().is_some_and(|n| n == "aarch64-apple-darwin"))
-        else {
-            continue;
-        };
-        let rel = f.strip_prefix(arm_dir)?;
-        let target_dir = arm_dir.parent().context("target dir")?;
-        let x86 = target_dir.join("x86_64-apple-darwin").join(rel);
-        let out = target_dir.join(UNIVERSAL2).join(rel);
-        let mut fat = fat_macho::FatWriter::new();
-        fat.add_file(&x86)?;
-        fat.add_file(f)?;
-        std::fs::create_dir_all(out.parent().context("output dir")?)?;
-        fat.write_to_file(&out)?;
-        eprintln!("{:>12} {}", "Universal2", out.display());
-    }
-    Ok(())
-}
-
-fn print_env(args: Vec<String>) -> Result<ExitCode> {
-    let mut shell = "sh".to_string();
-    let mut filtered = Vec::new();
-    let mut it = args.into_iter();
-    while let Some(a) = it.next() {
-        if a == "--shell" {
-            shell = it.next().context("--shell needs a value")?;
-        } else if let Some(v) = a.strip_prefix("--shell=") {
-            shell = v.into();
-        } else {
-            filtered.push(a);
-        }
-    }
-    let (targets, rest, _) = take_targets(&filtered)?;
+fn print_env(
+    targets: Vec<Target>,
+    shell: Shell,
+    manifest_path: Option<PathBuf>,
+) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
-    let root = target_dir(manifest_path(&rest).as_deref())?.join("cargo-portable");
-    let s = setup(&tc, &targets, &root)?;
-    let mut vars = s.env;
-    if !s.rustflags.is_empty() {
-        let mut flags = existing_rustflags();
-        flags.extend(s.rustflags);
-        vars.push(("CARGO_ENCODED_RUSTFLAGS".into(), flags.join("\x1f")));
-    }
-    for (k, v) in vars {
-        match shell.as_str() {
-            "fish" => println!("set -gx {k} {};", sh_quote(&v)),
-            "powershell" | "pwsh" => println!(
+    let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
+    let s = Setup::prepare(&tc, &targets, &root)?;
+    for (k, v) in s.env_vars() {
+        match shell {
+            Shell::Fish => println!("set -gx {k} {};", sh_quote(&v)),
+            Shell::Powershell => println!(
                 "$env:{k} = \"{}\"",
                 v.replace('`', "``")
                     .replace('"', "`\"")
                     .replace('$', "`$")
                     .replace('\x1f', "`u{1f}")
             ),
-            _ => println!("export {k}={}", sh_quote(&v)),
+            Shell::Sh => println!("export {k}={}", sh_quote(&v)),
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -455,6 +534,10 @@ fn sh_quote(s: &str) -> String {
 mod tests {
     use super::*;
 
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
     #[test]
     fn reads_cargo_metadata_target_dir() {
         let json = r#"{"packages":[],"target_directory":"C:\\work\\t \"x\"\u00e9","version":1}"#;
@@ -465,44 +548,276 @@ mod tests {
     }
 
     #[test]
-    fn targets_are_split_from_cargo_args() {
-        let a: Vec<String> = [
+    fn reads_artifact_filenames() {
+        let line = r#"{"reason":"compiler-artifact","filenames":["/t/a b/lib\"x\".a","/t/libx.rlib"],"executable":null}"#;
+        assert_eq!(
+            json_string_array(line, "filenames"),
+            ["/t/a b/lib\"x\".a", "/t/libx.rlib"]
+        );
+    }
+
+    #[test]
+    fn parse_cli_handles_prefix_and_missing_subcommand() {
+        assert_eq!(parse_cli(os(&[])).unwrap(), CliAction::UsageError);
+        assert_eq!(parse_cli(os(&["portable"])).unwrap(), CliAction::UsageError);
+        assert_eq!(
+            parse_cli(os(&["portable", "--version"])).unwrap(),
+            CliAction::Version
+        );
+        assert!(parse_cli(os(&["portable", "unknown"])).is_err());
+    }
+
+    #[test]
+    fn parse_cli_preserves_double_dash_and_trailing_args() {
+        let action = parse_cli(os(&[
+            "portable",
+            "test",
             "--release",
             "--target",
             "aarch64-unknown-linux-gnu.2.28",
             "--",
             "--target",
             "x",
-        ]
-        .map(String::from)
-        .into();
-        let (t, rest, universal) = take_targets(&a).unwrap();
-        assert_eq!(t[0].triple, "aarch64-unknown-linux-gnu");
-        assert_eq!(rest, ["--release", "--", "--target", "x"]);
-        assert!(!universal);
-    }
-
-    #[test]
-    fn universal2_builds_both_macos_targets_once() {
-        let a: Vec<String> = [
-            "--target=universal2-apple-darwin",
-            "--target",
-            "x86_64-apple-darwin",
-        ]
-        .map(String::from)
-        .into();
-        let (t, _, universal) = take_targets(&a).unwrap();
-        let triples: Vec<_> = t.iter().map(|t| t.triple.as_str()).collect();
-        assert_eq!(triples, ["aarch64-apple-darwin", "x86_64-apple-darwin"]);
-        assert!(universal);
-    }
-
-    #[test]
-    fn reads_artifact_filenames() {
-        let line = r#"{"reason":"compiler-artifact","filenames":["/t/a b/lib\"x\".a","/t/libx.rlib"],"executable":null}"#;
+            "--help",
+        ]))
+        .unwrap();
         assert_eq!(
-            json_string_array(line, "filenames"),
-            ["/t/a b/lib\"x\".a", "/t/libx.rlib"]
+            action,
+            CliAction::Cargo {
+                subcommand: "test".into(),
+                targets: vec![Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap()],
+                rest: os(&["--release", "--", "--target", "x", "--help"]),
+                universal: false,
+                manifest_path: None,
+                user_message_format: None,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_cli_extracts_message_format_both_forms() {
+        let spaced = parse_cli(os(&[
+            "build",
+            "--target=universal2-apple-darwin",
+            "--message-format",
+            "json",
+        ]))
+        .unwrap();
+        assert_eq!(
+            spaced,
+            CliAction::Cargo {
+                subcommand: "build".into(),
+                targets: vec![
+                    Target::parse("aarch64-apple-darwin").unwrap(),
+                    Target::parse("x86_64-apple-darwin").unwrap(),
+                ],
+                rest: os(&["--message-format", "json"]),
+                universal: true,
+                manifest_path: None,
+                user_message_format: Some("json".into()),
+            }
+        );
+
+        let eq_short = parse_cli(os(&[
+            "build",
+            "--target=universal2-apple-darwin",
+            "--message-format=short",
+        ]))
+        .unwrap();
+        match eq_short {
+            CliAction::Cargo {
+                rest,
+                user_message_format,
+                ..
+            } => {
+                assert_eq!(rest, os(&["--message-format=short"]));
+                assert_eq!(user_message_format.as_deref(), Some("short"));
+            }
+            other => panic!("expected Cargo, got {other:?}"),
+        }
+
+        let eq_json = parse_cli(os(&[
+            "build",
+            "--target=universal2-apple-darwin",
+            "--message-format=json-diagnostic-rendered-ansi",
+        ]))
+        .unwrap();
+        match eq_json {
+            CliAction::Cargo {
+                rest,
+                user_message_format,
+                ..
+            } => {
+                assert_eq!(
+                    rest,
+                    os(&["--message-format=json-diagnostic-rendered-ansi"])
+                );
+                assert_eq!(
+                    user_message_format.as_deref(),
+                    Some("json-diagnostic-rendered-ansi")
+                );
+            }
+            other => panic!("expected Cargo, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_cli_sysroot_rejects_unknown_args() {
+        assert!(
+            parse_cli(os(&[
+                "sysroot",
+                "--target",
+                "x86_64-unknown-linux-musl",
+                "--release",
+            ]))
+            .is_err()
+        );
+        assert!(parse_cli(os(&["sysroot", "extra"])).is_err());
+        let ok = parse_cli(os(&["sysroot", "--target=x86_64-unknown-linux-musl"])).unwrap();
+        assert_eq!(
+            ok,
+            CliAction::Sysroot {
+                targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
+            }
+        );
+    }
+
+    #[test]
+    fn parse_cli_env_validates_shell_and_unknown_args() {
+        for (name, expected) in [
+            ("sh", Shell::Sh),
+            ("fish", Shell::Fish),
+            ("powershell", Shell::Powershell),
+            ("pwsh", Shell::Powershell),
+        ] {
+            let action = parse_cli(os(&[
+                "env",
+                "--target",
+                "x86_64-unknown-linux-musl",
+                "--shell",
+                name,
+                "--manifest-path=/tmp/Cargo.toml",
+            ]))
+            .unwrap();
+            assert_eq!(
+                action,
+                CliAction::Env {
+                    targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
+                    shell: expected,
+                    manifest_path: Some(PathBuf::from("/tmp/Cargo.toml")),
+                }
+            );
+        }
+
+        assert!(
+            parse_cli(os(&[
+                "env",
+                "--target",
+                "x86_64-unknown-linux-musl",
+                "--shell",
+                "zsh",
+            ]))
+            .is_err()
+        );
+        assert!(
+            parse_cli(os(&[
+                "env",
+                "--target",
+                "x86_64-unknown-linux-musl",
+                "--unknown",
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parse_cli_help_forms_and_cargo_passthrough() {
+        assert_eq!(parse_cli(os(&["-h"])).unwrap(), CliAction::Help(USAGE));
+        assert_eq!(parse_cli(os(&["--help"])).unwrap(), CliAction::Help(USAGE));
+        assert_eq!(parse_cli(os(&["help"])).unwrap(), CliAction::Help(USAGE));
+        assert_eq!(
+            parse_cli(os(&["env", "--help"])).unwrap(),
+            CliAction::Help(ENV_USAGE)
+        );
+        assert_eq!(
+            parse_cli(os(&["env", "-h"])).unwrap(),
+            CliAction::Help(ENV_USAGE)
+        );
+        assert_eq!(
+            parse_cli(os(&["sysroot", "--help"])).unwrap(),
+            CliAction::Help(SYSROOT_USAGE)
+        );
+        assert_eq!(
+            parse_cli(os(&["help", "env"])).unwrap(),
+            CliAction::Help(ENV_USAGE)
+        );
+        assert_eq!(
+            parse_cli(os(&["help", "sysroot"])).unwrap(),
+            CliAction::Help(SYSROOT_USAGE)
+        );
+        assert_eq!(
+            parse_cli(os(&["build", "--help"])).unwrap(),
+            CliAction::CargoPassthrough {
+                subcommand: "build".into(),
+                args: os(&["--help"]),
+            }
+        );
+        assert_eq!(
+            parse_cli(os(&["build", "--release", "-h"])).unwrap(),
+            CliAction::CargoPassthrough {
+                subcommand: "build".into(),
+                args: os(&["--release", "-h"]),
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parse_cli_preserves_non_utf8_manifest_path_and_cargo_args() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let raw_path = OsString::from_vec(b"/tmp/bad\xff/Cargo.toml".to_vec());
+        let raw_eq = OsString::from_vec(b"--manifest-path=/tmp/bad\xff/Cargo.toml".to_vec());
+        let raw_extra = OsString::from_vec(b"arg\xff".to_vec());
+
+        let env_action = parse_cli(vec![
+            OsString::from("env"),
+            OsString::from("--target=x86_64-unknown-linux-musl"),
+            raw_eq.clone(),
+        ])
+        .unwrap();
+        assert_eq!(
+            env_action,
+            CliAction::Env {
+                targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
+                shell: Shell::Sh,
+                manifest_path: Some(PathBuf::from(&raw_path)),
+            }
+        );
+
+        let cargo_action = parse_cli(vec![
+            OsString::from("build"),
+            OsString::from("--target"),
+            OsString::from("x86_64-unknown-linux-musl"),
+            OsString::from("--manifest-path"),
+            raw_path.clone(),
+            raw_extra.clone(),
+        ])
+        .unwrap();
+        assert_eq!(
+            cargo_action,
+            CliAction::Cargo {
+                subcommand: "build".into(),
+                targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
+                rest: vec![
+                    OsString::from("--manifest-path"),
+                    raw_path.clone(),
+                    raw_extra
+                ],
+                universal: false,
+                manifest_path: Some(PathBuf::from(raw_path)),
+                user_message_format: None,
+            }
         );
     }
 }
