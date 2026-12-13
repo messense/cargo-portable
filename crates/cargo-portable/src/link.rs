@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use cross_sysroot::{Libc, Target};
+use cross_sysroot::{GlibcVersion, Libc, Target};
 
 /// What the link driver knows beyond the command line.
 pub struct LinkEnv<'a> {
@@ -202,6 +202,18 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             .map(|d| format!("-L{}", d.display())),
     );
     out.extend(user);
+    // rust-lld puts .ARM.exidx between .rel.dyn and .rel.plt. With BIND_NOW,
+    // ld.so before glibc 2.23 (bug 14341) reads them as one table and treats
+    // unwind entries as relocations, so fall back to lazy binding there.
+    if let Libc::Glibc(v) = env.target.libc {
+        let arch = env.target.arch();
+        if !is_static
+            && v < GlibcVersion::new(2, 23, 0)
+            && (arch.starts_with("arm") || arch.starts_with("thumb"))
+        {
+            out.extend(["-z".to_string(), "lazy".to_string()]);
+        }
+    }
     Ok(out)
 }
 
