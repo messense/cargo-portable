@@ -111,8 +111,9 @@ build_driver() {
     *windows*) sys=Windows ;;
     esac
     work=$(mktemp -d)
-    # shellcheck disable=SC1090 # the wrappers' variables
-    source <(cd "$fixtures/hello" && PATH=$2 cargo portable env --target "$1")
+    # The wrappers' variables. Not `source <(...)`: macOS's bash 3.2 reads
+    # nothing from a process substitution there.
+    eval "$(cd "$fixtures/hello" && PATH=$2 cargo portable env --target "$1")"
     cc=CC_${triple//-/_} cxx=CXX_${triple//-/_} ar=AR_${triple//-/_}
     if (cd "$work" && "${!cxx}" "$fixtures/cdriver/main.cpp" "$fixtures/cdriver/util.c" -o "onestep$ext"); then
         cp "$work/onestep$ext" "$3/onestep--$1$ext"
