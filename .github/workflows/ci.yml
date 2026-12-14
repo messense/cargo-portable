@@ -19,9 +19,10 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
-  # The header pack is built from this zig release; keep it in sync with
-  # crates/cross-sysroot/src/data.rs.
+  # The header pack is built from this zig release (the -zig hosts install
+  # it from PyPI); keep both in sync with crates/cross-sysroot/src/data.rs.
   ZIG_VERSION: 0.17.1
+  PACK_VERSION: 0.17.1-2
 
 jobs:
   lint:
@@ -57,15 +58,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/pack
-          key: header-pack-${{ env.ZIG_VERSION }}-${{ hashFiles('scripts/build-header-pack.py') }}
+          key: header-pack-${{ env.PACK_VERSION }}-${{ hashFiles('scripts/build-header-pack.py') }}
       - name: Build header pack
         if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 -I scripts/build-header-pack.py "$ZIG_VERSION" .cache/pack
+        run: python3 -I scripts/build-header-pack.py "$PACK_VERSION" .cache/pack
       # The pack must be reproducible, so anyone can check the published one.
-      - name: Check the pinned sha256
-        run: |
-          pinned=$(sed -n 's/^pub const SHA256: &str = "\([0-9a-f]*\)";$/\1/p' crates/cross-sysroot/src/data.rs)
-          echo "$pinned  .cache/pack/cross-sysroot-data-$ZIG_VERSION.tar.xz" | sha256sum -c
+      - name: Check the pinned sha256s
+        run: scripts/check-header-pack.sh .cache/pack
       - uses: actions/upload-artifact@v4
         with:
           name: header-pack
@@ -96,7 +95,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
-      CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack/cross-sysroot-data-0.17.1.tar.xz
+      CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable

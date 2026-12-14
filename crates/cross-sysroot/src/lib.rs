@@ -136,7 +136,7 @@ pub fn mingw_import_lib(rust_lld: &Path, target: &Target, name: &str) -> Result<
         "aarch64" => ("aarch64", "arm64"),
         _ => return Ok(None),
     };
-    let def = data::dir()?
+    let def = data::part("windows")?
         .join("mingw")
         .join(arch)
         .join(format!("{}.def", name.to_ascii_lowercase()));

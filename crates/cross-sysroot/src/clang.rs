@@ -57,16 +57,17 @@ impl Clang {
         cmd
     }
 
-    /// The flags that point clang at the target and the pack's headers.
-    pub fn target_flags(&self, pack: &Path, target: &Target, cxx: bool) -> Result<Vec<String>> {
+    /// The flags that point clang at the target and the pack's headers:
+    /// the target OS's part, and for C++ the libcxx part.
+    pub fn target_flags(&self, target: &Target, libcxx: Option<&Path>) -> Result<Vec<String>> {
         let shims = match target.libc {
             Libc::Darwin => Some(darwin_shims()?),
             _ => None,
         };
         Ok(target_flags(
-            pack,
+            &data::part(target.pack_part())?,
+            libcxx,
             target,
-            cxx,
             self.zig_builtins.as_deref(),
             shims.as_deref(),
         ))
@@ -88,9 +89,13 @@ impl Clang {
         if cxx {
             self.check_cxx_version(target)?;
         }
-        let pack = data::dir()?;
+        let libcxx = if cxx {
+            Some(data::part("libcxx")?)
+        } else {
+            None
+        };
         let mut cmd = self.command();
-        cmd.args(self.target_flags(&pack, target, cxx)?);
+        cmd.args(self.target_flags(target, libcxx.as_deref())?);
         Ok(cmd)
     }
 
@@ -216,9 +221,10 @@ fn musl_arch(arch: &str) -> &str {
     }
 }
 
-/// The libc include directories for `target`, most specific first.
-pub fn libc_include_dirs(pack: &Path, target: &Target) -> Vec<PathBuf> {
-    let inc = pack.join("include");
+/// The libc include directories for `target` in its OS's part of the
+/// header pack, most specific first.
+pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
+    let inc = libc.join("include");
     let arch = target.arch();
     let names: Vec<String> = match target.libc {
         Libc::Glibc(_) => {
@@ -302,9 +308,9 @@ fn darwin_shims() -> Result<PathBuf> {
 }
 
 fn target_flags(
-    pack: &Path,
+    libc: &Path,
+    libcxx: Option<&Path>,
     target: &Target,
-    cxx: bool,
     builtins: Option<&Path>,
     shims: Option<&Path>,
 ) -> Vec<String> {
@@ -312,12 +318,12 @@ fn target_flags(
         format!("--target={}", target.clang_triple()),
         "-nostdlibinc".to_string(),
     ];
-    if cxx {
+    if let Some(libcxx) = libcxx {
         // libc++'s headers wrap the libc ones, so they must come first.
         f.push("-nostdinc++".into());
         for d in ["libcxx/include", "libcxxabi/include"] {
             f.push("-isystem".into());
-            f.push(pack.join(d).display().to_string());
+            f.push(libcxx.join(d).display().to_string());
         }
         f.extend(libcxx_defines(target));
     }
@@ -330,7 +336,7 @@ fn target_flags(
         f.push("-isystem".into());
         f.push(d.display().to_string());
     }
-    for d in libc_include_dirs(pack, target) {
+    for d in libc_include_dirs(libc, target) {
         f.push("-idirafter".into());
         f.push(d.display().to_string());
     }
@@ -393,14 +399,20 @@ mod tests {
             std::fs::create_dir_all(pack.join(d)).unwrap();
         }
         let t = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
-        let f = target_flags(&pack, &t, true, Some(Path::new("/zig/lib/include")), None);
+        let f = target_flags(
+            &pack,
+            Some(Path::new("/libcxx")),
+            &t,
+            Some(Path::new("/zig/lib/include")),
+            None,
+        );
         let pos = |s: &str| f.iter().position(|a| a.ends_with(s)).unwrap();
         assert!(pos("libcxx/include") < pos("/zig/lib/include"));
         assert!(pos("/zig/lib/include") < pos("aarch64-linux-gnu"));
         assert!(pos("aarch64-linux-gnu") < pos("generic-glibc"));
         assert!(f.contains(&"-D__GLIBC_MINOR__=28".to_string()));
         assert!(
-            !target_flags(&pack, &t, false, None, None)
+            !target_flags(&pack, None, &t, None, None)
                 .iter()
                 .any(|a| a.contains("libcxx"))
         );

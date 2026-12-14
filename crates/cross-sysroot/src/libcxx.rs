@@ -14,12 +14,14 @@ use crate::{GlibcVersion, Libc, Target, ar, cache, clang, data};
 /// cc-rs's `-lc++` is enough) and `libc++abi.a`.
 pub fn prepare(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
     clang.check_cxx_version(target)?;
-    let pack = data::dir()?;
+    let pack = data::part("libcxx")?;
+    let libc = data::part(target.pack_part())?;
     let key = format!(
-        "libcxx/{}-{}-{}-{}",
+        "libcxx/{}-{}-{}-{}-{}",
         target.spec(),
         crate::VERSION,
-        data::id(&pack),
+        data::id(&pack, "libcxx"),
+        data::id(&libc, target.pack_part()),
         cache::hash(clang.version()?.as_bytes())
     );
     cache::entry(&key, |out| build(clang, &pack, target, out))
@@ -46,7 +48,7 @@ fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Resu
         .filter(|f| f != "src/cxa_noexception.cpp")
         .collect();
 
-    let mut common = clang.target_flags(pack, target, true)?;
+    let mut common = clang.target_flags(target, Some(pack))?;
     common.extend(
         [
             "-w",

@@ -15,7 +15,8 @@ For each target it prepares, and caches:
 - `x86_64-pc-windows-gnu`: rust-mingw's import libraries, checked against
   their published sha256, with the helpers newer mingw-w64 headers expect;
 - for C and C++: clang flags pointing at a header pack built from a pinned
-  zig release, and libc++/libc++abi built once per target.
+  zig release, downloaded per OS, and libc++/libc++abi built once per
+  target.
 
 Everything is assembled with `rustc --emit=obj` and `global_asm!`, so no
 binutils, gcc or cross toolchain is needed.

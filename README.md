@@ -126,10 +126,13 @@ clang: `$CLANG`, else the newest `clang-NN` on `PATH`, else `clang`, else
 package (`pip install ziglang`). Any
 stock clang works for C, and clang 20 or newer (Apple clang 17 or newer, zig 0.15 or newer) for
 C++, whose libc++ needs it; it gets the target triple, `-nostdlibinc` and the header
-pack's include directories. The header pack (about 9 MB, built from a pinned
-zig release by `scripts/build-header-pack.py`) downloads on the first C build.
-For C++, libc++ and libc++abi are built from the pack's sources once per
-target and libc version (about 15 seconds on 4 cores) and cached.
+pack's include directories. The header pack is built from a pinned zig
+release by `scripts/build-header-pack.py` and split into parts, one per OS
+plus libc++'s sources, so the first C build for a target downloads only its
+OS's headers (about 2 MB for Linux, 0.7 MB for macOS and 5.5 MB for
+Windows) and the first C++ build another 1.1 MB. For C++, libc++ and
+libc++abi are built from the pack's sources once per target and libc version
+(about 15 seconds on 4 cores) and cached.
 
 Rust's windows-gnu target links `msvcrt.dll`, so C code for it compiles
 against msvcrt (`__MSVCRT_VERSION__=0x600`), and cargo-portable adds the
@@ -147,8 +150,8 @@ that uses one of its COM GUIDs fails to link, naming it.
 | --- | --- |
 | `CLANG` | clang to use, or a `zig` executable to run as `zig clang` |
 | `CARGO_PORTABLE_CACHE_DIR` | cache location |
-| `CARGO_PORTABLE_DATA` | a local header pack (`.tar.xz` or unpacked directory) instead of downloading |
-| `CARGO_PORTABLE_DATA_URL` | another URL for the header pack |
+| `CARGO_PORTABLE_DATA` | a directory holding the header pack's `.tar.xz` parts, or the parts unpacked, instead of downloading |
+| `CARGO_PORTABLE_DATA_URL` | another base URL for the header pack's parts |
 | `CARGO_PORTABLE_RUST_MINGW` | a local `rust-mingw-*.tar.xz` instead of downloading |
 | `CARGO_PORTABLE_VERBOSE` | print each `rust-lld` command |
 

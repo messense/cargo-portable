@@ -78,16 +78,14 @@ done_step
 
 step "C/C++ header pack"
 # Built like CI does, from the zig release pinned in data.rs, and checked
-# against the pinned sha256. $CARGO_PORTABLE_DATA points here.
+# against the pinned sha256s. $CARGO_PORTABLE_DATA points here.
 data_rs=crates/cross-sysroot/src/data.rs
-zig_version=$(sed -n 's/^pub const ZIG_VERSION: &str = "\([^"]*\)";$/\1/p' "$data_rs")
-pack_sha=$(sed -n 's/^pub const SHA256: &str = "\([0-9a-f]*\)";$/\1/p' "$data_rs")
+pack_version=$(sed -n 's/^pub const PACK_VERSION: &str = "\([^"]*\)";$/\1/p' "$data_rs")
 pack_dir=$HOME/.cache/cargo-portable-pack
-pack=$pack_dir/cross-sysroot-data-$zig_version.tar.xz
-if ! echo "$pack_sha  $pack" | sha256sum -c --status 2>/dev/null; then
-    rm -f "$pack"
-    python3 -I scripts/build-header-pack.py "$zig_version" "$pack_dir"
-    echo "$pack_sha  $pack" | sha256sum -c
+if ! scripts/check-header-pack.sh "$pack_dir" >/dev/null 2>&1; then
+    rm -rf "$pack_dir"
+    python3 -I scripts/build-header-pack.py "$pack_version" "$pack_dir"
+    scripts/check-header-pack.sh "$pack_dir"
 fi
 done_step
 

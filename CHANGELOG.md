@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The header pack is split into parts, one per OS plus libc++'s sources, so
+  a C build downloads only its target OS's headers (2 MB for Linux instead
+  of the whole 9 MB pack). `CARGO_PORTABLE_DATA` now names a directory
+  holding the parts' tarballs, or the parts unpacked, and
+  `CARGO_PORTABLE_DATA_URL` a base URL.
+
 ## 0.1.0
 
 First release.

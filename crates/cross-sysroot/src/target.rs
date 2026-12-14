@@ -570,6 +570,15 @@ impl Target {
         self.triple.ends_with("-windows-gnullvm")
     }
 
+    /// The part of the header pack with the target's C headers.
+    pub fn pack_part(&self) -> &'static str {
+        match self.libc {
+            Libc::Glibc(_) | Libc::Musl => "linux",
+            Libc::Darwin => "darwin",
+            Libc::Mingw => "windows",
+        }
+    }
+
     /// Whether the target is an ELF platform linked with `rust-lld -flavor gnu`.
     pub fn is_elf(&self) -> bool {
         matches!(self.libc, Libc::Glibc(_) | Libc::Musl)
