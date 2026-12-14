@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.1.0
+
+First release.
+
+- `cargo portable build|check|clippy|test|run|rustc|doc|install --target
+  <target>` cross compiles with only the rustup toolchain: `rustc` as the
+  assembler and `rust-lld` as the linker.
+- glibc targets at any version from 2.17 (`x86_64-unknown-linux-gnu.2.17`),
+  with stub libraries generated from glibc's ABI lists, for x86_64, aarch64,
+  armv7, i686, powerpc64le, s390x, riscv64gc and loongarch64.
+- musl, macOS (`aarch64`, `x86_64` and `universal2-apple-darwin`) and
+  `x86_64-pc-windows-gnu` targets from any host.
+- C and C++ through a stock clang (C++ needs clang 20 or Apple clang 17) or
+  zig's bundled one, with a header pack built from zig 0.17.1 and libc++
+  built per target.
+- `cc`, `c++`, `ar` and `ranlib` wrappers that also work as plain compilers
+  for CMake, autotools and other build systems.
+- `cargo portable env` prints the environment for plain cargo, CI scripts
+  and maturin; `cargo portable sysroot` prints a target's sysroot.

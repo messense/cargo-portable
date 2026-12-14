@@ -1,0 +1,43 @@
+# cross-sysroot
+
+Generate cross-compilation sysroots for Rust targets using only `rustc` and
+`rust-lld` from the rustup toolchain, plus an optional clang for C and C++.
+It is the library behind
+[cargo-portable](https://github.com/messense/cargo-portable).
+
+For each target it prepares, and caches:
+
+- glibc targets at any version from 2.17: stub `libc.so.6`, `libm.so.6` and
+  the other glibc libraries, exporting each symbol only at the versions that
+  release had, plus `Scrt1.o`, `crtbeginS.o`, `libc_nonshared.a` and a
+  `libgcc_s.so.1` stub;
+- macOS targets: a minimal SDK holding `libSystem.tbd`;
+- `x86_64-pc-windows-gnu`: rust-mingw's import libraries, checked against
+  their published sha256, with the helpers newer mingw-w64 headers expect;
+- for C and C++: clang flags pointing at a header pack built from a pinned
+  zig release, and libc++/libc++abi built once per target.
+
+Everything is assembled with `rustc --emit=obj` and `global_asm!`, so no
+binutils, gcc or cross toolchain is needed.
+
+```rust,no_run
+use cross_sysroot::{Target, Toolchain};
+
+fn main() -> anyhow::Result<()> {
+    let tc = Toolchain::detect()?;
+    let target = Target::parse("aarch64-unknown-linux-gnu.2.17")?;
+    let sysroot = cross_sysroot::prepare(&tc, &target)?;
+    // Pass this directory to rust-lld with -L, next to sysroot/Scrt1.o.
+    println!("{:?}", sysroot.dir);
+    Ok(())
+}
+```
+
+The cache lives in `$CARGO_PORTABLE_CACHE_DIR`, by default the platform
+cache directory plus `cargo-portable`.
+
+## License
+
+MIT. The vendored data files keep their own licenses; see `data/LICENSES`.
+The compiler-rt ports in `src/rt` keep LLVM's (Apache-2.0 WITH
+LLVM-exception).

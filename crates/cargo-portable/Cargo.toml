@@ -6,6 +6,16 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["cross-compile", "glibc", "linker", "cargo-subcommand", "toolchain"]
+categories = ["development-tools::cargo-plugins", "development-tools::build-utils"]
+
+[package.metadata.wix]
+upgrade-guid = "F49A63CD-10A8-42DD-9AF1-ACCE3169549F"
+path-guid = "54D2EF83-F300-4D6B-9A66-1431D24720D8"
+license = false
+eula = false
 
 [dependencies]
 anyhow.workspace = true

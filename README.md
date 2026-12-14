@@ -10,6 +10,22 @@ rustup target add aarch64-unknown-linux-gnu
 cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
+## Installation
+
+Prebuilt binaries for Linux, macOS and Windows are attached to each
+[GitHub release](https://github.com/messense/cargo-portable/releases):
+
+```sh
+# Linux and macOS
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/messense/cargo-portable/releases/latest/download/cargo-portable-installer.sh | sh
+# Windows
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/messense/cargo-portable/releases/latest/download/cargo-portable-installer.ps1 | iex"
+# With cargo-binstall
+cargo binstall cargo-portable
+# From source
+cargo install cargo-portable
+```
+
 The `.2.17` suffix pins the glibc version the binary needs; without it,
 glibc targets default to the oldest version Rust supports: 2.17 on most
 architectures.
@@ -44,11 +60,37 @@ The wrappers also work as plain compilers for CMake, autotools and other
 build systems: like gcc, `cc` adds the startup files and default libraries
 (libc, and libc++ for `c++`) unless given `-nostartfiles`, `-nodefaultlibs`
 or `-nostdlib`, and `cc x.c -o x` compiles with clang and links with
-`rust-lld`.
+`rust-lld`. zig's macOS headers, which the header pack uses, are a subset of
+the SDK's, so some C code does not build for macOS targets yet (jemalloc,
+for one, needs `sys/syscall.h`).
 
 Every glibc version of a target builds into the same `target/<triple>/`
 directory, so building `.2.17` after `.2.28` replaces its artifacts; use a
 separate `--target-dir` to keep both.
+
+## Use with maturin and other tools
+
+`cargo portable env` prints the environment for plain cargo, so tools that
+run cargo themselves work too. For example, a manylinux2014 wheel for
+aarch64 (glibc 2.17) from any host:
+
+```sh
+rustup target add aarch64-unknown-linux-gnu
+eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
+maturin build --release --target aarch64-unknown-linux-gnu --compatibility manylinux2014
+```
+
+## Compared with other tools
+
+| | cargo-portable | [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) | [cross](https://github.com/cross-rs/cross) |
+| --- | --- | --- | --- |
+| Needs | rustup; clang for C/C++ | zig | Docker or Podman |
+| Linker | rust-lld | zig's lld | each target's gcc |
+| glibc version | any from 2.17, per build | any from 2.17, per build | the image's |
+| C/C++ | clang with a header pack; libc++ | zig cc; libc++ | gcc; libstdc++ |
+| Targets | glibc, musl, macOS, windows-gnu | glibc, musl, macOS, windows-gnu | most Rust targets, with `cross test` under qemu |
+
+For `*-pc-windows-msvc`, use [cargo-xwin](https://github.com/rust-cross/cargo-xwin).
 
 ## How glibc pinning works
 
@@ -102,11 +144,16 @@ does not know; the generated SDK leaves that target out.
 
 ## Testing
 
-`scripts/ci-test.sh build <dir>` builds the `hello`, `ctest` and `cpptest`
-fixtures for every target, and `scripts/ci-test.sh run <dir>...` runs the
-binaries the host can run: Linux binaries under qemu-user (glibc 2.17 ones
-under CentOS 7's own `ld-2.17.so` for x86_64, i686, aarch64, armv7 and
-ppc64le) and Windows ones under wine on Linux, Darwin
+`scripts/ci-test.sh build <dir>` builds the fixtures in `tests/fixtures` for
+every target: `hello` (pure Rust, with no C toolchain on `PATH`), `rustlib`
+(`linkme` and `inventory` registries, a cdylib, and a `cargo test` binary),
+`ctest` (`ring` and bundled SQLite through cc-rs), `cpptest` (C++ with
+libc++), `cdriver` (CMake and a one-step `c++` command) and `sysdeps`
+(`libz-ng-sys` through CMake and `tikv-jemalloc-sys` through autoconf).
+`scripts/ci-test.sh run <dir>...` runs the binaries the host can run: Linux
+binaries under qemu-user (glibc 2.17 ones with CentOS 7's own `ld-2.17.so` as
+interpreter for x86_64, i686, aarch64, armv7 and ppc64le) and Windows ones
+under wine on Linux, Darwin
 binaries on macOS, Windows binaries on Windows. CI builds on Linux, macOS and
 Windows hosts and runs every host's binaries on all three;
 `.github/workflows/ci.yml` shows the setup each needs. C++ needs clang 20 or

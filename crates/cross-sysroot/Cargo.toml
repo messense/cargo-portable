@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license = "MIT AND Apache-2.0 WITH LLVM-exception"
 repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["cross-compile", "sysroot", "glibc", "libcxx", "rust-lld"]
+categories = ["development-tools::build-utils"]
 include = ["build.rs", "src/**/*", "data/**/*", "README.md"]
 
 [dependencies]
