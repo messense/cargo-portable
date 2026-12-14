@@ -236,7 +236,7 @@ changes never reuse stale cached sysroots.
 - `tests/corpus`: nightly real-world `-sys` crate suite (`aws-lc-rs`,
   `openssl-sys` vendored, `zstd-sys`, `bzip2-sys`, `libgit2-sys`, and
   glibc 2.17 `stat`/`fcntl`/`pthread`/`clock_gettime` ABI probes), run by
-  [`.github/workflows/corpus.yml`](.github/workflows/corpus.yml) alongside
+  [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) alongside
   the extended Linux C/C++ architecture matrix (`powerpc64le`, `s390x`,
   `riscv64gc`, `loongarch64`, `armv5te`).
 
