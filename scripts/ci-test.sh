@@ -160,6 +160,26 @@ build_rustlib() {
     fi
 }
 
+# check_host_fresh <PATH>: after rustlib has been built for every target,
+# building it again for the host's own triple must compile nothing. Cargo
+# applies a host triple's linker to proc macros and build scripts too, so a
+# build that set it there would rebuild them after every other target.
+check_host_fresh() {
+    local triple t log
+    triple=$(rustc -vV | sed -n 's/^host: //p')
+    for t in "${HELLO_TARGETS[@]}"; do
+        [[ ${t%%.2.*} == "$triple" ]] || continue
+        if log=$(cd "$fixtures/rustlib" && PATH=$1 cargo portable build --release --target "$t" 2>&1) &&
+            ! grep -q Compiling <<<"$log"; then
+            pass "fresh rustlib $t"
+        else
+            echo "$log"
+            fail "fresh rustlib $t" "rebuilt after the other targets"
+        fi
+        return
+    done
+}
+
 # build <out dir> [c]: with c, only the C and C++ fixtures.
 build() {
     local out=${1:?usage: $0 build <out dir>} t
@@ -173,6 +193,7 @@ build() {
             build_one hello "$t" "$nocc" "$out"
             [[ $t == universal2-* ]] || build_rustlib "$t" "$clang_path" "$out"
         done
+        check_host_fresh "$clang_path"
     fi
     for t in "${C_TARGETS[@]}"; do
         build_one ctest "$t" "$clang_path" "$out"

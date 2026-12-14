@@ -491,7 +491,8 @@ fn run_cargo(
 
     let tc = Toolchain::detect()?;
     let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
-    let s = Setup::prepare(&tc, &targets, &root)?;
+    let mut s = Setup::prepare(&tc, &targets, &root)?;
+    host_linker_in_rustflags(&tc, &targets, &rest, &mut s)?;
 
     let mut c = Command::new(cargo());
     c.arg(cmd);
@@ -528,6 +529,52 @@ fn run_cargo(
     Ok(ExitCode::from(
         status.code().unwrap_or(1).clamp(0, 255) as u8
     ))
+}
+
+/// Cargo applies `target.<host triple>.linker` to build scripts and proc
+/// macros as well (`target-applies-to-host` is unstable), so building for
+/// the host triple and then for another target rebuilds every host artifact
+/// and reruns every build script. With `--target`, rustflags reach only
+/// target artifacts, so pass the host triple's linker there instead, ahead
+/// of the rustflags cargo would otherwise use so that a `-C linker` of the
+/// user's still wins. `CARGO_ENCODED_RUSTFLAGS` applies to every `--target`
+/// and cargo-config2 does not read `--config` arguments, so builds with
+/// either keep the linker variable.
+fn host_linker_in_rustflags(
+    tc: &Toolchain,
+    targets: &[Target],
+    rest: &[OsString],
+    setup: &mut Setup,
+) -> Result<()> {
+    let [t] = targets else { return Ok(()) };
+    let user_config = rest
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--config" || strip_os_prefix(a, "--config=").is_some());
+    if t.triple != tc.host || user_config {
+        return Ok(());
+    }
+    let key = format!(
+        "CARGO_TARGET_{}_LINKER",
+        t.triple.to_uppercase().replace(['-', '.'], "_")
+    );
+    let Some(i) = setup.env.iter().position(|(k, _)| *k == key) else {
+        return Ok(());
+    };
+    let options = cargo_config2::ResolveOptions::default().host_triple(tc.host.clone());
+    let config = cargo_config2::Config::load_with_options(std::env::current_dir()?, options)
+        .context("failed to read the cargo config")?;
+    let user = config
+        .rustflags(t.triple.as_str())
+        .context("failed to resolve rustflags")?
+        .unwrap_or_default();
+    let (_, linker) = setup.env.remove(i);
+    let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
+    flags.flags.extend(user.flags);
+    setup
+        .env
+        .push(("CARGO_ENCODED_RUSTFLAGS".into(), flags.encode()?));
+    Ok(())
 }
 
 fn print_env(

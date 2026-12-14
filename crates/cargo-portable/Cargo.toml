@@ -19,5 +19,6 @@ eula = false
 
 [dependencies]
 anyhow.workspace = true
+cargo-config2 = "0.1.49"
 cross-sysroot.workspace = true
 fat-macho.workspace = true

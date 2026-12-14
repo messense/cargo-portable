@@ -56,6 +56,14 @@ host with the host's own toolchain. Nothing else changes in cargo's
 environment: your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply as
 usual, and off macOS `SDKROOT` is set when building for macOS.
 
+Cargo applies a linker set for the host's own triple to build scripts and
+proc macros too, so switching between it and another target would rebuild
+them every time. When a build has only the host triple as its target,
+cargo-portable passes the linker as `-C linker` in `CARGO_ENCODED_RUSTFLAGS`
+instead, followed by the rustflags cargo would otherwise use, read from your
+environment and config files. Builds with several targets or a `--config`
+argument keep `CARGO_TARGET_<T>_LINKER`.
+
 The wrappers also work as plain compilers for CMake, autotools and other
 build systems: like gcc, `cc` adds the startup files and default libraries
 (libc, and libc++ for `c++`) unless given `-nostartfiles`, `-nodefaultlibs`
