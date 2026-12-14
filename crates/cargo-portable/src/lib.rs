@@ -25,10 +25,11 @@ pub enum Tool {
     Cxx,
     Ar,
     Ranlib,
+    WasmLd,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [Tool::Cc, Tool::Cxx, Tool::Ar, Tool::Ranlib];
+    pub const ALL: [Tool; 5] = [Tool::Cc, Tool::Cxx, Tool::Ar, Tool::Ranlib, Tool::WasmLd];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -36,6 +37,7 @@ impl Tool {
             Self::Cxx => "c++",
             Self::Ar => "ar",
             Self::Ranlib => "ranlib",
+            Self::WasmLd => "wasm-ld",
         }
     }
 
@@ -45,6 +47,7 @@ impl Tool {
             "c++" => Some(Self::Cxx),
             "ar" => Some(Self::Ar),
             "ranlib" => Some(Self::Ranlib),
+            "wasm-ld" => Some(Self::WasmLd),
             _ => None,
         }
     }
@@ -66,6 +69,7 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
         Tool::Cxx => cc::run(&config, args, true),
         Tool::Ar => archive::ar(&config, args),
         Tool::Ranlib => archive::ranlib(&config, args),
+        Tool::WasmLd => cc::run_wasm_ld(&config, args),
     }
 }
 
@@ -177,10 +181,12 @@ impl Setup {
                 target: t.clone(),
                 sdkroot: config.sdkroot,
             });
-            // rustc links WASI with rust-lld and rustup's wasi-libc itself.
-            if t.libc != Libc::Wasi {
-                env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(Tool::Cc)));
-            }
+            let linker = if t.libc == Libc::Wasi {
+                Tool::WasmLd
+            } else {
+                Tool::Cc
+            };
+            env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(linker)));
             env.push((format!("CC_{lower}"), tool_path(Tool::Cc)));
             env.push((format!("CXX_{lower}"), tool_path(Tool::Cxx)));
             env.push((format!("AR_{lower}"), tool_path(Tool::Ar)));
@@ -440,6 +446,8 @@ mod tests {
             ("aarch64-apple-darwin", "Darwin", "arm64"),
             ("aarch64-pc-windows-gnullvm", "Windows", "ARM64"),
             ("wasm32-wasip1", "WASI", "wasm32"),
+            ("wasm32-wasip2", "WASI", "wasm32"),
+            ("wasm32-wasip1-threads", "WASI", "wasm32"),
         ];
         for (spec, system, proc) in cases {
             let t = Target::parse(spec).unwrap();

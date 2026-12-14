@@ -37,19 +37,53 @@ fn file_list(pack: &Path, name: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Result<()> {
+const LIBCXX_THREAD_FILES: &[&str] = &[
+    "src/atomic.cpp",
+    "src/barrier.cpp",
+    "src/condition_variable.cpp",
+    "src/condition_variable_destructor.cpp",
+    "src/future.cpp",
+    "src/mutex.cpp",
+    "src/mutex_destructor.cpp",
+    "src/shared_mutex.cpp",
+    "src/thread.cpp",
+];
+
+fn filter_cxx_files(files: Vec<String>, target: &Target) -> Vec<String> {
     let windows = target.libc == Libc::Mingw;
-    let cxx_files: Vec<String> = file_list(pack, "libcxx-files.txt")?
+    let wasi = target.libc == Libc::Wasi;
+    let wasi_single_threaded = wasi && !target.is_wasi_threads();
+    files
         .into_iter()
         .filter(|f| windows || !f.starts_with("src/support/win32/"))
-        .collect();
-    let abi_files: Vec<String> = file_list(pack, "libcxxabi-files.txt")?
+        .filter(|f| !(wasi && f.starts_with("src/filesystem/")))
+        .filter(|f| !(wasi_single_threaded && LIBCXX_THREAD_FILES.contains(&f.as_str())))
+        .collect()
+}
+
+fn filter_abi_files(files: Vec<String>, target: &Target) -> Vec<String> {
+    let windows = target.libc == Libc::Mingw;
+    let wasi = target.libc == Libc::Wasi;
+    let wasi_single_threaded = wasi && !target.is_wasi_threads();
+    files
         .into_iter()
-        .filter(|f| f != "src/cxa_noexception.cpp")
-        // It defines __cxa_thread_atexit only for Linux and Fuchsia, and its
-        // fallback's TLS destructor lacks the __stdcall i686 Windows needs.
-        .filter(|f| !(windows && f == "src/cxa_thread_atexit.cpp"))
-        .collect();
+        .filter(|f| {
+            if wasi {
+                f != "src/cxa_exception.cpp" && f != "src/cxa_personality.cpp"
+            } else {
+                f != "src/cxa_noexception.cpp"
+            }
+        })
+        // On Windows it defines __cxa_thread_atexit only for Linux and Fuchsia,
+        // and its fallback's TLS destructor lacks the __stdcall i686 needs.
+        // Single-threaded WASI has no thread-exit hooks.
+        .filter(|f| !((windows || wasi_single_threaded) && f == "src/cxa_thread_atexit.cpp"))
+        .collect()
+}
+
+fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Result<()> {
+    let cxx_files = filter_cxx_files(file_list(pack, "libcxx-files.txt")?, target);
+    let abi_files = filter_abi_files(file_list(pack, "libcxxabi-files.txt")?, target);
 
     let mut common = clang.target_flags(target, Some(pack))?;
     common.extend(
@@ -64,7 +98,7 @@ fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Resu
         ]
         .map(String::from),
     );
-    if target.libc != Libc::Mingw {
+    if !matches!(target.libc, Libc::Mingw | Libc::Wasi) {
         common.push("-fPIC".into());
     }
     let inc = |dirs: &[&str]| -> Vec<String> {
@@ -90,6 +124,9 @@ fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Resu
     ]));
     let mut abi_flags = common;
     abi_flags.extend(["-D_LIBCXXABI_BUILDING_LIBRARY", "-fstrict-aliasing"].map(String::from));
+    if target.libc == Libc::Wasi && !target.is_wasi_threads() {
+        abi_flags.push("-D_LIBCXXABI_HAS_NO_THREADS".into());
+    }
     // glibc gained __cxa_thread_atexit_impl in 2.18.
     match target.libc {
         Libc::Glibc(v) if v < GlibcVersion::new(2, 18, 0) => {}
@@ -203,4 +240,95 @@ fn obj_name(prefix: &str, src: &str) -> String {
             .replace('/', "_")
             .trim_end_matches(".cpp")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn filters_cxx_and_abi_files_per_target() {
+        let all_cxx = s(&[
+            "src/vector.cpp",
+            "src/filesystem/operations.cpp",
+            "src/filesystem/path.cpp",
+            "src/support/win32/support.cpp",
+            "src/atomic.cpp",
+            "src/mutex.cpp",
+            "src/thread.cpp",
+        ]);
+        let all_abi = s(&[
+            "src/cxa_guard.cpp",
+            "src/cxa_exception.cpp",
+            "src/cxa_personality.cpp",
+            "src/cxa_noexception.cpp",
+            "src/cxa_thread_atexit.cpp",
+        ]);
+
+        let wasip1 = Target::parse("wasm32-wasip1").unwrap();
+        assert_eq!(
+            filter_cxx_files(all_cxx.clone(), &wasip1),
+            s(&["src/vector.cpp"])
+        );
+        assert_eq!(
+            filter_abi_files(all_abi.clone(), &wasip1),
+            s(&["src/cxa_guard.cpp", "src/cxa_noexception.cpp"])
+        );
+
+        let wasi_threads = Target::parse("wasm32-wasip1-threads").unwrap();
+        assert_eq!(
+            filter_cxx_files(all_cxx.clone(), &wasi_threads),
+            s(&[
+                "src/vector.cpp",
+                "src/atomic.cpp",
+                "src/mutex.cpp",
+                "src/thread.cpp"
+            ])
+        );
+        assert_eq!(
+            filter_abi_files(all_abi.clone(), &wasi_threads),
+            s(&[
+                "src/cxa_guard.cpp",
+                "src/cxa_noexception.cpp",
+                "src/cxa_thread_atexit.cpp"
+            ])
+        );
+
+        let linux = Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap();
+        assert_eq!(
+            filter_cxx_files(all_cxx.clone(), &linux),
+            s(&[
+                "src/vector.cpp",
+                "src/filesystem/operations.cpp",
+                "src/filesystem/path.cpp",
+                "src/atomic.cpp",
+                "src/mutex.cpp",
+                "src/thread.cpp"
+            ])
+        );
+        assert_eq!(
+            filter_abi_files(all_abi.clone(), &linux),
+            s(&[
+                "src/cxa_guard.cpp",
+                "src/cxa_exception.cpp",
+                "src/cxa_personality.cpp",
+                "src/cxa_thread_atexit.cpp"
+            ])
+        );
+
+        let mingw = Target::parse("x86_64-pc-windows-gnu").unwrap();
+        assert_eq!(filter_cxx_files(all_cxx, &mingw).len(), 7);
+        assert_eq!(
+            filter_abi_files(all_abi, &mingw),
+            s(&[
+                "src/cxa_guard.cpp",
+                "src/cxa_exception.cpp",
+                "src/cxa_personality.cpp"
+            ])
+        );
+    }
 }
