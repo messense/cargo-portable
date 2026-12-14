@@ -56,6 +56,10 @@ C_TARGETS=(
     x86_64-unknown-freebsd aarch64-unknown-freebsd i686-unknown-freebsd x86_64-unknown-netbsd
 )
 WASI_TARGETS=(wasm32-wasip1 wasm32-wasip2)
+BINDGEN_TARGETS=(
+    x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17
+    aarch64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-apple-darwin
+)
 
 expected() {
     case $1 in
@@ -68,6 +72,8 @@ expected() {
     cdylib) echo "cdylib add=5" ;;
     sysdeps) echo "sysdeps jemalloc=true zng=true zlib=2" ;;
     wasic | wasionestep) echo "wasic add=5" ;;
+    wasicpp) echo "wasicpp add=5" ;;
+    bindgen) echo "bindgen sum=5" ;;
     corpus) echo "corpus aws_lc=true openssl=true zstd=true bzip2=true git2=true probe=true" ;;
     esac
 }
@@ -123,13 +129,15 @@ build_one() {
     fi
 }
 
-# build_wasi <target> <PATH> <out dir>: C via cc-rs and a one-step cc link.
+# build_wasi <target> <PATH> <out dir>: C via cc-rs, a one-step cc link, and
+# a one-step C++ link (building libc++ for WASI).
 build_wasi() {
     build_one wasic "$1" "$2" "$3"
-    local work cc
+    local work cc cxx
     work=$(mktemp -d)
     eval "$(cd "$fixtures/wasic" && PATH=$2 cargo portable env --target "$1")"
     cc=CC_${1//-/_}
+    cxx=CXX_${1//-/_}
     printf '#include <stdio.h>\nint main(void) { puts("wasic add=5"); return 0; }\n' >"$work/main.c"
     if (cd "$work" && "${!cc}" main.c -o wasionestep.wasm); then
         cp "$work/wasionestep.wasm" "$3/wasionestep--$1.wasm"
@@ -137,7 +145,65 @@ build_wasi() {
     else
         fail "build wasionestep $1" "build failed"
     fi
+    cat <<'EOF' >"$work/main.cpp"
+#include <cstdio>
+#include <string>
+int main() {
+    std::string s = "wasicpp";
+    std::printf("%s add=%d\n", s.c_str(), 2 + 3);
+    return 0;
+}
+EOF
+    if (cd "$work" && "${!cxx}" main.cpp -o wasicpp.wasm); then
+        cp "$work/wasicpp.wasm" "$3/wasicpp--$1.wasm"
+        pass "build wasicpp $1"
+    else
+        fail "build wasicpp $1" "build failed"
+    fi
     rm -rf "$work"
+}
+
+# True when libclang is installed on the host for the bindgen fixture.
+has_libclang() {
+    [[ -z ${ZIGLANG_PYTHON:-} ]] || return 1
+    case ${CLANG:-} in
+    *zig | *zig.exe) return 1 ;;
+    esac
+    if [[ -n ${LIBCLANG_PATH:-} ]]; then
+        return 0
+    fi
+    case $host in
+    linux)
+        compgen -G "/usr/lib/llvm-*/lib/libclang*.so*" >/dev/null ||
+            compgen -G "/usr/lib/*/libclang*.so*" >/dev/null ||
+            compgen -G "/usr/lib/libclang*.so*" >/dev/null
+        ;;
+    macos)
+        local dev
+        dev=$(xcode-select -p 2>/dev/null || true)
+        [[ -f /Library/Developer/CommandLineTools/usr/lib/libclang.dylib ]] ||
+            [[ -n $dev && (-f "$dev/Toolchains/XcodeDefault.xctoolchain/usr/lib/libclang.dylib" || -f "$dev/usr/lib/libclang.dylib") ]]
+        ;;
+    windows)
+        [[ -f "/c/Program Files/LLVM/bin/libclang.dll" ]] || command -v libclang.dll >/dev/null
+        ;;
+    esac
+}
+
+# build_bindgen <target> <PATH> <out dir>: bindgen fixture driven by `env --bindgen`.
+build_bindgen() {
+    local triple=${1%%.*} ext=""
+    [[ $1 == *windows* ]] && ext=.exe
+    if (
+        cd "$fixtures/bindgen"
+        eval "$(PATH=$2 cargo portable env --bindgen --target "$1")"
+        PATH=$2 cargo build -q --release --target "$triple"
+    ); then
+        cp "$fixtures/bindgen/target/$triple/release/bindgen$ext" "$3/bindgen--$1$ext"
+        pass "build bindgen $1"
+    else
+        fail "build bindgen $1" "build failed"
+    fi
 }
 
 # build_driver <target> <PATH> <out dir>: the cdriver fixture with the wrappers
@@ -257,6 +323,15 @@ build() {
         fi
     done
     if [[ -z ${CI_C_TARGETS:-} ]]; then
+        if has_libclang; then
+            for t in "${BINDGEN_TARGETS[@]}"; do
+                if [[ $host == windows ]]; then
+                    build_bindgen "$t" "$clang_path" "$out"
+                else
+                    CLANG=$(PATH=$clang_path command -v clang) build_bindgen "$t" "$clang_path:$PATH" "$out"
+                fi
+            done
+        fi
         # Older Apple clang (such as Xcode 16 on macos-15) omits the wasm32 backend.
         if [[ $host != macos || -n ${ZIGLANG_PYTHON:-} ]] || PATH=$clang_path "${CLANG:-clang}" --target=wasm32-wasip1 -c -x c /dev/null -o /dev/null 2>/dev/null; then
             for t in "${WASI_TARGETS[@]}"; do
@@ -279,6 +354,7 @@ build_corpus() {
         i686-unknown-linux-gnu.2.17
         x86_64-unknown-linux-musl
         aarch64-unknown-linux-musl
+        i686-unknown-linux-musl
         aarch64-apple-darwin
         x86_64-apple-darwin
         x86_64-unknown-freebsd

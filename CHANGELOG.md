@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+- Added WASI C++ support (`libc++` and `libc++abi` built with
+  `-fno-exceptions`), a `wasm-ld` linker wrapper delegating `wasm32-wasip2`
+  to `wasm-component-ld`, and the `wasm32-wasip1-threads` target.
+- Added opt-in `cargo portable fetch-macos-sdk [--version <ver>] [--list]` to
+  download and extract Apple's Command Line Tools macOS SDK from
+  `swcdn.apple.com` in pure Rust (`xar`, `pbzx`, and `cpio`) with no external
+  tools.
+- Added `cargo portable env --bindgen` and `CARGO_PORTABLE_BINDGEN=1` to
+  export `BINDGEN_EXTRA_CLANG_ARGS_<target>` with POSIX shell quoting for
+  `bindgen`.
+- Added automatic `pkg-config` host-leak guarding on cross targets unless
+  target `PKG_CONFIG_*` variables are explicitly configured.
+- Added comma-separated mirror URL fallback in `CARGO_PORTABLE_DATA_URL` with
+  pinned SHA-256 verification preserved across mirrors (opt out with
+  `CARGO_PORTABLE_DATA_UNVERIFIED=1`), plus weekly Zig update automation in
+  `.github/workflows/zig-update.yml`.
+- Provided compiler-rt `__atomic_*` helpers in `libc_nonshared.a` across
+  Linux glibc, BSD, and 32-bit musl (`i686` and 32-bit ARM), and dropped
+  `-latomic` on BSD links.
+- Hardened clang and linker defaults: `--no-default-config` and
+  `-internal-externc-isystem` / `-internal-isystem` for clang, cached
+  case-insensitive VFS overlay (`-ivfsoverlay`) for MinGW headers on
+  non-Windows hosts, `--build-id=sha1` on Linux ELF, `--no-insert-timestamp`
+  and `-mno-incremental-linker-compatible` on MinGW, `-headerpad_max_install_names`
+  and `-no_warn_duplicate_libraries` on macOS, overridable `--dynamic-linker`,
+  and `riscv64gc` ABI and ThinLTO flags.
+- Expanded test and CI coverage with host-independent `object`-based ELF, PE,
+  and Mach-O header verification tests, a cross-target `bindgen` fixture,
+  mixed-case `<Windows.h>` checks in `cdriver`, one-step WASI C++ checks, and
+  `i686-unknown-linux-musl` in the nightly `-sys` crate corpus.
+
 ## 0.1.0
 
 First release.

@@ -13,8 +13,8 @@ The workspace has two crates:
   macOS `.tbd` SDK, MinGW import libraries), discovers `clang` / `zig`,
   downloads split header pack parts, and builds `libc++`/`libc++abi`.
 - [`crates/cargo-portable`](crates/cargo-portable): CLI (`cargo portable`)
-  and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`), plus
-  universal2 Mach-O merging via `fat-macho`.
+  and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`, `wasm-ld`),
+  plus universal2 Mach-O merging via `fat-macho`.
 
 ## Wrapper model and environment scoping
 
@@ -22,7 +22,7 @@ For each target, `Setup::prepare` writes a wrapper directory under
 `target/cargo-portable/<target>/` containing:
 
 - Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
-  executable named `cc`, `c++`, `ar`, and `ranlib`.
+  executable named `cc`, `c++`, `ar`, `ranlib`, and `wasm-ld`.
 - A `config` file storing the resolved target spec, sysroot path, user
   `SDKROOT` (if any), `rust_sysroot`, `rust_lld` path, and resolved `clang`
   path, zig builtins path, and version line.
@@ -35,9 +35,12 @@ per-compile wrapper overhead around 1.4 ms per call instead of spawning
 `cargo-portable` exports only target-scoped variables (`CARGO_TARGET_<T>_LINKER`,
 `CC_<t>`, `CXX_<t>`, `AR_<t>`, `RANLIB_<t>`, `CXXSTDLIB_<t>`, and optionally
 `CMAKE_TOOLCHAIN_FILE_<t>` with `--cmake` and `BINDGEN_EXTRA_CLANG_ARGS_<t>`
-with `--bindgen`). Build scripts and proc macros keep using the host
-toolchain, and user `RUSTFLAGS` / `.cargo/config.toml` settings remain
-intact.
+with `--bindgen` or `CARGO_PORTABLE_BINDGEN=1`). On cross targets where the
+target triple differs from the host, `cargo-portable` scopes `pkg-config`
+variables so crates calling `pkg-config` do not pick up host libraries unless
+the user set explicit target `PKG_CONFIG_*` overrides. Build scripts and proc
+macros keep using the host toolchain, and user `RUSTFLAGS` / `.cargo/config.toml`
+settings remain intact.
 
 ### Host-triple builds
 
@@ -77,9 +80,11 @@ only to target artifacts, so host artifacts stay cached.
   `--plugin-opt=-target-abi=lp64d` for LTO, glibc and BSD skip their default
   `--dynamic-linker` when the caller passes an explicit one, MinGW adds
   `--no-insert-timestamp`, and macOS adds `-headerpad_max_install_names` and
-  `-no_warn_duplicate_libraries`. Link lines over 4096 bytes are written to
-  a temporary response file with POSIX or Windows quoting as required by
-  `rust-lld`.
+  `-no_warn_duplicate_libraries`. ThinLTO passes through to `rust-lld` for
+  pure-Rust `-Clto=thin` builds and for cross-language LTO when the clang
+  bitcode version matches `rustc`'s LLVM version. Link lines over 4096 bytes
+  are written to a temporary response file with POSIX or Windows quoting as
+  required by `rust-lld`.
 - **One-step invocations** (`cc x.c -o x`, used by autoconf and CMake
   compiler probes) separate compile and link flags (including two-token
   flags such as `-I <dir>`, `-D <def>`, `-L <dir>`, `-l <lib>`, and
@@ -166,6 +171,14 @@ in Rust 1.98.0 to 1.99.0 finds `libLLVM.dylib` when invoked directly
 `x86_64-apple-darwin`, reads Cargo's JSON compiler-artifact messages on
 `build`, and merges executables, `.dylib`, and `.a` outputs with `fat-macho`.
 
+[`crates/cross-sysroot/src/macos_sdk.rs`](crates/cross-sysroot/src/macos_sdk.rs)
+implements the opt-in `cargo portable fetch-macos-sdk` subcommand in pure
+Rust. It fetches Apple's public `.sucatalog` plist from `swscan.apple.com`,
+discovers `CLTools_macOS*_SDK.pkg` entries, downloads the chosen release from
+`swcdn.apple.com`, extracts `MacOSX*.sdk` directly through `xar`, `pbzx`, and
+`cpio` with no external tools, and stores the SDK under
+`cross_sysroot::cache`.
+
 ### Windows (`windows-gnu` and `windows-gnullvm`)
 
 Because rustup does not offer `rust-mingw` on non-Windows hosts,
@@ -190,10 +203,21 @@ verifies its `.sha256` file.
 
 ### WASI
 
-`wasm32-wasip1` and `wasm32-wasip2` get `cc`/`ar`/`ranlib` wrappers using
-wasi-libc's headers from the `wasi` header pack part. `rustc` links WASI
-targets itself; standalone `cc` links invoke `rust-lld -flavor wasm` with
-rustup's `self-contained/crt1-command.o` and `libc.a`.
+`wasm32-wasip1`, `wasm32-wasip2`, and `wasm32-wasip1-threads` get `cc`, `c++`,
+`ar`, `ranlib`, and `wasm-ld` wrappers using wasi-libc's headers from the
+`wasi` header pack part. `CARGO_TARGET_WASM32_WASIP*_LINKER` points to the
+`wasm-ld` wrapper in [`crates/cargo-portable/src/cc.rs`](crates/cargo-portable/src/cc.rs).
+
+- Pure-Rust and C-only links pass straight through to `rust-lld -flavor wasm`
+  (or sibling `wasm-component-ld` on `wasm32-wasip2`) without invoking clang.
+- When the link line references `-lc++` or `-lc++abi`, the wrapper builds
+  `libc++` and `libc++abi` once with `-fno-exceptions` (single-threaded on
+  `wasm32-wasip1` and `wasm32-wasip2`, POSIX threads enabled on
+  `wasm32-wasip1-threads`) and prepends `-L <libcxx_dir>`.
+- Standalone `cc` and `c++` links invoke `rust-lld -flavor wasm` with rustup's
+  `self-contained/crt1-command.o` and `libc.a` (plus `--import-memory`,
+  `--export-memory`, `--shared-memory`, and `--max-memory=1073741824` on
+  `wasm32-wasip1-threads`).
 
 ## Header pack, libc++, and caching
 
@@ -201,12 +225,20 @@ rustup's `self-contained/crt1-command.o` and `libc.a`.
 `.tar.xz` parts (`linux`, `darwin`, `windows`, `wasi`, `freebsd`, `netbsd`,
 `openbsd`, and `libcxx`) from a pinned Zig release without executing `zig`,
 verifying the upstream Zig tarball and `libcxx.zig` against
-`UPSTREAM_SHA256`. Each part is published on GitHub Releases (`data-<ver>`)
-and checked against the sha256 pins in
+`UPSTREAM_SHA256`. Each part is published on GitHub Releases (`data-<ver>`) and checked against
+the sha256 pins in
 [`crates/cross-sysroot/src/data.rs`](crates/cross-sysroot/src/data.rs).
-Because `liblzma` output can vary across OS versions, the pinned hashes are
-built and verified in CI on `ubuntu-24.04` via
+`CARGO_PORTABLE_DATA_URL` accepts one or more comma-separated mirror base
+URLs. `download::fetch_any_verified` tries them in order and verifies every
+download against the pinned SHA-256, rejecting a mirror on checksum mismatch
+and falling back to the next URL unless `CARGO_PORTABLE_DATA_UNVERIFIED=1` is
+set for custom packs. Because `liblzma` output can vary across OS versions,
+the pinned hashes are built and verified in CI on `ubuntu-24.04` via
 [`scripts/check-header-pack.sh`](scripts/check-header-pack.sh).
+[`.github/workflows/zig-update.yml`](.github/workflows/zig-update.yml) runs
+[`scripts/check-zig-update.py`](scripts/check-zig-update.py) weekly on
+`ubuntu-24.04` to detect new Zig releases, refresh upstream hashes and
+vendored ABI data, verify the rebuilt pack, and open an update PR.
 
 For C++, [`crates/cross-sysroot/src/libcxx.rs`](crates/cross-sysroot/src/libcxx.rs)
 compiles `libc++` and `libc++abi` from the `libcxx` part in parallel with
@@ -246,17 +278,27 @@ changes never reuse stale cached sysroots.
 - `ctest`: `ring` and bundled SQLite through `cc-rs`.
 - `cpptest`: C++ with `libc++`, exceptions, threads/TLS, and a host-C build
   dependency (`hostc`).
-- `cdriver`: one-step `c++` compilation and CMake with `env --cmake`
-  (including a `find_path(stdio.h)` check against host leaks).
+- `cdriver`: one-step `c++` compilation (including `#include <Windows.h>` on
+  MinGW to exercise the case-insensitive VFS overlay) and CMake with
+  `env --cmake` (including a `find_path(stdio.h)` check against host leaks).
+- `bindgen`: cross-target `bindgen` fixture driven by `env --bindgen`,
+  verifying target header paths, pointer width, and `<Windows.h>` under
+  `libclang`.
 - `sysdeps`: `libz-ng-sys` (CMake) and `tikv-jemalloc-sys` (autoconf).
-- `wasic`: C for `wasm32-wasip1` and `wasm32-wasip2` through `cc-rs` and
-  one-step `cc`.
+- `wasic`: C via `cc-rs`, one-step `cc`, and one-step `c++` (`wasicpp`) for
+  `wasm32-wasip1` and `wasm32-wasip2`.
+- `crates/cargo-portable/tests/binary_format.rs`: host-independent
+  integration tests inspecting built ELF (`PT_INTERP`, `DT_VERNEED`, SHA-1
+  `NT_GNU_BUILD_ID`), PE (`TimeDateStamp == 0`, `<Windows.h>` VFS overlay),
+  and Mach-O (`LC_BUILD_VERSION` or `LC_VERSION_MIN_MACOSX`) headers directly
+  with `object`.
 - `tests/corpus`: nightly real-world `-sys` crate suite (`aws-lc-rs`,
   `openssl-sys` vendored, `zstd-sys`, `bzip2-sys`, `libgit2-sys`, and
   glibc 2.17 `stat`/`fcntl`/`pthread`/`clock_gettime` ABI probes), run by
-  [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) alongside
-  the extended Linux C/C++ architecture matrix (`powerpc64le`, `s390x`,
-  `riscv64gc`, `loongarch64`, `armv5te`).
+  [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) across
+  glibc, musl (including `i686-unknown-linux-musl`), macOS, and FreeBSD
+  alongside the extended Linux C/C++ architecture matrix (`powerpc64le`,
+  `s390x`, `riscv64gc`, `loongarch64`, `armv5te`).
 
 PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) cross-builds
 on Linux, macOS, Windows, `linux-zig`, and `windows-zig`, and runs every
