@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `i686-pc-windows-gnu`, with C and C++. Its rust-mingw and crt objects come
+  from Rust 1.99, the last release that built them, and cargo-portable fixes
+  rustup's `rsbegin.o` and `rsend.o` so panics unwind under `rust-lld`.
 - The header pack is split into parts, one per OS plus libc++'s sources, so
   a C build downloads only its target OS's headers (2 MB for Linux instead
   of the whole 9 MB pack). `CARGO_PORTABLE_DATA` now names a directory

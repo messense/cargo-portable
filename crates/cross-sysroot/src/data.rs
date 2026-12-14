@@ -32,7 +32,7 @@ pub const PARTS: &[(&str, &str)] = &[
     ),
     (
         "windows",
-        "6d7641175718e5f4c3d675b15c2fa0a1225024103cb179b60dc26591c2c9da78",
+        "0b0b21238b6aecace851dde70e7b634727c3df184153fda6f8722af750dce419",
     ),
     (
         "libcxx",

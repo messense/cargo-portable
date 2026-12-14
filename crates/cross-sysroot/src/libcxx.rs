@@ -46,6 +46,9 @@ fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Resu
     let abi_files: Vec<String> = file_list(pack, "libcxxabi-files.txt")?
         .into_iter()
         .filter(|f| f != "src/cxa_noexception.cpp")
+        // It defines __cxa_thread_atexit only for Linux and Fuchsia, and its
+        // fallback's TLS destructor lacks the __stdcall i686 Windows needs.
+        .filter(|f| !(windows && f == "src/cxa_thread_atexit.cpp"))
         .collect();
 
     let mut common = clang.target_flags(target, Some(pack))?;

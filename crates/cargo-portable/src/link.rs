@@ -346,6 +346,23 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     // rustc passes gnullvm links `-nolibc` (no C runtime libraries, but
     // the unwinder it names with --unwindlib) instead of `-nodefaultlibs`.
     let nolibc = env.target.is_gnullvm() && args.iter().any(|a| a == "-nolibc");
+    // rustc names its rsbegin.o and rsend.o by path; the sysroot has fixed
+    // copies of them where rustup's are unusable (i686-pc-windows-gnu).
+    let args: Vec<String> = args
+        .iter()
+        .map(|a| {
+            let p = Path::new(a);
+            let own = matches!(
+                p.file_name().and_then(|n| n.to_str()),
+                Some("rsbegin.o" | "rsend.o")
+            )
+            .then(|| env.sysroot.map(|sr| sr.join(p.file_name().unwrap())))
+            .flatten()
+            .filter(|o| o.is_file());
+            own.map_or_else(|| a.clone(), path)
+        })
+        .collect();
+    let args = &args[..];
     let mut user = Vec::new();
     let (shared, _) = gnu_common(args, &mut user);
     let mut out = vec![
@@ -364,7 +381,11 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     );
     if start {
         let crt = if shared { "dllcrt2.o" } else { "crt2.o" };
-        out.push(path(env.rust_libdir.join("self-contained").join(crt)));
+        // The sysroot has its own crt objects where rustup's are unusable.
+        let own = env.sysroot.map(|sr| sr.join(crt)).filter(|p| p.is_file());
+        out.push(path(own.unwrap_or_else(|| {
+            env.rust_libdir.join("self-contained").join(crt)
+        })));
     }
     out.extend(user);
     // Import libraries generated for this link, searched after every other
@@ -405,6 +426,8 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                 "-lmingw32",
                 "-lgcc",
                 "-lgcc_eh",
+                // i686's libgcc unwinds with DWARF and locks with winpthreads.
+                "-lpthread",
                 "-lmoldname",
                 "-lmingwex",
                 "-lmsvcrt",

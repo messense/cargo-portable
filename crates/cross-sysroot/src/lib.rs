@@ -16,7 +16,7 @@ pub mod toolchain;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 pub use target::{GlibcVersion, Libc, Target};
 pub use toolchain::Toolchain;
@@ -63,6 +63,9 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             let key = format!("mingw/{}-{}-{VERSION}", target.triple, tc.release);
             Some(cache::entry(&key, |out| {
                 download::mingw_libs(tc, &target.triple, out)?;
+                if target.triple == "i686-pc-windows-gnu" {
+                    patch_i686_rs_objects(tc, &target.triple, out)?;
+                }
                 // gnullvm links the UCRT, which has what this adds to msvcrt.
                 if !target.is_gnullvm() {
                     add_mingw_compat(tc, &target.triple, out)?;
@@ -134,6 +137,7 @@ pub fn mingw_import_lib(rust_lld: &Path, target: &Target, name: &str) -> Result<
     let (arch, machine) = match target.arch() {
         "x86_64" => ("x86_64", "x64"),
         "aarch64" => ("aarch64", "arm64"),
+        "i686" | "i586" => ("i686", "x86"),
         _ => return Ok(None),
     };
     let def = data::part("windows")?
@@ -202,6 +206,9 @@ fn add_imp_pointers(libs: &[PathBuf]) -> Result<()> {
             .filter(|s| !s.starts_with("__imp_") && !defined.contains(&format!("__imp_{s}")));
         for name in missing {
             let mut obj = Object::new(BinaryFormat::Coff, arch, Endianness::Little);
+            // The names come from the objects already mangled (`_foo` on
+            // i386); writing them must not add another underscore.
+            obj.set_mangling(object::write::Mangling::None);
             let section = obj.section_id(StandardSection::Data);
             let offset = obj.append_section_data(section, &vec![0; word], word as u64);
             let target = obj.add_symbol(Symbol {
@@ -243,23 +250,121 @@ fn add_imp_pointers(libs: &[PathBuf]) -> Result<()> {
 /// Functions newer mingw-w64 headers call that rust-mingw's libraries lack,
 /// built on the data exports the old import library does have.
 fn add_mingw_compat(tc: &Toolchain, triple: &str, dir: &Path) -> Result<()> {
+    // On i386 C symbols get a leading underscore, which LLVM adds unless the
+    // name starts with \x01: the import pointer of `_sys_nerr` is
+    // `__imp___sys_nerr` there.
+    let imp = if triple.starts_with("x86_64") || triple.starts_with("aarch64") {
+        "__imp_"
+    } else {
+        "\\u{1}__imp__"
+    };
     let src = r#"#![no_std]
 unsafe extern "C" {
-    #[link_name = "__imp__sys_nerr"] static SYS_NERR: *mut i32;
-    #[link_name = "__imp__sys_errlist"] static SYS_ERRLIST: *mut *mut u8;
+    #[link_name = "IMP_sys_nerr"] static SYS_NERR: *mut i32;
+    #[link_name = "IMP_sys_errlist"] static SYS_ERRLIST: *mut *mut u8;
 }
 #[unsafe(no_mangle)] pub extern "C" fn __sys_nerr() -> *mut i32 { unsafe { SYS_NERR } }
 #[unsafe(no_mangle)] pub extern "C" fn __sys_errlist() -> *mut *mut u8 { unsafe { SYS_ERRLIST } }
-"#;
+"#
+    .replace("IMP", imp);
     let work = dir.join("work");
     fs::create_dir_all(&work)?;
-    let obj = tc.compile_obj(triple, src, &work, "mingw_compat")?;
+    let obj = tc.compile_obj(triple, &src, &work, "mingw_compat")?;
     let lib = dir.join("libmsvcrt.a");
     let mut members = ar::read(&lib)?;
     members.push(("mingw_compat.o".into(), fs::read(obj)?));
     ar::write(&lib, &members, ar::Kind::Gnu)?;
     fs::remove_dir_all(work)?;
     Ok(())
+}
+
+/// rustup's `rsbegin.o` and `rsend.o` for i686-pc-windows-gnu, fixed for
+/// rust-lld. i686 unwinds with DWARF tables that `rsbegin.o`'s constructor
+/// registers, from `__EH_FRAME_BEGIN__` up to the zero `__EH_FRAME_END__`
+/// in `rsend.o`. Two things break that with rust-lld:
+///
+/// - `rsbegin.o`'s `.ctors.65535` is read-only, mingw-w64's `.ctors` is
+///   writable, so lld keeps them in different output sections and the
+///   constructor never runs;
+/// - lld appends archive members (the standard library's objects) after
+///   `rsend.o`, so the terminator comes before std's tables. Renaming its
+///   section to `.eh_frame$z` makes lld sort it last.
+///
+/// Either way panics cannot be caught. The fixed copies go in the sysroot,
+/// where the link driver uses them in place of rustup's.
+fn patch_i686_rs_objects(tc: &Toolchain, triple: &str, out: &Path) -> Result<()> {
+    const MEM_WRITE: u32 = 0x8000_0000;
+    let libdir = tc.target_libdir(triple);
+    let mut begin = fs::read(libdir.join("rsbegin.o"))?;
+    for (hdr, name) in coff_sections(&begin)? {
+        if name.starts_with(".ctors") || name.starts_with(".dtors") {
+            let flags = u32::from_le_bytes(begin[hdr + 36..hdr + 40].try_into()?);
+            begin[hdr + 36..hdr + 40].copy_from_slice(&(flags | MEM_WRITE).to_le_bytes());
+        }
+    }
+    fs::write(out.join("rsbegin.o"), begin)?;
+
+    let mut end = fs::read(libdir.join("rsend.o"))?;
+    let (hdr, _) = coff_sections(&end)?
+        .into_iter()
+        .find(|s| s.1 == ".eh_frame")
+        .context("rsend.o has no .eh_frame")?;
+    // A name longer than 8 bytes lives in the string table, which ends the
+    // file: append it there.
+    let (strtab, strsize) = coff_strtab(&end)?;
+    if strtab + strsize != end.len() {
+        bail!("rsend.o's string table does not end the file");
+    }
+    end.extend_from_slice(b".eh_frame$z\0");
+    let new_size = (end.len() - strtab) as u32;
+    end[strtab..strtab + 4].copy_from_slice(&new_size.to_le_bytes());
+    let mut field = format!("/{strsize}").into_bytes();
+    field.resize(8, 0);
+    end[hdr..hdr + 8].copy_from_slice(&field);
+    fs::write(out.join("rsend.o"), end)?;
+    Ok(())
+}
+
+/// The offset and size of a COFF object's string table.
+fn coff_strtab(d: &[u8]) -> Result<(usize, usize)> {
+    let u32_at = |o: usize| -> Result<usize> {
+        Ok(u32::from_le_bytes(
+            d.get(o..o + 4)
+                .context("truncated COFF object")?
+                .try_into()?,
+        ) as usize)
+    };
+    let strtab = u32_at(8)? + 18 * u32_at(12)?;
+    Ok((strtab, u32_at(strtab)?))
+}
+
+/// Each section header's offset and name in a COFF object.
+fn coff_sections(d: &[u8]) -> Result<Vec<(usize, String)>> {
+    let u16_at = |o: usize| -> Result<usize> {
+        Ok(u16::from_le_bytes(
+            d.get(o..o + 2)
+                .context("truncated COFF object")?
+                .try_into()?,
+        ) as usize)
+    };
+    let (strtab, _) = coff_strtab(d)?;
+    let first = 20 + u16_at(16)?;
+    (0..u16_at(2)?)
+        .map(|i| {
+            let hdr = first + 40 * i;
+            let raw = d.get(hdr..hdr + 8).context("truncated COFF object")?;
+            let raw = &raw[..raw.iter().position(|&b| b == 0).unwrap_or(8)];
+            let name = match raw.strip_prefix(b"/") {
+                Some(off) => {
+                    let off: usize = std::str::from_utf8(off)?.parse()?;
+                    let rest = d.get(strtab + off..).context("bad COFF section name")?;
+                    &rest[..rest.iter().position(|&b| b == 0).unwrap_or(rest.len())]
+                }
+                None => raw,
+            };
+            Ok((hdr, String::from_utf8_lossy(name).into_owned()))
+        })
+        .collect()
 }
 
 /// The `SDKSettings.json` version, used as the SDK version for ld64.

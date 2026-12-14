@@ -37,7 +37,7 @@ architectures.
 | `{x86_64,aarch64}-unknown-linux-musl` | static, via rustup's self-contained musl |
 | `{x86_64,aarch64}-apple-darwin` | `libSystem` only, on any host; frameworks need a real SDK in `SDKROOT` (see below) |
 | `universal2-apple-darwin` | builds both macOS targets; `build` merges each executable, dylib and static library into `target/universal2-apple-darwin/` |
-| `x86_64-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | import libraries downloaded once from `static.rust-lang.org` |
+| `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | import libraries downloaded once from `static.rust-lang.org` |
 
 ## Commands
 
@@ -137,7 +137,10 @@ libc++abi are built from the pack's sources once per target and libc version
 Rust's windows-gnu target links `msvcrt.dll`, so C code for it compiles
 against msvcrt (`__MSVCRT_VERSION__=0x600`), and cargo-portable adds the
 `__imp_` pointers and helpers the newer mingw-w64 headers expect to
-rust-mingw's import libraries.
+rust-mingw's import libraries. Rust 1.100 stopped publishing rust-mingw for
+`i686-pc-windows-gnu`, and its `crt2.o` there is an x86_64 object, so that
+target takes both from Rust 1.99, whose mingw-w64 and libgcc do not depend
+on the Rust release.
 
 The gnullvm targets link the UCRT and libunwind, as llvm-mingw does. Their
 rust-mingw ships only the import libraries Rust's standard library needs, so

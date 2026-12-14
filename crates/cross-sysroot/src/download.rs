@@ -76,11 +76,41 @@ pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()>
     if n == 0 {
         bail!("the rust-mingw tarball has no {} files", prefix.display());
     }
+    if triple == "i686-pc-windows-gnu" {
+        i686_crt_objects(triple, out)?;
+    }
+    Ok(())
+}
+
+/// The `crt2.o` and `dllcrt2.o` in Rust 1.100's i686-pc-windows-gnu
+/// standard library are x86_64 objects; take them from 1.99's instead,
+/// which matches the rust-mingw used for this target.
+fn i686_crt_objects(triple: &str, out: &Path) -> Result<()> {
+    let data = fetch_checked(&format!(
+        "https://static.rust-lang.org/dist/rust-std-1.99.0-{triple}.tar.xz"
+    ))?;
+    let dir = Path::new(&format!(
+        "rust-std-{triple}/lib/rustlib/{triple}/lib/self-contained"
+    ))
+    .to_path_buf();
+    let n = unpack_tar_xz(&data, out, 1, |p| {
+        let name = p.strip_prefix(&dir).ok()?;
+        matches!(name.to_str()?, "crt2.o" | "dllcrt2.o").then(|| name.to_path_buf())
+    })?;
+    if n != 2 {
+        bail!("rust-std 1.99.0 for {triple} has no crt2.o and dllcrt2.o");
+    }
     Ok(())
 }
 
 fn fetch_rust_mingw(tc: &Toolchain, triple: &str) -> Result<Vec<u8>> {
     const DIST: &str = "https://static.rust-lang.org/dist";
+    // Rust stopped building host tools for i686-pc-windows-gnu, and with
+    // them its rust-mingw, after 1.99. The mingw-w64 and libgcc libraries in
+    // it do not depend on the Rust release.
+    if triple == "i686-pc-windows-gnu" {
+        return fetch_checked(&format!("{DIST}/rust-mingw-1.99.0-{triple}.tar.xz"));
+    }
     let release = &tc.release;
     let channel = if release.contains("nightly") {
         "nightly"

@@ -89,6 +89,7 @@ def zig_files(src, name):
 MINGW_ARCHES = {
     "x86_64": ("lib64", {"__x86_64__": 1, "__SIZEOF_LONG_DOUBLE__": 16, "__SIZEOF_DOUBLE__": 8}),
     "aarch64": ("libarm64", {"__aarch64__": 1, "__SIZEOF_LONG_DOUBLE__": 8, "__SIZEOF_DOUBLE__": 8}),
+    "i686": ("lib32", {"__i386__": 1, "__SIZEOF_LONG_DOUBLE__": 12, "__SIZEOF_DOUBLE__": 8}),
 }
 MINGW_CRT = re.compile(r"^(ucrtbase|vcruntime|api-ms-win-crt-|msvcr|msvcp|crtdll|ntdllcrt)", re.I)
 
@@ -158,6 +159,34 @@ def preprocess_def(text, includes, defines):
     return "\n".join(out) + "\n"
 
 
+def i386_def(text):
+    """Rewrite an i386 definition from dlltool's MinGW conventions (symbols
+    without the leading underscore, stdcall names imported without their @N
+    suffix, as dlltool --kill-at does) to the MSVC ones of rust-lld's /def:
+    `_Name@N==Name`, the symbol and the name the DLL exports."""
+    out, exports = [], False
+    for line in text.splitlines():
+        code, _, comment = line.partition(";")
+        tokens = code.split()
+        if not exports or not tokens or tokens[0].startswith("?"):
+            exports = exports or (tokens[:1] == ["EXPORTS"])
+            out.append(line)
+            continue
+        sym, rest = tokens[0], tokens[1:]
+        if "==" in sym:
+            sym, _, ext = sym.partition("==")
+        elif rest[:1] == ["=="]:
+            ext, rest = rest[1], rest[2:]
+        elif rest[:1] and rest[0].startswith("=="):
+            ext, rest = rest[0][2:], rest[1:]
+        else:
+            # A fastcall @Name@N or stdcall Name@N exports as Name.
+            ext = re.sub(r"@\d+$", "", sym).lstrip("@")
+        symbol = sym if sym.startswith("@") else "_" + sym
+        out.append(" ".join([f"{symbol}=={ext}", *rest]))
+    return "\n".join(out) + "\n"
+
+
 def mingw_defs(files):
     """files maps paths under lib/libc/mingw/ to their contents."""
     includes = {p.split("/", 1)[1]: t for p, t in files.items() if p.startswith("def-include/")}
@@ -175,7 +204,10 @@ def mingw_defs(files):
                     continue
                 chosen[m.group(1).lower()] = t
         for name, t in chosen.items():
-            defs[f"mingw/{arch}/{name}.def"] = preprocess_def(t, includes, defines).encode()
+            text = preprocess_def(t, includes, defines)
+            if arch == "i686":
+                text = i386_def(text)
+            defs[f"mingw/{arch}/{name}.def"] = text.encode()
     return defs
 
 
