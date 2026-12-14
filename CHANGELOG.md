@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Added WASI C++ support (`libc++` and `libc++abi` built with
   `-fno-exceptions`), a `wasm-ld` linker wrapper delegating `wasm32-wasip2`
