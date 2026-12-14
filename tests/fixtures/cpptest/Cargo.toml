@@ -5,6 +5,7 @@ edition = "2024"
 
 [build-dependencies]
 cc = "1"
+hostc = { path = "hostc" }
 [dependencies]
 
 [workspace]

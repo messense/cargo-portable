@@ -54,6 +54,7 @@ C_TARGETS=(
     x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin
     x86_64-unknown-freebsd aarch64-unknown-freebsd i686-unknown-freebsd x86_64-unknown-netbsd
 )
+WASI_TARGETS=(wasm32-wasip1 wasm32-wasip2)
 
 expected() {
     case $1 in
@@ -65,6 +66,7 @@ expected() {
     rustlibtest) echo "test result: ok. 1 passed" ;;
     cdylib) echo "cdylib add=5" ;;
     sysdeps) echo "sysdeps jemalloc=true zng=true zlib=2" ;;
+    wasic | wasionestep) echo "wasic add=5" ;;
     esac
 }
 
@@ -100,8 +102,9 @@ make_path() {
 
 # build_one <fixture> <target> <PATH> <out dir>
 build_one() {
-    local name="$1 $2" triple=${2%%.2.*} ext=""
+    local name="$1 $2" triple=${2%%.*} ext=""
     [[ $2 == *windows* ]] && ext=.exe
+    [[ $2 == wasm32-* ]] && ext=.wasm
     if (cd "$fixtures/$1" && PATH=$3 cargo portable build -q --release --target "$2"); then
         cp "$fixtures/$1/target/$triple/release/$1$ext" "$4/$1--$2$ext"
         pass "build $name"
@@ -110,12 +113,29 @@ build_one() {
     fi
 }
 
+# build_wasi <target> <PATH> <out dir>: C via cc-rs and a one-step cc link.
+build_wasi() {
+    build_one wasic "$1" "$2" "$3"
+    local work cc
+    work=$(mktemp -d)
+    eval "$(cd "$fixtures/wasic" && PATH=$2 cargo portable env --target "$1")"
+    cc=CC_${1//-/_}
+    printf '#include <stdio.h>\nint main(void) { puts("wasic add=5"); return 0; }\n' >"$work/main.c"
+    if (cd "$work" && "${!cc}" main.c -o wasionestep.wasm); then
+        cp "$work/wasionestep.wasm" "$3/wasionestep--$1.wasm"
+        pass "build wasionestep $1"
+    else
+        fail "build wasionestep $1" "build failed"
+    fi
+    rm -rf "$work"
+}
+
 # build_driver <target> <PATH> <out dir>: the cdriver fixture with the wrappers
 # as plain compilers, the way build systems use them: one `c++ main.cpp util.c`
 # (autoconf's pattern), and CMake, whose checks link test programs, with the
 # toolchain file `env --cmake` names and the -w the cmake crate passes.
 build_driver() {
-    local triple=${1%%.2.*} ext="" work cxx toolchain
+    local triple=${1%%.*} ext="" work cxx toolchain
     [[ $1 == *windows* ]] && ext=.exe
     work=$(mktemp -d)
     # The wrappers' variables. Not `source <(...)`: macOS's bash 3.2 reads
@@ -144,7 +164,7 @@ build_driver() {
 # cdylib (rustc builds none for static musl), and its unit tests as built by
 # `cargo test`. Its proc macros link for the host, so PATH needs a cc.
 build_rustlib() {
-    local triple=${1%%.2.*} ext="" dir lib exe
+    local triple=${1%%.*} ext="" dir lib exe
     [[ $1 == *windows* ]] && ext=.exe
     dir=$fixtures/rustlib/target/$triple/release
     if (cd "$fixtures/rustlib" && PATH=$2 cargo portable build -q --release --target "$1"); then
@@ -173,7 +193,7 @@ check_host_fresh() {
     local triple t log
     triple=$(rustc -vV | sed -n 's/^host: //p')
     for t in "${HELLO_TARGETS[@]}"; do
-        [[ ${t%%.2.*} == "$triple" ]] || continue
+        [[ ${t%%.*} == "$triple" ]] || continue
         if log=$(cd "$fixtures/rustlib" && PATH=$1 cargo portable build --release --target "$t" 2>&1) &&
             ! grep -q Compiling <<<"$log"; then
             pass "fresh rustlib $t"
@@ -217,6 +237,9 @@ build() {
                 CLANG=$(PATH=$clang_path command -v clang) build_one sysdeps "$t" "$clang_path:$PATH" "$out"
             fi
         fi
+    done
+    for t in "${WASI_TARGETS[@]}"; do
+        build_wasi "$t" "$clang_path" "$out"
     done
 }
 
@@ -263,6 +286,7 @@ runner() {
     # The arm64 slice is the aarch64 build; run the fat file's x86_64 one.
     macos:universal2-apple-darwin) echo "arch -x86_64" ;;
     windows:*windows*) echo "env" ;;
+    *:wasm32-wasip*) if command -v wasmtime >/dev/null; then echo "wasmtime"; fi ;;
     esac
 }
 
@@ -300,6 +324,7 @@ run() {
     for dir in "$@"; do
         for path in "$dir"/*--*; do
             file=$(basename "$path" .exe)
+            file=${file%.wasm}
             fixture=${file%%--*} target=${file#*--}
             how=$(runner "$target")
             if [[ $fixture == cdylib ]]; then

@@ -69,7 +69,7 @@
 
         <Package Id='*'
             Keywords='Installer'
-            Description='Cross compile Rust to any glibc version, musl, macOS and windows-gnu with only rustup (and clang for C/C++)'
+            Description='Cross compile Rust to any glibc version, musl, macOS, Windows (GNU/gnullvm), FreeBSD, NetBSD and WASI with only rustup (and clang for C/C++)'
             Manufacturer='messense'
             InstallerVersion='450'
             Languages='1033'

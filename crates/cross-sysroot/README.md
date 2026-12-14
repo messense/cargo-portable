@@ -11,12 +11,16 @@ For each target it prepares, and caches:
   the other glibc libraries, exporting each symbol only at the versions that
   release had, plus `Scrt1.o`, `crtbeginS.o`, `libc_nonshared.a` and a
   `libgcc_s.so.1` stub;
+- FreeBSD and NetBSD targets at any release: stub libraries from zig's BSD
+  symbol lists, plus `Scrt1.o` and `crtbeginS.o` (and `crtendS.o` on NetBSD);
 - macOS targets: a minimal SDK holding `libSystem.tbd`;
-- `x86_64-pc-windows-gnu`: rust-mingw's import libraries, checked against
-  their published sha256, with the helpers newer mingw-w64 headers expect;
-- for C and C++: clang flags pointing at a header pack built from a pinned
-  zig release, downloaded per OS, and libc++/libc++abi built once per
-  target.
+- Windows GNU (`x86_64`, `i686`) and gnullvm (`x86_64`, `aarch64`) targets:
+  rust-mingw's import libraries checked against their published sha256,
+  compat helpers for msvcrt, and on-demand import libraries generated from
+  mingw-w64 `.def` files;
+- for C and C++ (including C for `wasm32-wasip1` and `wasm32-wasip2`): clang
+  flags pointing at a header pack built from a pinned zig release, downloaded
+  per OS, and libc++/libc++abi built once per target.
 
 Everything is assembled with `rustc --emit=obj` and `global_asm!`, so no
 binutils, gcc or cross toolchain is needed.

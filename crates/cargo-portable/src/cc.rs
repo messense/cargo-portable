@@ -30,11 +30,14 @@ fn is_compile_only(args: &[String]) -> bool {
     })
 }
 
-/// Options whose value is the next argument.
-fn takes_value(a: &str) -> bool {
+/// Compile options whose value is the next argument.
+fn takes_compile_value(a: &str) -> bool {
     matches!(
         a,
-        "-o" | "-x"
+        "-x" | "-I"
+            | "-D"
+            | "-U"
+            | "-F"
             | "-include"
             | "-imacros"
             | "-isystem"
@@ -45,12 +48,34 @@ fn takes_value(a: &str) -> bool {
             | "-MF"
             | "-MT"
             | "-MQ"
-            | "-Xlinker"
-            | "-target"
-            | "--target"
             | "-arch"
-            | "-u"
     )
+}
+
+/// Link options whose value is the next argument.
+fn takes_link_value(a: &str) -> bool {
+    matches!(
+        a,
+        "-o" | "-Xlinker"
+            | "-u"
+            | "-L"
+            | "-l"
+            | "-framework"
+            | "-weak_framework"
+            | "-reexport_framework"
+            | "-rpath"
+            | "-install_name"
+            | "-e"
+            | "-T"
+            | "-z"
+            | "-soname"
+            | "-exported_symbols_list"
+    )
+}
+
+/// Options whose value is the next argument.
+fn takes_value(a: &str) -> bool {
+    a == "-target" || a == "--target" || takes_compile_value(a) || takes_link_value(a)
 }
 
 /// Indices of the source files among `args`.
@@ -93,6 +118,7 @@ fn without_target(args: &[String]) -> Vec<String> {
 fn is_link_only(a: &str) -> bool {
     a.starts_with("-l")
         || a.starts_with("-L")
+        || a.starts_with("-o")
         || a.starts_with("-Wl,")
         || matches!(
             a,
@@ -111,6 +137,52 @@ fn is_link_only(a: &str) -> bool {
             && [".o", ".obj", ".a", ".lib", ".so", ".dylib", ".tbd"]
                 .iter()
                 .any(|e| a.ends_with(e) || a.contains(".so.")))
+}
+
+/// Filter a one-step `cc x.c ... -o x` invocation down to the flags clang needs
+/// for `-c`, dropping sources, target overrides, and link-only flags (including
+/// two-token link flags such as `-l m`, `-L /dir`, and `-framework Security`).
+fn onestep_compile_args(args: &[String], srcs: &[usize]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "-target" || a == "--target" || takes_link_value(a) {
+            i += 2;
+            continue;
+        }
+        if takes_compile_value(a) {
+            out.push(a.clone());
+            if let Some(v) = args.get(i + 1) {
+                out.push(v.clone());
+            }
+            i += 2;
+            continue;
+        }
+        if !srcs.contains(&i) && !a.starts_with("--target=") && !is_link_only(a) {
+            out.push(a.clone());
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Drop compile-only flags and their values before passing one-step args to the
+/// linker.
+fn onestep_link_args(link_args: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = link_args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-x" | "-I" | "-D" | "-U" | "-include" | "-imacros" | "-isystem" | "-iquote"
+            | "-idirafter" | "-iframework" | "-MF" | "-MT" | "-MQ" => {
+                it.next();
+            }
+            "-MD" | "-MMD" | "-MP" => {}
+            _ => out.push(a),
+        }
+    }
+    out
 }
 
 pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
@@ -136,16 +208,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
     ));
     std::fs::create_dir_all(&tmp)?;
     let result = (|| {
-        let mut compile = Vec::new();
-        let mut it = without_target(&args).into_iter().enumerate();
-        while let Some((_, a)) = it.next() {
-            if a == "-o" || a == "-Xlinker" || a == "-u" {
-                it.next();
-            } else if !is_link_only(&a) {
-                compile.push(a);
-            }
-        }
-        compile.retain(|a| !srcs.iter().any(|&i| args[i] == *a));
+        let compile = onestep_compile_args(&args, &srcs);
         let mut link_args = args.clone();
         for (n, &i) in srcs.iter().enumerate() {
             let obj = tmp.join(format!("{n}.o")).display().to_string();
@@ -157,19 +220,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
             }
             link_args[i] = obj;
         }
-        // Drop what only the compile needed.
-        let mut out = Vec::new();
-        let mut it = link_args.into_iter();
-        while let Some(a) = it.next() {
-            match a.as_str() {
-                "-x" | "-include" | "-imacros" | "-isystem" | "-iquote" | "-idirafter"
-                | "-iframework" | "-MF" | "-MT" | "-MQ" => {
-                    it.next();
-                }
-                "-MD" | "-MMD" | "-MP" => {}
-                _ => out.push(a),
-            }
-        }
+        let out = onestep_link_args(link_args);
         link(config, &out, cxx)
     })();
     let _ = std::fs::remove_dir_all(&tmp);
@@ -229,7 +280,7 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
             lld_args.join(" ")
         );
     }
-    let mut cmd = Command::new(&config.rust_lld);
+    let mut cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
     if lld_args.iter().map(|a| a.len() + 1).sum::<usize>() < 4096 {
         cmd.args(lld_args);
         return exec(cmd);
@@ -268,4 +319,55 @@ fn exec(mut cmd: Command) -> Result<ExitCode> {
     Ok(ExitCode::from(
         status.code().unwrap_or(1).clamp(0, 255) as u8
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn onestep_separates_two_token_compile_and_link_flags() {
+        let args = s(&[
+            "main.c",
+            "-I",
+            "inc",
+            "-D",
+            "FOO=1",
+            "-F",
+            "/Frameworks",
+            "-L",
+            "/lib/dir",
+            "-l",
+            "m",
+            "-framework",
+            "Security",
+            "-target",
+            "wrong-triple",
+            "--target=also-wrong",
+            "-O2",
+            "-o",
+            "app",
+        ]);
+        let srcs = sources(&args);
+        assert_eq!(srcs, [0]);
+        let compile = onestep_compile_args(&args, &srcs);
+        assert_eq!(
+            compile,
+            s(&["-I", "inc", "-D", "FOO=1", "-F", "/Frameworks", "-O2"])
+        );
+
+        let mut linked = args.clone();
+        linked[0] = "0.o".into();
+        let link = onestep_link_args(linked);
+        assert!(!link.contains(&"-I".into()) && !link.contains(&"inc".into()));
+        assert!(!link.contains(&"-D".into()) && !link.contains(&"FOO=1".into()));
+        assert!(link.contains(&"-L".into()) && link.contains(&"/lib/dir".into()));
+        assert!(link.contains(&"-l".into()) && link.contains(&"m".into()));
+        assert!(link.contains(&"-framework".into()) && link.contains(&"Security".into()));
+        assert!(link.contains(&"-F".into()) && link.contains(&"/Frameworks".into()));
+    }
 }

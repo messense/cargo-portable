@@ -183,7 +183,7 @@ pub fn mingw_import_lib(rust_lld: &Path, target: &Target, name: &str) -> Result<
     let key = format!("mingw/implib/{arch}/{name}-{}", cache::hash(&text));
     let dir = cache::entry(&key, |out| {
         toolchain::run(
-            std::process::Command::new(rust_lld)
+            toolchain::lld_command(rust_lld)
                 .args(["-flavor", "link", "/lib", &format!("/machine:{machine}")])
                 .arg(format!("/def:{}", def.display()))
                 .arg(format!(

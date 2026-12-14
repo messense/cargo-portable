@@ -182,6 +182,7 @@ fn is_driver_only(a: &str) -> bool {
         || a.starts_with("-std=")
         || a.starts_with("-stdlib=")
         || a.starts_with("-D")
+        || a.starts_with("-U")
         || a.starts_with("-I")
 }
 
@@ -603,6 +604,11 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             arch = it.next().cloned().unwrap_or(arch);
         } else if a == "-target" {
             it.next();
+        } else if a == "-l" {
+            // ld64 (rust-lld -flavor darwin) only accepts joined `-l<name>`.
+            if let Some(lib) = it.next() {
+                user.push(format!("-l{lib}"));
+            }
         } else if a == "-dynamiclib" || a == "-shared" {
             user.push("-dylib".into());
         } else if a == "-pie" || a == "-no-pie" || is_driver_only(a) {
@@ -761,6 +767,8 @@ mod tests {
             "x.o",
             "-framework",
             "Security",
+            "-l",
+            "System",
             "-fstack-protector",
             "-o",
             "out",
@@ -768,6 +776,8 @@ mod tests {
         let out = lld_args(&env_for(&t), &args).unwrap();
         let i = out.iter().position(|a| a == "-framework").unwrap();
         assert_eq!(out[i + 1], "Security");
+        assert!(out.contains(&"-lSystem".into()));
+        assert!(!out.contains(&"-l".into()));
         assert!(!out.contains(&"-fstack-protector".into()));
     }
 
@@ -826,5 +836,38 @@ mod tests {
         assert_eq!(missing_libs(&args), ["advapi32"]);
         assert_eq!(missing_libs(&s(&["-lbar"])), ["bar"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bsd_and_wasi_link_lines() {
+        let fbsd = Target::parse("x86_64-unknown-freebsd.14").unwrap();
+        let out = lld_args(&env_for(&fbsd), &s(&["x.o", "-lkvm", "-o", "out"])).unwrap();
+        assert!(out.contains(&"--dynamic-linker=/libexec/ld-elf.so.1".into()));
+        assert!(out.contains(&"/sr/Scrt1.o".into()) && out.contains(&"-lc".into()));
+        assert!(!out.contains(&"-lkvm".into()));
+
+        let nbsd = Target::parse("x86_64-unknown-netbsd.10.1").unwrap();
+        let sr = std::env::temp_dir().join(format!("cp-nbsd-link-{}", std::process::id()));
+        std::fs::create_dir_all(&sr).unwrap();
+        std::fs::write(sr.join("crtendS.o"), "").unwrap();
+        let mut nbsd_env = env_for(&nbsd);
+        nbsd_env.sysroot = Some(&sr);
+        let out = lld_args(&nbsd_env, &s(&["x.o", "-o", "out"])).unwrap();
+        assert!(out.contains(&"--dynamic-linker=/usr/libexec/ld.elf_so".into()));
+        assert_eq!(out.last().unwrap(), &path(sr.join("crtendS.o")));
+        std::fs::remove_dir_all(&sr).unwrap();
+
+        let wasi = Target::parse("wasm32-wasip1").unwrap();
+        let out = lld_args(&env_for(&wasi), &s(&["x.o", "-o", "out.wasm"])).unwrap();
+        assert_eq!(&out[..2], &s(&["-flavor", "wasm"]));
+        assert!(out.contains(&"/rust/lib/self-contained/crt1-command.o".into()));
+        assert!(out.contains(&"-lc".into()));
+        let out = lld_args(
+            &env_for(&wasi),
+            &s(&["-nostartfiles", "-nodefaultlibs", "x.o", "-o", "out.wasm"]),
+        )
+        .unwrap();
+        assert!(!out.iter().any(|a| a.contains("crt1-command.o")));
+        assert!(!out.contains(&"-lc".into()));
     }
 }

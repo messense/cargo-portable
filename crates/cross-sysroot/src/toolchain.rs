@@ -117,10 +117,29 @@ impl Toolchain {
 
     /// Run `rust-lld -flavor <flavor> <args>`.
     pub fn lld(&self, flavor: &str) -> Command {
-        let mut c = Command::new(self.rust_lld());
+        let mut c = lld_command(&self.rust_lld());
         c.args(["-flavor", flavor]);
         c
     }
+}
+
+/// Start a `rust-lld` command. On macOS, point `DYLD_FALLBACK_LIBRARY_PATH` at
+/// the toolchain's `lib/` directory so `rust-lld` in Rust 1.98.0–1.99.0 finds
+/// `libLLVM.dylib` when invoked directly outside rustup (rust-lang/rust#163947).
+pub fn lld_command(rust_lld: &Path) -> Command {
+    let mut cmd = Command::new(rust_lld);
+    if cfg!(target_os = "macos")
+        && let Some(libdir) = rust_lld.ancestors().nth(4).filter(|d| d.is_dir())
+    {
+        let mut paths = vec![libdir.to_path_buf()];
+        if let Some(existing) = std::env::var_os("DYLD_FALLBACK_LIBRARY_PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("DYLD_FALLBACK_LIBRARY_PATH", joined);
+        }
+    }
+    cmd
 }
 
 /// Run a command and fail with its output if it fails.
@@ -160,4 +179,25 @@ pub fn which(name: &str) -> Option<PathBuf> {
         let exe = dir.join(format!("{name}.exe"));
         exe.is_file().then_some(exe)
     })
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lld_command_sets_dyld_fallback_to_sysroot_lib() {
+        let root = std::env::temp_dir().join(format!("cp-lld-dyld-{}", std::process::id()));
+        let bin = root.join("lib/rustlib/aarch64-apple-darwin/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let lld = bin.join("rust-lld");
+        let cmd = lld_command(&lld);
+        let dyld = cmd
+            .get_envs()
+            .find_map(|(k, v)| (k == "DYLD_FALLBACK_LIBRARY_PATH").then_some(v?))
+            .expect("DYLD_FALLBACK_LIBRARY_PATH should be set on macOS");
+        let dirs: Vec<PathBuf> = std::env::split_paths(dyld).collect();
+        assert_eq!(dirs[0], root.join("lib"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

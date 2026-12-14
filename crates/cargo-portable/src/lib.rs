@@ -215,6 +215,12 @@ fn write_cmake_toolchain(
     dir: &Path,
     root: Option<&PathBuf>,
 ) -> Result<()> {
+    let elf_processor = match target.arch() {
+        "riscv64gc" => "riscv64",
+        "powerpc64le" => "ppc64le",
+        a if a.starts_with("armv7") => "armv7l",
+        a => a,
+    };
     let (system, processor) = match target.libc {
         Libc::Darwin => (
             "Darwin",
@@ -234,15 +240,15 @@ fn write_cmake_toolchain(
                 a => a,
             },
         ),
-        _ => (
-            "Linux",
-            match target.arch() {
-                "riscv64gc" => "riscv64",
-                "powerpc64le" => "ppc64le",
-                a if a.starts_with("armv7") => "armv7l",
-                a => a,
+        Libc::Bsd(os, ..) => (
+            match os {
+                cross_sysroot::Bsd::FreeBsd => "FreeBSD",
+                cross_sysroot::Bsd::NetBsd => "NetBSD",
+                cross_sysroot::Bsd::OpenBsd => "OpenBSD",
             },
+            elf_processor,
         ),
+        Libc::Glibc(_) | Libc::Musl => ("Linux", elf_processor),
     };
     let cmake_path = |p: &Path| p.display().to_string().replace('\\', "/");
     let tool = |t: Tool| cmake_path(&dir.join(t.exe_name()));
@@ -351,5 +357,40 @@ mod tests {
         );
         assert_eq!(targets[0].glibc(), Some(GlibcVersion::new(2, 17, 0)));
         assert!(!universal);
+    }
+
+    #[test]
+    fn cmake_toolchain_sets_system_name_and_processor() {
+        let dir = std::env::temp_dir().join(format!("cp-cmake-tc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cases = [
+            ("x86_64-unknown-freebsd.14", "FreeBSD", "x86_64"),
+            ("aarch64-unknown-freebsd", "FreeBSD", "aarch64"),
+            ("x86_64-unknown-netbsd.10.1", "NetBSD", "x86_64"),
+            ("riscv64gc-unknown-linux-gnu.2.29", "Linux", "riscv64"),
+            ("aarch64-apple-darwin", "Darwin", "arm64"),
+            ("aarch64-pc-windows-gnullvm", "Windows", "ARM64"),
+            ("wasm32-wasip1", "WASI", "wasm32"),
+        ];
+        for (spec, system, proc) in cases {
+            let t = Target::parse(spec).unwrap();
+            let tc = dir.join(format!("{spec}.cmake"));
+            write_cmake_toolchain(&tc, &t, &dir, Some(&dir)).unwrap();
+            let text = std::fs::read_to_string(&tc).unwrap();
+            assert!(
+                text.contains(&format!("set(CMAKE_SYSTEM_NAME {system})\n")),
+                "{spec}: {text}"
+            );
+            assert!(
+                text.contains(&format!("set(CMAKE_SYSTEM_PROCESSOR {proc})\n")),
+                "{spec}: {text}"
+            );
+            assert_eq!(
+                text.contains("CMAKE_OSX_SYSROOT"),
+                t.libc == Libc::Darwin,
+                "{spec}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

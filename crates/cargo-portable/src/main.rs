@@ -495,7 +495,7 @@ fn run_cargo(
     let tc = Toolchain::detect()?;
     let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
     let mut s = Setup::prepare(&tc, &targets, &root)?;
-    host_linker_in_rustflags(&tc, &targets, &rest, &mut s)?;
+    host_linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s)?;
 
     let mut c = Command::new(cargo());
     c.arg(cmd);
@@ -547,6 +547,7 @@ fn host_linker_in_rustflags(
     tc: &Toolchain,
     targets: &[Target],
     rest: &[OsString],
+    manifest_path: Option<&Path>,
     setup: &mut Setup,
 ) -> Result<()> {
     let [t] = targets else { return Ok(()) };
@@ -564,8 +565,15 @@ fn host_linker_in_rustflags(
     let Some(i) = setup.env.iter().position(|(k, _)| *k == key) else {
         return Ok(());
     };
+    let dir = match manifest_path {
+        Some(m) => {
+            let abs = std::path::absolute(m)?;
+            abs.parent().unwrap_or(Path::new(".")).to_path_buf()
+        }
+        None => std::env::current_dir()?,
+    };
     let options = cargo_config2::ResolveOptions::default().host_triple(tc.host.clone());
-    let config = cargo_config2::Config::load_with_options(std::env::current_dir()?, options)
+    let config = cargo_config2::Config::load_with_options(dir, options)
         .context("failed to read the cargo config")?;
     let user = config
         .rustflags(t.triple.as_str())
@@ -926,5 +934,58 @@ mod tests {
                 user_message_format: None,
             }
         );
+    }
+
+    #[test]
+    fn host_linker_in_rustflags_reads_manifest_dir_config() {
+        let dir = std::env::temp_dir().join(format!("cp-host-rf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".cargo")).unwrap();
+        std::fs::write(
+            dir.join(".cargo/config.toml"),
+            "[build]\nrustflags = [\"-C\", \"debuginfo=1\"]\n",
+        )
+        .unwrap();
+        let manifest = dir.join("Cargo.toml");
+        std::fs::write(&manifest, "").unwrap();
+
+        let host = "x86_64-unknown-linux-gnu";
+        let tc = Toolchain {
+            rustc: PathBuf::from("rustc"),
+            sysroot: PathBuf::from("/rust"),
+            host: host.into(),
+            release: "1.100.0".into(),
+            commit_date: None,
+        };
+        let target = Target::parse(host).unwrap();
+        let mut setup = Setup {
+            env: vec![(
+                "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
+                "/wrap/cc".into(),
+            )],
+            cmake_env: vec![],
+        };
+        host_linker_in_rustflags(&tc, &[target], &[], Some(&manifest), &mut setup).unwrap();
+        assert!(
+            !setup
+                .env
+                .iter()
+                .any(|(k, _)| k == "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER")
+        );
+        let rf = setup
+            .env
+            .iter()
+            .find_map(|(k, v)| (k == "CARGO_ENCODED_RUSTFLAGS").then_some(v.as_str()))
+            .unwrap();
+        let parts: Vec<&str> = rf.split('\x1f').collect();
+        assert_eq!(parts[0], "-Clinker=/wrap/cc");
+        // If RUSTFLAGS/CARGO_ENCODED_RUSTFLAGS isn't overriding .cargo/config.toml
+        // in the test environment, the manifest dir's rustflags follow.
+        if std::env::var_os("CARGO_ENCODED_RUSTFLAGS").is_none()
+            && std::env::var_os("RUSTFLAGS").is_none()
+        {
+            assert!(parts.contains(&"-C") && parts.contains(&"debuginfo=1"));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
