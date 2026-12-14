@@ -34,8 +34,9 @@ per-compile wrapper overhead around 1.4 ms per call instead of spawning
 
 `cargo-portable` exports only target-scoped variables (`CARGO_TARGET_<T>_LINKER`,
 `CC_<t>`, `CXX_<t>`, `AR_<t>`, `RANLIB_<t>`, `CXXSTDLIB_<t>`, and optionally
-`CMAKE_TOOLCHAIN_FILE_<t>`). Build scripts and proc macros keep using the
-host toolchain, and user `RUSTFLAGS` / `.cargo/config.toml` settings remain
+`CMAKE_TOOLCHAIN_FILE_<t>` with `--cmake` and `BINDGEN_EXTRA_CLANG_ARGS_<t>`
+with `--bindgen`). Build scripts and proc macros keep using the host
+toolchain, and user `RUSTFLAGS` / `.cargo/config.toml` settings remain
 intact.
 
 ### Host-triple builds
@@ -57,14 +58,28 @@ only to target artifacts, so host artifacts stay cached.
   `--version`, `-print-*`, `-v` with no inputs) strip any incoming
   `--target`/`-target` (working around `cc-rs` passing
   `arm-unknown-linux-gnueabihf` for `armv7`) and invoke `clang` with the
-  header pack flags.
+  header pack flags. Clang receives `--no-default-config` (on Clang 16+,
+  Apple Clang 15+, and `zig clang`) to ignore host `.cfg` files, plus
+  `-Xclang -internal-externc-isystem` for glibc headers (or
+  `-Xclang -internal-isystem` on other targets) so clang's builtin headers
+  stay ahead of libc without shadowing user `-isystem` paths. `riscv64gc`
+  adds `-march=rv64gc`, `-mabi=lp64d`, and `-mllvm -enable-machine-outliner=never`.
+  MinGW adds `-mno-incremental-linker-compatible` (reproducible COFF
+  timestamps) and, on non-Windows hosts, a cached case-insensitive JSON VFS
+  overlay (`-ivfsoverlay`) over `any-windows-any` headers.
 - **Link-only invocations** translate gcc-style link lines into `rust-lld`
   arguments (`-flavor gnu`, `darwin`, or `wasm`). Like `gcc`, `cc` adds
   startup objects and default libraries (`-lc`, and `-lc++` for `c++`)
   unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
-  (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). Link lines
-  over 4096 bytes are written to a temporary response file with POSIX or
-  Windows quoting as required by `rust-lld`.
+  (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). Default
+  flags stay deterministic and overridable: Linux ELF adds `--build-id=sha1`
+  (unless `--build-id*` or `-r` is given), `riscv64gc` adds
+  `--plugin-opt=-target-abi=lp64d` for LTO, glibc and BSD skip their default
+  `--dynamic-linker` when the caller passes an explicit one, MinGW adds
+  `--no-insert-timestamp`, and macOS adds `-headerpad_max_install_names` and
+  `-no_warn_duplicate_libraries`. Link lines over 4096 bytes are written to
+  a temporary response file with POSIX or Windows quoting as required by
+  `rust-lld`.
 - **One-step invocations** (`cc x.c -o x`, used by autoconf and CMake
   compiler probes) separate compile and link flags (including two-token
   flags such as `-I <dir>`, `-D <def>`, `-L <dir>`, `-l <lib>`, and
@@ -94,9 +109,10 @@ version:
   (`__dso_handle`), and a `libgcc_s.so.1` stub.
 - `libc_nonshared.a` holding glibc's nonshared wrappers (`stat`, `mknod`,
   `__libc_csu_init` on glibc < 2.34) plus compiler-rt helpers that clang-built
-  C calls and Rust's `compiler_builtins` lacks: `__cpu_model` on x86,
-  `__clear_cache` on ARM, and `__aeabi_read_tp` on 32-bit ARM (using the
-  `0xffff0fe0` kernel helper on `armv5te`).
+  C calls and Rust's `compiler_builtins` lacks: `__atomic_*` helpers (built
+  from [`crates/cross-sysroot/src/rt/atomic.rs`](crates/cross-sysroot/src/rt/atomic.rs)),
+  `__cpu_model` on x86, `__clear_cache` on ARM, and `__aeabi_read_tp` on
+  32-bit ARM (using the `0xffff0fe0` kernel helper on `armv5te`).
 
 Platform-specific link adjustments in
 [`crates/cargo-portable/src/link.rs`](crates/cargo-portable/src/link.rs):
@@ -105,28 +121,30 @@ Platform-specific link adjustments in
   `.rel.dyn` and `.rel.plt`, which breaks `BIND_NOW` in older `ld.so`
   (glibc bug 14341), so `-z lazy` is appended.
 - `-latomic` (passed unconditionally on 32-bit targets by crates such as
-  `openssl-sys`) is dropped because `cross-sysroot` ships no `libatomic` and
-  clang emits native atomics on `armv7`/`i686`.
+  `openssl-sys`) is dropped because `libc.so` groups `libc_nonshared.a`,
+  which supplies the `__atomic_*` helpers.
 
 ### Linux musl
 
 Uses rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
 `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`), dropping `-lm`,
 `-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv`, `-lxnet`, and
-`-latomic` because musl folds them into `libc.a`. On 32-bit ARM musl,
-`cross-sysroot` also builds a `libc_nonshared.a` providing the weak EH
-personality routine needed by C code.
+`-latomic` because musl folds them into `libc.a`. On 32-bit x86 and 32-bit
+ARM musl, `cross-sysroot` builds a `libc_nonshared.a` with the `__atomic_*`
+helpers (plus the weak EH personality routine on 32-bit ARM), which the link
+driver appends even under `-nodefaultlibs` or `-shared`.
 
 ### FreeBSD and NetBSD
 
 [`crates/cross-sysroot/src/bsd.rs`](crates/cross-sysroot/src/bsd.rs) parses
 Zig's `freebsd.abilists` and `netbsd.abilists` to generate versioned
-(`FBSD_1.x`) or unversioned stub libraries, plus `Scrt1.o`, `crtbeginS.o`,
+(`FBSD_1.x`) or unversioned stub libraries, `libc_nonshared.a` (with
+`__atomic_*` helpers grouped into `libc.so`), `Scrt1.o`, `crtbeginS.o`,
 and (on NetBSD) `crtendS.o` for `.eh_frame` registration. C compiles receive
 `-fPIE` because clang defaults to non-PIC on BSD while binaries link PIE.
-FreeBSD's `-lkvm`, `-lmemstat`, `-lprocstat`, and `-ldevstat` are dropped
-because Zig ships no ABI lists for them. OpenBSD is rejected because rustup
-ships no standard library for it and its unwinder links `libc++abi`.
+FreeBSD's `-lkvm`, `-lmemstat`, `-lprocstat`, `-ldevstat`, and `-latomic`
+are dropped. OpenBSD is rejected because rustup ships no standard library
+for it and its unwinder links `libc++abi`.
 
 ### macOS
 

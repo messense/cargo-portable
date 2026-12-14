@@ -60,7 +60,7 @@ impl Clang {
     /// The flags that point clang at the target and the pack's headers:
     /// the target OS's part, and for C++ the libcxx part.
     pub fn target_flags(&self, target: &Target, libcxx: Option<&Path>) -> Result<Vec<String>> {
-        self.flags_for(target, libcxx, None, true)
+        target_flags_for(target, Some(self), libcxx, None, true)
     }
 
     /// Clang flags `bindgen` (`BINDGEN_EXTRA_CLANG_ARGS_<target>`) needs to
@@ -69,44 +69,7 @@ impl Clang {
     /// codegen-only flags (`-mllvm`, `-mno-incremental-linker-compatible`)
     /// that libclang's parser does not need.
     pub fn bindgen_args(&self, target: &Target, sdkroot: Option<&Path>) -> Result<Vec<String>> {
-        self.flags_for(target, None, sdkroot, false)
-    }
-
-    fn flags_for(
-        &self,
-        target: &Target,
-        libcxx: Option<&Path>,
-        sdkroot: Option<&Path>,
-        codegen: bool,
-    ) -> Result<Vec<String>> {
-        let libc = data::part(target.pack_part())?;
-        let libc = if libc.is_absolute() {
-            libc
-        } else {
-            std::path::absolute(&libc)?
-        };
-        let shims = match target.libc {
-            Libc::Darwin => Some(darwin_shims()?),
-            _ => None,
-        };
-        let vfs_overlay = if target.libc == Libc::Mingw && !cfg!(windows) {
-            windows_vfs_overlay(&libc)?
-        } else {
-            None
-        };
-        Ok(build_target_flags(
-            target,
-            &TargetFlagOptions {
-                libc: &libc,
-                libcxx,
-                builtins: self.zig_builtins.as_deref(),
-                shims: shims.as_deref(),
-                vfs_overlay: vfs_overlay.as_deref(),
-                sdkroot,
-                no_default_config: self.supports_no_default_config(),
-                codegen,
-            },
-        ))
+        bindgen_args(target, Some(self), sdkroot)
     }
 
     /// Whether this clang driver supports `--no-default-config`: stock Clang 16+,
@@ -204,6 +167,55 @@ fn python_ziglang() -> Option<PathBuf> {
         .into_iter()
         .map(|n| dir.join(n))
         .find(|p| p.is_file())
+}
+
+/// Clang flags `bindgen` (`BINDGEN_EXTRA_CLANG_ARGS_<target>`) needs to parse
+/// C headers for `target`. Works with a resolved [`Clang`] (carrying zig
+/// builtins and `--no-default-config` support) or with `clang = None` when
+/// only `libclang` (for example via `LIBCLANG_PATH`) is present.
+pub fn bindgen_args(
+    target: &Target,
+    clang: Option<&Clang>,
+    sdkroot: Option<&Path>,
+) -> Result<Vec<String>> {
+    target_flags_for(target, clang, None, sdkroot, false)
+}
+
+fn target_flags_for(
+    target: &Target,
+    clang: Option<&Clang>,
+    libcxx: Option<&Path>,
+    sdkroot: Option<&Path>,
+    codegen: bool,
+) -> Result<Vec<String>> {
+    let libc = data::part(target.pack_part())?;
+    let libc = if libc.is_absolute() {
+        libc
+    } else {
+        std::path::absolute(&libc)?
+    };
+    let shims = match target.libc {
+        Libc::Darwin => Some(darwin_shims()?),
+        _ => None,
+    };
+    let vfs_overlay = if target.libc == Libc::Mingw && !cfg!(windows) {
+        windows_vfs_overlay(&libc)?
+    } else {
+        None
+    };
+    Ok(build_target_flags(
+        target,
+        &TargetFlagOptions {
+            libc: &libc,
+            libcxx,
+            builtins: clang.and_then(|c| c.zig_builtins.as_deref()),
+            shims: shims.as_deref(),
+            vfs_overlay: vfs_overlay.as_deref(),
+            sdkroot,
+            no_default_config: clang.is_some_and(Clang::supports_no_default_config),
+            codegen,
+        },
+    ))
 }
 
 /// Find clang: `$CLANG` (a clang, or a `zig` to run as `zig clang`), then the
