@@ -516,6 +516,13 @@ impl Target {
         } else if version.is_some() {
             bail!("`{spec}`: only *-linux-gnu targets take a glibc version suffix");
         } else if triple.contains("-linux-musl") {
+            // rustc links riscv64 and loongarch64 musl dynamically, against
+            // a libgcc_s that rustup's self-contained musl lacks.
+            if triple.starts_with("riscv64") || triple.starts_with("loongarch64") {
+                bail!(
+                    "`{spec}` is not supported yet: rustc links it against libgcc_s, which rustup's musl does not ship"
+                );
+            }
             Libc::Musl
         } else if triple.ends_with("-apple-darwin") {
             Libc::Darwin

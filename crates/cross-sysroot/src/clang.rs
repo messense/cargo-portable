@@ -217,6 +217,7 @@ fn musl_arch(arch: &str) -> &str {
         "i686" | "i586" => "x86",
         a if a.starts_with("arm") || a.starts_with("thumb") => "arm",
         "powerpc64le" => "powerpc64",
+        "riscv64gc" => "riscv64",
         a => a,
     }
 }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- musl for i686, powerpc64le, arm and armv7 (`musleabihf`).
 - `armv5te-unknown-linux-gnueabi`, which reads the thread pointer through
   the kernel helper as ARMv5 has no TPIDRURO register.
 - `i686-pc-windows-gnu`, with C and C++. Its rust-mingw and crt objects come

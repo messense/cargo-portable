@@ -297,6 +297,9 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                     tail.extend(["-lc++", "-lunwind"].map(String::from));
                 }
                 tail.push("-lc".into());
+                if let Some(nonshared) = env.sysroot.map(|sr| sr.join("libc_nonshared.a")) {
+                    tail.push(path(nonshared));
+                }
                 tail.extend(compiler_builtins(env.rust_libdir));
             }
             if start {

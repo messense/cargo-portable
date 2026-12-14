@@ -502,12 +502,7 @@ unsafe extern "C" {
     // through those helpers, so a weak one that fails (_URC_FAILURE) is
     // enough; std's own definition wins in Rust programs.
     if a.starts_with("arm") || a.starts_with("thumb") {
-        let asm = ".syntax unified\n.weak rust_eh_personality\n.hidden rust_eh_personality\n\
-                   .type rust_eh_personality,%function\nrust_eh_personality:\n  mov r0, #9\n  bx lr\n";
-        sources.insert(
-            "eh_personality".into(),
-            format!("#![no_std]\ncore::arch::global_asm!({asm:?}, options(raw));\n"),
-        );
+        sources.insert("eh_personality".into(), ARM_EH_PERSONALITY.into());
     }
     for (name, asm) in arch.nonshared_asm {
         sources.insert(
@@ -538,6 +533,11 @@ unsafe extern "C" {
         .collect::<Result<Vec<_>>>()?;
     ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
 }
+
+/// A weak `rust_eh_personality` that fails (`_URC_FAILURE`), for 32-bit ARM
+/// C programs linked without std, whose compiler_builtins unwind tables
+/// name it.
+pub(crate) const ARM_EH_PERSONALITY: &str = "#![no_std]\ncore::arch::global_asm!(\".syntax unified\\n.weak rust_eh_personality\\n.hidden rust_eh_personality\\n.type rust_eh_personality,%function\\nrust_eh_personality:\\n  mov r0, #9\\n  bx lr\\n\", options(raw));\n";
 
 /// The dynamic linker path executables for `target` request.
 pub fn ldso(target: &Target) -> Result<&'static str> {

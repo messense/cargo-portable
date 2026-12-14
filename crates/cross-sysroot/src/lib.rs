@@ -37,7 +37,8 @@ static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");
 pub struct Sysroot {
     pub target: Target,
     /// Directory the linker searches (`-L`), or the SDK root on macOS.
-    /// `None` for musl, where rustup's self-contained files are enough.
+    /// `None` for musl, where rustup's self-contained files are enough,
+    /// except on 32-bit ARM (see [`Libc::Musl`]'s case in [`prepare`]).
     pub dir: Option<PathBuf>,
 }
 
@@ -52,6 +53,28 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
                 cache::hash(glibc::ABILISTS)
             );
             Some(cache::entry(&key, |out| glibc::build(tc, target, out))?)
+        }
+        // rustup's self-contained musl is enough, but C programs for 32-bit
+        // ARM need the weak personality routine libc_nonshared.a has for
+        // glibc.
+        Libc::Musl if target.arch().starts_with("arm") || target.arch().starts_with("thumb") => {
+            let key = format!("musl/{}-{VERSION}", target.triple);
+            Some(cache::entry(&key, |out| {
+                let obj = tc.compile_obj(
+                    &target.triple,
+                    glibc::ARM_EH_PERSONALITY,
+                    out,
+                    "eh_personality",
+                )?;
+                ar::write(
+                    &out.join("libc_nonshared.a"),
+                    &[("eh_personality.o".into(), fs::read(&obj)?)],
+                    ar::Kind::Gnu,
+                )?;
+                fs::remove_file(obj)?;
+                fs::remove_file(out.join("eh_personality.rs"))?;
+                Ok(())
+            })?)
         }
         Libc::Musl => None,
         Libc::Darwin => {
