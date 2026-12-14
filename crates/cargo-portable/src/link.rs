@@ -240,6 +240,11 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let mut tail = Vec::new();
     match env.target.libc {
         Libc::Glibc(_) => {
+            // openssl-sys and similar C builds pass -latomic unconditionally on
+            // 32-bit targets; clang emits native atomics on armv7/i686 and the
+            // sysroot ships no libatomic. Code that truly needs a helper fails
+            // to link naming the symbol.
+            user.retain(|a| a != "-latomic");
             if let Some(sr) = env.sysroot {
                 if !shared {
                     if start {
@@ -287,6 +292,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                         | "-lcrypt"
                         | "-lresolv"
                         | "-lxnet"
+                        | "-latomic"
                 )
             });
             // rustup's self-contained musl: crt objects, libc.a, libunwind.a.
@@ -735,8 +741,9 @@ mod tests {
         let out = lld_args(&env, &s(&["x.o", "-o", "out"])).unwrap();
         assert!(out.contains(&"/sr/Scrt1.o".into()) && out.contains(&"-lc".into()));
         assert!(out.iter().position(|a| a == "x.o") < out.iter().position(|a| a == "-lc"));
-        let out = lld_args(&env, &s(&["-nostartfiles", "x.o"])).unwrap();
+        let out = lld_args(&env, &s(&["-nostartfiles", "-latomic", "x.o"])).unwrap();
         assert!(!out.iter().any(|a| a.contains("crt")) && out.contains(&"-lc".into()));
+        assert!(!out.contains(&"-latomic".into()));
         // musl's libc.a holds libm, and rustup ships no libm.a.
         let musl = Target::parse("aarch64-unknown-linux-musl").unwrap();
         let env = LinkEnv {
@@ -744,8 +751,12 @@ mod tests {
             sysroot: None,
             ..env
         };
-        let out = lld_args(&env, &s(&["x.o", "-lm", "-lz"])).unwrap();
-        assert!(!out.contains(&"-lm".into()) && out.contains(&"-lz".into()));
+        let out = lld_args(&env, &s(&["x.o", "-lm", "-latomic", "-lz"])).unwrap();
+        assert!(
+            !out.contains(&"-lm".into())
+                && !out.contains(&"-latomic".into())
+                && out.contains(&"-lz".into())
+        );
     }
 
     fn env_for(t: &Target) -> LinkEnv<'_> {

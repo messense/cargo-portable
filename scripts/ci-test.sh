@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Cross build the test fixtures for every target, and run the results.
 #
-# usage: scripts/ci-test.sh build <out dir>    build every fixture for every target and
-#                                               copy the results to <out dir>
-#        scripts/ci-test.sh build-c <out dir>  the same for the C and C++ fixtures only
-#        scripts/ci-test.sh run <dir>...        run each binary this host can run
+# usage: scripts/ci-test.sh build <out dir>        build every fixture for every target and
+#                                                   copy the results to <out dir>
+#        scripts/ci-test.sh build-c <out dir>      the same for the C and C++ fixtures only
+#        scripts/ci-test.sh build-corpus <out dir> build the real-world -sys crate corpus
+#        scripts/ci-test.sh run <dir>...            run each binary this host can run
 #
 # Any host (Linux, macOS, Windows) builds every target. FreeBSD and NetBSD
 # binaries run on those OSes with scripts/bsd-run.sh. Running depends on the
@@ -67,6 +68,7 @@ expected() {
     cdylib) echo "cdylib add=5" ;;
     sysdeps) echo "sysdeps jemalloc=true zng=true zlib=2" ;;
     wasic | wasionestep) echo "wasic add=5" ;;
+    corpus) echo "corpus aws_lc=true openssl=true zstd=true bzip2=true git2=true probe=true" ;;
     esac
 }
 
@@ -229,8 +231,16 @@ build() {
         done
         check_host_fresh "$clang_path"
     fi
-    for t in "${C_TARGETS[@]}"; do
-        build_one ctest "$t" "$clang_path" "$out"
+    local c_targets=("${C_TARGETS[@]}")
+    if [[ -n ${CI_C_TARGETS:-} ]]; then
+        read -r -a c_targets <<<"$CI_C_TARGETS"
+    fi
+    for t in "${c_targets[@]}"; do
+        # ring 0.17 (used by ctest) does not support these architectures.
+        case $t in
+        powerpc64le-* | s390x-* | armv5te-* | riscv64gc-* | loongarch64-*) ;;
+        *) build_one ctest "$t" "$clang_path" "$out" ;;
+        esac
         build_one cpptest "$t" "$clang_path" "$out"
         # Windows hosts have no make for CMake's Makefile generator or for
         # configure scripts.
@@ -246,12 +256,46 @@ build() {
             fi
         fi
     done
-    # Older Apple clang (such as Xcode 16 on macos-15) omits the wasm32 backend.
-    if [[ $host != macos || -n ${ZIGLANG_PYTHON:-} ]] || PATH=$clang_path "${CLANG:-clang}" --target=wasm32-wasip1 -c -x c /dev/null -o /dev/null 2>/dev/null; then
-        for t in "${WASI_TARGETS[@]}"; do
-            build_wasi "$t" "$clang_path" "$out"
-        done
+    if [[ -z ${CI_C_TARGETS:-} ]]; then
+        # Older Apple clang (such as Xcode 16 on macos-15) omits the wasm32 backend.
+        if [[ $host != macos || -n ${ZIGLANG_PYTHON:-} ]] || PATH=$clang_path "${CLANG:-clang}" --target=wasm32-wasip1 -c -x c /dev/null -o /dev/null 2>/dev/null; then
+            for t in "${WASI_TARGETS[@]}"; do
+                build_wasi "$t" "$clang_path" "$out"
+            done
+        fi
     fi
+}
+
+# build_corpus <out dir>: build tests/corpus across CORPUS_TARGETS (uses full
+# host PATH since openssl-src needs perl/make and aws-lc-sys needs cmake).
+build_corpus() {
+    local out=${1:?usage: $0 build-corpus <out dir>} t triple ext
+    bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
+    mkdir -p "$out"
+    local targets=(
+        x86_64-unknown-linux-gnu.2.17
+        aarch64-unknown-linux-gnu.2.17
+        armv7-unknown-linux-gnueabihf.2.17
+        i686-unknown-linux-gnu.2.17
+        x86_64-unknown-linux-musl
+        aarch64-unknown-linux-musl
+        aarch64-apple-darwin
+        x86_64-apple-darwin
+        x86_64-unknown-freebsd
+    )
+    if [[ -n ${CORPUS_TARGETS:-} ]]; then
+        read -r -a targets <<<"$CORPUS_TARGETS"
+    fi
+    for t in "${targets[@]}"; do
+        triple=${t%%.*} ext=""
+        [[ $t == *windows* ]] && ext=.exe
+        if (cd "$root/tests/corpus" && PATH="$(dirname "$bin"):$PATH" cargo portable build -q --release --target "$t"); then
+            cp "$root/tests/corpus/target/$triple/release/corpus$ext" "$out/corpus--$t$ext"
+            pass "build corpus $t"
+        else
+            fail "build corpus $t" "build failed"
+        fi
+    done
 }
 
 # For a Linux target: its qemu-user ("-" when native), Debian cross libc
@@ -280,7 +324,7 @@ runner() {
         read -r qemu deb c7 libdir <<<"$(linux_arch "$1")"
         [[ -n $qemu ]] || return 0
         [[ $qemu == - ]] && qemu=""
-        if [[ $1 == *-musl ]]; then
+        if [[ $1 == *-musl* ]]; then
             echo "${qemu:-env}"
         elif [[ $1 == *.2.17 && $c7 != - ]]; then
             : "${CENTOS7_ROOT:?set CENTOS7_ROOT to the extracted CentOS 7 glibc RPMs}"
@@ -388,8 +432,9 @@ shift || true
 case $cmd in
 build) build "$@" ;;
 build-c) build "${1:-}" c ;;
+build-corpus) build_corpus "$@" ;;
 run) run "$@" ;;
-*) echo "usage: $0 build|build-c <out dir> | run <dir>..." >&2; exit 2 ;;
+*) echo "usage: $0 build|build-c|build-corpus <out dir> | run <dir>..." >&2; exit 2 ;;
 esac
 
 if ((failures > 0)); then

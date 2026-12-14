@@ -1,0 +1,247 @@
+# Architecture
+
+This document explains how `cargo-portable` and `cross-sysroot` work under
+the hood, how each target family is supported without external cross
+toolchains, and how data files and tests are maintained.
+
+## Workspace layout
+
+The workspace has two crates:
+
+- [`crates/cross-sysroot`](crates/cross-sysroot): library that prepares and
+  caches target sysroots (glibc/BSD stub shared libraries, startup objects,
+  macOS `.tbd` SDK, MinGW import libraries), discovers `clang` / `zig`,
+  downloads split header pack parts, and builds `libc++`/`libc++abi`.
+- [`crates/cargo-portable`](crates/cargo-portable): CLI (`cargo portable`)
+  and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`), plus
+  universal2 Mach-O merging via `fat-macho`.
+
+## Wrapper model and environment scoping
+
+For each target, `Setup::prepare` writes a wrapper directory under
+`target/cargo-portable/<target>/` containing:
+
+- Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
+  executable named `cc`, `c++`, `ar`, and `ranlib`.
+- A `config` file storing the resolved target spec, sysroot path, user
+  `SDKROOT` (if any), `rust_sysroot`, `rust_lld` path, and resolved `clang`
+  path, zig builtins path, and version line.
+- A `toolchain.cmake` file for `env --cmake`.
+
+Pre-resolving `rustc`, `rust-lld`, and `clang` into `config` keeps the
+per-compile wrapper overhead around 1.4 ms per call instead of spawning
+`rustc` or scanning `PATH` on every C/C++ file.
+
+`cargo-portable` exports only target-scoped variables (`CARGO_TARGET_<T>_LINKER`,
+`CC_<t>`, `CXX_<t>`, `AR_<t>`, `RANLIB_<t>`, `CXXSTDLIB_<t>`, and optionally
+`CMAKE_TOOLCHAIN_FILE_<t>`). Build scripts and proc macros keep using the
+host toolchain, and user `RUSTFLAGS` / `.cargo/config.toml` settings remain
+intact.
+
+### Host-triple builds
+
+Cargo applies `target.<host>.linker` to build scripts and proc macros as
+well (`target-applies-to-host` is unstable), which would rebuild every host
+artifact whenever you alternate between the host triple and another target.
+When `cargo portable <cmd>` builds only the host triple (with no `--config`
+CLI flags), `host_linker_in_rustflags` in
+[`crates/cargo-portable/src/main.rs`](crates/cargo-portable/src/main.rs)
+reads the user's effective rustflags with `cargo-config2` (from
+`--manifest-path`'s parent directory or `cwd`) and passes `-Clinker=<wrapper>`
+ahead of them in `CARGO_ENCODED_RUSTFLAGS`. With `--target`, rustflags apply
+only to target artifacts, so host artifacts stay cached.
+
+### Driver translation (`cc`, `c++`, `ar`, `ranlib`)
+
+- **Compile-only invocations** (`-c`, `-E`, `-S`, `-M`, `-MM`, `-fsyntax-only`,
+  `--version`, `-print-*`, `-v` with no inputs) strip any incoming
+  `--target`/`-target` (working around `cc-rs` passing
+  `arm-unknown-linux-gnueabihf` for `armv7`) and invoke `clang` with the
+  header pack flags.
+- **Link-only invocations** translate gcc-style link lines into `rust-lld`
+  arguments (`-flavor gnu`, `darwin`, or `wasm`). Like `gcc`, `cc` adds
+  startup objects and default libraries (`-lc`, and `-lc++` for `c++`)
+  unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
+  (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). Link lines
+  over 4096 bytes are written to a temporary response file with POSIX or
+  Windows quoting as required by `rust-lld`.
+- **One-step invocations** (`cc x.c -o x`, used by autoconf and CMake
+  compiler probes) separate compile and link flags (including two-token
+  flags such as `-I <dir>`, `-D <def>`, `-L <dir>`, `-l <lib>`, and
+  `-framework <Name>`), compile each source to a temporary `.o`, and link
+  with `rust-lld`.
+- **`ar` and `ranlib`** are implemented in pure Rust using
+  `ar_archive_writer` and `object`, supporting `@rsp` files and rejecting
+  non-basename extraction paths on `ar x`.
+
+## Sysroot generation by platform
+
+Everything that needs assembling or compiling during sysroot generation runs
+through `rustc --emit=obj` and `core::arch::global_asm!`, and linking runs
+through `rust-lld`.
+
+### Linux glibc
+
+[`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs)
+parses Zig's vendored `abilists` file and generates, per target and glibc
+version:
+
+- Stub shared libraries (`libc.so.6`, `libm.so.6`, `libpthread.so.0`,
+  `libdl.so.2`, `librt.so.1`, `libutil.so.1`, `libresolv.so.2`,
+  `ld-linux*.so.*`) exporting each symbol only at the versions present in
+  the requested glibc release.
+- `Scrt1.o` (ported from glibc's `sysdeps/<arch>/start.S`), `crtbeginS.o`
+  (`__dso_handle`), and a `libgcc_s.so.1` stub.
+- `libc_nonshared.a` holding glibc's nonshared wrappers (`stat`, `mknod`,
+  `__libc_csu_init` on glibc < 2.34) plus compiler-rt helpers that clang-built
+  C calls and Rust's `compiler_builtins` lacks: `__cpu_model` on x86,
+  `__clear_cache` on ARM, and `__aeabi_read_tp` on 32-bit ARM (using the
+  `0xffff0fe0` kernel helper on `armv5te`).
+
+Platform-specific link adjustments in
+[`crates/cargo-portable/src/link.rs`](crates/cargo-portable/src/link.rs):
+
+- On 32-bit ARM with glibc < 2.23, `rust-lld` places `.ARM.exidx` between
+  `.rel.dyn` and `.rel.plt`, which breaks `BIND_NOW` in older `ld.so`
+  (glibc bug 14341), so `-z lazy` is appended.
+- `-latomic` (passed unconditionally on 32-bit targets by crates such as
+  `openssl-sys`) is dropped because `cross-sysroot` ships no `libatomic` and
+  clang emits native atomics on `armv7`/`i686`.
+
+### Linux musl
+
+Uses rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
+`crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`), dropping `-lm`,
+`-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv`, `-lxnet`, and
+`-latomic` because musl folds them into `libc.a`. On 32-bit ARM musl,
+`cross-sysroot` also builds a `libc_nonshared.a` providing the weak EH
+personality routine needed by C code.
+
+### FreeBSD and NetBSD
+
+[`crates/cross-sysroot/src/bsd.rs`](crates/cross-sysroot/src/bsd.rs) parses
+Zig's `freebsd.abilists` and `netbsd.abilists` to generate versioned
+(`FBSD_1.x`) or unversioned stub libraries, plus `Scrt1.o`, `crtbeginS.o`,
+and (on NetBSD) `crtendS.o` for `.eh_frame` registration. C compiles receive
+`-fPIE` because clang defaults to non-PIC on BSD while binaries link PIE.
+FreeBSD's `-lkvm`, `-lmemstat`, `-lprocstat`, and `-ldevstat` are dropped
+because Zig ships no ABI lists for them. OpenBSD is rejected because rustup
+ships no standard library for it and its unwinder links `libc++abi`.
+
+### macOS
+
+[`crates/cross-sysroot/src/lib.rs`](crates/cross-sysroot/src/lib.rs) builds
+a minimal SDK from Zig's `libSystem.tbd` (with aliases for `libc`, `libm`,
+`libpthread`, `libiconv`, `libdl`, and `libresolv`) and `SDKSettings.json`.
+`arm64e.x1-*` entries are stripped from `targets:` lists so `rust-lld` in
+Rust 1.99 and older can parse Xcode 27 `.tbd` files.
+
+On macOS hosts, `SDKROOT` is left unset in the Cargo environment so host
+build scripts compile with Xcode's SDK; any user-set `SDKROOT` is captured
+into the wrapper `config`, and `rustc`'s `xcrun`-derived `-isysroot` is
+ignored during linking. On macOS, `toolchain::lld_command` prepends the
+toolchain's `lib/` directory to `DYLD_FALLBACK_LIBRARY_PATH` so `rust-lld`
+in Rust 1.98.0 to 1.99.0 finds `libLLVM.dylib` when invoked directly
+(`rust-lang/rust#163947`).
+
+`universal2-apple-darwin` expands to both `aarch64-apple-darwin` and
+`x86_64-apple-darwin`, reads Cargo's JSON compiler-artifact messages on
+`build`, and merges executables, `.dylib`, and `.a` outputs with `fat-macho`.
+
+### Windows (`windows-gnu` and `windows-gnullvm`)
+
+Because rustup does not offer `rust-mingw` on non-Windows hosts,
+[`crates/cross-sysroot/src/download.rs`](crates/cross-sysroot/src/download.rs)
+downloads the matching `rust-mingw` tarball from `static.rust-lang.org` and
+verifies its `.sha256` file.
+
+- **`windows-gnu`**: compiles C with `-D__MSVCRT_VERSION__=0x600`, adds
+  `__sys_nerr` / `__sys_errlist` compat shims, and synthesizes `__imp_*`
+  pointer objects into `libmsvcrt.a` and `libmingwex.a` for symbols newer
+  mingw-w64 headers declare `dllimport`. For `i686-pc-windows-gnu`, both
+  `rust-mingw` and `crt2.o`/`dllcrt2.o` come from Rust 1.99 (the last
+  release with working 32-bit `rust-mingw` and `crt2.o`), and rustup's
+  `rsbegin.o` and `rsend.o` are patched so DWARF panic unwinding works under
+  `rust-lld`.
+- **`windows-gnullvm`**: links UCRT and `libunwind` like `llvm-mingw`. When
+  a link names a Windows DLL import library absent from `rust-mingw`,
+  `cross_sysroot::mingw_import_lib` generates `lib<name>.a` on demand with
+  `rust-lld -flavor link /lib /def:` from the preprocessed mingw-w64 `.def`
+  files in the `windows` header pack part. An empty `libuuid.a` satisfies
+  CMake's default `-luuid`.
+
+### WASI
+
+`wasm32-wasip1` and `wasm32-wasip2` get `cc`/`ar`/`ranlib` wrappers using
+wasi-libc's headers from the `wasi` header pack part. `rustc` links WASI
+targets itself; standalone `cc` links invoke `rust-lld -flavor wasm` with
+rustup's `self-contained/crt1-command.o` and `libc.a`.
+
+## Header pack, libc++, and caching
+
+[`scripts/build-header-pack.py`](scripts/build-header-pack.py) builds split
+`.tar.xz` parts (`linux`, `darwin`, `windows`, `wasi`, `freebsd`, `netbsd`,
+`openbsd`, and `libcxx`) from a pinned Zig release without executing `zig`,
+verifying the upstream Zig tarball and `libcxx.zig` against
+`UPSTREAM_SHA256`. Each part is published on GitHub Releases (`data-<ver>`)
+and checked against the sha256 pins in
+[`crates/cross-sysroot/src/data.rs`](crates/cross-sysroot/src/data.rs).
+Because `liblzma` output can vary across OS versions, the pinned hashes are
+built and verified in CI on `ubuntu-24.04` via
+[`scripts/check-header-pack.sh`](scripts/check-header-pack.sh).
+
+For C++, [`crates/cross-sysroot/src/libcxx.rs`](crates/cross-sysroot/src/libcxx.rs)
+compiles `libc++` and `libc++abi` from the `libcxx` part in parallel with
+the active clang and archives them once per target, pack version, and clang
+version.
+
+Every cache entry in [`crates/cross-sysroot/src/cache.rs`](crates/cross-sysroot/src/cache.rs)
+is built in a temporary directory under a file lock and renamed into place.
+[`crates/cross-sysroot/build.rs`](crates/cross-sysroot/build.rs) hashes
+`crates/cross-sysroot/src` into `CROSS_SYSROOT_SRC_HASH` so generator
+changes never reuse stale cached sysroots.
+
+## Maintaining data and upstream risks
+
+- **Refreshing vendored data**: run `scripts/update-data.sh <zig version>`,
+  which validates the Zig tarball against `UPSTREAM_SHA256` and copies
+  `abilists`, BSD `abilists`, `libSystem.tbd`, and `SDKSettings.json`. The
+  `abilists` files are generated upstream by
+  [ziglang/libc-abi-tools](https://codeberg.org/ziglang/libc-abi-tools) from
+  glibc `.abilist` and BSD symbol lists; if a new glibc release arrives
+  before Zig updates, regenerate `abilists` directly with `libc-abi-tools`.
+- **Upstream Rust changes to watch**:
+  - `rust-lang/rust#163942`: moving mingw CRT objects into `rust-mingw`.
+  - `rust-lang/compiler-team#993`: switching `windows-gnu` from msvcrt to UCRT.
+  - `rust-lang/libc#5507`: 64-bit `time_t` default on 32-bit Linux targets below glibc 2.34.
+  - `rust-lang/rust#149175`: `self-contained` directory layout reorganization.
+
+## Testing
+
+[`scripts/ci-test.sh`](scripts/ci-test.sh) builds and runs the fixtures in
+`tests/fixtures` and `tests/corpus`:
+
+- `hello`: pure Rust built with no C toolchain on `PATH`.
+- `rustlib`: `linkme` and `inventory` registries, a `cdylib` loaded via
+  Python `ctypes`, and a `cargo test` binary, plus a freshness check proving
+  host artifacts do not rebuild across target switches.
+- `ctest`: `ring` and bundled SQLite through `cc-rs`.
+- `cpptest`: C++ with `libc++`, exceptions, threads/TLS, and a host-C build
+  dependency (`hostc`).
+- `cdriver`: one-step `c++` compilation and CMake with `env --cmake`
+  (including a `find_path(stdio.h)` check against host leaks).
+- `sysdeps`: `libz-ng-sys` (CMake) and `tikv-jemalloc-sys` (autoconf).
+- `wasic`: C for `wasm32-wasip1` and `wasm32-wasip2` through `cc-rs` and
+  one-step `cc`.
+- `tests/corpus`: nightly real-world `-sys` crate suite (`aws-lc-rs`,
+  `openssl-sys` vendored, `zstd-sys`, `bzip2-sys`, `libgit2-sys`, and
+  glibc 2.17 `stat`/`fcntl`/`pthread`/`clock_gettime` ABI probes), run by
+  [`.github/workflows/corpus.yml`](.github/workflows/corpus.yml) alongside
+  the extended Linux C/C++ architecture matrix (`powerpc64le`, `s390x`,
+  `riscv64gc`, `loongarch64`, `armv5te`).
+
+PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) cross-builds
+on Linux, macOS, Windows, `linux-zig`, and `windows-zig`, and runs every
+host's binaries on Linux (`qemu-user` with CentOS 7's `ld-2.17.so` for
+glibc 2.17), macOS (native + Rosetta), Windows (native + 32-bit Python for
+i686 `cdylib`), and FreeBSD/NetBSD QEMU VMs (`scripts/bsd-run.sh`).

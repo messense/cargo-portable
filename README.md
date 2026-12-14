@@ -4,10 +4,11 @@
 [![Crates.io](https://img.shields.io/crates/v/cargo-portable.svg)](https://crates.io/crates/cargo-portable)
 [![docs.rs](https://docs.rs/cargo-portable/badge.svg)](https://docs.rs/cargo-portable/)
 
-Cross compile Rust projects to other targets and older glibc versions using
-only the rustup toolchain: `rustc` is the assembler and `rust-lld` the
-linker. Crates that build C or C++ also need a stock `clang`, or zig's
-bundled one. No Docker, gcc or cross toolchain is involved.
+Cross-compile Rust projects to Linux (any glibc version or musl), macOS,
+Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure
+Rust builds need nothing besides `rustup`; crates with C or C++ dependencies
+also use a stock `clang` (or `zig`). No Docker, gcc, or cross-compiler
+sysroot is required.
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
@@ -16,84 +17,65 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 
 ## Installation
 
-Prebuilt binaries for Linux, macOS and Windows are attached to each
+Prebuilt binaries for Linux, macOS, and Windows are attached to each
 [GitHub release](https://github.com/messense/cargo-portable/releases):
 
 ```sh
 # Linux and macOS
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/messense/cargo-portable/releases/latest/download/cargo-portable-installer.sh | sh
+
 # Windows
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/messense/cargo-portable/releases/latest/download/cargo-portable-installer.ps1 | iex"
+
 # With cargo-binstall
 cargo binstall cargo-portable
+
 # From source
 cargo install cargo-portable
 ```
 
-The `.2.17` suffix pins the glibc version the binary needs (on FreeBSD
-and NetBSD, a suffix such as `.15` pins the oldest release it runs on); without it,
-glibc targets default to the oldest version Rust supports: 2.17 on most
-architectures.
+## Usage
 
-| Targets | Status |
-| --- | --- |
-| `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]`, `armv5te-unknown-linux-gnueabi[.<glibc>]` | glibc 2.17 to 2.44 |
-| `riscv64gc-unknown-linux-gnu[.<glibc>]`, `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.29 / 2.36 (the oldest Rust supports there) to 2.44 |
-| `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | static, via rustup's self-contained musl |
-| `{x86_64,aarch64}-apple-darwin` | `libSystem` only, on any host; frameworks need a real SDK in `SDKROOT` (see below) |
-| `universal2-apple-darwin` | builds both macOS targets; `build` merges each executable, dylib and static library into `target/universal2-apple-darwin/` |
-| `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | import libraries downloaded once from `static.rust-lang.org` |
-| `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 (the default) or later, stubs from zig's FreeBSD symbol lists |
-| `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 (the default) or later |
-| `wasm32-wasip1`, `wasm32-wasip2` | C only; rustc links with rustup's wasi-libc (older Apple clang lacks the wasm32 target; use Homebrew LLVM or zig on macOS) |
+Run any Cargo build command through `cargo portable` with `--target`:
 
-## Commands
-
-```text
-cargo portable build|check|clippy|test|run|rustc|doc|install --target <target> [cargo args]
-cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake]   # env vars for plain cargo, CI or maturin
-cargo portable sysroot --target <target>                             # prepare and print the sysroot path
+```sh
+cargo portable build --release --target x86_64-unknown-linux-gnu.2.17
+cargo portable check --target aarch64-unknown-linux-musl
+cargo portable test --no-run --target aarch64-apple-darwin
+cargo portable build --release --target universal2-apple-darwin
 ```
 
-For each target, cargo-portable sets `CARGO_TARGET_<T>_LINKER`, `CC_<t>`,
-`CXX_<t>`, `AR_<t>` and `RANLIB_<t>` to links to itself under
-`target/cargo-portable/<target>/`. Invoked as `cc`, the executable turns
-gcc-style link lines into a `rust-lld` command; as `ar` and `ranlib` it
-writes archives itself. Build scripts and proc macros still build for the
-host with the host's own toolchain. Nothing else changes in cargo's
-environment: your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply as
-usual, and off macOS `SDKROOT` is set when building for macOS.
+Supported Cargo subcommands are `build`, `check`, `clippy`, `test`, `run`,
+`rustc`, `doc`, `install`, and `bench`.
 
-Cargo applies a linker set for the host's own triple to build scripts and
-proc macros too, so switching between it and another target would rebuild
-them every time. When a build has only the host triple as its target,
-cargo-portable passes the linker as `-C linker` in `CARGO_ENCODED_RUSTFLAGS`
-instead, followed by the rustflags cargo would otherwise use, read from your
-environment and config files. Builds with several targets or a `--config`
-argument keep `CARGO_TARGET_<T>_LINKER`.
+### Pinning glibc and BSD versions
 
-The wrappers also work as plain compilers for CMake, autotools and other
-build systems: like gcc, `cc` adds the startup files and default libraries
-(libc, and libc++ for `c++`) unless given `-nostartfiles`, `-nodefaultlibs`
-or `-nostdlib`, and `cc x.c -o x` compiles with clang and links with
-`rust-lld`. zig's macOS headers, which the header pack uses, are a subset of
-the SDK's, so some C code does not build for macOS targets yet (jemalloc,
-for one, needs `sys/syscall.h`).
+Append a version suffix to `--target` to pin the minimum OS runtime version:
 
-`env --cmake` also sets `CMAKE_TOOLCHAIN_FILE_<target>`, which the `cmake`
-crate reads, to a toolchain file next to the wrappers. Besides naming the
-wrappers, it roots CMake's `find_path` and `find_library` in the target's
-sysroot; without it they find the host's `/usr/include` and libraries.
+- **glibc**: `--target aarch64-unknown-linux-gnu.2.17` pins glibc 2.17
+  (`manylinux2014`). Without a suffix, glibc targets default to the oldest
+  version Rust supports on that architecture (2.17 on most targets, 2.29 on
+  `riscv64gc`, and 2.36 on `loongarch64`).
+- **FreeBSD and NetBSD**: `--target x86_64-unknown-freebsd.15` or
+  `--target x86_64-unknown-netbsd.10.1` pins the minimum OS release.
 
 Every glibc version of a target builds into the same `target/<triple>/`
-directory, so building `.2.17` after `.2.28` replaces its artifacts; use a
-separate `--target-dir` to keep both.
+directory, so building `.2.17` after `.2.28` replaces the previous
+artifacts. Pass `--target-dir` to keep builds for multiple versions side by
+side.
 
-## Use with maturin and other tools
+### Use with plain Cargo, CI, and maturin
 
-`cargo portable env` prints the environment for plain cargo, so tools that
-run cargo themselves work too. For example, a manylinux2014 wheel for
-aarch64 (glibc 2.17) from any host:
+`cargo portable env` prepares the sysroot and wrappers and prints the
+environment variables for plain `cargo` or tools that invoke `cargo`
+themselves:
+
+```sh
+cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake]
+```
+
+For example, building a `manylinux2014` (`glibc 2.17`) wheel for `aarch64`
+from any host:
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
@@ -101,103 +83,101 @@ eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 maturin build --release --target aarch64-unknown-linux-gnu --compatibility manylinux2014
 ```
 
+Pass `--cmake` to also export `CMAKE_TOOLCHAIN_FILE_<target>` for crates
+that use `cmake-rs`, keeping CMake's `find_path` and `find_library` from
+picking up host headers or libraries.
+
+Use `cargo portable sysroot --target <target>` to prepare and print the
+cached sysroot path for a target.
+
+## Supported targets
+
+| Targets | Notes |
+| --- | --- |
+| `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]`, `armv5te-unknown-linux-gnueabi[.<glibc>]` | glibc 2.17 to 2.44 |
+| `riscv64gc-unknown-linux-gnu[.<glibc>]`, `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.29 / 2.36 to 2.44 |
+| `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | Static linking via rustup's self-contained musl |
+| `{x86_64,aarch64}-apple-darwin` | `libSystem` only on any host; set `SDKROOT` for frameworks |
+| `universal2-apple-darwin` | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/` |
+| `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org` |
+| `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 (default) or later |
+| `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 (default) or later |
+| `wasm32-wasip1`, `wasm32-wasip2` | C only; older Apple clang lacks the `wasm32` target (use Homebrew LLVM or zig on macOS) |
+
+For `*-pc-windows-msvc`, use [cargo-xwin](https://github.com/rust-cross/cargo-xwin).
+
+## C and C++ dependencies
+
+Crates that compile C or C++ through `cc-rs`, `cmake`, or autotools need a
+`clang` binary. `cargo-portable` checks these sources in order:
+
+1. `$CLANG` (a `clang` executable or a `zig` executable run as `zig clang`)
+2. The newest `clang-NN` on `PATH`
+3. `clang` on `PATH`
+4. `zig` on `PATH`
+5. The `ziglang` Python package (`pip install ziglang`)
+
+Any stock clang works for C. C++ requires clang 20 or newer (Apple clang 17
+or newer, or zig 0.15 or newer). On the first C or C++ build for a target OS,
+`cargo-portable` downloads that OS's header pack part once (about 2 MB for
+Linux, 0.7 MB for macOS, 5.5 MB for Windows, and 1.1 MB for `libc++` sources
+on C++ builds) and caches it. For C++, `libc++` and `libc++abi` are built
+once per target and cached.
+
+Build scripts and proc macros continue to build for the host with the host's
+own toolchain, and your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply
+as usual.
+
+Note that zig's macOS C headers are a subset of Xcode's SDK, so C crates
+that need extra macOS headers (such as `sys/syscall.h` for jemalloc) require
+a real macOS SDK in `SDKROOT`.
+
+## macOS frameworks
+
+Darwin targets link against a generated `libSystem`-only SDK by default,
+even on macOS hosts, so builds do not depend on the installed Xcode version.
+To link Apple frameworks (such as `Security` or `CoreFoundation`) or compile
+C code that includes framework headers, set `SDKROOT` to a macOS SDK when
+running `cargo portable`:
+
+```sh
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+  cargo portable build --release --target x86_64-apple-darwin
+```
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang` |
+| `SDKROOT` | macOS SDK to use for Darwin targets instead of the generated `libSystem` SDK |
+| `CARGO_PORTABLE_CACHE_DIR` | Override the cache directory (defaults to the platform cache dir) |
+| `CARGO_PORTABLE_DATA` | Directory holding header pack `.tar.xz` parts or unpacked parts, instead of downloading |
+| `CARGO_PORTABLE_DATA_URL` | Alternate base URL for downloading header pack parts |
+| `CARGO_PORTABLE_RUST_MINGW` | Local `rust-mingw-*.tar.xz` tarball instead of downloading |
+| `CARGO_PORTABLE_VERBOSE` | Print every `rust-lld` command line to stderr |
+
 ## Compared with other tools
 
 | | cargo-portable | [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) | [cross](https://github.com/cross-rs/cross) |
 | --- | --- | --- | --- |
 | Needs | rustup; clang for C/C++ | zig | Docker or Podman |
-| Linker | rust-lld | zig's lld | each target's gcc |
-| glibc version | any from 2.17, per build | any from 2.17, per build | the image's |
-| C/C++ | clang with a header pack; libc++ | zig cc; libc++ | gcc; libstdc++ |
-| Targets | glibc, musl, macOS, windows-gnu/gnullvm, FreeBSD, NetBSD, WASI (C) | glibc, musl, macOS, windows-gnu | most Rust targets, with `cross test` under qemu |
+| Linker | `rust-lld` | zig's `lld` | Each target's `gcc` |
+| glibc version | Any from 2.17, per build | Any from 2.17, per build | The image's |
+| C/C++ | `clang` + header pack; `libc++` | `zig cc`; `libc++` | `gcc`; `libstdc++` |
+| Targets | glibc, musl, macOS, windows-gnu/gnullvm, FreeBSD, NetBSD, WASI (C) | glibc, musl, macOS, windows-gnu | Most Rust targets, with `cross test` under qemu |
 
-For `*-pc-windows-msvc`, use [cargo-xwin](https://github.com/rust-cross/cargo-xwin).
+## How it works
 
-## How glibc pinning works
-
-The `cross-sysroot` crate generates, per target and glibc version, stub
-`libc.so.6`, `libm.so.6` and the other glibc libraries from zig's `abilists`
-file (vendored in `crates/cross-sysroot/data`), exporting each symbol only at
-the versions that existed in that glibc release. It also writes `Scrt1.o`,
-`libc_nonshared.a` and a `libgcc_s.so.1` stub. `libc_nonshared.a` also
-carries the compiler-rt helpers clang-built C calls and Rust's
-`compiler_builtins` lacks: `__cpu_model` for `__builtin_cpu_supports` on x86,
-and `__clear_cache` on ARM. Everything is assembled with
-`rustc --emit=obj` and `global_asm!` and linked with `rust-lld`, and cached in
-`$CARGO_PORTABLE_CACHE_DIR` (default: the platform cache directory).
-
-## C and C++
-
-Crates that compile C or C++ (through `cc-rs`, `cmake` and the like) need
-clang: `$CLANG`, else the newest `clang-NN` on `PATH`, else `clang`, else
-`zig` on `PATH` (run as `zig clang`), else the zig of the `ziglang` Python
-package (`pip install ziglang`). Any
-stock clang works for C, and clang 20 or newer (Apple clang 17 or newer, zig 0.15 or newer) for
-C++, whose libc++ needs it; it gets the target triple, `-nostdlibinc` and the header
-pack's include directories. The header pack is built from a pinned zig
-release by `scripts/build-header-pack.py` and split into parts, one per OS
-plus libc++'s sources, so the first C build for a target downloads only its
-OS's headers (about 2 MB for Linux, 0.7 MB for macOS and 5.5 MB for
-Windows) and the first C++ build another 1.1 MB. For C++, libc++ and
-libc++abi are built from the pack's sources once per target and libc version
-(about 15 seconds on 4 cores) and cached.
-
-Rust's windows-gnu target links `msvcrt.dll`, so C code for it compiles
-against msvcrt (`__MSVCRT_VERSION__=0x600`), and cargo-portable adds the
-`__imp_` pointers and helpers the newer mingw-w64 headers expect to
-rust-mingw's import libraries. Rust 1.100 stopped publishing rust-mingw for
-`i686-pc-windows-gnu`, and its `crt2.o` there is an x86_64 object, so that
-target takes both from Rust 1.99, whose mingw-w64 and libgcc do not depend
-on the Rust release.
-
-The gnullvm targets link the UCRT and libunwind, as llvm-mingw does. Their
-rust-mingw ships only the import libraries Rust's standard library needs, so
-when a link names another Windows DLL, such as `-ladvapi32`, cargo-portable
-generates its import library with `rust-lld` from the mingw-w64 definitions
-in the header pack. CMake's default `-luuid` gets an empty library: code
-that uses one of its COM GUIDs fails to link, naming it.
-
-| Variable | Effect |
-| --- | --- |
-| `CLANG` | clang to use, or a `zig` executable to run as `zig clang` |
-| `CARGO_PORTABLE_CACHE_DIR` | cache location |
-| `CARGO_PORTABLE_DATA` | a directory holding the header pack's `.tar.xz` parts, or the parts unpacked, instead of downloading |
-| `CARGO_PORTABLE_DATA_URL` | another base URL for the header pack's parts |
-| `CARGO_PORTABLE_RUST_MINGW` | a local `rust-mingw-*.tar.xz` instead of downloading |
-| `CARGO_PORTABLE_VERBOSE` | print each `rust-lld` command |
-
-## macOS SDKs
-
-Darwin targets link against a generated SDK holding only `libSystem.tbd`, on
-macOS hosts too, so the result does not depend on the installed Xcode. Setting
-`SDKROOT` when running cargo-portable uses that SDK instead, for linking
-frameworks and for C code that includes their headers. On macOS hosts
-cargo-portable leaves `SDKROOT` unset, so build scripts still compile for the
-host with Xcode's SDK. The `rust-lld` in Rust 1.99 and older cannot
-read the `.tbd` files of Xcode 27 SDKs, which list an `arm64e.x1` target it
-does not know; the generated SDK leaves that target out.
-
-## Testing
-
-`scripts/ci-test.sh build <dir>` builds the fixtures in `tests/fixtures` for
-every target: `hello` (pure Rust, with no C toolchain on `PATH`), `rustlib`
-(`linkme` and `inventory` registries, a cdylib, and a `cargo test` binary),
-`ctest` (`ring` and bundled SQLite through cc-rs), `cpptest` (C++ with
-libc++ and a host-C build dependency), `cdriver` (CMake and a one-step `c++`
-command), `sysdeps` (`libz-ng-sys` through CMake and `tikv-jemalloc-sys`
-through autoconf) and `wasic` (C for WASI through cc-rs and a one-step `cc`
-command).
-`scripts/ci-test.sh run <dir>...` runs the binaries the host can run: Linux
-binaries under qemu-user (glibc 2.17 ones with CentOS 7's own `ld-2.17.so` as
-interpreter for x86_64, i686, aarch64, armv7 and ppc64le) and Windows ones
-under wine on Linux, Darwin
-binaries on macOS, Windows binaries on Windows. CI builds on Linux, macOS and
-Windows hosts and runs every host's binaries on all three;
-`.github/workflows/ci.yml` shows the setup each needs. C++ needs clang 20 or
-newer (Apple clang 17).
+`cargo-portable` uses `rustc` (`--emit=obj` with `global_asm!`) as the
+cross-assembler and `rust-lld` as the sole linker, generating versioned
+glibc/BSD stub libraries and minimal startup objects on demand and caching
+them per target. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design,
+platform details, header pack layout, and testing setup.
 
 ## License
 
-MIT. The vendored data files keep their own licenses; see `crates/cross-sysroot/data/LICENSES`.
-The compiler-rt ports in `crates/cross-sysroot/src/rt` keep LLVM's (Apache-2.0
-WITH LLVM-exception, in `LICENSE.TXT` there).
+MIT. Vendored ABI data files keep their upstream licenses (see
+[crates/cross-sysroot/data/LICENSES](crates/cross-sysroot/data/LICENSES)),
+and the compiler-rt ports in `crates/cross-sysroot/src/rt` keep LLVM's
+`Apache-2.0 WITH LLVM-exception` license.

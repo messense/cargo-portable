@@ -1,0 +1,142 @@
+name: Nightly corpus
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # C and C++ fixtures (cpptest, cdriver, sysdeps) on the Linux architectures
+  # omitted from PR CI's C_TARGETS, run under qemu-user (and CentOS 7 ld.so
+  # for ppc64le). Downloads the published header pack without CARGO_PORTABLE_DATA.
+  extra-arches:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
+      CENTOS7_ROOT: ${{ github.workspace }}/.cache/centos7
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: >-
+            powerpc64le-unknown-linux-gnu, s390x-unknown-linux-gnu,
+            riscv64gc-unknown-linux-gnu, loongarch64-unknown-linux-gnu,
+            armv5te-unknown-linux-gnueabi, powerpc64le-unknown-linux-musl,
+            i686-unknown-linux-musl
+      - name: Install clang 20 and qemu
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            clang-20 qemu-user rpm2cpio cpio patchelf \
+            libc6-{armel,i386,ppc64el,s390x,riscv64,loong64}-cross \
+            libgcc-s1-{armel,i386,ppc64el,s390x,riscv64,loong64}-cross
+          echo CLANG=/usr/bin/clang-20 >> "$GITHUB_ENV"
+      - name: Cache CentOS 7 glibc (ppc64le)
+        id: centos7
+        uses: actions/cache@v4
+        with:
+          path: .cache/centos7
+          key: centos7-glibc-2.17-317.el7-libgcc-4.8.5-44.el7-ppc64le
+      - name: Download CentOS 7 glibc (ppc64le)
+        if: steps.centos7.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$CENTOS7_ROOT/ppc64le" && cd "$CENTOS7_ROOT/ppc64le"
+          for p in glibc-2.17-317.el7 libgcc-4.8.5-44.el7; do
+            curl -sSfL --retry 3 "https://vault.centos.org/altarch/7.9.2009/os/ppc64le/Packages/$p.ppc64le.rpm" | rpm2cpio | cpio -idm --quiet
+          done
+          test -x lib64/ld-2.17.so
+      - run: cargo build --release --locked
+      - name: Build and run C/C++ fixtures on extra arches
+        env:
+          CI_C_TARGETS: >-
+            powerpc64le-unknown-linux-gnu.2.17 s390x-unknown-linux-gnu.2.17
+            riscv64gc-unknown-linux-gnu.2.29 loongarch64-unknown-linux-gnu.2.36
+            armv5te-unknown-linux-gnueabi.2.17 powerpc64le-unknown-linux-musl
+            i686-unknown-linux-musl
+        run: |
+          scripts/ci-test.sh build-c binaries/extra-arches
+          scripts/ci-test.sh run binaries/extra-arches
+
+  # Real-world -sys crates (aws-lc-rs, openssl-sys vendored, zstd-sys,
+  # bzip2-sys, libgit2-sys) and glibc 2.17 ABI probes, built against the
+  # published header pack and executed under CentOS 7 ld.so / qemu-user.
+  corpus:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
+      CENTOS7_ROOT: ${{ github.workspace }}/.cache/centos7
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: >-
+            x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu,
+            armv7-unknown-linux-gnueabihf, i686-unknown-linux-gnu,
+            x86_64-unknown-linux-musl, aarch64-unknown-linux-musl,
+            aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-freebsd
+      - name: Install clang 20, perl, cmake, and qemu
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            clang-20 cmake perl make qemu-user rpm2cpio cpio patchelf \
+            libc6-{arm64,armhf,i386}-cross \
+            libgcc-s1-{arm64,armhf,i386}-cross
+          echo CLANG=/usr/bin/clang-20 >> "$GITHUB_ENV"
+      - name: Cache CentOS 7 glibc
+        id: centos7
+        uses: actions/cache@v4
+        with:
+          path: .cache/centos7
+          key: centos7-glibc-2.17-317.el7-libgcc-4.8.5-44.el7-4arch
+      - name: Download CentOS 7 glibc
+        if: steps.centos7.outputs.cache-hit != 'true'
+        run: |
+          while read -r arch repo lib; do
+            mkdir -p "$CENTOS7_ROOT/$arch" && cd "$CENTOS7_ROOT/$arch"
+            for p in glibc-2.17-317.el7 libgcc-4.8.5-44.el7; do
+              curl -sSfL --retry 3 "https://vault.centos.org/$repo/Packages/$p.$arch.rpm" | rpm2cpio | cpio -idm --quiet
+            done
+            test -x "$lib/ld-2.17.so"
+          done <<'EOF'
+          x86_64 7.9.2009/os/x86_64 lib64
+          i686 7.9.2009/os/x86_64 lib
+          aarch64 altarch/7.9.2009/os/aarch64 lib64
+          armv7hl altarch/7.9.2009/os/armhfp lib
+          EOF
+      - run: cargo build --release --locked
+      - run: scripts/ci-test.sh build-corpus binaries/corpus
+      - run: scripts/ci-test.sh run binaries/corpus
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: corpus-binaries
+          path: binaries/corpus/
+          if-no-files-found: error
+
+  # Run the Linux-built macOS corpus binaries natively and under Rosetta.
+  corpus-macos:
+    needs: corpus
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rosetta
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+      - uses: actions/download-artifact@v4
+        with:
+          name: corpus-binaries
+          path: binaries/corpus/
+      - run: scripts/ci-test.sh run binaries/corpus

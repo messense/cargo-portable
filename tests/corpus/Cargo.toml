@@ -1,0 +1,24 @@
+[package]
+name = "corpus"
+version = "0.1.0"
+edition = "2024"
+
+# Real-world -sys crate regression corpus (run nightly by .github/workflows/corpus.yml):
+# exercises CMake/asm (aws-lc-rs), Perl+make (openssl-sys vendored), heavy cc-rs
+# builds (zstd-sys, bzip2-sys, libgit2-sys), and glibc 2.17 ABI probes (stat, fcntl,
+# pthread, clock_gettime).
+[dependencies]
+aws-lc-rs = "1"
+bzip2-sys = { version = "0.1", features = ["static"] }
+openssl-sys = { version = "0.9", features = ["vendored"] }
+zstd-sys = "2"
+
+# libgit2 on macOS links -framework Security and -framework CoreFoundation,
+# which need a real macOS SDK in SDKROOT rather than the generated libSystem SDK.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+libgit2-sys = { version = "0.18", default-features = false, features = ["vendored"] }
+
+[build-dependencies]
+cc = "1"
+
+[workspace]

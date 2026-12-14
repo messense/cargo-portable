@@ -10,10 +10,13 @@ and a `parts/<part>` file naming the pack version. The zig binary is never
 run: only files from its lib/ directory, and src/libs/libcxx.zig from its
 source, are read.
 
-usage: scripts/build-header-pack.py <pack version> <output dir>
-The pack version is the zig version, a dash and a revision (0.17.1-2).
+usage: scripts/build-header-pack.py [--allow-unpinned] <pack version> <output dir>
+The pack version is the zig version, a dash and a revision (0.17.1-3).
 Writes <output dir>/cross-sysroot-data-<pack version>-<part>.tar.xz for each
 part and SHA256SUMS, and prints the sha256 of each part.
+
+Pinned output sha256s in crates/cross-sysroot/src/data.rs are generated on
+ubuntu-24.04 (Python's lzma output can vary across liblzma versions).
 """
 
 import hashlib
@@ -27,6 +30,15 @@ import urllib.request
 
 ZIG_URL = "https://ziglang.org/download/{v}/zig-x86_64-linux-{v}.tar.xz"
 LIBCXX_ZIG_URL = "https://codeberg.org/ziglang/zig/raw/tag/{v}/src/libs/libcxx.zig"
+
+# Pinned sha256s of upstream inputs per Zig release, so pack rebuilds never
+# silently consume modified or floating upstream files.
+UPSTREAM_SHA256 = {
+    "0.17.1": {
+        "zig": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+        "libcxx.zig": "8841f6225a2694adad95ec37f2f7054c091589cf0a2281e91c519031e15ea134",
+    },
+}
 
 
 def include_part(name):
@@ -81,10 +93,21 @@ license, in the licenses/ directory:
 {files}"""
 
 
-def fetch(url):
+def fetch(url, expected_sha256=None, allow_unpinned=False):
     print(f"downloading {url}", file=sys.stderr)
     with urllib.request.urlopen(url) as r:
-        return r.read()
+        data = r.read()
+    got = hashlib.sha256(data).hexdigest()
+    if expected_sha256 is None:
+        if not allow_unpinned:
+            raise SystemExit(
+                f"error: no pinned sha256 in UPSTREAM_SHA256 for {url} (got {got}); "
+                "add it to UPSTREAM_SHA256 or pass --allow-unpinned"
+            )
+        print(f"unpinned {url}: sha256={got}", file=sys.stderr)
+    elif got != expected_sha256:
+        raise SystemExit(f"error: {url} has sha256 {got}, expected {expected_sha256}")
+    return data
 
 
 def zig_files(src, name):
@@ -223,10 +246,23 @@ def mingw_defs(files):
 
 
 def main():
-    pack_version, out_dir = sys.argv[1], sys.argv[2]
+    args = sys.argv[1:]
+    allow_unpinned = False
+    if args and args[0] == "--allow-unpinned":
+        allow_unpinned = True
+        args = args[1:]
+    if len(args) != 2:
+        raise SystemExit(
+            "usage: scripts/build-header-pack.py [--allow-unpinned] <pack version> <output dir>"
+        )
+    pack_version, out_dir = args
     version = re.fullmatch(r"(.+)-\d+", pack_version).group(1)
-    zig = tarfile.open(fileobj=io.BytesIO(fetch(ZIG_URL.format(v=version))), mode="r:xz")
-    libcxx_zig = fetch(LIBCXX_ZIG_URL.format(v=version)).decode()
+    pins = UPSTREAM_SHA256.get(version, {})
+    zig_bytes = fetch(ZIG_URL.format(v=version), pins.get("zig"), allow_unpinned)
+    zig = tarfile.open(fileobj=io.BytesIO(zig_bytes), mode="r:xz")
+    libcxx_zig = fetch(
+        LIBCXX_ZIG_URL.format(v=version), pins.get("libcxx.zig"), allow_unpinned
+    ).decode()
 
     lists = {
         "libcxx-files.txt": zig_files(libcxx_zig, "libcxx_base_files") + zig_files(libcxx_zig, "libcxx_thread_files"),
