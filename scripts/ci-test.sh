@@ -304,7 +304,8 @@ run() {
             if [[ $fixture == cdylib ]]; then
                 target=${target%.so} target=${target%.dylib} target=${target%.dll}
                 case $host:$target in
-                *:aarch64-pc-windows-*) continue ;;
+                # The host's 64-bit Python cannot load these DLLs.
+                *:aarch64-pc-windows-* | *:i686-pc-windows-*) continue ;;
                 linux:*-linux-gnu* | macos:aarch64-apple-darwin | windows:*windows*) how=cdylib_run ;;
                 *) continue ;;
                 esac
