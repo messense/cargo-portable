@@ -5,6 +5,9 @@ The files in this directory come from zig 0.17.1's lib/ directory
                     tools/update_glibc.zig from glibc's own abilist files)
   libSystem.tbd     lib/libc/darwin/libSystem.tbd
   SDKSettings.json  lib/libc/darwin/SDKSettings.json
+  freebsd.abilists  lib/libc/freebsd/abilists
+  netbsd.abilists   lib/libc/netbsd/abilists
+  openbsd.abilists  lib/libc/openbsd/abilists
 
 Update them with scripts/update-data.sh. zig's license:
 

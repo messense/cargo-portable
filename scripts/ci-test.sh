@@ -6,7 +6,8 @@
 #        scripts/ci-test.sh build-c <out dir>  the same for the C and C++ fixtures only
 #        scripts/ci-test.sh run <dir>...        run each binary this host can run
 #
-# Any host (Linux, macOS, Windows) builds every target. Running depends on the
+# Any host (Linux, macOS, Windows) builds every target. FreeBSD and NetBSD
+# binaries run on those OSes with scripts/bsd-run.sh. Running depends on the
 # host: Linux runs the Linux binaries (under qemu-user for other architectures;
 # glibc 2.17 ones with CentOS 7's own ld-2.17.so as their interpreter where
 # CentOS 7 had that architecture, the rest against Debian's cross glibc) and the Windows ones
@@ -44,12 +45,14 @@ HELLO_TARGETS=(
     armv7-unknown-linux-musleabihf powerpc64le-unknown-linux-musl
     x86_64-pc-windows-gnu i686-pc-windows-gnu x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
     aarch64-apple-darwin x86_64-apple-darwin universal2-apple-darwin
+    x86_64-unknown-freebsd aarch64-unknown-freebsd i686-unknown-freebsd x86_64-unknown-netbsd
 )
 C_TARGETS=(
     aarch64-unknown-linux-gnu.2.17 x86_64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17
     i686-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-unknown-linux-musl
     armv7-unknown-linux-musleabihf x86_64-pc-windows-gnu i686-pc-windows-gnu
     x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin
+    x86_64-unknown-freebsd aarch64-unknown-freebsd i686-unknown-freebsd x86_64-unknown-netbsd
 )
 
 expected() {
@@ -193,7 +196,8 @@ build() {
     if [[ ${2:-} != c ]]; then
         for t in "${HELLO_TARGETS[@]}"; do
             build_one hello "$t" "$nocc" "$out"
-            [[ $t == universal2-* ]] || build_rustlib "$t" "$clang_path" "$out"
+            # linkme, which rustlib uses, has no NetBSD support.
+            [[ $t == universal2-* || $t == *-netbsd* ]] || build_rustlib "$t" "$clang_path" "$out"
         done
         check_host_fresh "$clang_path"
     fi
@@ -261,6 +265,7 @@ runner() {
     windows:*windows*) echo "env" ;;
     esac
 }
+
 
 # The binary must not need a glibc version newer than the target's.
 check_glibc() {

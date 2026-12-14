@@ -37,14 +37,21 @@ def include_part(name):
         return "darwin"
     if re.fullmatch(r"any-windows-any", name):
         return "windows"
+    if name == "wasm-wasi-musl":
+        return "wasi"
+    m = re.fullmatch(r"[a-z0-9_]+-(freebsd|netbsd|openbsd)-[a-z0-9_]+|generic-(freebsd|netbsd|openbsd)", name)
+    if m:
+        return m.group(1) or m.group(2)
     return None
 
 
 # Upstream licenses: (file in licenses/, path under zig's lib/, parts).
 LICENSES = [
     ("glibc.txt", "libc/glibc/LICENSES", ["linux"]),
-    ("musl.txt", "libc/musl/COPYRIGHT", ["linux"]),
+    ("musl.txt", "libc/musl/COPYRIGHT", ["linux", "wasi"]),
     ("mingw-w64.txt", "libc/mingw/COPYING", ["windows"]),
+    ("wasi-libc.txt", "libc/wasi/LICENSE-MIT", ["wasi"]),
+    ("freebsd.txt", "libc/freebsd/COPYRIGHT", ["freebsd"]),
     ("libcxx.txt", "libcxx/LICENSE.TXT", ["libcxx"]),
     ("libcxxabi.txt", "libcxxabi/LICENSE.TXT", ["libcxx"]),
     ("zig.txt", "../LICENSE", None),
@@ -57,6 +64,10 @@ NOTICES = {
 """,
     "darwin": "  include/any-darwin-any                            Apple (APSL-2.0 and BSD; see the headers)\n",
     "windows": "  include/any-windows-any, mingw                    mingw-w64 (public domain, ZPL and others; see mingw-w64.txt)\n",
+    "wasi": "  include/generic-musl                              musl (MIT)\n  include/wasm-wasi-musl                            wasi-libc (MIT, Apache-2.0 WITH LLVM-exception; see wasi-libc.txt)\n",
+    "freebsd": "  include/*-freebsd-*, generic-freebsd               FreeBSD (BSD-2-Clause and others; see freebsd.txt)\n",
+    "netbsd": "  include/*-netbsd-*, generic-netbsd                 NetBSD (BSD; see the headers)\n",
+    "openbsd": "  include/*-openbsd-*, generic-openbsd               OpenBSD (ISC, BSD; see the headers)\n",
     "libcxx": "  libcxx, libcxxabi                                 LLVM (Apache-2.0 WITH LLVM-exception)\n",
 }
 
@@ -243,6 +254,9 @@ def main():
         elif parts_of[:2] == ["libc", "include"]:
             part = include_part(parts_of[2])
             keep = "include/" + "/".join(parts_of[2:])
+            # wasi-libc's headers build on musl's generic ones, as in zig.
+            if parts_of[2] == "generic-musl":
+                parts["wasi"][keep] = zig.extractfile(m).read()
         elif parts_of[0] == "libcxx" and parts_of[1] in ("include", "src", "libc"):
             part, keep = "libcxx", rel
         elif parts_of[0] == "libcxxabi" and parts_of[1] in ("include", "src"):

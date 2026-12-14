@@ -102,6 +102,9 @@ impl Clang {
     /// The header pack's libc++ supports clang 20 and Apple clang 17 (Xcode 26)
     /// or newer, and warns on every C++ compile with older ones.
     pub fn check_cxx_version(&self, target: &Target) -> Result<()> {
+        if target.libc == Libc::Wasi {
+            bail!("C++ for {target} is not supported yet; only C is");
+        }
         let line = self.version()?;
         if let Some((apple, major)) = parse_version(&line) {
             let min = if apple { 17 } else { 20 };
@@ -222,6 +225,26 @@ fn musl_arch(arch: &str) -> &str {
     }
 }
 
+/// zig's arch name in BSD header directories.
+fn bsd_arch(arch: &str) -> &str {
+    match arch {
+        "i686" | "i586" => "x86",
+        "riscv64gc" => "riscv64",
+        a if a.starts_with("arm") => "arm",
+        a => a,
+    }
+}
+
+/// zig's ABI in BSD header directories: `none`, except on 32-bit ARM and
+/// powerpc, whose directories differ per OS; `generic-*` covers them.
+fn bsd_abi(arch: &str) -> &str {
+    if arch.starts_with("arm") {
+        "eabihf"
+    } else {
+        "none"
+    }
+}
+
 /// The libc include directories for `target` in its OS's part of the
 /// header pack, most specific first.
 pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
@@ -245,6 +268,18 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
         ],
         Libc::Darwin => vec!["any-darwin-any".into()],
         Libc::Mingw => vec!["any-windows-any".into()],
+        Libc::Wasi => vec!["wasm-wasi-musl".into(), "generic-musl".into()],
+        Libc::Bsd(os, ..) => {
+            let os = match os {
+                crate::Bsd::FreeBsd => "freebsd",
+                crate::Bsd::NetBsd => "netbsd",
+                crate::Bsd::OpenBsd => "openbsd",
+            };
+            vec![
+                format!("{}-{os}-{}", bsd_arch(arch), bsd_abi(arch)),
+                format!("generic-{os}"),
+            ]
+        }
     };
     names
         .into_iter()
@@ -347,6 +382,10 @@ fn target_flags(
         // windows-gnu links the system msvcrt.dll, which these headers call
         // version 0x600.
         Libc::Mingw if !target.is_gnullvm() => f.push("-D__MSVCRT_VERSION__=0x600".into()),
+        // clang compiles for the BSDs without PIC unless told, but their
+        // executables link as PIE, as rustc's do. -fPIC, which shared
+        // libraries need, still wins when given.
+        Libc::Bsd(..) => f.push("-fPIE".into()),
         _ => {}
     }
     f

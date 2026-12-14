@@ -165,7 +165,10 @@ impl Setup {
                 format!("CMAKE_TOOLCHAIN_FILE_{lower}"),
                 cmake.display().to_string(),
             ));
-            env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(Tool::Cc)));
+            // rustc links WASI with rust-lld and rustup's wasi-libc itself.
+            if t.libc != Libc::Wasi {
+                env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(Tool::Cc)));
+            }
             env.push((format!("CC_{lower}"), tool_path(Tool::Cc)));
             env.push((format!("CXX_{lower}"), tool_path(Tool::Cxx)));
             env.push((format!("AR_{lower}"), tool_path(Tool::Ar)));
@@ -221,6 +224,7 @@ fn write_cmake_toolchain(
                 target.arch()
             },
         ),
+        Libc::Wasi => ("WASI", "wasm32"),
         Libc::Mingw => (
             "Windows",
             match target.arch() {

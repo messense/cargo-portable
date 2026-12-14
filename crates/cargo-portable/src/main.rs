@@ -19,6 +19,8 @@ usage:
   cargo portable sysroot --target <target>
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
+         <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
+         wasm32-wasip1, wasm32-wasip2,
          <arch>-apple-darwin, {x86_64,i686}-pc-windows-gnu,
          {x86_64,aarch64}-pc-windows-gnullvm,
          universal2-apple-darwin (builds both macOS targets; `build` merges

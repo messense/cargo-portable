@@ -26,7 +26,8 @@ cargo binstall cargo-portable
 cargo install cargo-portable
 ```
 
-The `.2.17` suffix pins the glibc version the binary needs; without it,
+The `.2.17` suffix pins the glibc version the binary needs (on FreeBSD
+and NetBSD, a suffix such as `.15` pins the oldest release it runs on); without it,
 glibc targets default to the oldest version Rust supports: 2.17 on most
 architectures.
 
@@ -38,6 +39,9 @@ architectures.
 | `{x86_64,aarch64}-apple-darwin` | `libSystem` only, on any host; frameworks need a real SDK in `SDKROOT` (see below) |
 | `universal2-apple-darwin` | builds both macOS targets; `build` merges each executable, dylib and static library into `target/universal2-apple-darwin/` |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | import libraries downloaded once from `static.rust-lang.org` |
+| `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 (the default) or later, stubs from zig's FreeBSD symbol lists |
+| `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 (the default) or later |
+| `wasm32-wasip1`, `wasm32-wasip2` | C only; rustc links with rustup's wasi-libc |
 
 ## Commands
 

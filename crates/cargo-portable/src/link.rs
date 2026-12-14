@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use cross_sysroot::{GlibcVersion, Libc, Target};
+use cross_sysroot::{Bsd, GlibcVersion, Libc, Target};
 
 /// What the link driver knows beyond the command line.
 pub struct LinkEnv<'a> {
@@ -188,9 +188,10 @@ fn is_driver_only(a: &str) -> bool {
 /// Build the `rust-lld` command line for this link.
 pub fn lld_args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     match env.target.libc {
-        Libc::Glibc(_) | Libc::Musl => elf(env, args),
+        Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) => elf(env, args),
         Libc::Mingw => mingw(env, args),
         Libc::Darwin => darwin(env, args),
+        Libc::Wasi => wasi(env, args),
     }
 }
 
@@ -311,6 +312,62 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                 out.push(path(sc.join(format!("crtbegin{s}.o"))));
                 tail.push(path(sc.join(format!("crtend{s}.o"))));
                 tail.push(path(sc.join("crtn.o")));
+            }
+        }
+        Libc::Bsd(os, ..) => {
+            // Libraries rustc's libc crate names that zig has no lists for
+            // (FreeBSD's libkvm and friends). Code that calls them fails to
+            // link, naming the function.
+            user.retain(|a| {
+                !matches!(
+                    a.as_str(),
+                    "-lkvm" | "-lmemstat" | "-lprocstat" | "-ldevstat"
+                )
+            });
+            if let Some(sr) = env.sysroot {
+                if !shared {
+                    if start {
+                        out.push(path(sr.join("Scrt1.o")));
+                    }
+                    if !is_static {
+                        let ldso = match os {
+                            Bsd::FreeBsd => "/libexec/ld-elf.so.1",
+                            Bsd::NetBsd => "/usr/libexec/ld.elf_so",
+                            Bsd::OpenBsd => "/usr/libexec/ld.so",
+                        };
+                        out.push(format!("--dynamic-linker={ldso}"));
+                        if !args.iter().any(|a| a == "-pie" || a == "-no-pie") {
+                            out.push("-pie".into());
+                        }
+                    }
+                }
+                if start {
+                    out.push(path(sr.join("crtbeginS.o")));
+                }
+                out.push(format!("-L{}", sr.display()));
+            }
+            if libs {
+                tail.push("--as-needed".into());
+                if env.cxx {
+                    tail.extend(["-lc++", "-lm"].map(String::from));
+                }
+                if env.cxx || args.iter().any(|a| a == "-pthread") {
+                    tail.push("-lpthread".into());
+                }
+                if os != Bsd::OpenBsd {
+                    tail.push("-lgcc_s".into());
+                }
+                tail.extend(["--no-as-needed", "-lc"].map(String::from));
+                tail.extend(compiler_builtins(env.rust_libdir));
+            }
+            // NetBSD's crtendS.o ends the .eh_frame crtbeginS.o registers.
+            if let Some(end) = env
+                .sysroot
+                .map(|sr| sr.join("crtendS.o"))
+                .filter(|p| p.is_file())
+                && start
+            {
+                tail.push(path(end));
             }
         }
         _ => unreachable!(),
@@ -479,6 +536,43 @@ pub fn missing_libs(lld_args: &[String]) -> Vec<String> {
         }
     }
     missing
+}
+
+/// A build system's own link line (`cc x.o -o x.wasm`), with rustup's
+/// self-contained wasi-libc as the C library. rustc links WASI itself.
+fn wasi(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+    let (start, libs) = defaults(args);
+    let sc = env.rust_libdir.join("self-contained");
+    let mut user = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let a = a.as_str();
+        if let Some(rest) = a.strip_prefix("-Wl,") {
+            user.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
+        } else if a == "-Xlinker" {
+            user.extend(it.next().cloned());
+        } else if a == "-target" {
+            it.next();
+        } else if !matches!(a, "-shared" | "-pie" | "-no-pie" | "-rdynamic") && !is_driver_only(a) {
+            user.push(a.into());
+        }
+    }
+    let mut out = vec!["-flavor".to_string(), "wasm".to_string()];
+    if start {
+        out.push(path(sc.join("crt1-command.o")));
+    }
+    out.push(format!("-L{}", sc.display()));
+    out.extend(
+        env.extra_lib_dirs
+            .iter()
+            .map(|d| format!("-L{}", d.display())),
+    );
+    out.extend(user);
+    if libs {
+        out.push("-lc".into());
+        out.extend(compiler_builtins(env.rust_libdir));
+    }
+    Ok(out)
 }
 
 fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {

@@ -4,6 +4,7 @@
 //! clang, and a libc++ built and cached per target.
 
 pub mod ar;
+pub mod bsd;
 pub mod cache;
 pub mod clang;
 pub mod data;
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-pub use target::{GlibcVersion, Libc, Target};
+pub use target::{Bsd, GlibcVersion, Libc, Target};
 pub use toolchain::Toolchain;
 
 /// The cache layout version: the crate version and a hash of its sources,
@@ -76,7 +77,16 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
                 Ok(())
             })?)
         }
-        Libc::Musl => None,
+        Libc::Musl | Libc::Wasi => None,
+        Libc::Bsd(os, ..) => {
+            let key = format!(
+                "{}/{}-{VERSION}-{}",
+                target.pack_part(),
+                target.spec(),
+                cache::hash(bsd::abilists(os))
+            );
+            Some(cache::entry(&key, |out| bsd::build(tc, target, out))?)
+        }
         Libc::Darwin => {
             let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
             let key = format!("darwin/sdk-{VERSION}-{}", cache::hash(tbd.as_bytes()));

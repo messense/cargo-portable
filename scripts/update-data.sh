@@ -12,4 +12,5 @@ lib=$(echo "$tmp"/zig-*/lib)
 data=$root/crates/cross-sysroot/data
 cp "$lib/libc/glibc/abilists" "$data/abilists"
 cp "$lib/libc/darwin/libSystem.tbd" "$lib/libc/darwin/SDKSettings.json" "$data/"
+for os in freebsd netbsd openbsd; do cp "$lib/libc/$os/abilists" "$data/$os.abilists"; done
 echo "updated $data from zig $version; update the version in $data/LICENSES"

@@ -58,6 +58,43 @@ pub enum Libc {
     Musl,
     Darwin,
     Mingw,
+    /// `wasm32-wasip*`: wasi-libc from rustup's self-contained files.
+    Wasi,
+    /// A BSD at a release (`major`, `minor`): the oldest one its binaries
+    /// run on.
+    Bsd(Bsd, u8, u8),
+}
+
+/// The BSDs zig ships libc data for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bsd {
+    FreeBsd,
+    NetBsd,
+    OpenBsd,
+}
+
+impl Bsd {
+    fn from_triple(triple: &str) -> Option<Self> {
+        if triple.ends_with("-unknown-freebsd") {
+            Some(Self::FreeBsd)
+        } else if triple.ends_with("-unknown-netbsd") {
+            Some(Self::NetBsd)
+        } else if triple.ends_with("-unknown-openbsd") {
+            Some(Self::OpenBsd)
+        } else {
+            None
+        }
+    }
+
+    /// The release a target without a version suffix builds for: the
+    /// oldest one zig's lists and the Rust standard library both support.
+    fn default_version(self) -> (u8, u8) {
+        match self {
+            Self::FreeBsd => (14, 0),
+            Self::NetBsd => (10, 1),
+            Self::OpenBsd => (7, 8),
+        }
+    }
 }
 
 /// Facts about a glibc architecture. The `_start` code is a port of glibc's
@@ -272,7 +309,7 @@ _start:
 
 // libgcc_s unwinder ABI, checked against real libgcc_s.so.1 files (CentOS 7
 // x86_64 gcc 4.8.5; Debian arm64, i386, ppc64el, s390x, riscv64, loong64).
-const GCC_S: &[(&str, &str)] = &[
+pub(crate) const GCC_S: &[(&str, &str)] = &[
     ("_Unwind_Backtrace", "GCC_3.3"),
     ("_Unwind_DeleteException", "GCC_3.0"),
     ("_Unwind_FindEnclosingFunction", "GCC_3.3"),
@@ -506,7 +543,22 @@ impl Target {
             Some((t, v)) => (t, Some(v)),
             None => (spec, None),
         };
-        let libc = if triple.contains("-linux-gnu") {
+        let libc = if let Some(os) = Bsd::from_triple(triple) {
+            let (major, minor) = match version {
+                Some(v) => {
+                    let (a, b) = v.split_once('.').unwrap_or((v, "0"));
+                    let bad = || format!("invalid OS version in `{spec}`");
+                    (a.parse().with_context(bad)?, b.parse().with_context(bad)?)
+                }
+                None => os.default_version(),
+            };
+            if os == Bsd::OpenBsd {
+                bail!(
+                    "`{spec}` is not supported yet: rustup ships no standard library for it, and its unwinder links libc++abi"
+                );
+            }
+            Libc::Bsd(os, major, minor)
+        } else if triple.contains("-linux-gnu") {
             let arch = gnu_arch(triple)?;
             let v = match version {
                 Some(v) => v.parse()?,
@@ -514,7 +566,7 @@ impl Target {
             };
             Libc::Glibc(v)
         } else if version.is_some() {
-            bail!("`{spec}`: only *-linux-gnu targets take a glibc version suffix");
+            bail!("`{spec}`: only *-linux-gnu and BSD targets take a version suffix");
         } else if triple.contains("-linux-musl") {
             // rustc links riscv64 and loongarch64 musl dynamically, against
             // a libgcc_s that rustup's self-contained musl lacks.
@@ -528,9 +580,11 @@ impl Target {
             Libc::Darwin
         } else if triple.ends_with("-pc-windows-gnu") || triple.ends_with("-pc-windows-gnullvm") {
             Libc::Mingw
+        } else if triple.starts_with("wasm32-wasip") {
+            Libc::Wasi
         } else {
             bail!(
-                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, *-apple-darwin and *-pc-windows-gnu[llvm]"
+                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, *-apple-darwin, *-pc-windows-gnu[llvm], wasm32-wasip* and *-unknown-{{freebsd,netbsd}}[.version]"
             );
         };
         Ok(Self {
@@ -566,6 +620,11 @@ impl Target {
                 format!("{arch}-apple-macosx{}", self.macos_deployment_target())
             }
             Libc::Mingw => format!("{}-w64-windows-gnu", self.arch()),
+            // The OS release sets __FreeBSD__ and the like.
+            Libc::Bsd(_, major, minor) => format!(
+                "{}{major}.{minor}",
+                self.triple.replacen("riscv64gc-", "riscv64-", 1)
+            ),
             // clang has no "riscv64gc" arch; rv64gc is its riscv64 default.
             _ => self.triple.replacen("riscv64gc-", "riscv64-", 1),
         }
@@ -587,7 +646,25 @@ impl Target {
     pub fn spec(&self) -> String {
         match self.libc {
             Libc::Glibc(v) => format!("{}.{v}", self.triple),
+            Libc::Bsd(_, major, 0) => format!("{}.{major}", self.triple),
+            Libc::Bsd(_, major, minor) => format!("{}.{major}.{minor}", self.triple),
             _ => self.triple.clone(),
+        }
+    }
+
+    /// The BSD the target runs on.
+    pub fn bsd(&self) -> Option<Bsd> {
+        match self.libc {
+            Libc::Bsd(os, ..) => Some(os),
+            _ => None,
+        }
+    }
+
+    /// The oldest release of the target's BSD its binaries run on.
+    pub fn bsd_version(&self) -> Option<(u8, u8)> {
+        match self.libc {
+            Libc::Bsd(_, major, minor) => Some((major, minor)),
+            _ => None,
         }
     }
 
@@ -603,12 +680,16 @@ impl Target {
             Libc::Glibc(_) | Libc::Musl => "linux",
             Libc::Darwin => "darwin",
             Libc::Mingw => "windows",
+            Libc::Wasi => "wasi",
+            Libc::Bsd(Bsd::FreeBsd, ..) => "freebsd",
+            Libc::Bsd(Bsd::NetBsd, ..) => "netbsd",
+            Libc::Bsd(Bsd::OpenBsd, ..) => "openbsd",
         }
     }
 
     /// Whether the target is an ELF platform linked with `rust-lld -flavor gnu`.
     pub fn is_elf(&self) -> bool {
-        matches!(self.libc, Libc::Glibc(_) | Libc::Musl)
+        matches!(self.libc, Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..))
     }
 }
 
@@ -655,5 +736,13 @@ mod tests {
         assert!(Target::parse("aarch64-apple-darwin.2.17").is_err());
         assert!(Target::parse("x86_64-unknown-linux-gnu.2").is_err());
         assert!(Target::parse("x86_64-pc-windows-msvc").is_err());
+        let t = Target::parse("x86_64-unknown-freebsd").unwrap();
+        assert_eq!(t.bsd_version(), Some((14, 0)));
+        assert_eq!(t.clang_triple(), "x86_64-unknown-freebsd14.0");
+        let t = Target::parse("x86_64-unknown-netbsd.11").unwrap();
+        assert_eq!(
+            (t.bsd(), t.spec().as_str()),
+            (Some(Bsd::NetBsd), "x86_64-unknown-netbsd.11")
+        );
     }
 }

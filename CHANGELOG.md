@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- FreeBSD (`x86_64`, `aarch64`, `i686`) and NetBSD (`x86_64`) targets,
+  with a release suffix (`x86_64-unknown-freebsd.15`). Stub libraries come
+  from zig's symbol lists; `_start` and NetBSD's frame registration are
+  ported from each OS's csu. FreeBSD's `-lkvm`, `-lmemstat`, `-lprocstat`
+  and `-ldevstat` are dropped, as zig has no lists for them.
+- C for `wasm32-wasip1` and `wasm32-wasip2`, with wasi-libc's headers.
+- The header pack gains FreeBSD, NetBSD, OpenBSD and WASI parts
+  (revision 0.17.1-3).
 - musl for i686, powerpc64le, arm and armv7 (`musleabihf`).
 - `armv5te-unknown-linux-gnueabi`, which reads the thread pointer through
   the kernel helper as ARMv5 has no TPIDRURO register.

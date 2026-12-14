@@ -16,27 +16,43 @@ use crate::{cache, download};
 pub const ZIG_VERSION: &str = "0.17.1";
 /// The zig release and a revision, bumped when the pack changes without a
 /// new zig release.
-pub const PACK_VERSION: &str = "0.17.1-2";
+pub const PACK_VERSION: &str = "0.17.1-3";
 /// Where `cross-sysroot-data-<PACK_VERSION>-<part>.tar.xz` are published.
 pub const BASE_URL: &str =
-    "https://github.com/messense/cargo-portable/releases/download/data-0.17.1-2";
+    "https://github.com/messense/cargo-portable/releases/download/data-0.17.1-3";
 /// Each part and the sha256 of its tarball.
 pub const PARTS: &[(&str, &str)] = &[
     (
         "linux",
-        "bbbe4cdfc6b114305dae45ce78c7edbfbbffe5ffa106b2c6a8e52f4673ea06d4",
+        "5d00adddeecf203937cebea57706c584c321e0a191e022647fb2856b97c1a903",
     ),
     (
         "darwin",
-        "cb60f3154fb3b636f308e29f9a85feb1e19d6211a8600b51110781468bb3db12",
+        "2f71045ad212400f6dc1c5cb766b627612c381bfdef750d83d3509644b33a0a5",
     ),
     (
         "windows",
-        "0b0b21238b6aecace851dde70e7b634727c3df184153fda6f8722af750dce419",
+        "37a32bdb967c6c40a08821eb2e1b8038a84c14915037fffb4aa3bf0e7c68b6fa",
+    ),
+    (
+        "wasi",
+        "e4eb2849c177e4fa13ec579a6461c365d4e1620c9eede7e76bf20f6017df7561",
+    ),
+    (
+        "freebsd",
+        "101aefc8754efbc86902bb9b4efa0cedbc6259259cf12864c1725c31fb4f31a2",
+    ),
+    (
+        "netbsd",
+        "84c78b2b361fe2ff8487863c7220605e0bcc443a9dbfc535652594bccbb27111",
+    ),
+    (
+        "openbsd",
+        "e0556445a19b8f43e187e17903579ad7880e6de5b468b766f4048f48e0ecb78c",
     ),
     (
         "libcxx",
-        "e2547e7513685c1fb20854db8543cfb420eaca9177025c7dbb38548a064ab1ee",
+        "ad8631a49c84f1ac7850c2bbd7699f9ee25ef94ac558ca5df7878bba499c335b",
     ),
 ];
 
