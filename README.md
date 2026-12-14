@@ -37,13 +37,13 @@ architectures.
 | `{x86_64,aarch64}-unknown-linux-musl` | static, via rustup's self-contained musl |
 | `{x86_64,aarch64}-apple-darwin` | `libSystem` only, on any host; frameworks need a real SDK in `SDKROOT` (see below) |
 | `universal2-apple-darwin` | builds both macOS targets; `build` merges each executable, dylib and static library into `target/universal2-apple-darwin/` |
-| `x86_64-pc-windows-gnu` | import libraries downloaded once from `static.rust-lang.org` |
+| `x86_64-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | import libraries downloaded once from `static.rust-lang.org` |
 
 ## Commands
 
 ```text
 cargo portable build|check|clippy|test|run|rustc|doc|install --target <target> [cargo args]
-cargo portable env --target <target> [--shell sh|fish|powershell]   # env vars for plain cargo, CI or maturin
+cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake]   # env vars for plain cargo, CI or maturin
 cargo portable sysroot --target <target>                             # prepare and print the sysroot path
 ```
 
@@ -63,6 +63,11 @@ or `-nostdlib`, and `cc x.c -o x` compiles with clang and links with
 `rust-lld`. zig's macOS headers, which the header pack uses, are a subset of
 the SDK's, so some C code does not build for macOS targets yet (jemalloc,
 for one, needs `sys/syscall.h`).
+
+`env --cmake` also sets `CMAKE_TOOLCHAIN_FILE_<target>`, which the `cmake`
+crate reads, to a toolchain file next to the wrappers. Besides naming the
+wrappers, it roots CMake's `find_path` and `find_library` in the target's
+sysroot; without it they find the host's `/usr/include` and libraries.
 
 Every glibc version of a target builds into the same `target/<triple>/`
 directory, so building `.2.17` after `.2.28` replaces its artifacts; use a
@@ -123,6 +128,13 @@ against msvcrt (`__MSVCRT_VERSION__=0x600`), and cargo-portable adds the
 `__imp_` pointers and helpers the newer mingw-w64 headers expect to
 rust-mingw's import libraries.
 
+The gnullvm targets link the UCRT and libunwind, as llvm-mingw does. Their
+rust-mingw ships only the import libraries Rust's standard library needs, so
+when a link names another Windows DLL, such as `-ladvapi32`, cargo-portable
+generates its import library with `rust-lld` from the mingw-w64 definitions
+in the header pack. CMake's default `-luuid` gets an empty library: code
+that uses one of its COM GUIDs fails to link, naming it.
+
 | Variable | Effect |
 | --- | --- |
 | `CLANG` | clang to use, or a `zig` executable to run as `zig clang` |
@@ -136,7 +148,8 @@ rust-mingw's import libraries.
 
 Darwin targets link against a generated SDK holding only `libSystem.tbd`, on
 macOS hosts too, so the result does not depend on the installed Xcode. Setting
-`SDKROOT` when running cargo-portable uses that SDK instead. On macOS hosts
+`SDKROOT` when running cargo-portable uses that SDK instead, for linking
+frameworks and for C code that includes their headers. On macOS hosts
 cargo-portable leaves `SDKROOT` unset, so build scripts still compile for the
 host with Xcode's SDK. The `rust-lld` in Rust 1.99 and older cannot
 read the `.tbd` files of Xcode 27 SDKs, which list an `arm64e.x1` target it

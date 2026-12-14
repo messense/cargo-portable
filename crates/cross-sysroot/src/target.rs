@@ -503,7 +503,7 @@ impl Target {
             Libc::Mingw
         } else {
             bail!(
-                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, *-apple-darwin and *-pc-windows-gnu"
+                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, *-apple-darwin and *-pc-windows-gnu[llvm]"
             );
         };
         Ok(Self {
@@ -562,6 +562,12 @@ impl Target {
             Libc::Glibc(v) => format!("{}.{v}", self.triple),
             _ => self.triple.clone(),
         }
+    }
+
+    /// Whether the target is a `*-windows-gnullvm` one, which links the UCRT
+    /// and libunwind as llvm-mingw does, rather than msvcrt and libgcc.
+    pub fn is_gnullvm(&self) -> bool {
+        self.triple.ends_with("-windows-gnullvm")
     }
 
     /// Whether the target is an ELF platform linked with `rust-lld -flavor gnu`.

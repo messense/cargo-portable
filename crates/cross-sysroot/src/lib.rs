@@ -63,7 +63,15 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             let key = format!("mingw/{}-{}-{VERSION}", target.triple, tc.release);
             Some(cache::entry(&key, |out| {
                 download::mingw_libs(tc, &target.triple, out)?;
-                add_mingw_compat(tc, &target.triple, out)?;
+                // gnullvm links the UCRT, which has what this adds to msvcrt.
+                if !target.is_gnullvm() {
+                    add_mingw_compat(tc, &target.triple, out)?;
+                } else if !out.join("libuuid.a").exists() {
+                    // CMake links every Windows program with -luuid, a static
+                    // library of COM GUIDs gnullvm's rust-mingw lacks. Code
+                    // that uses one of them fails to link, naming it.
+                    ar::write(&out.join("libuuid.a"), &[], ar::Kind::Gnu)?;
+                }
                 add_imp_pointers(&[out.join("libmsvcrt.a"), out.join("libmingwex.a")])
             })?)
         }
@@ -117,6 +125,37 @@ fn drop_tbd_targets(tbd: &str, prefix: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// A directory holding `lib<name>.a`, the import library of a Windows DLL,
+/// generated with `rust-lld` from the header pack's mingw-w64 definition, or
+/// `None` when the pack has no definition by that name for the target.
+pub fn mingw_import_lib(rust_lld: &Path, target: &Target, name: &str) -> Result<Option<PathBuf>> {
+    let (arch, machine) = match target.arch() {
+        "x86_64" => ("x86_64", "x64"),
+        "aarch64" => ("aarch64", "arm64"),
+        _ => return Ok(None),
+    };
+    let def = data::dir()?
+        .join("mingw")
+        .join(arch)
+        .join(format!("{}.def", name.to_ascii_lowercase()));
+    let Ok(text) = fs::read(&def) else {
+        return Ok(None);
+    };
+    let key = format!("mingw/implib/{arch}/{name}-{}", cache::hash(&text));
+    let dir = cache::entry(&key, |out| {
+        toolchain::run(
+            std::process::Command::new(rust_lld)
+                .args(["-flavor", "link", "/lib", &format!("/machine:{machine}")])
+                .arg(format!("/def:{}", def.display()))
+                .arg(format!(
+                    "/out:{}",
+                    out.join(format!("lib{name}.a")).display()
+                )),
+        )
+    })?;
+    Ok(Some(dir))
 }
 
 /// The header pack's mingw-w64 headers are newer than the mingw-w64 that

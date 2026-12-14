@@ -19,6 +19,9 @@ pub struct LinkEnv<'a> {
     pub rust_libdir: &'a Path,
     /// Extra `-L` directories, such as the cached libc++.
     pub extra_lib_dirs: Vec<PathBuf>,
+    /// `-L` directories searched last: MinGW import libraries generated for
+    /// libraries the link names but rust-mingw lacks.
+    pub late_lib_dirs: Vec<PathBuf>,
     /// Invoked as `c++`, so the default libraries include libc++.
     pub cxx: bool,
 }
@@ -159,8 +162,13 @@ fn is_driver_only(a: &str) -> bool {
             | "-pipe"
             | "-w"
             | "-pedantic"
+            | "-nolibc"
+            | "-static-libgcc"
+            | "-static-libstdc++"
             | "-fno-use-linker-plugin"
     ) || a.starts_with("-fuse-ld=")
+        || a.starts_with("--unwindlib=")
+        || a.starts_with("--rtlib=")
         || a.starts_with("-B")
         // Code generation and debug info (-m64, -march=, -g3, ...), which
         // build systems pass to links too. MinGW's -mwindows and -mconsole
@@ -169,7 +177,7 @@ fn is_driver_only(a: &str) -> bool {
         || a.starts_with("-g")
         || a.starts_with("--target=")
         || a.starts_with("-O")
-        || (a.starts_with("-f") && a != "-flavor")
+        || (a.starts_with("-f") && a != "-flavor" && a != "-framework")
         || a.starts_with("-W") && !a.starts_with("-Wl,")
         || a.starts_with("-std=")
         || a.starts_with("-stdlib=")
@@ -335,6 +343,9 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         a => anyhow::bail!("unsupported windows-gnu architecture {a}"),
     };
     let (start, libs) = defaults(args);
+    // rustc passes gnullvm links `-nolibc` (no C runtime libraries, but
+    // the unwinder it names with --unwindlib) instead of `-nodefaultlibs`.
+    let nolibc = env.target.is_gnullvm() && args.iter().any(|a| a == "-nolibc");
     let mut user = Vec::new();
     let (shared, _) = gnu_common(args, &mut user);
     let mut out = vec![
@@ -356,7 +367,36 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         out.push(path(env.rust_libdir.join("self-contained").join(crt)));
     }
     out.extend(user);
-    if libs {
+    // Import libraries generated for this link, searched after every other
+    // directory so the user's own libraries win.
+    out.extend(
+        env.late_lib_dirs
+            .iter()
+            .map(|d| format!("-L{}", d.display())),
+    );
+    if nolibc {
+        out.push("-lunwind".into());
+    } else if libs && env.target.is_gnullvm() {
+        // llvm-mingw's defaults: libunwind instead of libgcc, and the UCRT
+        // that rust-mingw's libmsvcrt.a imports from.
+        if env.cxx {
+            out.push("-lc++".into());
+        }
+        out.extend(
+            [
+                "-lmingw32",
+                "-lunwind",
+                "-lmingwex",
+                "-lmsvcrt",
+                "-lkernel32",
+                "-ladvapi32",
+                "-lshell32",
+                "-luser32",
+            ]
+            .map(String::from),
+        );
+        out.extend(compiler_builtins(env.rust_libdir));
+    } else if libs {
         if env.cxx {
             out.push("-lc++".into());
         }
@@ -379,6 +419,42 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// The `-l` libraries of a MinGW `rust-lld` command that none of its `-L`
+/// directories holds, under any name lld's MinGW driver searches.
+pub fn missing_libs(lld_args: &[String]) -> Vec<String> {
+    let (mut dirs, mut libs): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    let mut it = lld_args.iter().map(String::as_str);
+    while let Some(a) = it.next() {
+        if a == "-L" {
+            dirs.extend(it.next());
+        } else if a == "-l" {
+            libs.extend(it.next());
+        } else if let Some(d) = a.strip_prefix("-L") {
+            dirs.push(d);
+        } else if let Some(l) = a.strip_prefix("-l").filter(|l| !l.starts_with(':')) {
+            libs.push(l);
+        }
+    }
+    let mut missing: Vec<String> = Vec::new();
+    for lib in libs {
+        let names = [
+            format!("lib{lib}.dll.a"),
+            format!("{lib}.dll.a"),
+            format!("lib{lib}.a"),
+            format!("{lib}.lib"),
+            format!("lib{lib}.dll"),
+            format!("{lib}.dll"),
+        ];
+        let found = dirs
+            .iter()
+            .any(|d| names.iter().any(|n| Path::new(d).join(n).is_file()));
+        if !found && !missing.iter().any(|m| m == lib) {
+            missing.push(lib.to_string());
+        }
+    }
+    missing
+}
+
 fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (_, libs) = defaults(args);
     let mut user = Vec::new();
@@ -395,9 +471,10 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             user.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
         } else if a == "-Xlinker" {
             user.extend(it.next().cloned());
-        } else if a == "-isysroot" || a == "--sysroot" {
+        } else if a == "-isysroot" || a == "--sysroot" || a == "-iframework" {
             // rustc's -isysroot names Xcode's SDK on macOS, whose .tbd files
             // rust-lld may not read; the SDK comes from LinkEnv instead.
+            // -iframework only adds a header search path.
             it.next();
         } else if a.starts_with("--sysroot=") {
         } else if let Some(v) = a.strip_prefix("-mmacosx-version-min=") {
@@ -483,6 +560,7 @@ mod tests {
             sdkroot: None,
             rust_libdir: Path::new("/rust/lib"),
             extra_lib_dirs: vec![],
+            late_lib_dirs: vec![],
             cxx: false,
         };
         let out = lld_args(
@@ -542,5 +620,91 @@ mod tests {
         };
         let out = lld_args(&env, &s(&["x.o", "-lm", "-lz"])).unwrap();
         assert!(!out.contains(&"-lm".into()) && out.contains(&"-lz".into()));
+    }
+
+    fn env_for(t: &Target) -> LinkEnv<'_> {
+        LinkEnv {
+            target: t,
+            sysroot: Some(Path::new("/sr")),
+            sdkroot: None,
+            rust_libdir: Path::new("/rust/lib"),
+            extra_lib_dirs: vec![],
+            late_lib_dirs: vec![PathBuf::from("/gen")],
+            cxx: false,
+        }
+    }
+
+    #[test]
+    fn darwin_keeps_framework_pairs() {
+        let t = Target::parse("aarch64-apple-darwin").unwrap();
+        let args = s(&[
+            "x.o",
+            "-framework",
+            "Security",
+            "-fstack-protector",
+            "-o",
+            "out",
+        ]);
+        let out = lld_args(&env_for(&t), &args).unwrap();
+        let i = out.iter().position(|a| a == "-framework").unwrap();
+        assert_eq!(out[i + 1], "Security");
+        assert!(!out.contains(&"-fstack-protector".into()));
+    }
+
+    #[test]
+    fn gnullvm_links_like_llvm_mingw() {
+        let t = Target::parse("x86_64-pc-windows-gnullvm").unwrap();
+        // rustc's line: its own libraries, then -nolibc and the unwinder.
+        let rustc = s(&[
+            "x.o",
+            "-lkernel32",
+            "-static-libgcc",
+            "--unwindlib=libunwind",
+            "-nolibc",
+            "-w",
+            "-o",
+            "x.exe",
+        ]);
+        let out = lld_args(&env_for(&t), &rustc).unwrap();
+        for dropped in ["-static-libgcc", "--unwindlib=libunwind", "-nolibc", "-w"] {
+            assert!(!out.contains(&dropped.into()), "{dropped} reached lld");
+        }
+        assert_eq!(out.last().unwrap(), "-lunwind");
+        assert!(!out.iter().any(|a| a == "-lgcc" || a == "-lmingw32"));
+        // Generated import libraries are searched after everything else.
+        let late = out.iter().position(|a| a == "-L/gen").unwrap();
+        assert!(out.iter().position(|a| a == "-L/sr").unwrap() < late);
+        // A plain `cc x.c -o x.exe` gets llvm-mingw's defaults, not libgcc.
+        let out = lld_args(&env_for(&t), &s(&["x.o", "-o", "x.exe"])).unwrap();
+        assert!(out.contains(&"-lunwind".into()) && out.contains(&"-lmsvcrt".into()));
+        assert!(!out.contains(&"-lgcc".into()));
+        // windows-gnu keeps its libgcc-based defaults.
+        let gnu = Target::parse("x86_64-pc-windows-gnu").unwrap();
+        let out = lld_args(&env_for(&gnu), &s(&["x.o", "-w", "-o", "x.exe"])).unwrap();
+        assert!(out.contains(&"-lgcc".into()) && !out.contains(&"-w".into()));
+    }
+
+    #[test]
+    fn finds_libraries_no_search_dir_has() {
+        let dir = std::env::temp_dir().join(format!("cp-missing-libs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["libkernel32.a", "libfoo.dll.a", "bar.lib"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        let d = dir.display().to_string();
+        let args = s(&[
+            "-L",
+            &d,
+            "-lkernel32",
+            "-lfoo",
+            "-l",
+            "bar",
+            "-ladvapi32",
+            "-l:x.a",
+            "-ladvapi32",
+        ]);
+        assert_eq!(missing_libs(&args), ["advapi32"]);
+        assert_eq!(missing_libs(&s(&["-lbar"])), ["bar"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

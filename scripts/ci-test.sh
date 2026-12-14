@@ -41,12 +41,13 @@ HELLO_TARGETS=(
     i686-unknown-linux-gnu.2.17 powerpc64le-unknown-linux-gnu.2.17 s390x-unknown-linux-gnu.2.17
     riscv64gc-unknown-linux-gnu.2.29 loongarch64-unknown-linux-gnu.2.36
     x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-    x86_64-pc-windows-gnu aarch64-apple-darwin x86_64-apple-darwin universal2-apple-darwin
+    x86_64-pc-windows-gnu x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
+    aarch64-apple-darwin x86_64-apple-darwin universal2-apple-darwin
 )
 C_TARGETS=(
     aarch64-unknown-linux-gnu.2.17 x86_64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17
     i686-unknown-linux-gnu.2.17 aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu
-    aarch64-apple-darwin x86_64-apple-darwin
+    x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin
 )
 
 expected() {
@@ -106,28 +107,24 @@ build_one() {
 
 # build_driver <target> <PATH> <out dir>: the cdriver fixture with the wrappers
 # as plain compilers, the way build systems use them: one `c++ main.cpp util.c`
-# (autoconf's pattern), and CMake, whose checks link test programs.
+# (autoconf's pattern), and CMake, whose checks link test programs, with the
+# toolchain file `env --cmake` names and the -w the cmake crate passes.
 build_driver() {
-    local triple=${1%%.2.*} ext="" sys work cc cxx ar
+    local triple=${1%%.2.*} ext="" work cxx toolchain
     [[ $1 == *windows* ]] && ext=.exe
-    case $1 in
-    *linux*) sys=Linux ;;
-    *windows*) sys=Windows ;;
-    *darwin*) sys=Darwin ;;
-    esac
     work=$(mktemp -d)
     # The wrappers' variables. Not `source <(...)`: macOS's bash 3.2 reads
     # nothing from a process substitution there.
-    eval "$(cd "$fixtures/hello" && PATH=$2 cargo portable env --target "$1")"
-    cc=CC_${triple//-/_} cxx=CXX_${triple//-/_} ar=AR_${triple//-/_}
+    eval "$(cd "$fixtures/hello" && PATH=$2 cargo portable env --cmake --target "$1")"
+    cxx=CXX_${triple//-/_} toolchain=CMAKE_TOOLCHAIN_FILE_${triple//-/_}
     if (cd "$work" && "${!cxx}" "$fixtures/cdriver/main.cpp" "$fixtures/cdriver/util.c" -o "onestep$ext"); then
         cp "$work/onestep$ext" "$3/onestep--$1$ext"
         pass "build onestep $1"
     else
         fail "build onestep $1" "build failed"
     fi
-    if cmake -S "$fixtures/cdriver" -B "$work/cmake" -G "Unix Makefiles" -DCMAKE_SYSTEM_NAME="$sys" \
-        -DCMAKE_C_COMPILER="${!cc}" -DCMAKE_CXX_COMPILER="${!cxx}" -DCMAKE_AR="${!ar}" >"$work/log" 2>&1 &&
+    if cmake -S "$fixtures/cdriver" -B "$work/cmake" -G "Unix Makefiles" \
+        -DCMAKE_TOOLCHAIN_FILE="${!toolchain}" -DCMAKE_C_FLAGS=-w -DCMAKE_CXX_FLAGS=-w >"$work/log" 2>&1 &&
         cmake --build "$work/cmake" >>"$work/log" 2>&1; then
         cp "$work/cmake/cdriver$ext" "$3/cmake--$1$ext"
         pass "build cmake $1"
@@ -211,6 +208,8 @@ linux_arch() {
 # How to run <target>'s binaries on this host; empty when it cannot.
 runner() {
     case $host:$1 in
+    # No CI host runs Windows on Arm.
+    *:aarch64-pc-windows-*) ;;
     linux:*-linux-*)
         local qemu deb c7 libdir
         read -r qemu deb c7 libdir <<<"$(linux_arch "$1")"

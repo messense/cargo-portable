@@ -15,7 +15,7 @@ cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
 usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [cargo args]
-  cargo portable env --target <target> [--shell sh|fish|powershell] [--manifest-path <path>]
+  cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--manifest-path <path>]
   cargo portable sysroot --target <target>
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
@@ -28,7 +28,11 @@ const ENV_USAGE: &str = "\
 Print environment variables to cross compile with plain cargo
 
 usage:
-  cargo portable env --target <target> [--shell sh|fish|powershell] [--manifest-path <path>]
+  cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--manifest-path <path>]
+
+--cmake also sets CMAKE_TOOLCHAIN_FILE_<target> to a CMake toolchain file
+for the `cmake` crate, which stops CMake from finding the host's headers
+and libraries
 ";
 
 const SYSROOT_USAGE: &str = "\
@@ -72,6 +76,7 @@ enum CliAction {
     Env {
         targets: Vec<Target>,
         shell: Shell,
+        cmake: bool,
         manifest_path: Option<PathBuf>,
     },
     CargoPassthrough {
@@ -121,8 +126,9 @@ fn real_main() -> Result<ExitCode> {
         CliAction::Env {
             targets,
             shell,
+            cmake,
             manifest_path,
-        } => print_env(targets, shell, manifest_path),
+        } => print_env(targets, shell, cmake, manifest_path),
         CliAction::CargoPassthrough { subcommand, args } => {
             let status = Command::new(cargo())
                 .arg(subcommand)
@@ -240,6 +246,7 @@ fn parse_sysroot(args: Vec<OsString>) -> Result<CliAction> {
 fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     let mut specs = Vec::new();
     let mut shell = Shell::Sh;
+    let mut cmake = false;
     let mut manifest_path = None;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -255,6 +262,8 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
             shell = Shell::parse(&os_to_utf8(&v, "--shell")?)?;
         } else if let Some(v) = strip_os_prefix(&a, "--shell=") {
             shell = Shell::parse(&os_to_utf8(v, "--shell")?)?;
+        } else if a == "--cmake" {
+            cmake = true;
         } else if a == "--manifest-path" {
             let v = it.next().context("--manifest-path needs a value")?;
             manifest_path = Some(PathBuf::from(v));
@@ -274,6 +283,7 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     Ok(CliAction::Env {
         targets,
         shell,
+        cmake,
         manifest_path,
     })
 }
@@ -523,12 +533,17 @@ fn run_cargo(
 fn print_env(
     targets: Vec<Target>,
     shell: Shell,
+    cmake: bool,
     manifest_path: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
     let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
     let s = Setup::prepare(&tc, &targets, &root)?;
-    for (k, v) in s.env_vars() {
+    let mut vars = s.env_vars();
+    if cmake {
+        vars.extend(s.cmake_env);
+    }
+    for (k, v) in vars {
         match shell {
             Shell::Fish => println!("set -gx {k} {};", sh_quote(&v)),
             Shell::Powershell => println!(
@@ -735,6 +750,7 @@ mod tests {
                 "x86_64-unknown-linux-musl",
                 "--shell",
                 name,
+                "--cmake",
                 "--manifest-path=/tmp/Cargo.toml",
             ]))
             .unwrap();
@@ -743,6 +759,7 @@ mod tests {
                 CliAction::Env {
                     targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                     shell: expected,
+                    cmake: true,
                     manifest_path: Some(PathBuf::from("/tmp/Cargo.toml")),
                 }
             );
@@ -830,6 +847,7 @@ mod tests {
             CliAction::Env {
                 targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                 shell: Shell::Sh,
+                cmake: false,
                 manifest_path: Some(PathBuf::from(&raw_path)),
             }
         );

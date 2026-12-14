@@ -6,6 +6,7 @@ use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result};
 use cross_sysroot::Libc;
+use cross_sysroot::clang::Clang;
 
 use crate::link::{self, LinkEnv};
 use crate::wrapper::Config;
@@ -39,6 +40,7 @@ fn takes_value(a: &str) -> bool {
             | "-isystem"
             | "-iquote"
             | "-idirafter"
+            | "-iframework"
             | "-isysroot"
             | "-MF"
             | "-MT"
@@ -114,7 +116,7 @@ fn is_link_only(a: &str) -> bool {
 pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
     let args = link::expand_response_files(args)?;
     if is_compile_only(&args) {
-        let mut cmd = config.clang()?.compile_command(&config.target, cxx)?;
+        let mut cmd = compile_command(config, &config.clang()?, cxx)?;
         cmd.args(without_target(&args));
         return exec(cmd);
     }
@@ -147,7 +149,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
         let mut link_args = args.clone();
         for (n, &i) in srcs.iter().enumerate() {
             let obj = tmp.join(format!("{n}.o")).display().to_string();
-            let mut cmd = clang.compile_command(&config.target, cxx)?;
+            let mut cmd = compile_command(config, &clang, cxx)?;
             cmd.args(&compile).args(["-c", &args[i], "-o", &obj]);
             let code = exec(cmd)?;
             if code != ExitCode::SUCCESS {
@@ -160,8 +162,8 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
         let mut it = link_args.into_iter();
         while let Some(a) = it.next() {
             match a.as_str() {
-                "-x" | "-include" | "-imacros" | "-isystem" | "-iquote" | "-idirafter" | "-MF"
-                | "-MT" | "-MQ" => {
+                "-x" | "-include" | "-imacros" | "-isystem" | "-iquote" | "-idirafter"
+                | "-iframework" | "-MF" | "-MT" | "-MQ" => {
                     it.next();
                 }
                 "-MD" | "-MMD" | "-MP" => {}
@@ -174,6 +176,20 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
     result
 }
 
+/// A clang command for the target. With a macOS SDK from `SDKROOT`, the
+/// SDK's frameworks and its own headers (such as `libDER`, which
+/// `Security.h` includes) come after the header pack's.
+fn compile_command(config: &Config, clang: &Clang, cxx: bool) -> Result<Command> {
+    let mut cmd = clang.compile_command(&config.target, cxx)?;
+    if let Some(sdk) = &config.sdkroot {
+        cmd.arg("-iframework")
+            .arg(sdk.join("System/Library/Frameworks"))
+            .arg("-idirafter")
+            .arg(sdk.join("usr/include"));
+    }
+    Ok(cmd)
+}
+
 fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     let mut extra_lib_dirs = Vec::new();
     // Prepare libc++ only when the link asks for it.
@@ -182,15 +198,30 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
         extra_lib_dirs.push(cross_sysroot::libcxx::prepare(&clang, &config.target)?);
     }
     let rust_libdir = config.target_libdir();
-    let env = LinkEnv {
+    let mut env = LinkEnv {
         target: &config.target,
         sysroot: config.sysroot.as_deref(),
         sdkroot: config.sdkroot.as_deref(),
         rust_libdir: &rust_libdir,
         extra_lib_dirs,
+        late_lib_dirs: Vec::new(),
         cxx,
     };
-    let lld_args = link::lld_args(&env, args)?;
+    let mut lld_args = link::lld_args(&env, args)?;
+    // rust-mingw ships only the import libraries Rust's standard library
+    // needs; generate the others the link names from mingw-w64's definitions.
+    if config.target.libc == Libc::Mingw {
+        for name in link::missing_libs(&lld_args) {
+            if let Some(dir) =
+                cross_sysroot::mingw_import_lib(&config.rust_lld, &config.target, &name)?
+            {
+                env.late_lib_dirs.push(dir);
+            }
+        }
+        if !env.late_lib_dirs.is_empty() {
+            lld_args = link::lld_args(&env, args)?;
+        }
+    }
     if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
         eprintln!(
             "cargo-portable: {} {}",

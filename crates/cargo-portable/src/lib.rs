@@ -120,6 +120,9 @@ pub fn expand_targets<S: AsRef<str>>(specs: &[S]) -> Result<(Vec<Target>, bool)>
 #[derive(Clone, Debug)]
 pub struct Setup {
     pub env: Vec<(String, String)>,
+    /// `CMAKE_TOOLCHAIN_FILE_<triple>` for each target, naming a CMake
+    /// toolchain file next to its wrappers, for `cmake` crates to use.
+    pub cmake_env: Vec<(String, String)>,
 }
 
 impl Setup {
@@ -137,7 +140,7 @@ impl Setup {
         wrapper_root: &Path,
         exe: &Path,
     ) -> Result<Self> {
-        let mut env = Vec::new();
+        let (mut env, mut cmake_env) = (Vec::new(), Vec::new());
         // Resolve clang once, so the wrappers need not search for it on each
         // compile. Pure Rust builds need none.
         let clang = targets
@@ -151,6 +154,17 @@ impl Setup {
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
             let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
             let lower = t.triple.replace('-', "_");
+            let cmake = dir.join("toolchain.cmake");
+            write_cmake_toolchain(
+                &cmake,
+                t,
+                &dir,
+                config.sdkroot.as_ref().or(sysroot.dir.as_ref()),
+            )?;
+            cmake_env.push((
+                format!("CMAKE_TOOLCHAIN_FILE_{lower}"),
+                cmake.display().to_string(),
+            ));
             env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(Tool::Cc)));
             env.push((format!("CC_{lower}"), tool_path(Tool::Cc)));
             env.push((format!("CXX_{lower}"), tool_path(Tool::Cxx)));
@@ -174,7 +188,7 @@ impl Setup {
                 ));
             }
         }
-        Ok(Self { env })
+        Ok(Self { env, cmake_env })
     }
 
     /// All environment variables to export.
@@ -186,6 +200,78 @@ impl Setup {
     pub fn apply(&self, cmd: &mut Command) {
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
     }
+}
+
+/// Write a CMake toolchain file for `target` using the wrappers in `dir`.
+/// `CMAKE_FIND_ROOT_PATH` keeps `find_path` and `find_library` from finding
+/// the host's own headers and libraries, which they otherwise do for every
+/// target, even with the cmake crate's own cross settings.
+fn write_cmake_toolchain(
+    path: &Path,
+    target: &Target,
+    dir: &Path,
+    root: Option<&PathBuf>,
+) -> Result<()> {
+    let (system, processor) = match target.libc {
+        Libc::Darwin => (
+            "Darwin",
+            if target.arch() == "aarch64" {
+                "arm64"
+            } else {
+                target.arch()
+            },
+        ),
+        Libc::Mingw => (
+            "Windows",
+            match target.arch() {
+                "x86_64" => "AMD64",
+                "aarch64" => "ARM64",
+                "i686" | "i586" => "x86",
+                a => a,
+            },
+        ),
+        _ => (
+            "Linux",
+            match target.arch() {
+                "riscv64gc" => "riscv64",
+                "powerpc64le" => "ppc64le",
+                a if a.starts_with("armv7") => "armv7l",
+                a => a,
+            },
+        ),
+    };
+    let cmake_path = |p: &Path| p.display().to_string().replace('\\', "/");
+    let tool = |t: Tool| cmake_path(&dir.join(t.exe_name()));
+    // musl has no sysroot of its own; any directory without headers works
+    // as the root.
+    let root = cmake_path(root.map_or(dir, |r| r.as_path()));
+    let mut text = format!(
+        "# Written by cargo-portable for {target}.\n\
+         set(CMAKE_SYSTEM_NAME {system})\n\
+         set(CMAKE_SYSTEM_PROCESSOR {processor})\n\
+         set(CMAKE_C_COMPILER \"{}\")\n\
+         set(CMAKE_CXX_COMPILER \"{}\")\n\
+         set(CMAKE_AR \"{}\")\n\
+         set(CMAKE_RANLIB \"{}\")\n\
+         set(CMAKE_FIND_ROOT_PATH \"{}\")\n\
+         set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\n\
+         set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)\n\
+         set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)\n\
+         set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n",
+        tool(Tool::Cc),
+        tool(Tool::Cxx),
+        tool(Tool::Ar),
+        tool(Tool::Ranlib),
+        root,
+    );
+    if target.libc == Libc::Darwin {
+        // Otherwise CMake on macOS asks xcrun for Xcode's SDK.
+        text.push_str(&format!("set(CMAKE_OSX_SYSROOT \"{root}\")\n"));
+    }
+    if std::fs::read_to_string(path).ok().as_deref() != Some(&text) {
+        std::fs::write(path, text)?;
+    }
+    Ok(())
 }
 
 /// Merge each `aarch64-apple-darwin` executable, dylib and static library with

@@ -336,9 +336,10 @@ fn target_flags(
     }
     match target.libc {
         Libc::Glibc(v) => f.push(format!("-D__GLIBC_MINOR__={}", v.minor)),
-        // zig's mingw headers default to UCRT; Rust's windows-gnu links the
-        // system msvcrt.dll, which these headers call version 0x600.
-        Libc::Mingw => f.push("-D__MSVCRT_VERSION__=0x600".into()),
+        // zig's mingw headers default to UCRT, which gnullvm links; Rust's
+        // windows-gnu links the system msvcrt.dll, which these headers call
+        // version 0x600.
+        Libc::Mingw if !target.is_gnullvm() => f.push("-D__MSVCRT_VERSION__=0x600".into()),
         _ => {}
     }
     f
