@@ -283,6 +283,7 @@ check_glibc() {
 cdylib_run() {
     local py
     py=$(command -v python3 || command -v python || true)
+    [[ $2 == i686-pc-windows-* ]] && py=${PYTHON32:-}
     case $host:$2 in
     linux:x86_64-unknown-linux-gnu* | macos:aarch64-apple-darwin | windows:*windows*)
         [[ -n $py ]] || return 0
@@ -304,8 +305,9 @@ run() {
             if [[ $fixture == cdylib ]]; then
                 target=${target%.so} target=${target%.dylib} target=${target%.dll}
                 case $host:$target in
-                # The host's 64-bit Python cannot load these DLLs.
-                *:aarch64-pc-windows-* | *:i686-pc-windows-*) continue ;;
+                # i686 DLLs load only in the 32-bit Python at PYTHON32.
+                *:aarch64-pc-windows-*) continue ;;
+                windows:i686-pc-windows-*) [[ -n ${PYTHON32:-} ]] || continue; how=cdylib_run ;;
                 linux:*-linux-gnu* | macos:aarch64-apple-darwin | windows:*windows*) how=cdylib_run ;;
                 *) continue ;;
                 esac

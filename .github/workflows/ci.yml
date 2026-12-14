@@ -201,6 +201,17 @@ jobs:
       - name: Install Rosetta
         if: runner.os == 'macOS'
         run: sudo softwareupdate --install-rosetta --agree-to-license
+      # The i686 cdylib loads only in a 32-bit Python.
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        id: python32
+        with:
+          python-version: '3.x'
+          architecture: x86
+          update-environment: false
+      - name: Use the 32-bit Python for i686
+        if: runner.os == 'Windows'
+        run: echo "PYTHON32=$(cygpath -u '${{ steps.python32.outputs.python-path }}')" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           pattern: binaries-*
