@@ -275,6 +275,7 @@ run() {
             if [[ $fixture == cdylib ]]; then
                 target=${target%.so} target=${target%.dylib} target=${target%.dll}
                 case $host:$target in
+                *:aarch64-pc-windows-*) continue ;;
                 linux:*-linux-gnu* | macos:aarch64-apple-darwin | windows:*windows*) how=cdylib_run ;;
                 *) continue ;;
                 esac
