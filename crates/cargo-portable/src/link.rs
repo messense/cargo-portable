@@ -155,18 +155,18 @@ fn is_driver_only(a: &str) -> bool {
         "-nodefaultlibs"
             | "-nostartfiles"
             | "-nostdlib"
-            | "-m64"
-            | "-m32"
             | "-pthread"
-            | "-g"
+            | "-pipe"
+            | "-w"
+            | "-pedantic"
             | "-fno-use-linker-plugin"
     ) || a.starts_with("-fuse-ld=")
         || a.starts_with("-B")
-        || a.starts_with("-march")
-        || a.starts_with("-mcpu")
-        || a.starts_with("-mtune")
-        || a.starts_with("-mfloat-abi")
-        || a.starts_with("-mfpu")
+        // Code generation and debug info (-m64, -march=, -g3, ...), which
+        // build systems pass to links too. MinGW's -mwindows and -mconsole
+        // pick the subsystem, so gnu_common translates them first.
+        || a.starts_with("-m")
+        || a.starts_with("-g")
         || a.starts_with("--target=")
         || a.starts_with("-O")
         || (a.starts_with("-f") && a != "-flavor")
@@ -198,6 +198,8 @@ fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
             out.extend(it.next().cloned());
         } else if a == "-target" {
             it.next();
+        } else if a == "-mwindows" || a == "-mconsole" {
+            out.extend(["--subsystem".into(), a[2..].to_string()]);
         } else if is_driver_only(a) {
         } else if a == "-shared" {
             shared = true;
@@ -262,6 +264,21 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
         }
         Libc::Musl => {
+            // musl's libc.a holds libm, libpthread and the rest, and rustup
+            // ships no empty archives for them, as musl installs do.
+            user.retain(|a| {
+                !matches!(
+                    a.as_str(),
+                    "-lm"
+                        | "-lpthread"
+                        | "-ldl"
+                        | "-lrt"
+                        | "-lutil"
+                        | "-lcrypt"
+                        | "-lresolv"
+                        | "-lxnet"
+                )
+            });
             // rustup's self-contained musl: crt objects, libc.a, libunwind.a.
             let sc = env.rust_libdir.join("self-contained");
             if start || libs {
@@ -472,6 +489,9 @@ mod tests {
             &env,
             &s(&[
                 "-m64",
+                "-pipe",
+                "-g3",
+                "-w",
                 "x.o",
                 "-Wl,--as-needed,-z,noexecstack",
                 "-lc",
@@ -513,5 +533,14 @@ mod tests {
         assert!(out.iter().position(|a| a == "x.o") < out.iter().position(|a| a == "-lc"));
         let out = lld_args(&env, &s(&["-nostartfiles", "x.o"])).unwrap();
         assert!(!out.iter().any(|a| a.contains("crt")) && out.contains(&"-lc".into()));
+        // musl's libc.a holds libm, and rustup ships no libm.a.
+        let musl = Target::parse("aarch64-unknown-linux-musl").unwrap();
+        let env = LinkEnv {
+            target: &musl,
+            sysroot: None,
+            ..env
+        };
+        let out = lld_args(&env, &s(&["x.o", "-lm", "-lz"])).unwrap();
+        assert!(!out.contains(&"-lm".into()) && out.contains(&"-lz".into()));
     }
 }

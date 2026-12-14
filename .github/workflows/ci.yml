@@ -169,7 +169,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            qemu-user rpm2cpio cpio \
+            qemu-user rpm2cpio cpio patchelf \
             libc6-{arm64,armhf,i386,ppc64el,s390x,riscv64,loong64}-cross \
             libgcc-s1-{arm64,armhf,i386,ppc64el,s390x,riscv64,loong64}-cross
       - name: Cache CentOS 7 glibc

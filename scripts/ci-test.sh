@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Cross build the test fixtures for every target, and run the results.
 #
-# usage: scripts/ci-test.sh build <out dir>    build hello, ctest, cpptest and cdriver for
-#                                               every target and copy them to <out dir>
-#        scripts/ci-test.sh build-c <out dir>  the same for ctest and cpptest only
+# usage: scripts/ci-test.sh build <out dir>    build every fixture for every target and
+#                                               copy the results to <out dir>
+#        scripts/ci-test.sh build-c <out dir>  the same for the C and C++ fixtures only
 #        scripts/ci-test.sh run <dir>...        run each binary this host can run
 #
 # Any host (Linux, macOS, Windows) builds every target. Running depends on the
 # host: Linux runs the Linux binaries (under qemu-user for other architectures;
-# glibc 2.17 ones under CentOS 7's own ld-2.17.so where CentOS 7 had that
-# architecture, the rest against Debian's cross glibc) and the Windows ones
+# glibc 2.17 ones with CentOS 7's own ld-2.17.so as their interpreter where
+# CentOS 7 had that architecture, the rest against Debian's cross glibc) and the Windows ones
 # under wine when it is installed; macOS runs the Darwin binaries (x86_64 under
 # Rosetta); Windows runs the Windows binaries.
 #
@@ -20,7 +20,8 @@
 #                          fixtures then build with no clang on PATH, so cargo-portable
 #                          must find zig through this python
 #      CENTOS7_ROOT        CentOS 7 glibc + libgcc RPMs extracted into one directory per
-#                          RPM arch (x86_64, i686, aarch64, armv7hl, ppc64le), for running on Linux
+#                          RPM arch (x86_64, i686, aarch64, armv7hl, ppc64le), for running on
+#                          Linux; patchelf points the binaries at it
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -54,6 +55,10 @@ expected() {
     ctest) echo "sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
     cpptest) echo "from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
     onestep | cmake) echo "cdriver add=5" ;;
+    rustlib) echo "rustlib linkme=3 inventory=2 add=5" ;;
+    rustlibtest) echo "test result: ok. 1 passed" ;;
+    cdylib) echo "cdylib add=5" ;;
+    sysdeps) echo "sysdeps jemalloc=true zng=true zlib=2" ;;
     esac
 }
 
@@ -133,6 +138,31 @@ build_driver() {
     rm -rf "$work"
 }
 
+# build_rustlib <target> <PATH> <out dir>: the rustlib fixture's binary, its
+# cdylib (rustc builds none for static musl), and its unit tests as built by
+# `cargo test`. Its proc macros link for the host, so PATH needs a cc.
+build_rustlib() {
+    local triple=${1%%.2.*} ext="" dir lib exe
+    [[ $1 == *windows* ]] && ext=.exe
+    dir=$fixtures/rustlib/target/$triple/release
+    if (cd "$fixtures/rustlib" && PATH=$2 cargo portable build -q --release --target "$1"); then
+        cp "$dir/rustlib$ext" "$3/rustlib--$1$ext"
+        for lib in librustlib.so librustlib.dylib rustlib.dll; do
+            if [[ -f $dir/$lib ]]; then cp "$dir/$lib" "$3/cdylib--$1.${lib##*.}"; fi
+        done
+        pass "build rustlib $1"
+    else
+        fail "build rustlib $1" "build failed"
+    fi
+    if exe=$(cd "$fixtures/rustlib" && PATH=$2 cargo portable test -q --release --lib --no-run \
+        --target "$1" --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n 1) &&
+        [[ -n $exe ]] && cp "${exe//\\\\/\\}" "$3/rustlibtest--$1$ext"; then
+        pass "build rustlibtest $1"
+    else
+        fail "build rustlibtest $1" "build failed"
+    fi
+}
+
 # build <out dir> [c]: with c, only the C and C++ fixtures.
 build() {
     local out=${1:?usage: $0 build <out dir>} t
@@ -144,13 +174,22 @@ build() {
     if [[ ${2:-} != c ]]; then
         for t in "${HELLO_TARGETS[@]}"; do
             build_one hello "$t" "$nocc" "$out"
+            [[ $t == universal2-* ]] || build_rustlib "$t" "$clang_path" "$out"
         done
     fi
     for t in "${C_TARGETS[@]}"; do
         build_one ctest "$t" "$clang_path" "$out"
         build_one cpptest "$t" "$clang_path" "$out"
-        # Windows hosts have no make for CMake's Makefile generator.
-        [[ $host == windows ]] || build_driver "$t" "$clang_path" "$out"
+        # Windows hosts have no make for CMake's Makefile generator or for
+        # configure scripts.
+        if [[ $host != windows ]]; then
+            build_driver "$t" "$clang_path" "$out"
+            # configure and CMake need the host's sh, make and cmake. CLANG
+            # keeps any other clang on PATH from being picked.
+            if [[ -z ${ZIGLANG_PYTHON:-} ]]; then
+                CLANG=$(PATH=$clang_path command -v clang) build_one sysdeps "$t" "$clang_path:$PATH" "$out"
+            fi
+        fi
     done
 }
 
@@ -181,7 +220,7 @@ runner() {
             echo "${qemu:-env}"
         elif [[ $1 == *.2.17 && $c7 != - ]]; then
             : "${CENTOS7_ROOT:?set CENTOS7_ROOT to the extracted CentOS 7 glibc RPMs}"
-            echo "$qemu $CENTOS7_ROOT/$c7/$libdir/ld-2.17.so --library-path $CENTOS7_ROOT/$c7/$libdir"
+            echo "centos7 $CENTOS7_ROOT/$c7/$libdir ${qemu:-env}"
         elif [[ -z $qemu ]]; then
             echo "env"
         else
@@ -208,6 +247,21 @@ check_glibc() {
     }
 }
 
+# Load a cdylib and call its export where this host can (with ctypes), else
+# check that it exports the function.
+cdylib_run() {
+    local py
+    py=$(command -v python3 || command -v python || true)
+    case $host:$2 in
+    linux:x86_64-unknown-linux-gnu* | macos:aarch64-apple-darwin | windows:*windows*)
+        [[ -n $py ]] || return 0
+        "$py" -c 'import ctypes, sys; print("cdylib add=%d" % ctypes.CDLL(sys.argv[1]).rustlib_add(2, 3))' \
+            "$(if [[ $host == windows ]]; then cygpath -w "$1"; else echo "$1"; fi)"
+        ;;
+    linux:*-linux-gnu*) if readelf --dyn-syms -W "$1" | grep -qw rustlib_add; then echo "cdylib add=5"; fi ;;
+    esac
+}
+
 run() {
     local dir path file fixture target how out err name ran=0
     (($# > 0)) || { echo "usage: $0 run <dir>..." >&2; exit 2; }
@@ -216,6 +270,13 @@ run() {
             file=$(basename "$path" .exe)
             fixture=${file%%--*} target=${file#*--}
             how=$(runner "$target")
+            if [[ $fixture == cdylib ]]; then
+                target=${target%.so} target=${target%.dylib} target=${target%.dll}
+                case $host:$target in
+                linux:*-linux-gnu* | macos:aarch64-apple-darwin | windows:*windows*) how=cdylib_run ;;
+                *) continue ;;
+                esac
+            fi
             [[ -n $how ]] || continue
             name="run $fixture $target ($(basename "$dir"))"
             if [[ $host == linux ]] && ! err=$(check_glibc "$path" "$target"); then
@@ -224,8 +285,23 @@ run() {
             fi
             ran=$((ran + 1))
             chmod +x "$path"
-            # shellcheck disable=SC2086 # $how is a command prefix
-            out=$($how "$path" 2>/dev/null) || true
+            if [[ $how == centos7\ * && $fixture != cdylib ]]; then
+                # Run with CentOS 7's ld.so as the interpreter, as on CentOS 7.
+                # `ld-2.17.so <binary>` would run the binary's constructors
+                # twice, which breaks registries such as inventory's.
+                local libdir
+                read -r _ libdir how <<<"$how"
+                cp "$path" "$path.c7"
+                patchelf --set-interpreter "$libdir/ld-2.17.so" --set-rpath "$libdir" "$path.c7"
+                path=$path.c7
+            fi
+            if [[ $how == cdylib_run ]]; then
+                out=$(cdylib_run "$path" "$target" 2>/dev/null) || true
+            else
+                # shellcheck disable=SC2086 # $how is a command prefix
+                out=$($how "$path" 2>/dev/null) || true
+            fi
+            [[ $path != *.c7 ]] || rm -f "$path"
             if [[ $out == *"$(expected "$fixture")"* ]]; then
                 pass "$name"
             else

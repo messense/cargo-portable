@@ -1,0 +1,15 @@
+[package]
+name = "sysdeps"
+version = "0.1.0"
+edition = "2024"
+
+# -sys crates that build C with other build systems than cc-rs:
+# libz-ng-sys runs CMake, tikv-jemalloc-sys runs autoconf's configure and make.
+# zig's macOS headers lack sys/syscall.h, which jemalloc needs there.
+[dependencies]
+libz-ng-sys = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tikv-jemalloc-sys = "0.6"
+
+[workspace]
