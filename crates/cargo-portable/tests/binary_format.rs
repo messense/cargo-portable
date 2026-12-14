@@ -1,0 +1,439 @@
+//! Host-independent integration tests that drive the built `cargo-portable`
+//! binary and verify real output binary headers with `object`.
+//!
+//! Each target-specific test skips gracefully only when that rustup target is
+//! not installed on the current machine (or, for the C/MinGW test, when no
+//! `clang`/`zig` compiler is available).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use object::read::elf::{ElfFile64, ProgramHeader as _, SectionHeader as _};
+use object::read::macho::{LoadCommandVariant, MachHeader as _, MachOFile64};
+use object::read::pe::PeFile64;
+use object::{Architecture, Endianness, LittleEndian, Object as _, elf, macho};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "cargo-portable-binfmt-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn cargo_portable_bin() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_cargo-portable"))
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+fn hello_manifest() -> PathBuf {
+    workspace_root().join("tests/fixtures/hello/Cargo.toml")
+}
+
+/// True when `rustc` has the standard library installed for `triple`.
+fn target_installed(triple: &str) -> bool {
+    let Ok(out) = Command::new("rustc")
+        .args(["--print", "target-libdir", "--target", triple])
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let dir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    fs::read_dir(&dir).ok().is_some_and(|mut entries| {
+        entries.any(|e| {
+            e.ok().is_some_and(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with("libstd-") && n.ends_with(".rlib"))
+            })
+        })
+    })
+}
+
+fn build_hello(spec: &str, target_dir: &Path, extra_env: &[(&str, &str)]) -> PathBuf {
+    let triple = spec.split('.').next().unwrap();
+    let mut cmd = Command::new(cargo_portable_bin());
+    cmd.args(["portable", "build", "--quiet", "--target", spec])
+        .arg("--manifest-path")
+        .arg(hello_manifest())
+        .arg("--target-dir")
+        .arg(target_dir)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("MACOSX_DEPLOYMENT_TARGET");
+    for &(k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("spawn cargo-portable");
+    assert!(
+        out.status.success(),
+        "cargo-portable build --target {spec} failed (status {:?}):\nstdout:\n{}\nstderr:\n{}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    let exe_name = if triple.contains("windows") {
+        "hello.exe"
+    } else {
+        "hello"
+    };
+    let bin = target_dir.join(triple).join("debug").join(exe_name);
+    assert!(bin.is_file(), "expected built binary at {}", bin.display());
+    bin
+}
+
+fn elf_interp(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<String> {
+    let endian = elf.endian();
+    for ph in elf.elf_program_headers() {
+        if ph.p_type(endian) == elf::PT_INTERP {
+            let raw = ph.data(endian, data).expect("PT_INTERP data");
+            let trimmed = raw.strip_suffix(&[0]).unwrap_or(raw);
+            return Some(
+                std::str::from_utf8(trimmed)
+                    .expect("PT_INTERP UTF-8")
+                    .to_string(),
+            );
+        }
+    }
+    None
+}
+
+fn elf_gnu_build_id(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<Vec<u8>> {
+    let endian = elf.endian();
+    for ph in elf.elf_program_headers() {
+        if ph.p_type(endian) != elf::PT_NOTE {
+            continue;
+        }
+        let Some(mut notes) = ph.notes(endian, data).expect("PT_NOTE parse") else {
+            continue;
+        };
+        while let Some(note) = notes.next().expect("PT_NOTE next") {
+            if note.name() == b"GNU" && note.n_type(endian) == elf::NT_GNU_BUILD_ID {
+                return Some(note.desc().to_vec());
+            }
+        }
+    }
+    None
+}
+
+fn parse_glibc_version(name: &str) -> Option<(u32, u32, u32)> {
+    let rest = name.strip_prefix("GLIBC_")?;
+    let mut parts = rest.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().map_or(Ok(0), str::parse).ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn elf_glibc_verneed_versions(
+    elf: &ElfFile64<'_, Endianness>,
+    data: &[u8],
+) -> Vec<(u32, u32, u32)> {
+    let endian = elf.endian();
+    let sections = elf.elf_section_table();
+    let mut versions = Vec::new();
+    for sh in sections.iter() {
+        if sh.sh_type(endian) != elf::SHT_GNU_VERNEED {
+            continue;
+        }
+        let Some((mut verneeds, link)) = sh.gnu_verneed(endian, data).expect("SHT_GNU_VERNEED")
+        else {
+            continue;
+        };
+        let strings = sections
+            .strings(endian, data, link)
+            .expect("verneed string table");
+        while let Some((_verneed, mut aux_iter)) = verneeds.next().expect("verneed next") {
+            while let Some(aux) = aux_iter.next().expect("vernaux next") {
+                let name = std::str::from_utf8(aux.name(endian, strings).expect("vernaux name"))
+                    .expect("vernaux UTF-8");
+                if let Some(v) = parse_glibc_version(name) {
+                    versions.push(v);
+                }
+            }
+        }
+    }
+    versions
+}
+
+fn unquote_sh_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    {
+        inner.replace("'\\''", "'")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[test]
+fn linux_glibc_headers_interp_verneed_and_build_id() {
+    let cases = [
+        (
+            "x86_64-unknown-linux-gnu.2.17",
+            "x86_64-unknown-linux-gnu",
+            Architecture::X86_64,
+            "/lib64/ld-linux-x86-64.so.2",
+        ),
+        (
+            "aarch64-unknown-linux-gnu.2.17",
+            "aarch64-unknown-linux-gnu",
+            Architecture::Aarch64,
+            "/lib/ld-linux-aarch64.so.1",
+        ),
+    ];
+
+    let mut checked = 0;
+    for (spec, triple, expected_arch, expected_interp) in cases {
+        if !target_installed(triple) {
+            eprintln!("skipping {spec}: rustup target `{triple}` is not installed");
+            continue;
+        }
+        checked += 1;
+
+        // Default build: arch, PT_INTERP, max GLIBC verneed <= 2.17, SHA-1 build-id.
+        let default_dir = TempDir::new(&format!("glibc-default-{triple}"));
+        let default_bin = build_hello(spec, default_dir.path(), &[]);
+        let bytes = fs::read(&default_bin).expect("read default ELF binary");
+        let elf = ElfFile64::<Endianness>::parse(&*bytes).expect("parse default ELF");
+        assert_eq!(elf.architecture(), expected_arch, "{spec}: architecture");
+        assert_eq!(
+            elf_interp(&elf, &bytes).as_deref(),
+            Some(expected_interp),
+            "{spec}: default PT_INTERP"
+        );
+        let glibc_versions = elf_glibc_verneed_versions(&elf, &bytes);
+        assert!(
+            !glibc_versions.is_empty(),
+            "{spec}: expected at least one GLIBC_* entry in SHT_GNU_VERNEED"
+        );
+        let max_ver = *glibc_versions.iter().max().unwrap();
+        assert!(
+            max_ver <= (2, 17, 0),
+            "{spec}: max GLIBC version {max_ver:?} exceeds 2.17.0 (all: {glibc_versions:?})"
+        );
+        let build_id = elf_gnu_build_id(&elf, &bytes)
+            .unwrap_or_else(|| panic!("{spec}: missing NT_GNU_BUILD_ID in PT_NOTE"));
+        assert_eq!(
+            build_id.len(),
+            20,
+            "{spec}: expected 20-byte SHA-1 NT_GNU_BUILD_ID, got {} bytes",
+            build_id.len()
+        );
+        assert!(
+            build_id.iter().any(|&b| b != 0),
+            "{spec}: NT_GNU_BUILD_ID is all zeroes"
+        );
+
+        // Custom dynamic linker override via -Wl,--dynamic-linker=/custom/ld.so.
+        let custom_dir = TempDir::new(&format!("glibc-custom-interp-{triple}"));
+        let custom_bin = build_hello(
+            spec,
+            custom_dir.path(),
+            &[(
+                "RUSTFLAGS",
+                "-C link-arg=-Wl,--dynamic-linker=/custom/ld.so",
+            )],
+        );
+        let custom_bytes = fs::read(&custom_bin).expect("read custom-interp ELF binary");
+        let custom_elf =
+            ElfFile64::<Endianness>::parse(&*custom_bytes).expect("parse custom-interp ELF");
+        assert_eq!(
+            elf_interp(&custom_elf, &custom_bytes).as_deref(),
+            Some("/custom/ld.so"),
+            "{spec}: custom PT_INTERP"
+        );
+    }
+
+    if checked == 0 {
+        eprintln!(
+            "skipping linux_glibc_headers_interp_verneed_and_build_id: no glibc targets installed"
+        );
+    }
+}
+
+#[test]
+fn windows_mingw_vfs_overlay_and_zero_timestamp() {
+    let triple = "x86_64-pc-windows-gnu";
+    if !target_installed(triple) {
+        eprintln!("skipping {triple}: rustup target `{triple}` is not installed");
+        return;
+    }
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    if cross_sysroot::clang::find(&target).is_err() {
+        eprintln!("skipping {triple}: no clang or zig compiler available");
+        return;
+    }
+
+    let tmp = TempDir::new("mingw-pe");
+    let target_dir = tmp.path().join("target");
+    fs::create_dir_all(&target_dir).unwrap();
+
+    let env_out = Command::new(cargo_portable_bin())
+        .args(["portable", "env", "--shell", "sh", "--target", triple])
+        .arg("--manifest-path")
+        .arg(hello_manifest())
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .output()
+        .expect("spawn cargo-portable env");
+    assert!(
+        env_out.status.success(),
+        "cargo-portable env --target {triple} failed:\n{}",
+        String::from_utf8_lossy(&env_out.stderr)
+    );
+    let stdout = String::from_utf8(env_out.stdout).expect("env UTF-8");
+    let cc_wrapper = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("export CC_x86_64_pc_windows_gnu="))
+        .map(unquote_sh_value)
+        .unwrap_or_else(|| panic!("CC_x86_64_pc_windows_gnu missing from env output:\n{stdout}"));
+
+    // Mixed-case `<Windows.h>` exercises the case-insensitive VFS overlay on
+    // case-sensitive Linux/macOS hosts (mingw-w64 ships lowercase `windows.h`).
+    let src = tmp.path().join("probe.c");
+    let exe = tmp.path().join("probe.exe");
+    fs::write(
+        &src,
+        "#include <Windows.h>\nint main(void) { DWORD v = 0; return (int)v; }\n",
+    )
+    .unwrap();
+
+    let compile_out = Command::new(&cc_wrapper)
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("spawn cc wrapper");
+    assert!(
+        compile_out.status.success(),
+        "one-step MinGW C build with <Windows.h> failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&compile_out.stdout),
+        String::from_utf8_lossy(&compile_out.stderr),
+    );
+
+    let bytes = fs::read(&exe).expect("read PE executable");
+    let pe = PeFile64::parse(&*bytes).expect("parse PE64");
+    assert_eq!(pe.architecture(), Architecture::X86_64);
+    assert_eq!(
+        pe.nt_headers()
+            .file_header
+            .time_date_stamp
+            .get(LittleEndian),
+        0,
+        "PE COFF TimeDateStamp must be 0 (--no-insert-timestamp)"
+    );
+}
+
+#[test]
+fn macos_macho_architecture_and_build_version() {
+    let cases = [
+        ("aarch64-apple-darwin", Architecture::Aarch64, (11, 0, 0)),
+        ("x86_64-apple-darwin", Architecture::X86_64, (10, 12, 0)),
+    ];
+
+    let mut checked = 0;
+    for (triple, expected_arch, min_expected) in cases {
+        if !target_installed(triple) {
+            eprintln!("skipping {triple}: rustup target `{triple}` is not installed");
+            continue;
+        }
+        checked += 1;
+
+        let dir = TempDir::new(&format!("darwin-{triple}"));
+        let bin = build_hello(triple, dir.path(), &[]);
+        let bytes = fs::read(&bin).expect("read Mach-O binary");
+        let macho = MachOFile64::<Endianness>::parse(&*bytes).expect("parse Mach-O 64");
+        assert_eq!(
+            macho.architecture(),
+            expected_arch,
+            "{triple}: architecture"
+        );
+
+        let endian = macho.endian();
+        let mut commands = macho
+            .macho_header()
+            .load_commands(endian, &*bytes, 0)
+            .expect("Mach-O load commands");
+        let mut minos = None;
+        let mut saw_build_version = false;
+        while let Some(cmd) = commands.next().expect("next load command") {
+            match cmd.variant().expect("load command") {
+                LoadCommandVariant::BuildVersion(bv) => {
+                    assert_eq!(
+                        bv.platform.get(endian),
+                        macho::PLATFORM_MACOS,
+                        "{triple}: LC_BUILD_VERSION platform"
+                    );
+                    let v = bv.minos.get(endian);
+                    minos = Some(((v >> 16) & 0xffff, (v >> 8) & 0xff, v & 0xff));
+                    saw_build_version = true;
+                    break;
+                }
+                LoadCommandVariant::VersionMin(vm)
+                    if vm.cmd.get(endian) == macho::LC_VERSION_MIN_MACOSX =>
+                {
+                    let v = vm.version.get(endian);
+                    minos = Some(((v >> 16) & 0xffff, (v >> 8) & 0xff, v & 0xff));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let minos = minos.unwrap_or_else(|| {
+            panic!("{triple}: missing LC_BUILD_VERSION / LC_VERSION_MIN_MACOSX load command")
+        });
+        if expected_arch == Architecture::Aarch64 {
+            assert!(
+                saw_build_version,
+                "{triple}: arm64 Mach-O must emit LC_BUILD_VERSION"
+            );
+        }
+        assert!(
+            minos >= min_expected,
+            "{triple}: Mach-O minos {minos:?} < expected minimum {min_expected:?}"
+        );
+    }
+
+    if checked == 0 {
+        eprintln!(
+            "skipping macos_macho_architecture_and_build_version: no Darwin targets installed"
+        );
+    }
+}

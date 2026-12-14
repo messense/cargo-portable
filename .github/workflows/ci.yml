@@ -111,11 +111,12 @@ jobs:
             x86_64-unknown-freebsd, aarch64-unknown-freebsd, i686-unknown-freebsd, x86_64-unknown-netbsd,
             wasm32-wasip1, wasm32-wasip2
       # The header pack's libc++ needs clang 20; the runner's default is older.
+      # libclang-20-dev supplies libclang for the bindgen fixture.
       - name: Install clang 20
         if: runner.os == 'Linux' && !matrix.zig
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends clang-20
+          sudo apt-get install -y -qq --no-install-recommends clang-20 libclang-20-dev
           echo CLANG=/usr/bin/clang-20 >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         if: matrix.zig

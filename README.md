@@ -87,7 +87,8 @@ Pass `--cmake` to also export `CMAKE_TOOLCHAIN_FILE_<target>` for crates
 that use `cmake-rs`, keeping CMake's `find_path` and `find_library` from
 picking up host headers or libraries. Pass `--bindgen` to also export
 `BINDGEN_EXTRA_CLANG_ARGS_<target>` with the target and header pack flags
-for `bindgen`.
+for `bindgen` (or set `CARGO_PORTABLE_BINDGEN=1` when running `cargo portable`
+build commands directly).
 
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.
@@ -104,7 +105,7 @@ cached sysroot path for a target.
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org` |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 (default) or later |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 (default) or later |
-| `wasm32-wasip1`, `wasm32-wasip2` | C only; older Apple clang lacks the `wasm32` target (use Homebrew LLVM or zig on macOS) |
+| `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip1-threads` | C and C++ (`-fno-exceptions`; single-threaded for `wasip1`/`wasip2`, threaded for `wasip1-threads`). Older Apple clang lacks the `wasm32` target (use Homebrew LLVM or zig on macOS) |
 
 For `*-pc-windows-msvc`, use [cargo-xwin](https://github.com/rust-cross/cargo-xwin).
 
@@ -128,7 +129,9 @@ once per target and cached.
 
 Build scripts and proc macros continue to build for the host with the host's
 own toolchain, and your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply
-as usual.
+as usual. On cross targets, `cargo-portable` also guards `pkg-config` from
+picking up host libraries unless you set target `PKG_CONFIG_*` variables
+yourself.
 
 Note that zig's macOS C headers are a subset of Xcode's SDK, so C crates
 that need extra macOS headers (such as `sys/syscall.h` for jemalloc) require
@@ -147,15 +150,33 @@ SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
   cargo portable build --release --target x86_64-apple-darwin
 ```
 
+On non-macOS hosts (or without Xcode installed), you can opt in to
+downloading Apple's Command Line Tools macOS SDK from `swcdn.apple.com`
+with `cargo portable fetch-macos-sdk`:
+
+```sh
+# List available SDK releases from Apple's public Software Update catalog
+cargo portable fetch-macos-sdk --list
+
+# Fetch the latest (or a pinned) SDK into the cache and print its path
+SDKROOT="$(cargo portable fetch-macos-sdk)" \
+  cargo portable build --release --target aarch64-apple-darwin
+
+SDKROOT="$(cargo portable fetch-macos-sdk --version 15.2)" \
+  cargo portable build --release --target aarch64-apple-darwin
+```
+
 ## Environment variables
 
 | Variable | Effect |
 | --- | --- |
 | `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang` |
 | `SDKROOT` | macOS SDK to use for Darwin targets instead of the generated `libSystem` SDK |
+| `CARGO_PORTABLE_BINDGEN` | Set to `1` to export `BINDGEN_EXTRA_CLANG_ARGS_<target>` automatically during `cargo portable` commands |
 | `CARGO_PORTABLE_CACHE_DIR` | Override the cache directory (defaults to the platform cache dir) |
 | `CARGO_PORTABLE_DATA` | Directory holding header pack `.tar.xz` parts or unpacked parts, instead of downloading |
-| `CARGO_PORTABLE_DATA_URL` | Alternate base URL for downloading header pack parts |
+| `CARGO_PORTABLE_DATA_URL` | One or more comma-separated base URLs tried in order for downloading header pack parts. Pinned SHA-256 verification still applies, and a mismatch falls back to the next mirror |
+| `CARGO_PORTABLE_DATA_UNVERIFIED` | Set to `1` to disable SHA-256 verification when hosting a custom header pack via `CARGO_PORTABLE_DATA_URL` |
 | `CARGO_PORTABLE_RUST_MINGW` | Local `rust-mingw-*.tar.xz` tarball instead of downloading |
 | `CARGO_PORTABLE_VERBOSE` | Print every `rust-lld` command line to stderr |
 
@@ -167,7 +188,7 @@ SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
 | Linker | `rust-lld` | zig's `lld` | Each target's `gcc` |
 | glibc version | Any from 2.17, per build | Any from 2.17, per build | The image's |
 | C/C++ | `clang` + header pack; `libc++` | `zig cc`; `libc++` | `gcc`; `libstdc++` |
-| Targets | glibc, musl, macOS, windows-gnu/gnullvm, FreeBSD, NetBSD, WASI (C) | glibc, musl, macOS, windows-gnu | Most Rust targets, with `cross test` under qemu |
+| Targets | glibc, musl, macOS, windows-gnu/gnullvm, FreeBSD, NetBSD, WASI (C/C++) | glibc, musl, macOS, windows-gnu | Most Rust targets, with `cross test` under qemu |
 
 ## How it works
 

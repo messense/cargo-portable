@@ -22,3 +22,6 @@ anyhow.workspace = true
 cargo-config2 = "0.1.49"
 cross-sysroot.workspace = true
 fat-macho.workspace = true
+
+[dev-dependencies]
+object = { version = "0.39", default-features = false, features = ["read_core", "elf", "macho", "coff", "pe", "std"] }
