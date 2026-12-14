@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Prepare an Amp orb to build, lint, and cross test cargo-portable, and warm
+# the caches so the snapshot starts with everything downloaded and compiled.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+step() {
+    echo "==> $1"
+    SECONDS=0
+}
+done_step() { echo "    took ${SECONDS}s"; }
+
+# The Rust targets CI builds for (.github/workflows/ci.yml).
+TARGETS=(
+    aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf
+    x86_64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+    i686-unknown-linux-gnu powerpc64le-unknown-linux-gnu s390x-unknown-linux-gnu
+    riscv64gc-unknown-linux-gnu loongarch64-unknown-linux-gnu
+    x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-gnu
+)
+CROSS_ARCHES=(arm64 armhf i386 ppc64el s390x riscv64 loong64)
+
+step "System packages"
+# C++ needs clang 20, which Debian ships only from apt.llvm.org.
+codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+llvm_list=/etc/apt/sources.list.d/llvm-20.list
+if [[ ! -f $llvm_list ]]; then
+    curl -fsSL --compressed https://apt.llvm.org/llvm-snapshot.gpg.key |
+        sudo gpg --dearmor --yes -o /usr/share/keyrings/llvm.gpg
+    echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-20 main" |
+        sudo tee "$llvm_list" >/dev/null
+fi
+packages=(clang-20 lld-20 cmake make qemu-user rpm2cpio cpio patchelf)
+for a in "${CROSS_ARCHES[@]}"; do packages+=("libc6-$a-cross" "libgcc-s1-$a-cross"); done
+missing=()
+for p in "${packages[@]}"; do
+    dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "ok installed" || missing+=("$p")
+done
+if ((${#missing[@]})); then
+    sudo apt-get update -qq
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
+fi
+done_step
+
+step "Rust toolchain"
+if ! command -v rustup >/dev/null && [[ ! -x $HOME/.cargo/bin/rustup ]]; then
+    curl -fsSL --compressed https://sh.rustup.rs |
+        sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
+fi
+export PATH=$HOME/.cargo/bin:$PATH
+# Puts cargo on PATH in later login shells; Amp keeps the PATH entries setup
+# adds to profiles when it saves the snapshot.
+grep -qs '.cargo/bin' "$HOME/.bash_profile" || echo 'export PATH="$HOME/.cargo/bin:$PATH"' >>"$HOME/.bash_profile"
+rustup toolchain install stable --profile minimal --component clippy,rustfmt --target "$(IFS=,; echo "${TARGETS[*]}")"
+done_step
+
+step "CentOS 7 glibc for running glibc 2.17 binaries"
+centos7=$HOME/.cache/centos7
+while read -r arch repo lib; do
+    [[ -x $centos7/$arch/$lib/ld-2.17.so ]] && continue
+    mkdir -p "$centos7/$arch"
+    for p in glibc-2.17-317.el7 libgcc-4.8.5-44.el7; do
+        curl -sSfL --retry 3 "https://vault.centos.org/$repo/Packages/$p.$arch.rpm" |
+            (cd "$centos7/$arch" && rpm2cpio | cpio -idm --quiet)
+    done
+    test -x "$centos7/$arch/$lib/ld-2.17.so"
+done <<'EOF'
+x86_64 7.9.2009/os/x86_64 lib64
+i686 7.9.2009/os/x86_64 lib
+aarch64 altarch/7.9.2009/os/aarch64 lib64
+armv7hl altarch/7.9.2009/os/armhfp lib
+ppc64le altarch/7.9.2009/os/ppc64le lib64
+EOF
+done_step
+
+step "C/C++ header pack"
+# Built like CI does, from the zig release pinned in data.rs, and checked
+# against the pinned sha256. $CARGO_PORTABLE_DATA points here.
+data_rs=crates/cross-sysroot/src/data.rs
+zig_version=$(sed -n 's/^pub const ZIG_VERSION: &str = "\([^"]*\)";$/\1/p' "$data_rs")
+pack_sha=$(sed -n 's/^pub const SHA256: &str = "\([0-9a-f]*\)";$/\1/p' "$data_rs")
+pack_dir=$HOME/.cache/cargo-portable-pack
+pack=$pack_dir/cross-sysroot-data-$zig_version.tar.xz
+if ! echo "$pack_sha  $pack" | sha256sum -c --status 2>/dev/null; then
+    rm -f "$pack"
+    python3 -I scripts/build-header-pack.py "$zig_version" "$pack_dir"
+    echo "$pack_sha  $pack" | sha256sum -c
+fi
+done_step
+
+step "Fixture dependencies"
+for f in tests/fixtures/*/Cargo.lock; do
+    (cd "$(dirname "$f")" && cargo fetch --locked -q)
+done
+done_step
+
+step "Workspace build (debug, release, clippy)"
+cargo build --workspace --all-targets --locked
+cargo test --workspace --locked --no-run
+cargo clippy --workspace --all-targets --locked
+cargo build --release --locked
+done_step
