@@ -71,7 +71,7 @@ environment variables for plain `cargo` or tools that invoke `cargo`
 themselves:
 
 ```sh
-cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake]
+cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen]
 ```
 
 For example, building a `manylinux2014` (`glibc 2.17`) wheel for `aarch64`
@@ -85,7 +85,9 @@ maturin build --release --target aarch64-unknown-linux-gnu --compatibility manyl
 
 Pass `--cmake` to also export `CMAKE_TOOLCHAIN_FILE_<target>` for crates
 that use `cmake-rs`, keeping CMake's `find_path` and `find_library` from
-picking up host headers or libraries.
+picking up host headers or libraries. Pass `--bindgen` to also export
+`BINDGEN_EXTRA_CLANG_ARGS_<target>` with the target and header pack flags
+for `bindgen`.
 
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.

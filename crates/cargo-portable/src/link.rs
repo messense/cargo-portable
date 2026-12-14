@@ -231,19 +231,34 @@ fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
     (shared, is_static)
 }
 
+fn is_relocatable(user: &[String]) -> bool {
+    user.iter().any(|a| a == "-r" || a == "--relocatable")
+}
+
+fn has_dynamic_linker(user: &[String]) -> bool {
+    user.iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "--dynamic-linker" | "-dynamic-linker" | "--no-dynamic-linker"
+        ) || a.starts_with("--dynamic-linker=")
+            || a.starts_with("-dynamic-linker=")
+            || a.starts_with("-I")
+    })
+}
+
 fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     let pie = args.iter().any(|a| a == "-pie" || a == "-static-pie");
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
+    let relocatable = is_relocatable(&user);
     let mut out = vec!["-flavor".to_string(), "gnu".to_string()];
     let mut tail = Vec::new();
     match env.target.libc {
         Libc::Glibc(_) => {
             // openssl-sys and similar C builds pass -latomic unconditionally on
-            // 32-bit targets; clang emits native atomics on armv7/i686 and the
-            // sysroot ships no libatomic. Code that truly needs a helper fails
-            // to link naming the symbol.
+            // 32-bit targets; libc.so groups libc_nonshared.a, which supplies
+            // the __atomic_* compiler-rt helpers.
             user.retain(|a| a != "-latomic");
             if let Some(sr) = env.sysroot {
                 if !shared {
@@ -251,8 +266,10 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                         out.push(path(sr.join("Scrt1.o")));
                     }
                     if !is_static {
-                        let ldso = cross_sysroot::glibc::ldso(env.target)?;
-                        out.push(format!("--dynamic-linker={ldso}"));
+                        if !has_dynamic_linker(&user) {
+                            let ldso = cross_sysroot::glibc::ldso(env.target)?;
+                            out.push(format!("--dynamic-linker={ldso}"));
+                        }
                         // Like clang and gcc today, link PIE unless told
                         // otherwise; rustc always says.
                         if !args.iter().any(|a| a == "-pie" || a == "-no-pie") {
@@ -305,9 +322,17 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                     tail.extend(["-lc++", "-lunwind"].map(String::from));
                 }
                 tail.push("-lc".into());
-                if let Some(nonshared) = env.sysroot.map(|sr| sr.join("libc_nonshared.a")) {
-                    tail.push(path(nonshared));
-                }
+            }
+            // 32-bit musl sysroots carry libc_nonshared.a with compiler-rt
+            // __atomic_* helpers (and a weak EH personality on 32-bit ARM).
+            // Append it even with -nodefaultlibs or -shared so rustc links
+            // resolve __atomic_* while std's personality still wins.
+            if !relocatable
+                && let Some(nonshared) = env.sysroot.map(|sr| sr.join("libc_nonshared.a"))
+            {
+                tail.push(path(nonshared));
+            }
+            if libs {
                 tail.extend(compiler_builtins(env.rust_libdir));
             }
             if start {
@@ -323,12 +348,12 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         }
         Libc::Bsd(os, ..) => {
             // Libraries rustc's libc crate names that zig has no lists for
-            // (FreeBSD's libkvm and friends). Code that calls them fails to
-            // link, naming the function.
+            // (FreeBSD's libkvm and friends), plus -latomic whose __atomic_*
+            // helpers libc.so supplies via libc_nonshared.a.
             user.retain(|a| {
                 !matches!(
                     a.as_str(),
-                    "-lkvm" | "-lmemstat" | "-lprocstat" | "-ldevstat"
+                    "-lkvm" | "-lmemstat" | "-lprocstat" | "-ldevstat" | "-latomic"
                 )
             });
             if let Some(sr) = env.sysroot {
@@ -337,12 +362,14 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                         out.push(path(sr.join("Scrt1.o")));
                     }
                     if !is_static {
-                        let ldso = match os {
-                            Bsd::FreeBsd => "/libexec/ld-elf.so.1",
-                            Bsd::NetBsd => "/usr/libexec/ld.elf_so",
-                            Bsd::OpenBsd => "/usr/libexec/ld.so",
-                        };
-                        out.push(format!("--dynamic-linker={ldso}"));
+                        if !has_dynamic_linker(&user) {
+                            let ldso = match os {
+                                Bsd::FreeBsd => "/libexec/ld-elf.so.1",
+                                Bsd::NetBsd => "/usr/libexec/ld.elf_so",
+                                Bsd::OpenBsd => "/usr/libexec/ld.so",
+                            };
+                            out.push(format!("--dynamic-linker={ldso}"));
+                        }
                         if !args.iter().any(|a| a == "-pie" || a == "-no-pie") {
                             out.push("-pie".into());
                         }
@@ -378,6 +405,20 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
         }
         _ => unreachable!(),
+    }
+    if matches!(env.target.libc, Libc::Glibc(_) | Libc::Musl)
+        && !relocatable
+        && !user
+            .iter()
+            .any(|a| a == "--build-id" || a.starts_with("--build-id="))
+    {
+        out.push("--build-id=sha1".into());
+    }
+    if env.target.arch() == "riscv64gc"
+        && !relocatable
+        && !user.iter().any(|a| a.contains("target-abi"))
+    {
+        out.push("--plugin-opt=-target-abi=lp64d".into());
     }
     out.extend(
         env.extra_lib_dirs
@@ -432,12 +473,20 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let args = &args[..];
     let mut user = Vec::new();
     let (shared, _) = gnu_common(args, &mut user);
+    let relocatable = is_relocatable(&user);
     let mut out = vec![
         "-flavor".to_string(),
         "gnu".to_string(),
         "-m".to_string(),
         emulation.to_string(),
     ];
+    if !relocatable
+        && !user
+            .iter()
+            .any(|a| a == "--insert-timestamp" || a == "--no-insert-timestamp")
+    {
+        out.push("--no-insert-timestamp".into());
+    }
     if let Some(sr) = env.sysroot {
         out.push(format!("-L{}", sr.display()));
     }
@@ -622,6 +671,7 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             user.push(a.into());
         }
     }
+    let relocatable = user.iter().any(|a| a == "-r");
     let sdk = env
         .sdkroot
         .or(env.sysroot)
@@ -641,6 +691,15 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     .into();
     out.push("-syslibroot".into());
     out.push(sdk.display().to_string());
+    if !relocatable {
+        if !user
+            .iter()
+            .any(|a| a == "-headerpad_max_install_names" || a == "-headerpad")
+        {
+            out.push("-headerpad_max_install_names".into());
+        }
+        out.push("-no_warn_duplicate_libraries".into());
+    }
     out.extend(
         env.extra_lib_dirs
             .iter()
@@ -721,6 +780,7 @@ mod tests {
                 "--dynamic-linker=/lib/ld-linux-aarch64.so.1",
                 "/sr/crtbeginS.o",
                 "-L/sr",
+                "--build-id=sha1",
                 "x.o",
                 "--as-needed",
                 "-z",
@@ -880,5 +940,184 @@ mod tests {
         .unwrap();
         assert!(!out.iter().any(|a| a.contains("crt1-command.o")));
         assert!(!out.contains(&"-lc".into()));
+    }
+
+    #[test]
+    fn musl_32bit_includes_libc_nonshared_even_with_nodefaultlibs_and_shared() {
+        for spec in ["i686-unknown-linux-musl", "armv7-unknown-linux-musleabihf"] {
+            let t = Target::parse(spec).unwrap();
+            let env = env_for(&t);
+            for args in [
+                s(&["-nodefaultlibs", "-nostartfiles", "x.o", "-o", "out"]),
+                s(&["-nodefaultlibs", "-shared", "x.o", "-o", "libx.so"]),
+                s(&["x.o", "-o", "out"]),
+            ] {
+                let out = lld_args(&env, &args).unwrap();
+                let x_pos = out.iter().position(|a| a == "x.o").unwrap();
+                let ns_pos = out
+                    .iter()
+                    .position(|a| a == "/sr/libc_nonshared.a")
+                    .unwrap();
+                assert!(x_pos < ns_pos, "{spec}: {out:?}");
+            }
+            // Relocatable links (-r / --relocatable) do not pull libc_nonshared.a.
+            let reloc = lld_args(&env, &s(&["-r", "-nostdlib", "x.o", "-o", "out.o"])).unwrap();
+            assert!(!reloc.contains(&"/sr/libc_nonshared.a".into()));
+        }
+        // 64-bit musl has sysroot = None and adds no libc_nonshared.a.
+        let t64 = Target::parse("x86_64-unknown-linux-musl").unwrap();
+        let mut env64 = env_for(&t64);
+        env64.sysroot = None;
+        let out = lld_args(&env64, &s(&["-nodefaultlibs", "x.o", "-o", "out"])).unwrap();
+        assert!(!out.iter().any(|a| a.contains("libc_nonshared.a")));
+    }
+
+    #[test]
+    fn bsd_strips_latomic() {
+        for spec in ["x86_64-unknown-freebsd.14", "x86_64-unknown-netbsd.10.1"] {
+            let t = Target::parse(spec).unwrap();
+            let out = lld_args(&env_for(&t), &s(&["x.o", "-latomic", "-o", "out"])).unwrap();
+            assert!(!out.contains(&"-latomic".into()), "{spec}: {out:?}");
+            // BSD does not receive Linux's --build-id=sha1.
+            assert!(!out.iter().any(|a| a.starts_with("--build-id")));
+        }
+    }
+
+    #[test]
+    fn explicit_dynamic_linker_overrides_default() {
+        let targets = [
+            (
+                Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap(),
+                "--dynamic-linker=/lib/ld-linux-aarch64.so.1",
+            ),
+            (
+                Target::parse("x86_64-unknown-freebsd.14").unwrap(),
+                "--dynamic-linker=/libexec/ld-elf.so.1",
+            ),
+        ];
+        let overrides: &[&[&str]] = &[
+            &["-Wl,--dynamic-linker=/custom/ld.so", "x.o"],
+            &["-Wl,--dynamic-linker,/custom/ld.so", "x.o"],
+            &["-Wl,-dynamic-linker=/custom/ld.so", "x.o"],
+            &["-Wl,-dynamic-linker,/custom/ld.so", "x.o"],
+            &[
+                "-Xlinker",
+                "--dynamic-linker",
+                "-Xlinker",
+                "/custom/ld.so",
+                "x.o",
+            ],
+            &["-Wl,--no-dynamic-linker", "x.o"],
+            &["-Wl,-I/custom/ld.so", "x.o"],
+            &["-Wl,-I,/custom/ld.so", "x.o"],
+        ];
+        for (t, default_flag) in &targets {
+            let env = env_for(t);
+            // Compile-only -I is stripped by is_driver_only and does NOT suppress the default.
+            let with_inc = lld_args(&env, &s(&["-I/some/include", "x.o"])).unwrap();
+            assert!(with_inc.contains(&(*default_flag).into()));
+            for ov in overrides {
+                let out = lld_args(&env, &s(ov)).unwrap();
+                assert!(
+                    !out.contains(&(*default_flag).into()),
+                    "{t} with {ov:?} kept default dynamic linker: {out:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn riscv64gc_lto_target_abi_flag() {
+        let rv = Target::parse("riscv64gc-unknown-linux-gnu.2.29").unwrap();
+        let env = env_for(&rv);
+        let out = lld_args(&env, &s(&["x.o", "-o", "out"])).unwrap();
+        assert!(out.contains(&"--plugin-opt=-target-abi=lp64d".into()));
+
+        // User-specified target-abi suppresses the default.
+        let custom = lld_args(
+            &env,
+            &s(&["-Wl,--plugin-opt=-target-abi=lp64", "x.o", "-o", "out"]),
+        )
+        .unwrap();
+        assert!(!custom.contains(&"--plugin-opt=-target-abi=lp64d".into()));
+        assert!(custom.contains(&"--plugin-opt=-target-abi=lp64".into()));
+
+        // Relocatable links suppress it.
+        for flag in ["-r", "--relocatable"] {
+            let reloc = lld_args(&env, &s(&[flag, "x.o", "-o", "out.o"])).unwrap();
+            assert!(!reloc.contains(&"--plugin-opt=-target-abi=lp64d".into()));
+        }
+
+        // Non-RISC-V targets do not get it.
+        let arm = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
+        let out = lld_args(&env_for(&arm), &s(&["x.o", "-o", "out"])).unwrap();
+        assert!(!out.iter().any(|a| a.contains("target-abi")));
+    }
+
+    #[test]
+    fn deterministic_link_flags_and_overrides() {
+        // Linux ELF (glibc + musl): --build-id=sha1 unless overridden or -r.
+        for spec in ["x86_64-unknown-linux-gnu.2.28", "x86_64-unknown-linux-musl"] {
+            let t = Target::parse(spec).unwrap();
+            let env = env_for(&t);
+            let out = lld_args(&env, &s(&["x.o", "-o", "out"])).unwrap();
+            assert!(out.contains(&"--build-id=sha1".into()), "{spec}: {out:?}");
+            for suppress in [
+                s(&["-Wl,--build-id=none", "x.o"]),
+                s(&["-Wl,--build-id", "x.o"]),
+                s(&["-r", "x.o"]),
+                s(&["--relocatable", "x.o"]),
+            ] {
+                let out = lld_args(&env, &suppress).unwrap();
+                assert!(
+                    !out.contains(&"--build-id=sha1".into()),
+                    "{spec} with {suppress:?}: {out:?}"
+                );
+            }
+        }
+
+        // MinGW: --no-insert-timestamp unless overridden or -r.
+        let mingw = Target::parse("x86_64-pc-windows-gnullvm").unwrap();
+        let env = env_for(&mingw);
+        let out = lld_args(&env, &s(&["x.o", "-o", "x.exe"])).unwrap();
+        assert!(out.contains(&"--no-insert-timestamp".into()));
+        assert_eq!(&out[..4], &s(&["-flavor", "gnu", "-m", "i386pep"]));
+        let with_ts = lld_args(&env, &s(&["-Wl,--insert-timestamp", "x.o"])).unwrap();
+        assert!(!with_ts.contains(&"--no-insert-timestamp".into()));
+        assert!(with_ts.contains(&"--insert-timestamp".into()));
+        let explicit_no_ts = lld_args(&env, &s(&["-Wl,--no-insert-timestamp", "x.o"])).unwrap();
+        assert_eq!(
+            explicit_no_ts
+                .iter()
+                .filter(|a| *a == "--no-insert-timestamp")
+                .count(),
+            1
+        );
+        for flag in ["-r", "--relocatable"] {
+            let reloc = lld_args(&env, &s(&[flag, "x.o"])).unwrap();
+            assert!(!reloc.contains(&"--no-insert-timestamp".into()));
+        }
+
+        // macOS: -headerpad_max_install_names and -no_warn_duplicate_libraries.
+        let darwin = Target::parse("aarch64-apple-darwin").unwrap();
+        let env = env_for(&darwin);
+        let out = lld_args(&env, &s(&["x.o", "-o", "out"])).unwrap();
+        assert!(out.contains(&"-headerpad_max_install_names".into()));
+        assert!(out.contains(&"-no_warn_duplicate_libraries".into()));
+        let custom_pad = lld_args(&env, &s(&["-Wl,-headerpad,0x100", "x.o"])).unwrap();
+        assert!(!custom_pad.contains(&"-headerpad_max_install_names".into()));
+        assert!(custom_pad.contains(&"-no_warn_duplicate_libraries".into()));
+        let explicit_max =
+            lld_args(&env, &s(&["-Wl,-headerpad_max_install_names", "x.o"])).unwrap();
+        assert_eq!(
+            explicit_max
+                .iter()
+                .filter(|a| *a == "-headerpad_max_install_names")
+                .count(),
+            1
+        );
+        let reloc = lld_args(&env, &s(&["-r", "x.o"])).unwrap();
+        assert!(!reloc.contains(&"-headerpad_max_install_names".into()));
+        assert!(!reloc.contains(&"-no_warn_duplicate_libraries".into()));
     }
 }

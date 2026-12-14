@@ -15,7 +15,7 @@ cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
 usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [cargo args]
-  cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--manifest-path <path>]
+  cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
@@ -31,11 +31,14 @@ const ENV_USAGE: &str = "\
 Print environment variables to cross compile with plain cargo
 
 usage:
-  cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--manifest-path <path>]
+  cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
 
 --cmake also sets CMAKE_TOOLCHAIN_FILE_<target> to a CMake toolchain file
 for the `cmake` crate, which stops CMake from finding the host's headers
 and libraries
+
+--bindgen also sets BINDGEN_EXTRA_CLANG_ARGS_<target> with the target and
+header pack flags for bindgen
 ";
 
 const SYSROOT_USAGE: &str = "\
@@ -80,6 +83,7 @@ enum CliAction {
         targets: Vec<Target>,
         shell: Shell,
         cmake: bool,
+        bindgen: bool,
         manifest_path: Option<PathBuf>,
     },
     CargoPassthrough {
@@ -130,8 +134,9 @@ fn real_main() -> Result<ExitCode> {
             targets,
             shell,
             cmake,
+            bindgen,
             manifest_path,
-        } => print_env(targets, shell, cmake, manifest_path),
+        } => print_env(targets, shell, cmake, bindgen, manifest_path),
         CliAction::CargoPassthrough { subcommand, args } => {
             let status = Command::new(cargo())
                 .arg(subcommand)
@@ -250,6 +255,7 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     let mut specs = Vec::new();
     let mut shell = Shell::Sh;
     let mut cmake = false;
+    let mut bindgen = false;
     let mut manifest_path = None;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -267,6 +273,8 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
             shell = Shell::parse(&os_to_utf8(v, "--shell")?)?;
         } else if a == "--cmake" {
             cmake = true;
+        } else if a == "--bindgen" {
+            bindgen = true;
         } else if a == "--manifest-path" {
             let v = it.next().context("--manifest-path needs a value")?;
             manifest_path = Some(PathBuf::from(v));
@@ -287,6 +295,7 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
         targets,
         shell,
         cmake,
+        bindgen,
         manifest_path,
     })
 }
@@ -495,7 +504,7 @@ fn run_cargo(
     let tc = Toolchain::detect()?;
     let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
     let mut s = Setup::prepare(&tc, &targets, &root)?;
-    host_linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s)?;
+    host_linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
 
     let mut c = Command::new(cargo());
     c.arg(cmd);
@@ -548,7 +557,7 @@ fn host_linker_in_rustflags(
     targets: &[Target],
     rest: &[OsString],
     manifest_path: Option<&Path>,
-    setup: &mut Setup,
+    env: &mut Vec<(String, String)>,
 ) -> Result<()> {
     let [t] = targets else { return Ok(()) };
     let user_config = rest
@@ -562,7 +571,7 @@ fn host_linker_in_rustflags(
         "CARGO_TARGET_{}_LINKER",
         t.triple.to_uppercase().replace(['-', '.'], "_")
     );
-    let Some(i) = setup.env.iter().position(|(k, _)| *k == key) else {
+    let Some(i) = env.iter().position(|(k, _)| *k == key) else {
         return Ok(());
     };
     let dir = match manifest_path {
@@ -579,12 +588,10 @@ fn host_linker_in_rustflags(
         .rustflags(t.triple.as_str())
         .context("failed to resolve rustflags")?
         .unwrap_or_default();
-    let (_, linker) = setup.env.remove(i);
+    let (_, linker) = env.remove(i);
     let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
     flags.flags.extend(user.flags);
-    setup
-        .env
-        .push(("CARGO_ENCODED_RUSTFLAGS".into(), flags.encode()?));
+    env.push(("CARGO_ENCODED_RUSTFLAGS".into(), flags.encode()?));
     Ok(())
 }
 
@@ -592,6 +599,7 @@ fn print_env(
     targets: Vec<Target>,
     shell: Shell,
     cmake: bool,
+    bindgen: bool,
     manifest_path: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
@@ -599,7 +607,10 @@ fn print_env(
     let s = Setup::prepare(&tc, &targets, &root)?;
     let mut vars = s.env_vars();
     if cmake {
-        vars.extend(s.cmake_env);
+        vars.extend(s.cmake_env.iter().cloned());
+    }
+    if bindgen {
+        vars.extend(s.bindgen_env()?);
     }
     for (k, v) in vars {
         match shell {
@@ -818,10 +829,47 @@ mod tests {
                     targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                     shell: expected,
                     cmake: true,
+                    bindgen: false,
                     manifest_path: Some(PathBuf::from("/tmp/Cargo.toml")),
                 }
             );
         }
+
+        let bindgen_only = parse_cli(os(&[
+            "env",
+            "--target",
+            "aarch64-unknown-linux-gnu.2.17",
+            "--bindgen",
+        ]))
+        .unwrap();
+        assert_eq!(
+            bindgen_only,
+            CliAction::Env {
+                targets: vec![Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap()],
+                shell: Shell::Sh,
+                cmake: false,
+                bindgen: true,
+                manifest_path: None,
+            }
+        );
+
+        let both = parse_cli(os(&[
+            "env",
+            "--target=aarch64-apple-darwin",
+            "--cmake",
+            "--bindgen",
+        ]))
+        .unwrap();
+        assert_eq!(
+            both,
+            CliAction::Env {
+                targets: vec![Target::parse("aarch64-apple-darwin").unwrap()],
+                shell: Shell::Sh,
+                cmake: true,
+                bindgen: true,
+                manifest_path: None,
+            }
+        );
 
         assert!(
             parse_cli(os(&[
@@ -906,6 +954,7 @@ mod tests {
                 targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                 shell: Shell::Sh,
                 cmake: false,
+                bindgen: false,
                 manifest_path: Some(PathBuf::from(&raw_path)),
             }
         );
@@ -958,22 +1007,16 @@ mod tests {
             commit_date: None,
         };
         let target = Target::parse(host).unwrap();
-        let mut setup = Setup {
-            env: vec![(
-                "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
-                "/wrap/cc".into(),
-            )],
-            cmake_env: vec![],
-        };
-        host_linker_in_rustflags(&tc, &[target], &[], Some(&manifest), &mut setup).unwrap();
+        let mut env = vec![(
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
+            "/wrap/cc".into(),
+        )];
+        host_linker_in_rustflags(&tc, &[target], &[], Some(&manifest), &mut env).unwrap();
         assert!(
-            !setup
-                .env
-                .iter()
+            !env.iter()
                 .any(|(k, _)| k == "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER")
         );
-        let rf = setup
-            .env
+        let rf = env
             .iter()
             .find_map(|(k, v)| (k == "CARGO_ENCODED_RUSTFLAGS").then_some(v.as_str()))
             .unwrap();

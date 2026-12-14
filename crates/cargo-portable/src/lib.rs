@@ -115,6 +115,12 @@ pub fn expand_targets<S: AsRef<str>>(specs: &[S]) -> Result<(Vec<Target>, bool)>
     Ok((targets, universal))
 }
 
+#[derive(Clone, Debug)]
+struct BindgenTarget {
+    target: Target,
+    sdkroot: Option<PathBuf>,
+}
+
 /// Everything plain cargo needs to build for a set of targets: environment
 /// variables scoped to each target, and `SDKROOT` off macOS.
 #[derive(Clone, Debug)]
@@ -123,6 +129,8 @@ pub struct Setup {
     /// `CMAKE_TOOLCHAIN_FILE_<triple>` for each target, naming a CMake
     /// toolchain file next to its wrappers, for `cmake` crates to use.
     pub cmake_env: Vec<(String, String)>,
+    bindgen_targets: Vec<BindgenTarget>,
+    clang: Option<(PathBuf, Option<PathBuf>, Option<String>)>,
 }
 
 impl Setup {
@@ -140,7 +148,7 @@ impl Setup {
         wrapper_root: &Path,
         exe: &Path,
     ) -> Result<Self> {
-        let (mut env, mut cmake_env) = (Vec::new(), Vec::new());
+        let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
         // Resolve clang once, so the wrappers need not search for it on each
         // compile. Pure Rust builds need none.
         let clang = targets
@@ -165,6 +173,10 @@ impl Setup {
                 format!("CMAKE_TOOLCHAIN_FILE_{lower}"),
                 cmake.display().to_string(),
             ));
+            bindgen_targets.push(BindgenTarget {
+                target: t.clone(),
+                sdkroot: config.sdkroot,
+            });
             // rustc links WASI with rust-lld and rustup's wasi-libc itself.
             if t.libc != Libc::Wasi {
                 env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(Tool::Cc)));
@@ -191,7 +203,16 @@ impl Setup {
                 ));
             }
         }
-        Ok(Self { env, cmake_env })
+        let clang = clang.map(|c| {
+            let version = c.version().ok();
+            (c.exe, c.zig_builtins, version)
+        });
+        Ok(Self {
+            env,
+            cmake_env,
+            bindgen_targets,
+            clang,
+        })
     }
 
     /// All environment variables to export.
@@ -199,10 +220,58 @@ impl Setup {
         self.env.clone()
     }
 
+    /// `BINDGEN_EXTRA_CLANG_ARGS_<triple>` for each target, computed lazily so
+    /// pure Rust builds do not download header pack parts.
+    pub fn bindgen_env(&self) -> Result<Vec<(String, String)>> {
+        let clang = self.clang.as_ref().map(|(exe, zig, version)| {
+            cross_sysroot::clang::Clang::from_parts(exe.clone(), zig.clone(), version.clone())
+        });
+        let mut out = Vec::with_capacity(self.bindgen_targets.len());
+        for bt in &self.bindgen_targets {
+            let args = cross_sysroot::clang::bindgen_args(
+                &bt.target,
+                clang.as_ref(),
+                bt.sdkroot.as_deref(),
+            )?;
+            out.push(format_bindgen_env(&bt.target, &args));
+        }
+        Ok(out)
+    }
+
     /// Apply this setup's environment variables to a command.
     pub fn apply(&self, cmd: &mut Command) {
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
     }
+}
+
+fn format_bindgen_env(target: &Target, args: &[String]) -> (String, String) {
+    let lower = target.triple.replace('-', "_");
+    (
+        format!("BINDGEN_EXTRA_CLANG_ARGS_{lower}"),
+        join_bindgen_args(args),
+    )
+}
+
+/// Quote one argument for POSIX `shlex::split` (which bindgen uses to parse
+/// `BINDGEN_EXTRA_CLANG_ARGS_*`).
+fn posix_quote(s: &str) -> String {
+    if s.is_empty() {
+        return "''".into();
+    }
+    if s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./=:+,@".contains(c))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+fn join_bindgen_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| posix_quote(a))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Write a CMake toolchain file for `target` using the wrappers in `dir`.
@@ -391,6 +460,145 @@ mod tests {
                 "{spec}"
             );
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Minimal POSIX shlex splitter for verifying `join_bindgen_args` round-trips.
+    fn shlex_split(s: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut has = false;
+        let mut in_single = false;
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if in_single {
+                if c == '\'' {
+                    in_single = false;
+                } else {
+                    cur.push(c);
+                }
+            } else {
+                match c {
+                    '\'' => {
+                        in_single = true;
+                        has = true;
+                    }
+                    '\\' => {
+                        if let Some(n) = chars.next() {
+                            cur.push(n);
+                            has = true;
+                        }
+                    }
+                    c if c.is_whitespace() => {
+                        if has {
+                            out.push(std::mem::take(&mut cur));
+                            has = false;
+                        }
+                    }
+                    c => {
+                        cur.push(c);
+                        has = true;
+                    }
+                }
+            }
+        }
+        assert!(!in_single, "unterminated single quote in {s:?}");
+        if has {
+            out.push(cur);
+        }
+        out
+    }
+
+    #[test]
+    fn bindgen_args_posix_quoting_round_trips() {
+        let args: Vec<String> = [
+            "--no-default-config",
+            "--target=aarch64-unknown-linux-gnu",
+            "-isystem",
+            "/path/with spaces/include",
+            r"C:\Users\Alice Smith\pack\include",
+            "/path/it's/weird$dir\"x\"",
+            "",
+            "-D__GLIBC_MINOR__=28",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let joined = join_bindgen_args(&args);
+        assert!(joined.contains("'/path/with spaces/include'"));
+        assert!(joined.contains(r"'C:\Users\Alice Smith\pack\include'"));
+        assert!(joined.contains("'/path/it'\\''s/weird$dir\"x\"'"));
+        assert_eq!(shlex_split(&joined), args);
+    }
+
+    #[test]
+    fn setup_bindgen_env_formats_key_and_works_with_or_without_clang() {
+        struct EnvGuard(Option<OsString>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    match &self.0 {
+                        Some(v) => std::env::set_var("CARGO_PORTABLE_DATA", v),
+                        None => std::env::remove_var("CARGO_PORTABLE_DATA"),
+                    }
+                }
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("cp bindgen data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("parts")).unwrap();
+        std::fs::create_dir_all(dir.join("include/aarch64-linux-gnu")).unwrap();
+        std::fs::create_dir_all(dir.join("include/generic-glibc")).unwrap();
+        std::fs::write(dir.join("parts/linux"), "0.17.1-3\n").unwrap();
+
+        let _guard = EnvGuard(std::env::var_os("CARGO_PORTABLE_DATA"));
+        unsafe {
+            std::env::set_var("CARGO_PORTABLE_DATA", &dir);
+        }
+
+        let target = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();
+        let setup_no_clang = Setup {
+            env: vec![],
+            cmake_env: vec![],
+            bindgen_targets: vec![BindgenTarget {
+                target: target.clone(),
+                sdkroot: None,
+            }],
+            clang: None,
+        };
+        let vars = setup_no_clang.bindgen_env().unwrap();
+        assert_eq!(vars.len(), 1);
+        assert_eq!(
+            vars[0].0,
+            "BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu"
+        );
+        let parsed = shlex_split(&vars[0].1);
+        assert!(!parsed.contains(&"--no-default-config".into()));
+        assert!(parsed.contains(&"--target=aarch64-unknown-linux-gnu".into()));
+        assert!(parsed.contains(&"-D__GLIBC_MINOR__=17".into()));
+        assert!(
+            parsed
+                .iter()
+                .any(|a| a.ends_with("include/aarch64-linux-gnu") && a.contains("cp bindgen data"))
+        );
+
+        let setup_with_clang = Setup {
+            clang: Some((
+                PathBuf::from("clang"),
+                None,
+                Some("clang version 20.1.0".into()),
+            )),
+            ..setup_no_clang
+        };
+        let vars_with_clang = setup_with_clang.bindgen_env().unwrap();
+        let parsed_with_clang = shlex_split(&vars_with_clang[0].1);
+        assert_eq!(
+            parsed_with_clang.first().map(String::as_str),
+            Some("--no-default-config")
+        );
+
+        drop(_guard);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
