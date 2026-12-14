@@ -402,10 +402,12 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             (_, n) => format!("lib{n}.so.{sover}"),
         };
         if soname != format!("lib{}.so", l.name) && l.name != "ld" {
-            fs::write(
-                out.join(format!("lib{}.so", l.name)),
-                format!("INPUT ( {soname} )\n"),
-            )?;
+            let script = if l.name == "c" {
+                format!("GROUP ( {soname} libc_nonshared.a )\n")
+            } else {
+                format!("INPUT ( {soname} )\n")
+            };
+            fs::write(out.join(format!("lib{}.so", l.name)), script)?;
         }
         let name = l.name;
         jobs.push(Box::new(move || {
@@ -433,6 +435,16 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         Bsd::NetBsd => {
             crate::ar::write(&out.join("libdl.a"), &[], crate::ar::Kind::Gnu)?;
         }
+    }
+    if os != Bsd::OpenBsd {
+        jobs.push(Box::new(|| {
+            let obj = tc.compile_obj(&target.triple, crate::ATOMIC_RT, work, "atomic")?;
+            crate::ar::write(
+                &out.join("libc_nonshared.a"),
+                &[("atomic.o".into(), fs::read(obj)?)],
+                crate::ar::Kind::Gnu,
+            )
+        }));
     }
     jobs.push(Box::new(|| build_gcc_s(tc, target, os, work, out)));
     jobs.push(Box::new(|| build_crt(tc, target, os, ptr64, work, out)));

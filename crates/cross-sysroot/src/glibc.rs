@@ -488,6 +488,7 @@ unsafe extern "C" {
     }
     // compiler-rt helpers that clang-built C calls and rustc's
     // compiler_builtins lacks.
+    sources.insert("atomic".into(), crate::ATOMIC_RT.into());
     let a = target.arch();
     if matches!(a, "x86_64" | "i686" | "i586") {
         sources.insert("cpu_model".into(), include_str!("rt/cpu_model.rs").into());
