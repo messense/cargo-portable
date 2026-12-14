@@ -62,10 +62,15 @@ pub fn asset(part: &str) -> String {
 }
 
 /// Return the unpacked directory of one part of the pack. The tarball is
-/// downloaded from `$CARGO_PORTABLE_DATA_URL` (a base URL) instead of
-/// [`BASE_URL`] when that is set. `$CARGO_PORTABLE_DATA` may name a
-/// directory holding the part's tarball, or holding the unpacked parts.
-/// Tarballs given either way are not checked against the pinned hash.
+/// downloaded from `$CARGO_PORTABLE_DATA_URL` (one or more comma-separated
+/// base URLs tried in order) instead of [`BASE_URL`] when that is set.
+/// Downloads are verified against the pinned SHA-256 by default even when
+/// `$CARGO_PORTABLE_DATA_URL` is set; a checksum mismatch rejects that mirror
+/// and falls back to the next URL. Set `$CARGO_PORTABLE_DATA_UNVERIFIED=1` to
+/// opt out of checksum verification when hosting a custom pack.
+/// `$CARGO_PORTABLE_DATA` may name a directory holding the part's tarball, or
+/// holding the unpacked parts; local files given that way are not checked
+/// against the pinned hash.
 pub fn part(name: &str) -> Result<PathBuf> {
     let pinned = PARTS
         .iter()
@@ -89,24 +94,79 @@ pub fn part(name: &str) -> Result<PathBuf> {
             unpack(&data, name, out)
         });
     }
-    let key = format!("data/{PACK_VERSION}-{name}-{}", &pinned[..16]);
-    cache::entry(&key, |out| {
-        let (base, check) = match std::env::var("CARGO_PORTABLE_DATA_URL") {
-            Ok(u) => (u, false),
-            Err(_) => (BASE_URL.to_string(), true),
-        };
-        let url = format!("{}/{}", base.trim_end_matches('/'), asset(name));
-        let data = download::fetch(&url).with_context(|| {
-            format!(
-                "failed to download the C/C++ header pack; set CARGO_PORTABLE_DATA to a directory holding {}",
-                asset(name)
-            )
-        })?;
-        if check && hex_sha256(&data) != pinned {
-            bail!("{url} does not match the expected sha256 {pinned}");
-        }
+    let data_url = std::env::var("CARGO_PORTABLE_DATA_URL").ok();
+    let unverified = std::env::var("CARGO_PORTABLE_DATA_UNVERIFIED").ok();
+    let plan = resolve_download_plan(data_url.as_deref(), unverified.as_deref(), name, pinned);
+    cache::entry(&plan.cache_key, |out| {
+        let (_url, data) =
+            download::fetch_any_verified(&plan.urls, plan.expected_sha256.as_deref()).with_context(
+                || {
+                    format!(
+                        "failed to download the C/C++ header pack; set CARGO_PORTABLE_DATA to a directory holding {}",
+                        asset(name)
+                    )
+                },
+            )?;
         unpack(&data, name, out)
     })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DownloadPlan {
+    urls: Vec<String>,
+    expected_sha256: Option<String>,
+    cache_key: String,
+}
+
+fn parse_base_urls(raw: Option<&str>) -> Vec<String> {
+    let mut urls = Vec::new();
+    if let Some(raw) = raw {
+        for entry in raw.split(',') {
+            let trimmed = entry.trim().trim_end_matches('/');
+            if !trimmed.is_empty() {
+                urls.push(trimmed.to_string());
+            }
+        }
+    }
+    if urls.is_empty() {
+        urls.push(BASE_URL.trim_end_matches('/').to_string());
+    }
+    urls
+}
+
+fn allow_unverified(raw: Option<&str>) -> bool {
+    raw.map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+fn resolve_download_plan(
+    data_url: Option<&str>,
+    unverified_env: Option<&str>,
+    name: &str,
+    pinned: &str,
+) -> DownloadPlan {
+    let filename = asset(name);
+    let urls: Vec<String> = parse_base_urls(data_url)
+        .into_iter()
+        .map(|base| format!("{base}/{filename}"))
+        .collect();
+    if allow_unverified(unverified_env) {
+        let cache_key = format!(
+            "data/{PACK_VERSION}-{name}-unverified-{}",
+            cache::hash(urls.join(",").as_bytes())
+        );
+        DownloadPlan {
+            urls,
+            expected_sha256: None,
+            cache_key,
+        }
+    } else {
+        DownloadPlan {
+            urls,
+            expected_sha256: Some(pinned.to_string()),
+            cache_key: format!("data/{PACK_VERSION}-{name}-{}", &pinned[..16]),
+        }
+    }
 }
 
 fn unpack(data: &[u8], name: &str, out: &Path) -> Result<()> {
@@ -131,4 +191,97 @@ pub fn id(dir: &Path, part: &str) -> String {
         .ok()
         .and_then(|v| v.lines().next().map(str::to_string))
         .unwrap_or_else(|| "unknown".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_base_urls_handles_commas_whitespace_and_defaults() {
+        assert_eq!(parse_base_urls(None), vec![BASE_URL]);
+        assert_eq!(parse_base_urls(Some("")), vec![BASE_URL]);
+        assert_eq!(parse_base_urls(Some(" , , \t ")), vec![BASE_URL]);
+        assert_eq!(
+            parse_base_urls(Some("https://mirror1.example/data/")),
+            vec!["https://mirror1.example/data"]
+        );
+        assert_eq!(
+            parse_base_urls(Some(
+                " https://mirror1.example/data/ , , https://mirror2.example/data/// , "
+            )),
+            vec![
+                "https://mirror1.example/data",
+                "https://mirror2.example/data",
+            ]
+        );
+    }
+
+    #[test]
+    fn allow_unverified_only_on_explicit_opt_out() {
+        for truthy in ["1", " 1 ", "true", "TRUE", "yes", "Yes"] {
+            assert!(
+                allow_unverified(Some(truthy)),
+                "expected true for {truthy:?}"
+            );
+        }
+        for falsy in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("no"),
+            Some("2"),
+        ] {
+            assert!(!allow_unverified(falsy), "expected false for {falsy:?}");
+        }
+    }
+
+    #[test]
+    fn download_plan_preserves_sha256_verification_for_mirrors_by_default() {
+        let pinned = PARTS[0].1;
+        let part_name = PARTS[0].0;
+        let filename = asset(part_name);
+
+        let plan = resolve_download_plan(
+            Some("https://mirror1.example/data, https://mirror2.example/data/"),
+            None,
+            part_name,
+            pinned,
+        );
+        assert_eq!(
+            plan.urls,
+            vec![
+                format!("https://mirror1.example/data/{filename}"),
+                format!("https://mirror2.example/data/{filename}"),
+            ]
+        );
+        assert_eq!(plan.expected_sha256.as_deref(), Some(pinned));
+        assert_eq!(
+            plan.cache_key,
+            format!("data/{PACK_VERSION}-{part_name}-{}", &pinned[..16])
+        );
+    }
+
+    #[test]
+    fn download_plan_opt_out_disables_sha256_and_isolates_cache_key() {
+        let pinned = PARTS[0].1;
+        let part_name = PARTS[0].0;
+
+        let verified =
+            resolve_download_plan(Some("https://custom.example/data"), None, part_name, pinned);
+        let unverified = resolve_download_plan(
+            Some("https://custom.example/data"),
+            Some("1"),
+            part_name,
+            pinned,
+        );
+        assert_eq!(unverified.expected_sha256, None);
+        assert_ne!(unverified.cache_key, verified.cache_key);
+        assert!(
+            unverified.cache_key.contains("-unverified-"),
+            "key={}",
+            unverified.cache_key
+        );
+    }
 }
