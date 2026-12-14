@@ -1,4 +1,4 @@
-name: Nightly corpus
+name: Nightly
 
 on:
   schedule:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: corpus-${{ github.ref }}
+  group: nightly-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
