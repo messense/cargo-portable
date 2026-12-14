@@ -94,16 +94,17 @@ impl Clang {
         Ok(cmd)
     }
 
-    /// The header pack's libc++ needs clang 19 (Apple clang 17 is based on it).
+    /// The header pack's libc++ supports clang 20 and Apple clang 17 (Xcode 26)
+    /// or newer, and warns on every C++ compile with older ones.
     pub fn check_cxx_version(&self, target: &Target) -> Result<()> {
         let line = self.version()?;
         if let Some((apple, major)) = parse_version(&line) {
-            let min = if apple { 17 } else { 19 };
+            let min = if apple { 17 } else { 20 };
             if major < min {
                 let kind = if apple { "Apple clang" } else { "clang" };
                 bail!(
                     "compiling C++ for {target} needs {kind} {min} or newer for libc++, but {} is `{line}`; \
-                     install a newer clang (or zig 0.14 or newer) or set CLANG to one",
+                     install a newer clang (or zig 0.15 or newer) or set CLANG to one",
                     self.exe.display()
                 );
             }

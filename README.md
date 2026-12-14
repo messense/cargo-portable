@@ -69,7 +69,7 @@ Crates that compile C or C++ (through `cc-rs`, `cmake` and the like) need
 clang: `$CLANG`, else the newest `clang-NN` on `PATH`, else `clang`, else
 `zig` on `PATH` (run as `zig clang`), else the zig of the `ziglang` Python
 package (`pip install ziglang`). Any
-stock clang works for C, and clang 19 or newer (Apple clang 17 or newer, zig 0.14 or newer) for
+stock clang works for C, and clang 20 or newer (Apple clang 17 or newer, zig 0.15 or newer) for
 C++, whose libc++ needs it; it gets the target triple, `-nostdlibinc` and the header
 pack's include directories. The header pack (about 9 MB, built from a pinned
 zig release by `scripts/build-header-pack.py`) downloads on the first C build.
@@ -109,7 +109,7 @@ under CentOS 7's own `ld-2.17.so` for x86_64, i686, aarch64, armv7 and
 ppc64le) and Windows ones under wine on Linux, Darwin
 binaries on macOS, Windows binaries on Windows. CI builds on Linux, macOS and
 Windows hosts and runs every host's binaries on all three;
-`.github/workflows/ci.yml` shows the setup each needs. C++ needs clang 19 or
+`.github/workflows/ci.yml` shows the setup each needs. C++ needs clang 20 or
 newer (Apple clang 17).
 
 ## License

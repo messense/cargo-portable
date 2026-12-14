@@ -107,13 +107,13 @@ jobs:
             i686-unknown-linux-gnu, powerpc64le-unknown-linux-gnu, s390x-unknown-linux-gnu,
             riscv64gc-unknown-linux-gnu, loongarch64-unknown-linux-gnu,
             x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-gnu
-      # The header pack's libc++ needs clang 19; the runner's default is older.
-      - name: Install clang 19
+      # The header pack's libc++ needs clang 20; the runner's default is older.
+      - name: Install clang 20
         if: runner.os == 'Linux' && !matrix.zig
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends clang-19
-          echo CLANG=/usr/bin/clang-19 >> "$GITHUB_ENV"
+          sudo apt-get install -y -qq --no-install-recommends clang-20
+          echo CLANG=/usr/bin/clang-20 >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         if: matrix.zig
         with:
