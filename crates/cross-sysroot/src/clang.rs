@@ -60,17 +60,65 @@ impl Clang {
     /// The flags that point clang at the target and the pack's headers:
     /// the target OS's part, and for C++ the libcxx part.
     pub fn target_flags(&self, target: &Target, libcxx: Option<&Path>) -> Result<Vec<String>> {
+        self.flags_for(target, libcxx, None, true)
+    }
+
+    /// Clang flags `bindgen` (`BINDGEN_EXTRA_CLANG_ARGS_<target>`) needs to
+    /// parse C headers for `target`: target and sysroot include flags plus
+    /// macOS `SDKROOT` framework and header paths when provided, omitting
+    /// codegen-only flags (`-mllvm`, `-mno-incremental-linker-compatible`)
+    /// that libclang's parser does not need.
+    pub fn bindgen_args(&self, target: &Target, sdkroot: Option<&Path>) -> Result<Vec<String>> {
+        self.flags_for(target, None, sdkroot, false)
+    }
+
+    fn flags_for(
+        &self,
+        target: &Target,
+        libcxx: Option<&Path>,
+        sdkroot: Option<&Path>,
+        codegen: bool,
+    ) -> Result<Vec<String>> {
+        let libc = data::part(target.pack_part())?;
+        let libc = if libc.is_absolute() {
+            libc
+        } else {
+            std::path::absolute(&libc)?
+        };
         let shims = match target.libc {
             Libc::Darwin => Some(darwin_shims()?),
             _ => None,
         };
-        Ok(target_flags(
-            &data::part(target.pack_part())?,
-            libcxx,
+        let vfs_overlay = if target.libc == Libc::Mingw && !cfg!(windows) {
+            windows_vfs_overlay(&libc)?
+        } else {
+            None
+        };
+        Ok(build_target_flags(
             target,
-            self.zig_builtins.as_deref(),
-            shims.as_deref(),
+            &TargetFlagOptions {
+                libc: &libc,
+                libcxx,
+                builtins: self.zig_builtins.as_deref(),
+                shims: shims.as_deref(),
+                vfs_overlay: vfs_overlay.as_deref(),
+                sdkroot,
+                no_default_config: self.supports_no_default_config(),
+                codegen,
+            },
         ))
+    }
+
+    /// Whether this clang driver supports `--no-default-config`: stock Clang 16+,
+    /// Apple Clang 15+, or `zig clang`. Returns `false` when the version line
+    /// cannot be parsed so unknown drivers stay safe.
+    fn supports_no_default_config(&self) -> bool {
+        if self.zig_builtins.is_some() {
+            return true;
+        }
+        self.version()
+            .ok()
+            .is_some_and(|v| version_supports_no_default_config(&v))
     }
 
     /// `clang --version`'s first line, for cache keys.
@@ -343,18 +391,132 @@ fn darwin_shims() -> Result<PathBuf> {
     })
 }
 
-fn target_flags(
-    libc: &Path,
-    libcxx: Option<&Path>,
-    target: &Target,
-    builtins: Option<&Path>,
-    shims: Option<&Path>,
-) -> Vec<String> {
-    let mut f = vec![
-        format!("--target={}", target.clang_triple()),
-        "-nostdlibinc".to_string(),
-    ];
-    if let Some(libcxx) = libcxx {
+fn windows_vfs_cache_key(pack: &Path, inc: &Path) -> String {
+    format!(
+        "windows/vfs-{}-{}",
+        data::id(pack, "windows"),
+        cache::hash(inc.as_os_str().as_encoded_bytes())
+    )
+}
+
+/// Generate and cache a case-insensitive Clang JSON VFS overlay for MinGW
+/// headers so mixed-case `#include <Windows.h>` works on case-sensitive hosts.
+fn windows_vfs_overlay(pack: &Path) -> Result<Option<PathBuf>> {
+    let inc = pack.join("include").join("any-windows-any");
+    if !inc.is_dir() {
+        return Ok(None);
+    }
+    let inc = if inc.is_absolute() {
+        inc
+    } else {
+        std::path::absolute(&inc)?
+    };
+    let key = windows_vfs_cache_key(pack, &inc);
+    let dir = cache::entry(&key, |out| {
+        let json = build_vfs_overlay(&inc)?;
+        Ok(std::fs::write(out.join("vfs.json"), json)?)
+    })?;
+    Ok(Some(dir.join("vfs.json")))
+}
+
+fn build_vfs_overlay(root: &Path) -> Result<String> {
+    let mut out = String::from("{\"version\":0,\"case-sensitive\":false,\"roots\":[");
+    write_vfs_dir(&mut out, root, &root.to_string_lossy())?;
+    out.push_str("]}");
+    Ok(out)
+}
+
+fn write_vfs_dir(out: &mut String, dir: &Path, name: &str) -> Result<()> {
+    out.push_str("{\"type\":\"directory\",\"name\":");
+    write_json_str(out, name);
+    out.push_str(",\"contents\":[");
+
+    let mut entries: Vec<(String, PathBuf, bool)> = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let ft = entry.file_type()?;
+        let is_dir = if ft.is_dir() {
+            true
+        } else if ft.is_file() {
+            false
+        } else if ft.is_symlink() {
+            if path.is_dir() {
+                true
+            } else if path.is_file() {
+                false
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+        entries.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            path,
+            is_dir,
+        ));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (i, (entry_name, path, is_dir)) in entries.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        if *is_dir {
+            write_vfs_dir(out, path, entry_name)?;
+        } else {
+            out.push_str("{\"type\":\"file\",\"name\":");
+            write_json_str(out, entry_name);
+            out.push_str(",\"external-contents\":");
+            write_json_str(out, &path.to_string_lossy());
+            out.push('}');
+        }
+    }
+    out.push_str("]}");
+    Ok(())
+}
+
+fn write_json_str(out: &mut String, s: &str) {
+    use std::fmt::Write;
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+struct TargetFlagOptions<'a> {
+    libc: &'a Path,
+    libcxx: Option<&'a Path>,
+    builtins: Option<&'a Path>,
+    shims: Option<&'a Path>,
+    vfs_overlay: Option<&'a Path>,
+    sdkroot: Option<&'a Path>,
+    no_default_config: bool,
+    codegen: bool,
+}
+
+fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<String> {
+    let mut f = Vec::new();
+    if opts.no_default_config {
+        f.push("--no-default-config".into());
+    }
+    f.push(format!("--target={}", target.clang_triple()));
+    f.push("-nostdlibinc".into());
+    if let Some(libcxx) = opts.libcxx {
         // libc++'s headers wrap the libc ones, so they must come first.
         f.push("-nostdinc++".into());
         for d in ["libcxx/include", "libcxxabi/include"] {
@@ -365,23 +527,63 @@ fn target_flags(
     }
     // The builtin headers (stddef.h, stdarg.h, ...) go between libc++ and
     // libc: libc++'s stddef.h `#include_next`s the builtin one, and macOS's
-    // own stddef.h, found first, would leave size_t undefined. A stock clang
-    // searches its resource directory after every -isystem directory, so the
-    // libc ones go after it with -idirafter; zig's come from `builtins`.
-    for d in builtins.into_iter().chain(shims) {
+    // own stddef.h, found first, would leave size_t undefined. Stock clang
+    // searches its resource directory after every -isystem directory and
+    // before -Xclang -internal-[externc-]isystem, while user -idirafter
+    // (such as macOS SDKROOT/usr/include) comes after that. Glibc headers
+    // need -internal-externc-isystem for implicit `extern "C"` in C++.
+    for d in opts.builtins.into_iter().chain(opts.shims) {
         f.push("-isystem".into());
         f.push(d.display().to_string());
     }
-    for d in libc_include_dirs(libc, target) {
-        f.push("-idirafter".into());
-        f.push(d.display().to_string());
+    if let Some(vfs) = opts.vfs_overlay {
+        f.push("-ivfsoverlay".into());
+        f.push(vfs.display().to_string());
+    }
+    let libc_flag = match target.libc {
+        Libc::Glibc(_) => "-internal-externc-isystem",
+        _ => "-internal-isystem",
+    };
+    for d in libc_include_dirs(opts.libc, target) {
+        f.extend([
+            "-Xclang".into(),
+            libc_flag.into(),
+            "-Xclang".into(),
+            d.display().to_string(),
+        ]);
+    }
+    if target.libc == Libc::Darwin
+        && let Some(sdk) = opts.sdkroot
+    {
+        f.extend([
+            "-iframework".into(),
+            sdk.join("System/Library/Frameworks").display().to_string(),
+            "-idirafter".into(),
+            sdk.join("usr/include").display().to_string(),
+        ]);
+    }
+    if target.arch() == "riscv64gc" {
+        f.push("-march=rv64gc".into());
+        f.push("-mabi=lp64d".into());
+        if opts.codegen {
+            f.push("-mllvm".into());
+            f.push("-enable-machine-outliner=never".into());
+        }
     }
     match target.libc {
         Libc::Glibc(v) => f.push(format!("-D__GLIBC_MINOR__={}", v.minor)),
         // zig's mingw headers default to UCRT, which gnullvm links; Rust's
         // windows-gnu links the system msvcrt.dll, which these headers call
         // version 0x600.
-        Libc::Mingw if !target.is_gnullvm() => f.push("-D__MSVCRT_VERSION__=0x600".into()),
+        Libc::Mingw => {
+            if !target.is_gnullvm() {
+                f.push("-D__MSVCRT_VERSION__=0x600".into());
+            }
+            if opts.codegen {
+                // GNU-driver equivalent of /Brepro: zeroes COFF timestamps in .o files.
+                f.push("-mno-incremental-linker-compatible".into());
+            }
+        }
         // clang compiles for the BSDs without PIC unless told, but their
         // executables link as PIE, as rustc's do. -fPIC, which shared
         // libraries need, still wins when given.
@@ -398,9 +600,38 @@ fn parse_version(line: &str) -> Option<(bool, u32)> {
     Some((line.contains("Apple"), major))
 }
 
+fn version_supports_no_default_config(line: &str) -> bool {
+    match parse_version(line) {
+        Some((true, major)) => major >= 15,
+        Some((false, major)) => major >= 16,
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("cross-sysroot-clang-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn default_opts(libc: &Path) -> TargetFlagOptions<'_> {
+        TargetFlagOptions {
+            libc,
+            libcxx: None,
+            builtins: None,
+            shims: None,
+            vfs_overlay: None,
+            sdkroot: None,
+            no_default_config: false,
+            codegen: true,
+        }
+    }
 
     #[test]
     fn parses_clang_versions() {
@@ -421,6 +652,52 @@ mod tests {
     }
 
     #[test]
+    fn no_default_config_version_gating() {
+        let stock15 = Clang::from_parts("clang".into(), None, Some("clang version 15.0.7".into()));
+        let stock16 = Clang::from_parts("clang".into(), None, Some("clang version 16.0.0".into()));
+        let apple14 = Clang::from_parts(
+            "clang".into(),
+            None,
+            Some("Apple clang version 14.0.3 (clang-1403.0.22.14.1)".into()),
+        );
+        let apple15 = Clang::from_parts(
+            "clang".into(),
+            None,
+            Some("Apple clang version 15.0.0 (clang-1500.0.40.1)".into()),
+        );
+        let zig = Clang::from_parts("zig".into(), Some(PathBuf::from("/zig/lib/include")), None);
+        let unknown = Clang::from_parts(
+            "custom-cc".into(),
+            None,
+            Some("custom compiler 99.0".into()),
+        );
+
+        assert!(!stock15.supports_no_default_config());
+        assert!(stock16.supports_no_default_config());
+        assert!(!apple14.supports_no_default_config());
+        assert!(apple15.supports_no_default_config());
+        assert!(zig.supports_no_default_config());
+        assert!(!unknown.supports_no_default_config());
+
+        let pack = test_temp_dir("no-default-config");
+        let t = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
+        let with = build_target_flags(
+            &t,
+            &TargetFlagOptions {
+                no_default_config: true,
+                ..default_opts(&pack)
+            },
+        );
+        let without = build_target_flags(&t, &default_opts(&pack));
+        assert_eq!(
+            with.first().map(String::as_str),
+            Some("--no-default-config")
+        );
+        assert!(!without.iter().any(|a| a == "--no-default-config"));
+        let _ = std::fs::remove_dir_all(&pack);
+    }
+
+    #[test]
     fn parses_zig_env() {
         let zon = ".{\n    .zig_exe = \"/z/bin/zig\",\n    .lib_dir = \"/z/lib/zig\",\n}";
         assert_eq!(parse_zig_lib_dir(zon), Some(PathBuf::from("/z/lib/zig")));
@@ -430,31 +707,291 @@ mod tests {
 
     #[test]
     fn libcxx_headers_come_before_libc_headers() {
-        let pack = std::env::temp_dir().join("cross-sysroot-test-pack");
+        let pack = test_temp_dir("include-order");
         for d in [
             "include/aarch64-linux-gnu",
             "include/generic-glibc",
             "include/any-linux-any",
+            "include/aarch64-linux-musl",
+            "include/generic-musl",
+            "include/any-darwin-any",
         ] {
             std::fs::create_dir_all(pack.join(d)).unwrap();
         }
-        let t = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
-        let f = target_flags(
-            &pack,
-            Some(Path::new("/libcxx")),
-            &t,
-            Some(Path::new("/zig/lib/include")),
-            None,
+
+        let glibc = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
+        let f = build_target_flags(
+            &glibc,
+            &TargetFlagOptions {
+                libcxx: Some(Path::new("/libcxx")),
+                builtins: Some(Path::new("/zig/lib/include")),
+                ..default_opts(&pack)
+            },
         );
         let pos = |s: &str| f.iter().position(|a| a.ends_with(s)).unwrap();
+        assert_eq!(f[pos("libcxx/include") - 1], "-isystem");
+        assert_eq!(f[pos("libcxxabi/include") - 1], "-isystem");
+        assert_eq!(f[pos("/zig/lib/include") - 1], "-isystem");
         assert!(pos("libcxx/include") < pos("/zig/lib/include"));
         assert!(pos("/zig/lib/include") < pos("aarch64-linux-gnu"));
         assert!(pos("aarch64-linux-gnu") < pos("generic-glibc"));
+        assert!(!f.iter().any(|a| a == "-idirafter"));
+        for dir in ["aarch64-linux-gnu", "generic-glibc", "any-linux-any"] {
+            let i = pos(dir);
+            assert_eq!(
+                &f[i - 3..i],
+                ["-Xclang", "-internal-externc-isystem", "-Xclang"]
+            );
+        }
         assert!(f.contains(&"-D__GLIBC_MINOR__=28".to_string()));
         assert!(
-            !target_flags(&pack, None, &t, None, None)
+            !build_target_flags(&glibc, &default_opts(&pack))
                 .iter()
                 .any(|a| a.contains("libcxx"))
         );
+
+        let musl = Target::parse("aarch64-unknown-linux-musl").unwrap();
+        let mf = build_target_flags(&musl, &default_opts(&pack));
+        let mpos = |s: &str| mf.iter().position(|a| a.ends_with(s)).unwrap();
+        assert!(!mf.iter().any(|a| a == "-idirafter"));
+        assert!(!mf.iter().any(|a| a == "-internal-externc-isystem"));
+        for dir in ["aarch64-linux-musl", "generic-musl", "any-linux-any"] {
+            let i = mpos(dir);
+            assert_eq!(&mf[i - 3..i], ["-Xclang", "-internal-isystem", "-Xclang"]);
+        }
+
+        let darwin = Target::parse("aarch64-apple-darwin").unwrap();
+        let df = build_target_flags(
+            &darwin,
+            &TargetFlagOptions {
+                shims: Some(Path::new("/darwin-shims")),
+                ..default_opts(&pack)
+            },
+        );
+        let shim_pos = df.iter().position(|a| a == "/darwin-shims").unwrap();
+        let libc_pos = df
+            .iter()
+            .position(|a| a.ends_with("any-darwin-any"))
+            .unwrap();
+        assert_eq!(df[shim_pos - 1], "-isystem");
+        assert!(shim_pos < libc_pos);
+        assert_eq!(
+            &df[libc_pos - 3..libc_pos],
+            ["-Xclang", "-internal-isystem", "-Xclang"]
+        );
+
+        let _ = std::fs::remove_dir_all(&pack);
+    }
+
+    #[test]
+    fn riscv64gc_flags() {
+        let pack = test_temp_dir("riscv64");
+        let rv = Target::parse("riscv64gc-unknown-linux-gnu.2.29").unwrap();
+        let compile = build_target_flags(&rv, &default_opts(&pack));
+        assert!(compile.windows(4).any(|w| {
+            w == [
+                "-march=rv64gc",
+                "-mabi=lp64d",
+                "-mllvm",
+                "-enable-machine-outliner=never",
+            ]
+        }));
+
+        let x86 = Target::parse("x86_64-unknown-linux-gnu.2.28").unwrap();
+        let x86_flags = build_target_flags(&x86, &default_opts(&pack));
+        assert!(!x86_flags.iter().any(|a| a.starts_with("-march=")));
+        assert!(!x86_flags.iter().any(|a| a == "-mllvm"));
+        let _ = std::fs::remove_dir_all(&pack);
+    }
+
+    #[test]
+    fn mingw_flags_and_case_insensitive_vfs_overlay() {
+        let pack = test_temp_dir("mingw-vfs");
+        let inc = pack.join("include/any-windows-any");
+        std::fs::create_dir_all(inc.join("sys")).unwrap();
+        std::fs::create_dir_all(pack.join("parts")).unwrap();
+        std::fs::write(pack.join("parts/windows"), "0.17.1-3\n").unwrap();
+        std::fs::write(inc.join("windows.h"), "#define WIN_VFS_OK 42\n").unwrap();
+        std::fs::write(inc.join("sys/sub.h"), "#define SUB_VFS_OK 7\n").unwrap();
+
+        // Cache key includes pack id and hash of the include path.
+        let key = windows_vfs_cache_key(&pack, &inc);
+        assert!(key.starts_with("windows/vfs-0.17.1-3-"), "key={key}");
+
+        // JSON escaping handles quotes, backslashes, and control characters.
+        let mut escaped = String::new();
+        write_json_str(&mut escaped, "a\"b\\c\n\t\x01");
+        assert_eq!(escaped, "\"a\\\"b\\\\c\\n\\t\\u0001\"");
+
+        // Generated VFS overlay has sorted deterministic entries.
+        let json = build_vfs_overlay(&inc).unwrap();
+        assert!(json.starts_with("{\"version\":0,\"case-sensitive\":false,\"roots\":["));
+        let sub_pos = json.find("\"name\":\"sys\"").unwrap();
+        let win_pos = json.find("\"name\":\"windows.h\"").unwrap();
+        assert!(sub_pos < win_pos, "entries should be sorted: {json}");
+
+        let vfs_path = pack.join("vfs.json");
+        std::fs::write(&vfs_path, &json).unwrap();
+
+        let gnu = Target::parse("x86_64-pc-windows-gnu").unwrap();
+        let gnu_flags = build_target_flags(
+            &gnu,
+            &TargetFlagOptions {
+                vfs_overlay: Some(&vfs_path),
+                ..default_opts(&pack)
+            },
+        );
+        assert!(gnu_flags.contains(&"-D__MSVCRT_VERSION__=0x600".to_string()));
+        assert!(gnu_flags.contains(&"-mno-incremental-linker-compatible".to_string()));
+        assert!(
+            gnu_flags
+                .windows(2)
+                .any(|w| w[0] == "-ivfsoverlay" && w[1] == vfs_path.display().to_string())
+        );
+
+        let gnullvm = Target::parse("x86_64-pc-windows-gnullvm").unwrap();
+        let gnullvm_flags = build_target_flags(&gnullvm, &default_opts(&pack));
+        assert!(
+            !gnullvm_flags
+                .iter()
+                .any(|a| a.contains("__MSVCRT_VERSION__"))
+        );
+        assert!(gnullvm_flags.contains(&"-mno-incremental-linker-compatible".to_string()));
+
+        // Real clang compilation of mixed-case includes via the generated VFS overlay.
+        if let Ok(clang) = find(&gnu) {
+            let src = pack.join("test.c");
+            std::fs::write(
+                &src,
+                "#include <WiNdOwS.H>\n#include <SyS/SuB.H>\nint v = WIN_VFS_OK + SUB_VFS_OK;\n",
+            )
+            .unwrap();
+            let flags = build_target_flags(
+                &gnu,
+                &TargetFlagOptions {
+                    vfs_overlay: Some(&vfs_path),
+                    no_default_config: clang.supports_no_default_config(),
+                    ..default_opts(&pack)
+                },
+            );
+            let out = clang
+                .command()
+                .args(&flags)
+                .args(["-fsyntax-only", "-H"])
+                .arg(&src)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "clang failed:\n{stderr}");
+            assert!(
+                stderr.contains("windows.h") && stderr.contains("sub.h"),
+                "VFS overlay did not resolve lowercase external-contents:\n{stderr}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&pack);
+    }
+
+    #[test]
+    fn bindgen_args_shape_and_clang_syntax_check() {
+        let pack = test_temp_dir("bindgen");
+        for d in [
+            "include/any-darwin-any",
+            "include/riscv-linux-gnu",
+            "include/generic-glibc",
+            "include/any-windows-any",
+        ] {
+            std::fs::create_dir_all(pack.join(d)).unwrap();
+        }
+        let sdk = pack.join("MacOSX.sdk");
+        std::fs::create_dir_all(sdk.join("System/Library/Frameworks")).unwrap();
+        std::fs::create_dir_all(sdk.join("usr/include")).unwrap();
+
+        let darwin = Target::parse("aarch64-apple-darwin").unwrap();
+        let df = build_target_flags(
+            &darwin,
+            &TargetFlagOptions {
+                shims: Some(Path::new("/darwin-shims")),
+                sdkroot: Some(&sdk),
+                no_default_config: true,
+                codegen: false,
+                ..default_opts(&pack)
+            },
+        );
+        let libc_pos = df
+            .iter()
+            .position(|a| a.ends_with("any-darwin-any"))
+            .unwrap();
+        let fw_pos = df.iter().position(|a| a == "-iframework").unwrap();
+        let sdk_inc_pos = df.iter().position(|a| a == "-idirafter").unwrap();
+        assert_eq!(
+            df[fw_pos + 1],
+            sdk.join("System/Library/Frameworks").display().to_string()
+        );
+        assert_eq!(
+            df[sdk_inc_pos + 1],
+            sdk.join("usr/include").display().to_string()
+        );
+        assert!(libc_pos < sdk_inc_pos);
+        assert!(!df.iter().any(|a| a.contains("libcxx")));
+
+        let rv = Target::parse("riscv64gc-unknown-linux-gnu.2.29").unwrap();
+        let rvf = build_target_flags(
+            &rv,
+            &TargetFlagOptions {
+                sdkroot: Some(&sdk),
+                no_default_config: true,
+                codegen: false,
+                ..default_opts(&pack)
+            },
+        );
+        assert!(rvf.contains(&"-march=rv64gc".to_string()));
+        assert!(rvf.contains(&"-mabi=lp64d".to_string()));
+        assert!(rvf.contains(&"-D__GLIBC_MINOR__=29".to_string()));
+        assert!(!rvf.iter().any(|a| a == "-mllvm"));
+        assert!(!rvf.iter().any(|a| a == "-enable-machine-outliner=never"));
+        assert!(!rvf.iter().any(|a| a == "-iframework"));
+
+        let mingw = Target::parse("x86_64-pc-windows-gnu").unwrap();
+        let mf = build_target_flags(
+            &mingw,
+            &TargetFlagOptions {
+                no_default_config: true,
+                codegen: false,
+                ..default_opts(&pack)
+            },
+        );
+        assert!(mf.contains(&"-D__MSVCRT_VERSION__=0x600".to_string()));
+        assert!(!mf.iter().any(|a| a == "-mno-incremental-linker-compatible"));
+
+        if let Ok(clang) = find(&darwin) {
+            let src = pack.join("probe.c");
+            std::fs::write(&src, "int ok(void) { return 0; }\n").unwrap();
+            for (target, sdkroot) in [(&darwin, Some(sdk.as_path())), (&rv, None), (&mingw, None)] {
+                let flags = build_target_flags(
+                    target,
+                    &TargetFlagOptions {
+                        sdkroot,
+                        no_default_config: clang.supports_no_default_config(),
+                        codegen: false,
+                        ..default_opts(&pack)
+                    },
+                );
+                let out = clang
+                    .command()
+                    .args(&flags)
+                    .args(["-fsyntax-only", "-Werror"])
+                    .arg(&src)
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    out.status.success(),
+                    "clang -fsyntax-only -Werror failed for {target}:\n{stderr}"
+                );
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&pack);
     }
 }
