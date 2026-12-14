@@ -11,6 +11,7 @@ pub mod data;
 mod download;
 pub mod glibc;
 pub mod libcxx;
+pub mod macos_sdk;
 pub mod target;
 pub mod toolchain;
 
