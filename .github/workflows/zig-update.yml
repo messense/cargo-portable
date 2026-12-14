@@ -1,0 +1,111 @@
+name: Zig update
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: zig-update
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Runs on ubuntu-24.04 to match header-pack.yml's liblzma version so the
+  # pinned .tar.xz sha256s in crates/cross-sysroot/src/data.rs are identical.
+  update:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check for new Zig release
+        id: check
+        run: |
+          set -euo pipefail
+          status=$(python3 -I scripts/check-zig-update.py --check)
+          echo "$status"
+          python3 -c '
+          import json, os, sys
+          data = json.loads(sys.argv[1])
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"update_available={str(data[\"update_available\"]).lower()}\n")
+              out.write(f"current_version={data[\"current_version\"]}\n")
+              out.write(f"latest_version={data[\"latest_version\"]}\n")
+          ' "$status"
+
+      - name: Apply Zig update
+        if: steps.check.outputs.update_available == 'true'
+        run: |
+          set -euo pipefail
+          python3 -I scripts/check-zig-update.py --apply --pack-dir dist
+
+      - name: Verify header pack and workspace tests
+        if: steps.check.outputs.update_available == 'true'
+        run: |
+          set -euo pipefail
+          scripts/check-header-pack.sh dist
+          cargo test --workspace --locked
+
+      - name: Open pull request
+        if: steps.check.outputs.update_available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_VERSION: ${{ steps.check.outputs.current_version }}
+          LATEST_VERSION: ${{ steps.check.outputs.latest_version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "No tracked changes to commit."
+            exit 0
+          fi
+
+          branch="update/zig-${LATEST_VERSION}"
+          pack_version="${LATEST_VERSION}-1"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add -u
+          git commit -m "chore(data): update Zig header pack to ${LATEST_VERSION}"
+          git push --force origin "HEAD:refs/heads/${branch}"
+
+          existing=$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // ""')
+          if [ -n "$existing" ]; then
+            echo "Updated existing PR: $existing"
+            exit 0
+          fi
+
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+          cat <<EOF > "$body"
+          ## Why
+          Updates the pinned Zig release for the C/C++ header pack and vendored ABI data from \`${CURRENT_VERSION}\` to \`${LATEST_VERSION}\` (pack \`${pack_version}\`).
+
+          ## What changed
+          - Pinned upstream \`zig\` and \`libcxx.zig\` SHA-256 digests in \`scripts/build-header-pack.py\`
+          - Refreshed vendored ABI data and \`crates/cross-sysroot/data/LICENSES\` via \`scripts/update-data.sh\`
+          - Updated \`ZIG_VERSION\`, \`PACK_VERSION\`, \`BASE_URL\`, and \`PARTS\` in \`crates/cross-sysroot/src/data.rs\`
+          - Synced \`ZIG_VERSION\` and \`PACK_VERSION\` in \`.github/workflows/ci.yml\`
+
+          ## Before merging
+          1. Review the diff and verify all CI checks pass.
+          2. Run the **Header pack** (\`.github/workflows/header-pack.yml\`) workflow manually against branch \`${branch}\` so the \`data-${pack_version}\` GitHub release assets are published before merging into \`main\`.
+          EOF
+
+          gh pr create \
+            --base main \
+            --head "$branch" \
+            --title "chore(data): update Zig header pack to ${LATEST_VERSION}" \
+            --body-file "$body"

@@ -14,6 +14,8 @@ usage: scripts/build-header-pack.py [--allow-unpinned] <pack version> <output di
 The pack version is the zig version, a dash and a revision (0.17.1-3).
 Writes <output dir>/cross-sysroot-data-<pack version>-<part>.tar.xz for each
 part and SHA256SUMS, and prints the sha256 of each part.
+Set ZIG_MIRRORS to a comma-separated list of Zig mirror base URLs to try before
+falling back to ziglang.org (every download is verified against UPSTREAM_SHA256).
 
 Pinned output sha256s in crates/cross-sysroot/src/data.rs are generated on
 ubuntu-24.04 (Python's lzma output can vary across liblzma versions).
@@ -26,9 +28,11 @@ import os
 import re
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 
 ZIG_URL = "https://ziglang.org/download/{v}/zig-x86_64-linux-{v}.tar.xz"
+ZIG_MIRROR_SOURCE = "github-messense-cargo-portable"
 LIBCXX_ZIG_URL = "https://codeberg.org/ziglang/zig/raw/tag/{v}/src/libs/libcxx.zig"
 
 # Pinned sha256s of upstream inputs per Zig release, so pack rebuilds never
@@ -93,21 +97,56 @@ license, in the licenses/ directory:
 {files}"""
 
 
+def zig_urls(version, mirrors_env=None):
+    """Candidate Zig tarball URLs: ZIG_MIRRORS first, then ziglang.org."""
+    filename = f"zig-x86_64-linux-{version}.tar.xz"
+    raw = os.environ.get("ZIG_MIRRORS", "") if mirrors_env is None else mirrors_env
+    urls = []
+    for entry in raw.split(","):
+        base = entry.strip().rstrip("/")
+        if not base:
+            continue
+        urls.append(f"{base}/{filename}?source={ZIG_MIRROR_SOURCE}")
+    urls.append(ZIG_URL.format(v=version))
+    return urls
+
+
+def fetch_any(urls, expected_sha256=None, allow_unpinned=False):
+    if not urls:
+        raise SystemExit("error: no download URLs configured")
+    errors = []
+    for idx, url in enumerate(urls):
+        print(f"downloading {url}", file=sys.stderr)
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                data = r.read()
+        except (urllib.error.URLError, OSError, TimeoutError) as err:
+            reason = f"{url}: {err}"
+            errors.append(reason)
+            if idx + 1 < len(urls):
+                print(f"warning: mirror failed ({reason}); trying next URL", file=sys.stderr)
+            continue
+        got = hashlib.sha256(data).hexdigest()
+        if expected_sha256 is None:
+            if not allow_unpinned:
+                raise SystemExit(
+                    f"error: no pinned sha256 in UPSTREAM_SHA256 for {url} (got {got}); "
+                    "add it to UPSTREAM_SHA256 or pass --allow-unpinned"
+                )
+            print(f"unpinned {url}: sha256={got}", file=sys.stderr)
+            return data
+        if got.lower() != expected_sha256.lower():
+            reason = f"{url} has sha256 {got}, expected {expected_sha256}"
+            errors.append(reason)
+            if idx + 1 < len(urls):
+                print(f"warning: mirror failed ({reason}); trying next URL", file=sys.stderr)
+            continue
+        return data
+    raise SystemExit("error: all download URLs failed:\n  - " + "\n  - ".join(errors))
+
+
 def fetch(url, expected_sha256=None, allow_unpinned=False):
-    print(f"downloading {url}", file=sys.stderr)
-    with urllib.request.urlopen(url) as r:
-        data = r.read()
-    got = hashlib.sha256(data).hexdigest()
-    if expected_sha256 is None:
-        if not allow_unpinned:
-            raise SystemExit(
-                f"error: no pinned sha256 in UPSTREAM_SHA256 for {url} (got {got}); "
-                "add it to UPSTREAM_SHA256 or pass --allow-unpinned"
-            )
-        print(f"unpinned {url}: sha256={got}", file=sys.stderr)
-    elif got != expected_sha256:
-        raise SystemExit(f"error: {url} has sha256 {got}, expected {expected_sha256}")
-    return data
+    return fetch_any([url], expected_sha256, allow_unpinned)
 
 
 def zig_files(src, name):
@@ -258,7 +297,7 @@ def main():
     pack_version, out_dir = args
     version = re.fullmatch(r"(.+)-\d+", pack_version).group(1)
     pins = UPSTREAM_SHA256.get(version, {})
-    zig_bytes = fetch(ZIG_URL.format(v=version), pins.get("zig"), allow_unpinned)
+    zig_bytes = fetch_any(zig_urls(version), pins.get("zig"), allow_unpinned)
     zig = tarfile.open(fileobj=io.BytesIO(zig_bytes), mode="r:xz")
     libcxx_zig = fetch(
         LIBCXX_ZIG_URL.format(v=version), pins.get("libcxx.zig"), allow_unpinned
