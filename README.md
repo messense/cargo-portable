@@ -1,5 +1,9 @@
 # cargo-portable
 
+[![CI](https://github.com/messense/cargo-portable/workflows/CI/badge.svg)](https://github.com/messense/cargo-portable/actions?query=workflow%3ACI)
+[![Crates.io](https://img.shields.io/crates/v/cargo-portable.svg)](https://crates.io/crates/cargo-portable)
+[![docs.rs](https://docs.rs/cargo-portable/badge.svg)](https://docs.rs/cargo-portable/)
+
 Cross compile Rust projects to other targets and older glibc versions using
 only the rustup toolchain: `rustc` is the assembler and `rust-lld` the
 linker. Crates that build C or C++ also need a stock `clang`, or zig's

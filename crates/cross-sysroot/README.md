@@ -1,5 +1,9 @@
 # cross-sysroot
 
+[![CI](https://github.com/messense/cargo-portable/workflows/CI/badge.svg)](https://github.com/messense/cargo-portable/actions?query=workflow%3ACI)
+[![Crates.io](https://img.shields.io/crates/v/cross-sysroot.svg)](https://crates.io/crates/cross-sysroot)
+[![docs.rs](https://docs.rs/cross-sysroot/badge.svg)](https://docs.rs/cross-sysroot/)
+
 Generate cross-compilation sysroots for Rust targets using only `rustc` and
 `rust-lld` from the rustup toolchain, plus an optional clang for C and C++.
 It is the library behind
