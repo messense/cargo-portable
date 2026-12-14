@@ -674,6 +674,12 @@ impl Target {
         self.triple.ends_with("-windows-gnullvm")
     }
 
+    /// Whether the target is `wasm32-wasip1-threads`, which enables WASI
+    /// threads, WebAssembly atomics, and shared memory.
+    pub fn is_wasi_threads(&self) -> bool {
+        self.triple == "wasm32-wasip1-threads"
+    }
+
     /// The part of the header pack with the target's C headers.
     pub fn pack_part(&self) -> &'static str {
         match self.libc {
@@ -744,5 +750,27 @@ mod tests {
             (t.bsd(), t.spec().as_str()),
             (Some(Bsd::NetBsd), "x86_64-unknown-netbsd.11")
         );
+
+        let wasip1 = Target::parse("wasm32-wasip1").unwrap();
+        assert_eq!(wasip1.libc, Libc::Wasi);
+        assert!(!wasip1.is_wasi_threads());
+        assert_eq!(wasip1.clang_triple(), "wasm32-wasip1");
+        assert_eq!(wasip1.pack_part(), "wasi");
+        assert!(!wasip1.is_elf());
+
+        let wasip2 = Target::parse("wasm32-wasip2").unwrap();
+        assert_eq!(wasip2.libc, Libc::Wasi);
+        assert!(!wasip2.is_wasi_threads());
+        assert_eq!(wasip2.clang_triple(), "wasm32-wasip2");
+
+        let threads = Target::parse("wasm32-wasip1-threads").unwrap();
+        assert_eq!(threads.libc, Libc::Wasi);
+        assert!(threads.is_wasi_threads());
+        assert_eq!(threads.triple, "wasm32-wasip1-threads");
+        assert_eq!(threads.spec(), "wasm32-wasip1-threads");
+        assert_eq!(threads.clang_triple(), "wasm32-wasip1-threads");
+        assert_eq!(threads.pack_part(), "wasi");
+        assert!(!threads.is_elf());
+        assert!(Target::parse("wasm32-wasip1-threads.1").is_err());
     }
 }

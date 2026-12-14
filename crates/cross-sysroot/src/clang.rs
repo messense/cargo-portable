@@ -113,9 +113,6 @@ impl Clang {
     /// The header pack's libc++ supports clang 20 and Apple clang 17 (Xcode 26)
     /// or newer, and warns on every C++ compile with older ones.
     pub fn check_cxx_version(&self, target: &Target) -> Result<()> {
-        if target.libc == Libc::Wasi {
-            bail!("C++ for {target} is not supported yet; only C is");
-        }
         let line = self.version()?;
         if let Some((apple, major)) = parse_version(&line) {
             let min = if apple { 17 } else { 20 };
@@ -350,16 +347,17 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
 
 /// libc++ configuration defines, shared by user code and the libc++ build.
 pub fn libcxx_defines(target: &Target) -> Vec<String> {
+    let wasi = target.libc == Libc::Wasi;
+    let has_threads = !wasi || target.is_wasi_threads();
+    let has_filesystem = !wasi;
     let mut d: Vec<String> = [
         "-D_LIBCPP_ABI_VERSION=1",
         "-D_LIBCPP_ABI_NAMESPACE=__1",
-        "-D_LIBCPP_HAS_THREADS=1",
         "-D_LIBCPP_HAS_MONOTONIC_CLOCK",
         "-D_LIBCPP_HAS_TERMINAL",
         "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS",
         "-D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS",
         "-D_LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS=0",
-        "-D_LIBCPP_HAS_FILESYSTEM=1",
         "-D_LIBCPP_HAS_RANDOM_DEVICE",
         "-D_LIBCPP_HAS_LOCALIZATION",
         "-D_LIBCPP_HAS_UNICODE",
@@ -371,9 +369,14 @@ pub fn libcxx_defines(target: &Target) -> Vec<String> {
     ]
     .map(String::from)
     .into();
+    d.push(format!("-D_LIBCPP_HAS_THREADS={}", u8::from(has_threads)));
+    d.push(format!(
+        "-D_LIBCPP_HAS_FILESYSTEM={}",
+        u8::from(has_filesystem)
+    ));
     d.push(format!(
         "-D_LIBCPP_HAS_MUSL_LIBC={}",
-        u8::from(target.libc == Libc::Musl)
+        u8::from(matches!(target.libc, Libc::Musl | Libc::Wasi))
     ));
     if target.is_elf() {
         d.push("-D_LIBCPP_HAS_TIME_ZONE_DATABASE".into());
@@ -600,6 +603,16 @@ fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<Stri
         // executables link as PIE, as rustc's do. -fPIC, which shared
         // libraries need, still wins when given.
         Libc::Bsd(..) => f.push("-fPIE".into()),
+        Libc::Wasi => {
+            if opts.libcxx.is_some() {
+                f.push("-fno-exceptions".into());
+            }
+            if target.is_wasi_threads() {
+                f.extend(
+                    ["-pthread", "-matomics", "-mbulk-memory", "-D_REENTRANT"].map(String::from),
+                );
+            }
+        }
         _ => {}
     }
     f
@@ -1002,6 +1015,84 @@ mod tests {
                     "clang -fsyntax-only -Werror failed for {target}:\n{stderr}"
                 );
             }
+        }
+
+        let _ = std::fs::remove_dir_all(&pack);
+    }
+
+    #[test]
+    fn wasi_cxx_defines_and_target_flags() {
+        let pack = test_temp_dir("wasi-flags");
+        for d in ["include/wasm-wasi-musl", "include/generic-musl"] {
+            std::fs::create_dir_all(pack.join(d)).unwrap();
+        }
+
+        let clang20 = Clang::from_parts("clang".into(), None, Some("clang version 20.1.0".into()));
+
+        for spec in ["wasm32-wasip1", "wasm32-wasip2"] {
+            let t = Target::parse(spec).unwrap();
+            clang20.check_cxx_version(&t).unwrap();
+            let defs = libcxx_defines(&t);
+            assert!(
+                defs.contains(&"-D_LIBCPP_HAS_THREADS=0".to_string()),
+                "{spec}"
+            );
+            assert!(
+                defs.contains(&"-D_LIBCPP_HAS_FILESYSTEM=0".to_string()),
+                "{spec}"
+            );
+            assert!(
+                defs.contains(&"-D_LIBCPP_HAS_MUSL_LIBC=1".to_string()),
+                "{spec}"
+            );
+            assert!(
+                !defs.contains(&"-D_LIBCPP_HAS_TIME_ZONE_DATABASE".to_string()),
+                "{spec}"
+            );
+
+            let c_flags = build_target_flags(&t, &default_opts(&pack));
+            assert!(!c_flags.contains(&"-fno-exceptions".to_string()));
+            assert!(!c_flags.contains(&"-pthread".to_string()));
+
+            let cxx_flags = build_target_flags(
+                &t,
+                &TargetFlagOptions {
+                    libcxx: Some(Path::new("/libcxx")),
+                    ..default_opts(&pack)
+                },
+            );
+            assert!(cxx_flags.contains(&"-fno-exceptions".to_string()));
+            assert!(!cxx_flags.contains(&"-pthread".to_string()));
+        }
+
+        let threads = Target::parse("wasm32-wasip1-threads").unwrap();
+        clang20.check_cxx_version(&threads).unwrap();
+        let defs = libcxx_defines(&threads);
+        assert!(defs.contains(&"-D_LIBCPP_HAS_THREADS=1".to_string()));
+        assert!(defs.contains(&"-D_LIBCPP_HAS_FILESYSTEM=0".to_string()));
+        assert!(defs.contains(&"-D_LIBCPP_HAS_MUSL_LIBC=1".to_string()));
+
+        let c_flags = build_target_flags(&threads, &default_opts(&pack));
+        for flag in ["-pthread", "-matomics", "-mbulk-memory", "-D_REENTRANT"] {
+            assert!(c_flags.contains(&flag.to_string()), "missing {flag}");
+        }
+        assert!(!c_flags.contains(&"-fno-exceptions".to_string()));
+
+        let cxx_flags = build_target_flags(
+            &threads,
+            &TargetFlagOptions {
+                libcxx: Some(Path::new("/libcxx")),
+                ..default_opts(&pack)
+            },
+        );
+        for flag in [
+            "-fno-exceptions",
+            "-pthread",
+            "-matomics",
+            "-mbulk-memory",
+            "-D_REENTRANT",
+        ] {
+            assert!(cxx_flags.contains(&flag.to_string()), "missing {flag}");
         }
 
         let _ = std::fs::remove_dir_all(&pack);

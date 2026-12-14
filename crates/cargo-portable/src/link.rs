@@ -595,7 +595,8 @@ pub fn missing_libs(lld_args: &[String]) -> Vec<String> {
 }
 
 /// A build system's own link line (`cc x.o -o x.wasm`), with rustup's
-/// self-contained wasi-libc as the C library. rustc links WASI itself.
+/// self-contained wasi-libc as the C library. rustc links WASI through our
+/// `wasm-ld` wrapper instead.
 fn wasi(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     let sc = env.rust_libdir.join("self-contained");
@@ -609,11 +610,34 @@ fn wasi(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             user.extend(it.next().cloned());
         } else if a == "-target" {
             it.next();
+        } else if a == "-l" {
+            if let Some(lib) = it.next()
+                && !matches!(lib.as_str(), "m" | "pthread")
+            {
+                user.push("-l".into());
+                user.push(lib.clone());
+            }
+        } else if matches!(a, "-lm" | "-lpthread") {
+            // wasi-libc folds libm and libpthread into libc.a.
         } else if !matches!(a, "-shared" | "-pie" | "-no-pie" | "-rdynamic") && !is_driver_only(a) {
             user.push(a.into());
         }
     }
+    let relocatable = is_relocatable(&user);
     let mut out = vec!["-flavor".to_string(), "wasm".to_string()];
+    if env.target.is_wasi_threads() && !relocatable {
+        for flag in ["--import-memory", "--export-memory", "--shared-memory"] {
+            if !user.iter().any(|a| a == flag) {
+                out.push(flag.into());
+            }
+        }
+        if !user
+            .iter()
+            .any(|a| a == "--max-memory" || a.starts_with("--max-memory="))
+        {
+            out.push("--max-memory=1073741824".into());
+        }
+    }
     if start {
         out.push(path(sc.join("crt1-command.o")));
     }
@@ -625,6 +649,9 @@ fn wasi(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     );
     out.extend(user);
     if libs {
+        if env.cxx {
+            out.push("-lc++".into());
+        }
         out.push("-lc".into());
         out.extend(compiler_builtins(env.rust_libdir));
     }
@@ -940,6 +967,44 @@ mod tests {
         .unwrap();
         assert!(!out.iter().any(|a| a.contains("crt1-command.o")));
         assert!(!out.contains(&"-lc".into()));
+
+        // C++ on WASI links -lc++ before -lc and drops -lm/-lpthread.
+        let mut wasi_cxx = env_for(&wasi);
+        wasi_cxx.cxx = true;
+        wasi_cxx.extra_lib_dirs = vec![PathBuf::from("/libcxx")];
+        let out = lld_args(
+            &wasi_cxx,
+            &s(&["x.o", "-lm", "-lpthread", "-l", "m", "-o", "out.wasm"]),
+        )
+        .unwrap();
+        let cxx_pos = out.iter().position(|a| a == "-lc++").unwrap();
+        let c_pos = out.iter().position(|a| a == "-lc").unwrap();
+        assert!(cxx_pos < c_pos, "{out:?}");
+        assert!(out.contains(&"-L/libcxx".into()));
+        assert!(!out.contains(&"-lm".into()));
+        assert!(!out.contains(&"-lpthread".into()));
+        assert!(!out.contains(&"-l".into()));
+
+        // wasm32-wasip1-threads gets shared-memory flags unless relocatable or overridden.
+        let threads = Target::parse("wasm32-wasip1-threads").unwrap();
+        let out = lld_args(&env_for(&threads), &s(&["x.o", "-o", "out.wasm"])).unwrap();
+        for flag in [
+            "--import-memory",
+            "--export-memory",
+            "--shared-memory",
+            "--max-memory=1073741824",
+        ] {
+            assert!(out.contains(&flag.into()), "missing {flag}: {out:?}");
+        }
+        let custom_max = lld_args(
+            &env_for(&threads),
+            &s(&["-Wl,--max-memory=67108864", "x.o", "-o", "out.wasm"]),
+        )
+        .unwrap();
+        assert!(!custom_max.contains(&"--max-memory=1073741824".into()));
+        assert!(custom_max.contains(&"--max-memory=67108864".into()));
+        let reloc = lld_args(&env_for(&threads), &s(&["-r", "x.o", "-o", "out.o"])).unwrap();
+        assert!(!reloc.contains(&"--shared-memory".into()));
     }
 
     #[test]
