@@ -183,7 +183,10 @@ build() {
             build_driver "$t" "$clang_path" "$out"
             # configure and CMake need the host's sh, make and cmake. CLANG
             # keeps any other clang on PATH from being picked.
-            if [[ -z ${ZIGLANG_PYTHON:-} ]]; then
+            # Not for Windows on Arm: cross compiling, zlib-ng ignores the
+            # compiler and reads CMAKE_SYSTEM_PROCESSOR, whose ARM64 (what
+            # the cmake crate passes) it takes for x86.
+            if [[ -z ${ZIGLANG_PYTHON:-} && $t != aarch64-pc-windows-* ]]; then
                 CLANG=$(PATH=$clang_path command -v clang) build_one sysdeps "$t" "$clang_path:$PATH" "$out"
             fi
         fi
