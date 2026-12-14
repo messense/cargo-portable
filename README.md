@@ -41,7 +41,7 @@ architectures.
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | import libraries downloaded once from `static.rust-lang.org` |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 (the default) or later, stubs from zig's FreeBSD symbol lists |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 (the default) or later |
-| `wasm32-wasip1`, `wasm32-wasip2` | C only; rustc links with rustup's wasi-libc |
+| `wasm32-wasip1`, `wasm32-wasip2` | C only; rustc links with rustup's wasi-libc (older Apple clang lacks the wasm32 target; use Homebrew LLVM or zig on macOS) |
 
 ## Commands
 

@@ -88,6 +88,14 @@ make_path() {
     dir=$(mktemp -d)
     ln -s "$(command -v cargo)" "$(command -v rustc)" "$dir/"
     ln -s "$bin" "$dir/cargo-portable"
+    if (($# > 0)); then
+        # Build dependencies compiling host C need the host archiver and assembler.
+        for host_tool in ar as; do
+            if p=$(command -v "$host_tool" 2>/dev/null); then
+                ln -s "$p" "$dir/$host_tool"
+            fi
+        done
+    fi
     if [[ -n ${ZIGLANG_PYTHON:-} && $# -gt 0 ]]; then
         # Build scripts still link for the host with cc.
         ln -s "$(command -v cc)" "$dir/cc"
@@ -238,9 +246,12 @@ build() {
             fi
         fi
     done
-    for t in "${WASI_TARGETS[@]}"; do
-        build_wasi "$t" "$clang_path" "$out"
-    done
+    # Older Apple clang (such as Xcode 16 on macos-15) omits the wasm32 backend.
+    if [[ $host != macos || -n ${ZIGLANG_PYTHON:-} ]] || PATH=$clang_path "${CLANG:-clang}" --target=wasm32-wasip1 -c -x c /dev/null -o /dev/null 2>/dev/null; then
+        for t in "${WASI_TARGETS[@]}"; do
+            build_wasi "$t" "$clang_path" "$out"
+        done
+    fi
 }
 
 # For a Linux target: its qemu-user ("-" when native), Debian cross libc
