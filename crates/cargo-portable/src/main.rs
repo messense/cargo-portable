@@ -17,6 +17,7 @@ usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [cargo args]
   cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
+  cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
@@ -46,6 +47,21 @@ Prepare and print the sysroot path for each target
 
 usage:
   cargo portable sysroot --target <target>
+";
+
+const FETCH_MACOS_SDK_USAGE: &str = "\
+Fetch and cache an official macOS SDK from Apple's Software Update catalog
+
+usage:
+  cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
+
+Prints the cached SDK path to stdout, suitable for:
+  export SDKROOT=\"$(cargo portable fetch-macos-sdk)\"
+
+options:
+  --version <ver>      Select a specific SDK version (e.g. 15.4, 15, or MacOSX15.4.sdk)
+  --catalog-url <url>  Override Apple's Software Update catalog URL
+  --list               List available SDK packages from the catalog without downloading
 ";
 
 const CARGO_COMMANDS: &[&str] = &[
@@ -78,6 +94,11 @@ enum CliAction {
     Version,
     Sysroot {
         targets: Vec<Target>,
+    },
+    FetchMacosSdk {
+        version: Option<String>,
+        catalog_url: Option<String>,
+        list: bool,
     },
     Env {
         targets: Vec<Target>,
@@ -130,6 +151,11 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         CliAction::Sysroot { targets } => run_sysroot(targets),
+        CliAction::FetchMacosSdk {
+            version,
+            catalog_url,
+            list,
+        } => run_fetch_macos_sdk(version, catalog_url, list),
         CliAction::Env {
             targets,
             shell,
@@ -195,6 +221,7 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "help" => parse_help(args),
         "-V" | "--version" => Ok(CliAction::Version),
         "sysroot" => parse_sysroot(args),
+        "fetch-macos-sdk" => parse_fetch_macos_sdk(args),
         "env" => parse_env(args),
         c if CARGO_COMMANDS.contains(&c) => parse_cargo(c, args),
         other => bail!("unknown command `{other}`\n\n{USAGE}"),
@@ -218,6 +245,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
     match topic.as_str() {
         "env" => Ok(CliAction::Help(ENV_USAGE)),
         "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
+        "fetch-macos-sdk" => Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE)),
         c if CARGO_COMMANDS.contains(&c) => Ok(CliAction::CargoPassthrough {
             subcommand: c.to_string(),
             args: vec![OsString::from("--help")],
@@ -249,6 +277,56 @@ fn parse_sysroot(args: Vec<OsString>) -> Result<CliAction> {
     }
     let (targets, _) = expand_targets(&specs)?;
     Ok(CliAction::Sysroot { targets })
+}
+
+fn parse_fetch_macos_sdk(args: Vec<OsString>) -> Result<CliAction> {
+    let mut version = None;
+    let mut catalog_url = None;
+    let mut list = false;
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        if a == "-h" || a == "--help" {
+            return Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE));
+        } else if a == "--version" {
+            let v = it.next().context("--version needs a value")?;
+            let s = os_to_utf8(&v, "--version")?;
+            if s.is_empty() {
+                bail!("--version needs a value");
+            }
+            version = Some(s);
+        } else if let Some(v) = strip_os_prefix(&a, "--version=") {
+            let s = os_to_utf8(v, "--version")?;
+            if s.is_empty() {
+                bail!("--version needs a value");
+            }
+            version = Some(s);
+        } else if a == "--catalog-url" {
+            let v = it.next().context("--catalog-url needs a value")?;
+            let s = os_to_utf8(&v, "--catalog-url")?;
+            if s.is_empty() {
+                bail!("--catalog-url needs a value");
+            }
+            catalog_url = Some(s);
+        } else if let Some(v) = strip_os_prefix(&a, "--catalog-url=") {
+            let s = os_to_utf8(v, "--catalog-url")?;
+            if s.is_empty() {
+                bail!("--catalog-url needs a value");
+            }
+            catalog_url = Some(s);
+        } else if a == "--list" {
+            list = true;
+        } else {
+            bail!(
+                "unexpected argument `{}` for `fetch-macos-sdk`\n\n{FETCH_MACOS_SDK_USAGE}",
+                a.to_string_lossy()
+            );
+        }
+    }
+    Ok(CliAction::FetchMacosSdk {
+        version,
+        catalog_url,
+        list,
+    })
 }
 
 fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
@@ -482,6 +560,34 @@ fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn run_fetch_macos_sdk(
+    version: Option<String>,
+    catalog_url: Option<String>,
+    list: bool,
+) -> Result<ExitCode> {
+    if list {
+        let url = catalog_url
+            .as_deref()
+            .unwrap_or(cross_sysroot::macos_sdk::DEFAULT_CATALOG_URL);
+        for pkg in cross_sysroot::macos_sdk::list_catalog(url)? {
+            println!("{}\t{}\t{}", pkg.package_name, pkg.hash_id, pkg.url);
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    eprintln!(
+        "cargo-portable: downloading Apple Command Line Tools macOS SDK from swcdn.apple.com \
+         (subject to Apple's Xcode/SDK license terms)"
+    );
+    let sdk = cross_sysroot::macos_sdk::fetch(version.as_deref(), catalog_url.as_deref())?;
+    println!("{}", sdk.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn env_flag(val: Option<&OsStr>) -> bool {
+    val.and_then(OsStr::to_str)
+        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
 fn run_cargo(
     cmd: &str,
     targets: Vec<Target>,
@@ -504,6 +610,9 @@ fn run_cargo(
     let tc = Toolchain::detect()?;
     let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
     let mut s = Setup::prepare(&tc, &targets, &root)?;
+    if env_flag(std::env::var_os("CARGO_PORTABLE_BINDGEN").as_deref()) {
+        s.env.extend(s.bindgen_env()?);
+    }
     host_linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
 
     let mut c = Command::new(cargo());
@@ -629,6 +738,9 @@ fn print_env(
 }
 
 fn sh_quote(s: &str) -> String {
+    if s.is_empty() {
+        return "''".into();
+    }
     if s.chars()
         .all(|c| c.is_ascii_alphanumeric() || "-_./=:+,@".contains(c))
     {
@@ -1030,5 +1142,82 @@ mod tests {
             assert!(parts.contains(&"-C") && parts.contains(&"debuginfo=1"));
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn env_flag_parses_truthy_and_falsy_values() {
+        for truthy in ["1", "true", "TRUE", "True", "yes", "YES", " Yes "] {
+            assert!(env_flag(Some(OsStr::new(truthy))), "{truthy:?}");
+        }
+        assert!(!env_flag(None));
+        for falsy in ["", " ", "0", "false", "FALSE", "no", "NO", "2", "on"] {
+            assert!(!env_flag(Some(OsStr::new(falsy))), "{falsy:?}");
+        }
+    }
+
+    #[test]
+    fn sh_quote_quotes_empty_string() {
+        assert_eq!(sh_quote(""), "''");
+        assert_eq!(sh_quote("/usr/bin/cc"), "/usr/bin/cc");
+        assert_eq!(sh_quote("a b"), "'a b'");
+    }
+
+    #[test]
+    fn parse_cli_fetch_macos_sdk_flags_and_help() {
+        assert_eq!(
+            parse_cli(os(&["fetch-macos-sdk"])).unwrap(),
+            CliAction::FetchMacosSdk {
+                version: None,
+                catalog_url: None,
+                list: false,
+            }
+        );
+        assert_eq!(
+            parse_cli(os(&[
+                "portable",
+                "fetch-macos-sdk",
+                "--version",
+                "15.4",
+                "--catalog-url",
+                "https://example.test/catalog.sucatalog",
+                "--list",
+            ]))
+            .unwrap(),
+            CliAction::FetchMacosSdk {
+                version: Some("15.4".into()),
+                catalog_url: Some("https://example.test/catalog.sucatalog".into()),
+                list: true,
+            }
+        );
+        assert_eq!(
+            parse_cli(os(&[
+                "fetch-macos-sdk",
+                "--version=MacOSX15.4.sdk",
+                "--catalog-url=https://example.test/c.sucatalog",
+            ]))
+            .unwrap(),
+            CliAction::FetchMacosSdk {
+                version: Some("MacOSX15.4.sdk".into()),
+                catalog_url: Some("https://example.test/c.sucatalog".into()),
+                list: false,
+            }
+        );
+        assert_eq!(
+            parse_cli(os(&["fetch-macos-sdk", "--help"])).unwrap(),
+            CliAction::Help(FETCH_MACOS_SDK_USAGE)
+        );
+        assert_eq!(
+            parse_cli(os(&["fetch-macos-sdk", "-h"])).unwrap(),
+            CliAction::Help(FETCH_MACOS_SDK_USAGE)
+        );
+        assert_eq!(
+            parse_cli(os(&["help", "fetch-macos-sdk"])).unwrap(),
+            CliAction::Help(FETCH_MACOS_SDK_USAGE)
+        );
+        assert!(parse_cli(os(&["fetch-macos-sdk", "--unknown"])).is_err());
+        assert!(parse_cli(os(&["fetch-macos-sdk", "--version"])).is_err());
+        assert!(parse_cli(os(&["fetch-macos-sdk", "--version="])).is_err());
+        assert!(parse_cli(os(&["fetch-macos-sdk", "--catalog-url"])).is_err());
+        assert!(parse_cli(os(&["fetch-macos-sdk", "--catalog-url="])).is_err());
     }
 }

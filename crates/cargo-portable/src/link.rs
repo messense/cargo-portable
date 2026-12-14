@@ -658,6 +658,41 @@ fn wasi(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// Translate a linker flag for `rust-lld -flavor darwin`.
+///
+/// `rustc -C linker-plugin-lto` emits GNU gold-style `-plugin-opt=...` flags
+/// even on macOS; `ld64.lld` rejects `-plugin-opt=` and expects its own LTO
+/// option spellings (`--lto-O<n>`, `-mcpu <cpu>`, `-mllvm <opt>`, etc.).
+fn push_darwin_arg(out: &mut Vec<String>, arg: String) {
+    let plugin_opt = arg
+        .strip_prefix("-plugin-opt=")
+        .or_else(|| arg.strip_prefix("--plugin-opt="));
+    if let Some(opt) = plugin_opt {
+        if matches!(opt, "O0" | "O1" | "O2" | "O3") {
+            out.push(format!("--lto-{opt}"));
+        } else if let Some(cpu) = opt.strip_prefix("mcpu=") {
+            out.push("-mcpu".into());
+            out.push(cpu.into());
+        } else if opt == "emit-llvm" {
+            out.push("--lto-emit-llvm".into());
+        } else if let Some(jobs) = opt.strip_prefix("jobs=") {
+            out.push(format!("--thinlto-jobs={jobs}"));
+        } else if let Some(dir) = opt.strip_prefix("cache-dir=") {
+            out.push("-cache_path_lto".into());
+            out.push(dir.into());
+        } else if let Some(policy) = opt.strip_prefix("cache-policy=") {
+            out.push(format!("--thinlto-cache-policy={policy}"));
+        } else if opt.starts_with('-') {
+            out.push("-mllvm".into());
+            out.push(opt.into());
+        } else {
+            out.push(arg);
+        }
+        return;
+    }
+    out.push(arg);
+}
+
 fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (_, libs) = defaults(args);
     let mut user = Vec::new();
@@ -671,9 +706,13 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     while let Some(a) = it.next() {
         let a = a.as_str();
         if let Some(rest) = a.strip_prefix("-Wl,") {
-            user.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
+            for item in rest.split(',').filter(|x| !x.is_empty()) {
+                push_darwin_arg(&mut user, item.to_string());
+            }
         } else if a == "-Xlinker" {
-            user.extend(it.next().cloned());
+            if let Some(next) = it.next() {
+                push_darwin_arg(&mut user, next.clone());
+            }
         } else if a == "-isysroot" || a == "--sysroot" || a == "-iframework" {
             // rustc's -isysroot names Xcode's SDK on macOS, whose .tbd files
             // rust-lld may not read; the SDK comes from LinkEnv instead.
@@ -695,7 +734,7 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             user.push("-dylib".into());
         } else if a == "-pie" || a == "-no-pie" || is_driver_only(a) {
         } else {
-            user.push(a.into());
+            push_darwin_arg(&mut user, a.into());
         }
     }
     let relocatable = user.iter().any(|a| a == "-r");
@@ -1184,5 +1223,87 @@ mod tests {
         let reloc = lld_args(&env, &s(&["-r", "x.o"])).unwrap();
         assert!(!reloc.contains(&"-headerpad_max_install_names".into()));
         assert!(!reloc.contains(&"-no_warn_duplicate_libraries".into()));
+    }
+
+    #[test]
+    fn lto_flags_preserved_and_driver_flto_stripped() {
+        // GNU ELF and MinGW preserve -plugin-opt= / --thinlto-* / --lto-* and strip -flto*.
+        for spec in [
+            "aarch64-unknown-linux-gnu.2.28",
+            "x86_64-pc-windows-gnullvm",
+        ] {
+            let t = Target::parse(spec).unwrap();
+            let out = lld_args(
+                &env_for(&t),
+                &s(&[
+                    "-flto",
+                    "-flto=thin",
+                    "-flto=full",
+                    "-fno-lto",
+                    "-Wl,-plugin-opt=O2,-plugin-opt=mcpu=generic",
+                    "--plugin-opt=O3",
+                    "-Wl,--thinlto-jobs=4,--thinlto-cache-dir=/tmp/lto",
+                    "--lto-O2",
+                    "-Wl,--lto-partitions=2",
+                    "x.o",
+                    "-o",
+                    "out",
+                ]),
+            )
+            .unwrap();
+            for stripped in ["-flto", "-flto=thin", "-flto=full", "-fno-lto"] {
+                assert!(!out.contains(&stripped.into()), "{spec} kept {stripped}");
+            }
+            for kept in [
+                "-plugin-opt=O2",
+                "-plugin-opt=mcpu=generic",
+                "--plugin-opt=O3",
+                "--thinlto-jobs=4",
+                "--thinlto-cache-dir=/tmp/lto",
+                "--lto-O2",
+                "--lto-partitions=2",
+            ] {
+                assert!(out.contains(&kept.into()), "{spec} dropped {kept}: {out:?}");
+            }
+        }
+
+        // Darwin strips -flto*, preserves native ld64.lld LTO flags, and translates
+        // rustc's GNU-style -plugin-opt= flags into ld64.lld equivalents.
+        let darwin = Target::parse("aarch64-apple-darwin").unwrap();
+        let out = lld_args(
+            &env_for(&darwin),
+            &s(&[
+                "-flto=thin",
+                "-flto=full",
+                "-Wl,-plugin-opt=O3,-plugin-opt=mcpu=apple-m1",
+                "-Wl,-plugin-opt=jobs=4,-plugin-opt=cache-dir=/tmp/c,-plugin-opt=cache-policy=prune_after=1h",
+                "-Wl,-plugin-opt=emit-llvm,-plugin-opt=-inline-threshold=100",
+                "--plugin-opt=O1",
+                "-Wl,--thinlto-jobs=2,--lto-CGO2",
+                "x.o",
+                "-o",
+                "out",
+            ]),
+        )
+        .unwrap();
+        assert!(!out.iter().any(|a| a.starts_with("-flto")));
+        assert!(!out.iter().any(|a| a.contains("plugin-opt")));
+        for kept in [
+            "--lto-O3",
+            "--lto-O1",
+            "--lto-emit-llvm",
+            "--thinlto-jobs=4",
+            "--thinlto-cache-policy=prune_after=1h",
+            "--thinlto-jobs=2",
+            "--lto-CGO2",
+        ] {
+            assert!(out.contains(&kept.into()), "darwin missing {kept}: {out:?}");
+        }
+        assert!(out.windows(2).any(|w| w == ["-mcpu", "apple-m1"]));
+        assert!(out.windows(2).any(|w| w == ["-cache_path_lto", "/tmp/c"]));
+        assert!(
+            out.windows(2)
+                .any(|w| w == ["-mllvm", "-inline-threshold=100"])
+        );
     }
 }

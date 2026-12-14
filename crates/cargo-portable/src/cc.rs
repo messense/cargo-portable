@@ -2,8 +2,9 @@
 //! compiles goes to clang with the header pack's include directories.
 
 use std::ffi::OsString;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result};
 use cross_sysroot::Libc;
@@ -121,6 +122,10 @@ fn is_link_only(a: &str) -> bool {
         || a.starts_with("-L")
         || a.starts_with("-o")
         || a.starts_with("-Wl,")
+        || a.starts_with("--plugin-opt=")
+        || a.starts_with("-plugin-opt=")
+        || a.starts_with("--thinlto-")
+        || a.starts_with("--lto-")
         || matches!(
             a,
             "-shared"
@@ -372,7 +377,7 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     let mut cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
     if lld_args.iter().map(|a| a.len() + 1).sum::<usize>() < 4096 {
         cmd.args(lld_args);
-        return exec(cmd);
+        return exec_lld(cmd);
     }
     // Windows limits a command line to 32K characters, which a link line
     // easily exceeds, so pass long ones in a response file. `-flavor` and
@@ -396,9 +401,46 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     std::fs::write(&rsp, link::response_file(rest, windows_quoting))
         .with_context(|| format!("failed to write {}", rsp.display()))?;
     cmd.arg(format!("@{}", rsp.display()));
-    let code = exec(cmd);
+    let code = exec_lld(cmd);
     let _ = std::fs::remove_file(&rsp);
     code
+}
+
+/// Whether `rust-lld` stderr indicates an LLVM bitcode/LTO incompatibility
+/// between clang and rustc's bundled LLVM.
+fn is_lto_bitcode_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("bitcode")
+        || stderr.contains("LLVM ERROR:")
+        || stderr.contains("Invalid record")
+        || stderr.contains("Unknown attribute kind")
+        || stderr.contains("Malformed block")
+}
+
+fn exec_lld(mut cmd: Command) -> Result<ExitCode> {
+    let mut child = cmd
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("failed to run {:?}", cmd.get_program()))?;
+    let mut stderr = Vec::new();
+    if let Some(mut err) = child.stderr.take() {
+        err.read_to_end(&mut stderr)?;
+    }
+    let status = child
+        .wait()
+        .with_context(|| format!("failed to wait on {:?}", cmd.get_program()))?;
+    if !stderr.is_empty() {
+        let _ = std::io::stderr().write_all(&stderr);
+    }
+    if !status.success() && is_lto_bitcode_error(&String::from_utf8_lossy(&stderr)) {
+        eprintln!(
+            "cargo-portable: note: LTO link failed while reading LLVM bitcode; \
+             ensure clang and rustc use compatible LLVM versions (or disable C/C++ -flto)"
+        );
+    }
+    Ok(ExitCode::from(
+        status.code().unwrap_or(1).clamp(0, 255) as u8
+    ))
 }
 
 fn exec(mut cmd: Command) -> Result<ExitCode> {
@@ -544,6 +586,177 @@ mod tests {
             .expect("PATH should be set with gcc-ld");
         let first = std::env::split_paths(path_env).next().unwrap();
         assert_eq!(first, gcc_ld);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn onestep_keeps_flto_for_compile_and_strips_it_for_link() {
+        let args = s(&[
+            "-flto=thin",
+            "-O2",
+            "foo.c",
+            "-Wl,-plugin-opt=O2,-plugin-opt=mcpu=generic",
+            "--thinlto-jobs=4",
+            "--lto-O2",
+            "-o",
+            "foo",
+        ]);
+        let srcs = sources(&args);
+        assert_eq!(srcs, [2]);
+
+        let compile = onestep_compile_args(&args, &srcs);
+        assert_eq!(compile, s(&["-flto=thin", "-O2"]));
+
+        let mut linked = args.clone();
+        linked[2] = "0.o".into();
+        let link_in = onestep_link_args(linked);
+        assert!(link_in.contains(&"-flto=thin".into()));
+
+        let target = cross_sysroot::Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
+        let env = LinkEnv {
+            target: &target,
+            sysroot: Some(Path::new("/sr")),
+            sdkroot: None,
+            rust_libdir: Path::new("/rust/lib"),
+            extra_lib_dirs: vec![],
+            late_lib_dirs: vec![],
+            cxx: false,
+        };
+        let lld = link::lld_args(&env, &link_in).unwrap();
+        assert!(!lld.iter().any(|a| a.starts_with("-flto")));
+        assert!(lld.contains(&"-plugin-opt=O2".into()));
+        assert!(lld.contains(&"-plugin-opt=mcpu=generic".into()));
+        assert!(lld.contains(&"--thinlto-jobs=4".into()));
+        assert!(lld.contains(&"--lto-O2".into()));
+    }
+
+    #[test]
+    fn detects_lto_bitcode_errors_without_false_positives() {
+        assert!(is_lto_bitcode_error(
+            "rust-lld: error: foo.o: Failed to parse bitcode: Invalid record"
+        ));
+        assert!(is_lto_bitcode_error(
+            "LLVM ERROR: Unsupported stack probing method"
+        ));
+        assert!(is_lto_bitcode_error(
+            "rust-lld: error: Unknown attribute kind (99)"
+        ));
+        assert!(is_lto_bitcode_error("rust-lld: error: Malformed block"));
+        assert!(!is_lto_bitcode_error(
+            "rust-lld: error: undefined symbol: foo"
+        ));
+        assert!(!is_lto_bitcode_error(
+            "rust-lld: error: unable to find library -lbar"
+        ));
+    }
+
+    #[test]
+    fn thinlto_bitcode_links_with_rust_lld() {
+        let Ok(tc) = cross_sysroot::Toolchain::detect() else {
+            return;
+        };
+        let rust_lld = tc.rust_lld();
+        if !rust_lld.is_file() {
+            return;
+        }
+        // Prefer `zig clang` when available because it emits standard upstream
+        // LLVM bitcode without Apple-specific attributes.
+        let has_zig = Command::new("zig")
+            .arg("version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !has_zig {
+            return;
+        }
+
+        // Pick an installed musl target so linking needs no network downloads.
+        let candidate = [
+            ("aarch64-unknown-linux-musl", "aarch64-linux-musl"),
+            ("x86_64-unknown-linux-musl", "x86_64-linux-musl"),
+        ]
+        .into_iter()
+        .find(|(triple, _)| {
+            tc.target_libdir(triple)
+                .join("self-contained/crt1.o")
+                .is_file()
+        });
+        let Some((triple, zig_target)) = candidate else {
+            return;
+        };
+
+        let dir = std::env::temp_dir().join(format!("cp-thinlto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("main.c");
+        let obj = dir.join("main.o");
+        let bin = dir.join("main");
+        std::fs::write(
+            &src,
+            "int add_one(int x) { return x + 1; }\nint main(void) { return add_one(0) - 1; }\n",
+        )
+        .unwrap();
+
+        let cc_out = Command::new("zig")
+            .args([
+                "clang",
+                &format!("--target={zig_target}"),
+                "-flto=thin",
+                "-O2",
+                "-c",
+            ])
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj)
+            .output()
+            .unwrap();
+        assert!(
+            cc_out.status.success(),
+            "zig clang -flto=thin failed: {}",
+            String::from_utf8_lossy(&cc_out.stderr)
+        );
+
+        // Confirm the object is genuine LLVM IR bitcode (raw or Darwin/ELF wrapper).
+        let magic = std::fs::read(&obj).unwrap();
+        assert!(
+            magic.starts_with(b"BC\xc0\xde") || magic.starts_with(b"\xde\xc0\x17\x0b"),
+            "expected LLVM bitcode object, got magic {:02x?}",
+            &magic[..magic.len().min(4)]
+        );
+
+        let target = cross_sysroot::Target::parse(triple).unwrap();
+        let rust_libdir = tc.target_libdir(triple);
+        let env = LinkEnv {
+            target: &target,
+            sysroot: None,
+            sdkroot: None,
+            rust_libdir: &rust_libdir,
+            extra_lib_dirs: vec![],
+            late_lib_dirs: vec![],
+            cxx: false,
+        };
+        let lld_args = link::lld_args(
+            &env,
+            &s(&[
+                "-flto=thin",
+                "-Wl,-plugin-opt=O2,-plugin-opt=mcpu=generic",
+                &obj.display().to_string(),
+                "-o",
+                &bin.display().to_string(),
+            ]),
+        )
+        .unwrap();
+        let link_out = cross_sysroot::toolchain::lld_command(&rust_lld)
+            .args(&lld_args)
+            .output()
+            .unwrap();
+        assert!(
+            link_out.status.success(),
+            "rust-lld ThinLTO link failed:\nargs: {lld_args:?}\nstderr: {}",
+            String::from_utf8_lossy(&link_out.stderr)
+        );
+        let elf = std::fs::read(&bin).unwrap();
+        assert!(elf.starts_with(b"\x7fELF"), "expected linked ELF binary");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

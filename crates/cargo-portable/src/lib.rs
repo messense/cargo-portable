@@ -166,17 +166,16 @@ impl Setup {
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
             let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
             let lower = t.triple.replace('-', "_");
+            let sysroot_root = config.sdkroot.as_deref().or(sysroot.dir.as_deref());
             let cmake = dir.join("toolchain.cmake");
-            write_cmake_toolchain(
-                &cmake,
-                t,
-                &dir,
-                config.sdkroot.as_ref().or(sysroot.dir.as_ref()),
-            )?;
+            write_cmake_toolchain(&cmake, t, &dir, sysroot_root)?;
             cmake_env.push((
                 format!("CMAKE_TOOLCHAIN_FILE_{lower}"),
                 cmake.display().to_string(),
             ));
+            let pkg_config_env = pkg_config_env_for_target(&tc.host, t, sysroot_root, &dir, |k| {
+                std::env::var_os(k).is_some()
+            });
             bindgen_targets.push(BindgenTarget {
                 target: t.clone(),
                 sdkroot: config.sdkroot,
@@ -193,6 +192,7 @@ impl Setup {
             env.push((format!("RANLIB_{lower}"), tool_path(Tool::Ranlib)));
             // We build and ship libc++ for every target.
             env.push((format!("CXXSTDLIB_{lower}"), "c++".into()));
+            env.extend(pkg_config_env);
             // The link driver uses the generated SDK unless the user set
             // SDKROOT (needed for frameworks). Off macOS, exporting it also
             // stops rustc from asking xcrun, which does not exist there, and
@@ -280,6 +280,46 @@ fn join_bindgen_args(args: &[String]) -> String {
         .join(" ")
 }
 
+/// Target-scoped `pkg-config` environment guards for cross-compilation.
+///
+/// Stops `pkg-config` from falling back to host `/usr/lib/pkgconfig` and
+/// leaking host headers/libraries unless the build targets the host triple or
+/// the user already configured `pkg-config` via target-specific or global env
+/// variables.
+fn pkg_config_env_for_target(
+    host: &str,
+    target: &Target,
+    sysroot: Option<&Path>,
+    wrapper_dir: &Path,
+    is_env_set: impl Fn(&str) -> bool,
+) -> Vec<(String, String)> {
+    if target.triple == host {
+        return Vec::new();
+    }
+    let lower = target.triple.replace('-', "_");
+    let libdir_key = format!("PKG_CONFIG_LIBDIR_{lower}");
+    let path_key = format!("PKG_CONFIG_PATH_{lower}");
+    let sysroot_key = format!("PKG_CONFIG_SYSROOT_DIR_{lower}");
+    let user_configured = [
+        libdir_key.as_str(),
+        path_key.as_str(),
+        sysroot_key.as_str(),
+        "PKG_CONFIG_LIBDIR",
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_SYSROOT_DIR",
+    ]
+    .into_iter()
+    .any(is_env_set);
+    if user_configured {
+        return Vec::new();
+    }
+    let root = sysroot.unwrap_or(wrapper_dir);
+    vec![
+        (sysroot_key, root.display().to_string()),
+        (libdir_key, String::new()),
+    ]
+}
+
 /// Write a CMake toolchain file for `target` using the wrappers in `dir`.
 /// `CMAKE_FIND_ROOT_PATH` keeps `find_path` and `find_library` from finding
 /// the host's own headers and libraries, which they otherwise do for every
@@ -288,7 +328,7 @@ fn write_cmake_toolchain(
     path: &Path,
     target: &Target,
     dir: &Path,
-    root: Option<&PathBuf>,
+    root: Option<&Path>,
 ) -> Result<()> {
     let elf_processor = match target.arch() {
         "riscv64gc" => "riscv64",
@@ -329,7 +369,7 @@ fn write_cmake_toolchain(
     let tool = |t: Tool| cmake_path(&dir.join(t.exe_name()));
     // musl has no sysroot of its own; any directory without headers works
     // as the root.
-    let root = cmake_path(root.map_or(dir, |r| r.as_path()));
+    let root = cmake_path(root.unwrap_or(dir));
     let mut text = format!(
         "# Written by cargo-portable for {target}.\n\
          set(CMAKE_SYSTEM_NAME {system})\n\
@@ -608,5 +648,75 @@ mod tests {
 
         drop(_guard);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pkg_config_guard_handles_host_cross_and_user_overrides() {
+        let host = "x86_64-unknown-linux-gnu";
+        let cross = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();
+        let host_target = Target::parse(host).unwrap();
+        let sysroot = Path::new("/cache/sysroot");
+        let wrapper_dir = Path::new("/target/cargo-portable/aarch64-unknown-linux-gnu.2.17");
+
+        // Host builds do not get pkg-config guards.
+        assert!(
+            pkg_config_env_for_target(host, &host_target, Some(sysroot), wrapper_dir, |_| false)
+                .is_empty()
+        );
+
+        // Cross builds with a sysroot export SYSROOT_DIR=<sysroot> and LIBDIR="".
+        assert_eq!(
+            pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, |_| false),
+            vec![
+                (
+                    "PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu".into(),
+                    "/cache/sysroot".into(),
+                ),
+                (
+                    "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
+                    String::new(),
+                ),
+            ]
+        );
+
+        // Cross builds without a sysroot fall back to the wrapper directory.
+        assert_eq!(
+            pkg_config_env_for_target(host, &cross, None, wrapper_dir, |_| false),
+            vec![
+                (
+                    "PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu".into(),
+                    wrapper_dir.display().to_string(),
+                ),
+                (
+                    "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
+                    String::new(),
+                ),
+            ]
+        );
+
+        // Any target-specific or global pkg-config setting suppresses the guard.
+        for key in [
+            "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu",
+            "PKG_CONFIG_PATH_aarch64_unknown_linux_gnu",
+            "PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu",
+            "PKG_CONFIG_LIBDIR",
+            "PKG_CONFIG_PATH",
+            "PKG_CONFIG_SYSROOT_DIR",
+        ] {
+            assert!(
+                pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, |k| k == key)
+                    .is_empty(),
+                "expected {key} to suppress pkg-config guard"
+            );
+        }
+
+        // An unrelated target's pkg-config var does not suppress this target's guard.
+        assert_eq!(
+            pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, |k| {
+                k == "PKG_CONFIG_LIBDIR_x86_64_unknown_linux_musl"
+            })
+            .len(),
+            2
+        );
     }
 }
