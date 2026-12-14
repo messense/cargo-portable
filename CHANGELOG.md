@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `armv5te-unknown-linux-gnueabi`, which reads the thread pointer through
+  the kernel helper as ARMv5 has no TPIDRURO register.
 - `i686-pc-windows-gnu`, with C and C++. Its rust-mingw and crt objects come
   from Rust 1.99, the last release that built them, and cargo-portable fixes
   rustup's `rsbegin.o` and `rsend.o` so panics unwind under `rust-lld`.

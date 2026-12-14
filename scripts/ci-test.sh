@@ -39,7 +39,7 @@ HELLO_TARGETS=(
     x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17 armv7-unknown-linux-gnueabihf.2.17
     x86_64-unknown-linux-gnu.2.34 aarch64-unknown-linux-gnu.2.34 armv7-unknown-linux-gnueabihf.2.34
     i686-unknown-linux-gnu.2.17 powerpc64le-unknown-linux-gnu.2.17 s390x-unknown-linux-gnu.2.17
-    riscv64gc-unknown-linux-gnu.2.29 loongarch64-unknown-linux-gnu.2.36
+    riscv64gc-unknown-linux-gnu.2.29 loongarch64-unknown-linux-gnu.2.36 armv5te-unknown-linux-gnueabi.2.17
     x86_64-unknown-linux-musl aarch64-unknown-linux-musl
     x86_64-pc-windows-gnu i686-pc-windows-gnu x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
     aarch64-apple-darwin x86_64-apple-darwin universal2-apple-darwin
@@ -222,6 +222,7 @@ linux_arch() {
     i686-*) echo "qemu-i386 i686-linux-gnu i686 lib" ;;
     aarch64-*) echo "qemu-aarch64 aarch64-linux-gnu aarch64 lib64" ;;
     armv7-*) echo "qemu-arm arm-linux-gnueabihf armv7hl lib" ;;
+    armv5te-*) echo "qemu-arm arm-linux-gnueabi - -" ;;
     powerpc64le-*) echo "qemu-ppc64le powerpc64le-linux-gnu ppc64le lib64" ;;
     s390x-*) echo "qemu-s390x s390x-linux-gnu - -" ;;
     riscv64gc-*) echo "qemu-riscv64 riscv64-linux-gnu - -" ;;

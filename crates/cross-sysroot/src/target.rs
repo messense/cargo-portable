@@ -324,6 +324,12 @@ const ARM_NONSHARED: &[(&str, &str)] = &[(
     ".text\n.globl __aeabi_read_tp\n.hidden __aeabi_read_tp\n.type __aeabi_read_tp,%function\n__aeabi_read_tp:\n    mrc p15, 0, r0, c13, c0, 3\n    bx lr\n",
 )];
 
+// ARMv5 has no TPIDRURO; ask the kernel helper at 0xffff0fe0, as glibc does.
+const ARMV5_NONSHARED: &[(&str, &str)] = &[(
+    "__aeabi_read_tp",
+    ".text\n.globl __aeabi_read_tp\n.hidden __aeabi_read_tp\n.type __aeabi_read_tp,%function\n__aeabi_read_tp:\n    mvn r0, #0xf000\n    sub pc, r0, #31\n",
+)];
+
 const ARM_INIT_LOAD: (&str, &str) = (
     "ldr ip, .Linit\n.Lp1: add ip, pc, ip\n    mov a4, #0\n    push {a4}\n    mov a4, ip",
     "mov a4, #0\n    push {a4}",
@@ -392,6 +398,20 @@ pub(crate) const GNU_ARCHES: &[GnuArch] = &[
         init_lit: ARM_INIT_LIT,
         gcc_s: GCC_S_ARM,
         nonshared_asm: ARM_NONSHARED,
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+    GnuArch {
+        rust: &["armv5te-unknown-linux-gnueabi"],
+        abilists: "arm-linux-gnueabi",
+        ldso: "/lib/ld-linux.so.3",
+        ptr64: false,
+        stat_ver: 3,
+        mknod_ver: 1,
+        start: ARM_START,
+        init_load: ARM_INIT_LOAD,
+        init_lit: ARM_INIT_LIT,
+        gcc_s: GCC_S_ARM,
+        nonshared_asm: ARMV5_NONSHARED,
         min_glibc: GlibcVersion::new(2, 17, 0),
     },
     GnuArch {

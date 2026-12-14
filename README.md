@@ -32,7 +32,7 @@ architectures.
 
 | Targets | Status |
 | --- | --- |
-| `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]` | glibc 2.17 to 2.44 |
+| `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]`, `armv5te-unknown-linux-gnueabi[.<glibc>]` | glibc 2.17 to 2.44 |
 | `riscv64gc-unknown-linux-gnu[.<glibc>]`, `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.29 / 2.36 (the oldest Rust supports there) to 2.44 |
 | `{x86_64,aarch64}-unknown-linux-musl` | static, via rustup's self-contained musl |
 | `{x86_64,aarch64}-apple-darwin` | `libSystem` only, on any host; frameworks need a real SDK in `SDKROOT` (see below) |

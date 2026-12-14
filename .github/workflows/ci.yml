@@ -104,7 +104,7 @@ jobs:
             aarch64-unknown-linux-gnu, armv7-unknown-linux-gnueabihf,
             x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl,
             i686-unknown-linux-gnu, powerpc64le-unknown-linux-gnu, s390x-unknown-linux-gnu,
-            riscv64gc-unknown-linux-gnu, loongarch64-unknown-linux-gnu,
+            riscv64gc-unknown-linux-gnu, loongarch64-unknown-linux-gnu, armv5te-unknown-linux-gnueabi,
             x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-gnu, i686-pc-windows-gnu,
             x86_64-pc-windows-gnullvm, aarch64-pc-windows-gnullvm
       # The header pack's libc++ needs clang 20; the runner's default is older.
@@ -170,8 +170,8 @@ jobs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             qemu-user rpm2cpio cpio patchelf \
-            libc6-{arm64,armhf,i386,ppc64el,s390x,riscv64,loong64}-cross \
-            libgcc-s1-{arm64,armhf,i386,ppc64el,s390x,riscv64,loong64}-cross
+            libc6-{arm64,armhf,armel,i386,ppc64el,s390x,riscv64,loong64}-cross \
+            libgcc-s1-{arm64,armhf,armel,i386,ppc64el,s390x,riscv64,loong64}-cross
       - name: Cache CentOS 7 glibc
         if: runner.os == 'Linux'
         id: centos7

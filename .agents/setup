@@ -17,11 +17,11 @@ TARGETS=(
     aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf
     x86_64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-unknown-linux-musl
     i686-unknown-linux-gnu powerpc64le-unknown-linux-gnu s390x-unknown-linux-gnu
-    riscv64gc-unknown-linux-gnu loongarch64-unknown-linux-gnu
+    riscv64gc-unknown-linux-gnu loongarch64-unknown-linux-gnu armv5te-unknown-linux-gnueabi
     x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-gnu i686-pc-windows-gnu
     x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
 )
-CROSS_ARCHES=(arm64 armhf i386 ppc64el s390x riscv64 loong64)
+CROSS_ARCHES=(arm64 armhf armel i386 ppc64el s390x riscv64 loong64)
 
 step "System packages"
 # C++ needs clang 20, which Debian ships only from apt.llvm.org.
