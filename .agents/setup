@@ -19,6 +19,7 @@ TARGETS=(
     i686-unknown-linux-gnu powerpc64le-unknown-linux-gnu s390x-unknown-linux-gnu
     riscv64gc-unknown-linux-gnu loongarch64-unknown-linux-gnu
     x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-gnu
+    x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
 )
 CROSS_ARCHES=(arm64 armhf i386 ppc64el s390x riscv64 loong64)
 
