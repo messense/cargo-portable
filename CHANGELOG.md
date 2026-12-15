@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- When `cargo-portable` creates the Cargo `target/` directory before Cargo
+  does (to place wrapper links in `target/cargo-portable`), it now also writes
+  `target/CACHEDIR.TAG`, matching Cargo's behavior (existing directories are
+  left untouched).
+
 ## 0.3.2
 
 - Fixed `*-windows-gnu` builds of `windows-sys` 0.60 and later, and so of
