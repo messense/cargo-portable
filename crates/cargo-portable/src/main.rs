@@ -683,16 +683,17 @@ fn ensure_target_dir(dir: &Path) -> Result<()> {
     }
 }
 
-fn wrapper_root(manifest: Option<&Path>) -> Result<PathBuf> {
-    let target = target_dir(manifest)?;
-    ensure_target_dir(&target)?;
+fn wrapper_root(target: &Path) -> Result<PathBuf> {
+    ensure_target_dir(target)?;
     Ok(target.join("cargo-portable"))
 }
 
-/// The cargo target directory, where the wrapper links live.
-fn target_dir(manifest: Option<&Path>) -> Result<PathBuf> {
-    if let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
-        return Ok(std::path::absolute(PathBuf::from(d))?);
+/// Ask Cargo which workspace owns the lockfile. A nested workspace may
+/// have no lockfile yet, or a member may have a stale one of its own.
+fn cargo_dirs(manifest: Option<&Path>, standalone: bool) -> Result<(PathBuf, Option<PathBuf>)> {
+    // `env` and `install` can run outside a project with an explicit target dir.
+    if standalone && let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
+        return Ok((std::path::absolute(d)?, None));
     }
     let mut cmd = Command::new(cargo());
     cmd.args(["metadata", "--no-deps", "--format-version", "1"]);
@@ -707,9 +708,12 @@ fn target_dir(manifest: Option<&Path>) -> Result<PathBuf> {
         );
     }
     let json = String::from_utf8(out.stdout)?;
-    json_string_field(&json, "target_directory")
-        .map(PathBuf::from)
-        .context("`cargo metadata` printed no target_directory")
+    let dir = |key| {
+        json_string_field(&json, key)
+            .map(PathBuf::from)
+            .with_context(|| format!("`cargo metadata` printed no {key}"))
+    };
+    Ok((dir("target_directory")?, Some(dir("workspace_root")?)))
 }
 
 /// Read a top-level string field from cargo's JSON without a JSON parser.
@@ -923,23 +927,14 @@ fn env_flag(val: Option<&OsStr>) -> bool {
         .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
-/// Whether the nearest `Cargo.lock` above the manifest (or the current
-/// directory) names `bindgen`, or there is no lockfile yet to tell.
-fn lockfile_may_have_bindgen(manifest_path: Option<&Path>) -> Result<bool> {
-    let start = match manifest_path {
-        Some(m) => std::path::absolute(m)?
-            .parent()
-            .unwrap_or(Path::new("."))
-            .to_path_buf(),
-        None => std::env::current_dir()?,
-    };
-    let Some(lock) = start
-        .ancestors()
-        .map(|d| d.join("Cargo.lock"))
-        .find(|p| p.is_file())
-    else {
+fn lockfile_may_have_bindgen(workspace: Option<&Path>) -> Result<bool> {
+    let Some(workspace) = workspace else {
         return Ok(true);
     };
+    let lock = workspace.join("Cargo.lock");
+    if !lock.try_exists()? {
+        return Ok(true);
+    }
     let text = std::fs::read_to_string(&lock)
         .with_context(|| format!("failed to read {}", lock.display()))?;
     Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
@@ -965,7 +960,8 @@ fn run_cargo(
     }
 
     let tc = Toolchain::detect()?;
-    let root = wrapper_root(manifest_path.as_deref())?;
+    let (target, workspace) = cargo_dirs(manifest_path.as_deref(), cmd == "install")?;
+    let root = wrapper_root(&target)?;
     let mut s = Setup::prepare(&tc, &targets, &root)?;
     match std::env::var_os("CARGO_PORTABLE_BINDGEN") {
         Some(v) => {
@@ -977,7 +973,7 @@ fn run_cargo(
         // /usr/include, so cross builds get them whenever bindgen may run.
         // The host triple keeps its own headers, as the pkg-config guard does.
         None if targets.iter().any(|t| t.triple != tc.host)
-            && lockfile_may_have_bindgen(manifest_path.as_deref())? =>
+            && lockfile_may_have_bindgen(workspace.as_deref())? =>
         {
             let host_key = format!("BINDGEN_EXTRA_CLANG_ARGS_{}", tc.host.replace('-', "_"));
             match s.bindgen_env() {
@@ -1090,7 +1086,8 @@ fn print_env(
     manifest_path: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
-    let root = wrapper_root(manifest_path.as_deref())?;
+    let (target, _) = cargo_dirs(manifest_path.as_deref(), true)?;
+    let root = wrapper_root(&target)?;
     let s = Setup::prepare(&tc, &targets, &root)?;
     let mut vars = s.env_vars();
     if cmake {

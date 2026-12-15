@@ -161,6 +161,54 @@ fn drop_tbd_targets(tbd: &str, prefix: &str) -> String {
     out
 }
 
+/// Unlike a DLL import library, libdxguid.a contains data. Instantiate the
+/// DirectX GUIDs from the same mingw-w64 headers used to compile the caller.
+pub fn mingw_dxguid(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
+    let headers = data::part("windows")?;
+    let key = format!(
+        "mingw/dxguid/{}-{VERSION}-{}-{}",
+        target.spec(),
+        data::id(&headers, "windows"),
+        cache::hash(clang.version()?.as_bytes())
+    );
+    cache::entry(&key, |out| {
+        let src = out.join("dxguid.c");
+        let obj = out.join("dxguid.o");
+        fs::write(
+            &src,
+            "\
+#define INITGUID
+#include <windows.h>
+#include <dinput.h>
+#include <ddraw.h>
+#include <dsound.h>
+#include <d3d9.h>
+#include <d3d10.h>
+#include <d3d11_4.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <dxgidebug.h>
+",
+        )?;
+        toolchain::run(
+            clang
+                .compile_command(target, false)?
+                .arg("-c")
+                .arg(&src)
+                .arg("-o")
+                .arg(&obj),
+        )?;
+        ar::write(
+            &out.join("libdxguid.a"),
+            &[("dxguid.o".into(), fs::read(&obj)?)],
+            ar::Kind::Gnu,
+        )?;
+        fs::remove_file(src)?;
+        fs::remove_file(obj)?;
+        Ok(())
+    })
+}
+
 /// A directory holding `lib<name>.a`, the import library of a Windows DLL,
 /// generated with `rust-lld` from the header pack's mingw-w64 definition, or
 /// `None` when the pack has no definition by that name for the target.

@@ -358,6 +358,74 @@ fn audit_fails_binaries_newer_than_the_glibc_pin() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn nested_workspace_cross_build_uses_target_headers_and_prefixed_compiler() {
+    let triple = "aarch64-unknown-linux-gnu";
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    if !target_installed(triple)
+        || cargo_portable::Toolchain::detect().unwrap().host == triple
+        || cross_sysroot::clang::find(&target).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("nested");
+    // The outer project's lockfile says nothing about this first build.
+    fs::write(tmp.path().join("Cargo.lock"), "version = 4\n").unwrap();
+    let dir = tmp.path().join("inner");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='inner'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+    fs::write(
+        dir.join("probe.c"),
+        "#include <features.h>\n_Static_assert(__GLIBC_MINOR__ == 17, \"wrong glibc\");\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("build.rs"),
+        r#"
+        fn main() {
+            std::env::var("BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu").unwrap();
+            // Like configure --host=$TARGET, look up the compiler by name.
+            // Like CMake, repeat the include path when linking objects.
+            assert!(std::process::Command::new("sh")
+                .args(["-ec", "
+                    $TARGET-gcc -isystem/usr/include -c probe.c -o probe.o
+                    $TARGET-gcc -isystem /usr/include -idirafter src -shared probe.o -o probe.so
+                "])
+                .status().unwrap().success());
+        }
+    "#,
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .args([
+            "portable",
+            "build",
+            "--target",
+            &format!("{triple}.2.17"),
+            "--manifest-path",
+        ])
+        .arg(dir.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", tmp.path().join("target"))
+        .env_remove("CARGO_PORTABLE_BINDGEN")
+        .env_remove("BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = fs::read(dir.join("probe.o")).unwrap();
+    let elf = ElfFile64::<Endianness>::parse(&*bytes).unwrap();
+    assert_eq!(elf.architecture(), Architecture::Aarch64);
+}
+
 #[test]
 fn windows_mingw_vfs_overlay_and_zero_timestamp() {
     let triple = "x86_64-pc-windows-gnu";
@@ -400,12 +468,13 @@ fn windows_mingw_vfs_overlay_and_zero_timestamp() {
     let exe = tmp.path().join("probe.exe");
     fs::write(
         &src,
-        "#include <Windows.h>\nint main(void) { DWORD v = 0; return (int)v; }\n",
+        "#include <Windows.h>\n#include <dinput.h>\nint main(void) { return GUID_XAxis.Data1 == 0; }\n",
     )
     .unwrap();
 
     let compile_out = Command::new(&cc_wrapper)
         .arg(&src)
+        .arg("-ldxguid")
         .arg("-o")
         .arg(&exe)
         .output()
@@ -446,7 +515,37 @@ fn macos_macho_architecture_and_build_version() {
         checked += 1;
 
         let dir = TempDir::new(&format!("darwin-{triple}"));
-        let bin = build_hello(triple, dir.path(), &[]);
+        let bin = build_hello(
+            triple,
+            dir.path(),
+            &[("CARGO_TARGET_DIR", dir.path().to_str().unwrap())],
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let tool = dir
+                .path()
+                .join("cargo-portable")
+                .join(triple)
+                .join("bin/install_name_tool");
+            let out = Command::new(tool)
+                .env_remove("LD_LIBRARY_PATH")
+                .args(["-add_rpath", "@loader_path/test"])
+                .arg(&bin)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let rpath = b"@loader_path/test\0";
+            assert!(
+                fs::read(&bin)
+                    .unwrap()
+                    .windows(rpath.len())
+                    .any(|w| w == rpath)
+            );
+        }
         let bytes = fs::read(&bin).expect("read Mach-O binary");
         let macho = MachOFile64::<Endianness>::parse(&*bytes).expect("parse Mach-O 64");
         assert_eq!(

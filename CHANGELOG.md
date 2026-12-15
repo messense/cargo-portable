@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Use the workspace's lockfile for bindgen detection so a parent project's
+  `Cargo.lock` won't suppress target headers on the first build.
+- Provide target-prefixed compilers and archivers for `configure --host`,
+  keeping vendored builds such as `sasl2-sys` from using the host compiler.
+- Fix CMake cross builds such as bundled `sdl2-sys`: filter include paths
+  from object links, provide `install_name_tool` for macOS targets on Linux,
+  and build `libdxguid.a` from MinGW headers on demand.
+
 ## 0.4.0
 
 - When `cargo-portable` creates the Cargo `target/` directory before Cargo
