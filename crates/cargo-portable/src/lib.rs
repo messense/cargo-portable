@@ -28,6 +28,9 @@ pub enum Tool {
     Ar,
     Ranlib,
     WasmLd,
+    /// `lld-link`, the linker rustc runs for `*-pc-windows-msvc`. rustc
+    /// passes it link.exe-style arguments, as the name tells it to.
+    LldLink,
     /// `<arch>-w64-mingw32-dlltool`, which rustc looks up on `PATH`; it needs
     /// no target config, so it is not in [`Tool::ALL`].
     Dlltool,
@@ -35,7 +38,14 @@ pub enum Tool {
 
 impl Tool {
     /// The tools in each target's wrapper directory.
-    pub const ALL: [Tool; 5] = [Tool::Cc, Tool::Cxx, Tool::Ar, Tool::Ranlib, Tool::WasmLd];
+    pub const ALL: [Tool; 6] = [
+        Tool::Cc,
+        Tool::Cxx,
+        Tool::Ar,
+        Tool::Ranlib,
+        Tool::WasmLd,
+        Tool::LldLink,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -44,6 +54,7 @@ impl Tool {
             Self::Ar => "ar",
             Self::Ranlib => "ranlib",
             Self::WasmLd => "wasm-ld",
+            Self::LldLink => "lld-link",
             Self::Dlltool => "dlltool",
         }
     }
@@ -55,6 +66,7 @@ impl Tool {
             "ar" => Some(Self::Ar),
             "ranlib" => Some(Self::Ranlib),
             "wasm-ld" => Some(Self::WasmLd),
+            "lld-link" => Some(Self::LldLink),
             n if n == "dlltool" || n.ends_with("-dlltool") => Some(Self::Dlltool),
             _ => None,
         }
@@ -81,6 +93,7 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
         Tool::Ar => archive::ar(&config, args),
         Tool::Ranlib => archive::ranlib(&config, args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),
+        Tool::LldLink => cc::run_lld_link(&config, args),
         Tool::Dlltool => unreachable!(),
     }
 }
@@ -191,10 +204,18 @@ impl Setup {
             let sysroot_root = config.sdkroot.as_deref().or(sysroot.dir.as_deref());
             let cmake = dir.join("toolchain.cmake");
             write_cmake_toolchain(&cmake, t, &dir, sysroot_root)?;
-            cmake_env.push((
+            let cmake_var = (
                 format!("CMAKE_TOOLCHAIN_FILE_{lower}"),
                 cmake.display().to_string(),
-            ));
+            );
+            // CMake cannot configure for Windows clang without the resource
+            // compiler and runtime the file names, so MSVC builds always
+            // get it; other targets build with the cmake crate's defaults.
+            if t.libc == Libc::Msvc {
+                env.push(cmake_var);
+            } else {
+                cmake_env.push(cmake_var);
+            }
             let pkg_config_env = pkg_config_env_for_target(&tc.host, t, sysroot_root, &dir, |k| {
                 std::env::var_os(k).is_some()
             });
@@ -202,19 +223,31 @@ impl Setup {
                 target: t.clone(),
                 sdkroot: config.sdkroot,
             });
-            let linker = if t.libc == Libc::Wasi {
-                Tool::WasmLd
-            } else {
-                Tool::Cc
+            let linker = match t.libc {
+                Libc::Wasi => Tool::WasmLd,
+                Libc::Msvc => Tool::LldLink,
+                _ => Tool::Cc,
             };
             env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(linker)));
             env.push((format!("CC_{lower}"), tool_path(Tool::Cc)));
             env.push((format!("CXX_{lower}"), tool_path(Tool::Cxx)));
             env.push((format!("AR_{lower}"), tool_path(Tool::Ar)));
             env.push((format!("RANLIB_{lower}"), tool_path(Tool::Ranlib)));
-            // We build and ship libc++ for every target.
-            env.push((format!("CXXSTDLIB_{lower}"), "c++".into()));
+            // We build and ship libc++ for every target but MSVC, whose
+            // objects name Microsoft's C++ library themselves.
+            if t.libc != Libc::Msvc {
+                env.push((format!("CXXSTDLIB_{lower}"), "c++".into()));
+            }
             env.extend(pkg_config_env);
+            // For MSVC targets, cmake-rs looks for Visual Studio unless told
+            // to use Ninja (or NMake), the one generator left elsewhere.
+            let generator = format!("CMAKE_GENERATOR_{lower}");
+            if t.libc == Libc::Msvc
+                && std::env::var_os("CMAKE_GENERATOR").is_none()
+                && std::env::var_os(&generator).is_none()
+            {
+                env.push((generator, "Ninja".into()));
+            }
             // windows-sys 0.60+ imports through raw-dylib, for which rustc runs
             // `<arch>-w64-mingw32-dlltool` from PATH on `*-windows-gnu`. Append
             // ours, so a binutils dlltool the user installed still wins.
@@ -383,7 +416,7 @@ fn write_cmake_toolchain(
             },
         ),
         Libc::Wasi => ("WASI", "wasm32"),
-        Libc::Mingw => (
+        Libc::Mingw | Libc::Msvc => (
             "Windows",
             match target.arch() {
                 "x86_64" => "AMD64",
@@ -426,6 +459,22 @@ fn write_cmake_toolchain(
         tool(Tool::Ranlib),
         root,
     );
+    if target.libc == Libc::Msvc {
+        // CMake picks the debug runtime for Debug builds, which the SDK
+        // lacks and Rust never links.
+        text.push_str(
+            "if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)\n  \
+             set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)\n\
+             endif()\n",
+        );
+        // CMake requires a resource compiler for Windows clang, though it
+        // runs one only for .rc files. rustup has none; without llvm-rc,
+        // name the C compiler, which fails only on those files.
+        let rc = cross_sysroot::toolchain::which("llvm-rc")
+            .map(|p| cmake_path(&p))
+            .unwrap_or_else(|| tool(Tool::Cc));
+        text.push_str(&format!("set(CMAKE_RC_COMPILER \"{rc}\")\n"));
+    }
     if target.libc == Libc::Darwin {
         // Otherwise CMake on macOS asks xcrun for Xcode's SDK.
         text.push_str(&format!("set(CMAKE_OSX_SYSROOT \"{root}\")\n"));
@@ -522,6 +571,7 @@ mod tests {
             ("riscv64gc-unknown-linux-gnu.2.29", "Linux", "riscv64"),
             ("aarch64-apple-darwin", "Darwin", "arm64"),
             ("aarch64-pc-windows-gnullvm", "Windows", "ARM64"),
+            ("x86_64-pc-windows-msvc", "Windows", "AMD64"),
             ("wasm32-wasip1", "WASI", "wasm32"),
             ("wasm32-wasip2", "WASI", "wasm32"),
             ("wasm32-wasip1-threads", "WASI", "wasm32"),

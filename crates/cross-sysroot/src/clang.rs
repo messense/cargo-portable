@@ -97,6 +97,8 @@ impl Clang {
     /// A clang command for `target` with the header pack's include
     /// directories, ready to receive the user's compile arguments.
     pub fn compile_command(&self, target: &Target, cxx: bool) -> Result<Command> {
+        // MSVC targets use Microsoft's C++ standard library, from the SDK.
+        let cxx = cxx && target.libc != Libc::Msvc;
         if cxx {
             self.check_cxx_version(target)?;
         }
@@ -185,7 +187,10 @@ fn target_flags_for(
     sdkroot: Option<&Path>,
     codegen: bool,
 ) -> Result<Vec<String>> {
-    let libc = data::part(target.pack_part())?;
+    let libc = match target.libc {
+        Libc::Msvc => crate::msvc_sdk::locate(target)?,
+        _ => data::part(target.pack_part())?,
+    };
     let libc = if libc.is_absolute() {
         libc
     } else {
@@ -195,10 +200,11 @@ fn target_flags_for(
         Libc::Darwin => Some(darwin_shims()?),
         _ => None,
     };
-    let vfs_overlay = if target.libc == Libc::Mingw && !cfg!(windows) {
-        windows_vfs_overlay(&libc)?
-    } else {
-        None
+    let vfs_overlay = match target.libc {
+        _ if cfg!(windows) => None,
+        Libc::Mingw => windows_vfs_overlay(&libc)?,
+        Libc::Msvc => Some(msvc_vfs_overlay(&libc)?),
+        _ => None,
     };
     Ok(build_target_flags(
         target,
@@ -305,7 +311,11 @@ fn bsd_abi(arch: &str) -> &str {
 /// The libc include directories for `target` in its OS's part of the
 /// header pack, most specific first.
 pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
-    let inc = libc.join("include");
+    // The MSVC SDK keeps them under its root, in `xwin splat`'s layout.
+    let inc = match target.libc {
+        Libc::Msvc => libc.to_path_buf(),
+        _ => libc.join("include"),
+    };
     let arch = target.arch();
     let names: Vec<String> = match target.libc {
         Libc::Glibc(_) => {
@@ -325,6 +335,7 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
         ],
         Libc::Darwin => vec!["any-darwin-any".into()],
         Libc::Mingw => vec!["any-windows-any".into()],
+        Libc::Msvc => crate::msvc_sdk::INCLUDE_DIRS.map(String::from).into(),
         Libc::Wasi => vec!["wasm-wasi-musl".into(), "generic-musl".into()],
         Libc::Bsd(os, ..) => {
             let os = match os {
@@ -428,15 +439,42 @@ fn windows_vfs_overlay(pack: &Path) -> Result<Option<PathBuf>> {
     };
     let key = windows_vfs_cache_key(pack, &inc);
     let dir = cache::entry(&key, |out| {
-        let json = build_vfs_overlay(&inc)?;
+        let json = build_vfs_overlay(&[inc])?;
         Ok(std::fs::write(out.join("vfs.json"), json)?)
     })?;
     Ok(Some(dir.join("vfs.json")))
 }
 
-fn build_vfs_overlay(root: &Path) -> Result<String> {
+/// A case-insensitive overlay over the MSVC SDK's include directories,
+/// whose headers include each other in every casing (`Windows.h` includes
+/// `winapifamily.h`, code includes `windows.h`).
+fn msvc_vfs_overlay(sdk: &Path) -> Result<PathBuf> {
+    let key = format!(
+        "msvc/vfs-{}-{}",
+        crate::VERSION,
+        cache::hash(sdk.as_os_str().as_encoded_bytes())
+    );
+    let dirs: Vec<PathBuf> = crate::msvc_sdk::INCLUDE_DIRS
+        .iter()
+        .map(|d| sdk.join(d))
+        .collect();
+    let dir = cache::entry(&key, |out| {
+        Ok(std::fs::write(
+            out.join("vfs.json"),
+            build_vfs_overlay(&dirs)?,
+        )?)
+    })?;
+    Ok(dir.join("vfs.json"))
+}
+
+fn build_vfs_overlay(roots: &[PathBuf]) -> Result<String> {
     let mut out = String::from("{\"version\":0,\"case-sensitive\":false,\"roots\":[");
-    write_vfs_dir(&mut out, root, &root.to_string_lossy())?;
+    for (i, root) in roots.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_vfs_dir(&mut out, root, &root.to_string_lossy())?;
+    }
     out.push_str("]}");
     Ok(out)
 }
@@ -602,6 +640,8 @@ fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<Stri
         // clang compiles for the BSDs without PIC unless told, but their
         // executables link as PIE, as rustc's do. -fPIC, which shared
         // libraries need, still wins when given.
+        // Clang's spelling of /Brepro, as for MinGW.
+        Libc::Msvc if opts.codegen => f.push("-mno-incremental-linker-compatible".into()),
         Libc::Bsd(..) => f.push("-fPIE".into()),
         Libc::Wasi => {
             if opts.libcxx.is_some() {
@@ -849,7 +889,7 @@ mod tests {
         assert_eq!(escaped, "\"a\\\"b\\\\c\\n\\t\\u0001\"");
 
         // Generated VFS overlay has sorted deterministic entries.
-        let json = build_vfs_overlay(&inc).unwrap();
+        let json = build_vfs_overlay(std::slice::from_ref(&inc)).unwrap();
         assert!(json.starts_with("{\"version\":0,\"case-sensitive\":false,\"roots\":["));
         let sub_pos = json.find("\"name\":\"sys\"").unwrap();
         let win_pos = json.find("\"name\":\"windows.h\"").unwrap();

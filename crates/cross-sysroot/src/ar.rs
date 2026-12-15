@@ -1,5 +1,5 @@
 //! Static archives with a symbol index, for any object format, so neither
-//! `ar` nor `llvm-ar` is needed.
+//! `ar`, `llvm-ar`, nor `lib.exe` is needed.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -14,6 +14,8 @@ pub enum Kind {
     Gnu,
     /// Mach-O archives.
     Darwin,
+    /// MSVC archives, as `lib.exe` and `llvm-lib` write them.
+    Coff,
 }
 
 impl Kind {
@@ -21,6 +23,7 @@ impl Kind {
         match self {
             Kind::Gnu => ArchiveKind::Gnu,
             Kind::Darwin => ArchiveKind::Darwin,
+            Kind::Coff => ArchiveKind::Coff,
         }
     }
 }

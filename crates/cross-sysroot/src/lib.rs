@@ -12,6 +12,7 @@ mod download;
 pub mod glibc;
 pub mod libcxx;
 pub mod macos_sdk;
+pub mod msvc_sdk;
 pub mod musl;
 pub mod target;
 pub mod toolchain;
@@ -73,6 +74,8 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             Some(cache::entry(&key, |out| musl::build(tc, target, out))?)
         }
         Libc::Wasi => None,
+        // Microsoft's libraries, which cargo-portable never ships.
+        Libc::Msvc => Some(msvc_sdk::locate(target)?),
         Libc::Bsd(os, ..) => {
             let key = format!(
                 "{}/{}-{VERSION}-{}",

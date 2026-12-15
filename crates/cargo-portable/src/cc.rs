@@ -203,6 +203,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
     let args = link::expand_response_files(args)?;
     if is_compile_only(&args) {
         let mut cmd = compile_command(config, &config.clang()?, cxx)?;
+        cmd.args(msvc_runtime(config, &args));
         cmd.args(without_target(&args));
         return exec(cmd);
     }
@@ -227,6 +228,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
         for (n, &i) in srcs.iter().enumerate() {
             let obj = tmp.join(format!("{n}.o")).display().to_string();
             let mut cmd = compile_command(config, &clang, cxx)?;
+            cmd.args(msvc_runtime(config, &args));
             cmd.args(&compile).args(["-c", &args[i], "-o", &obj]);
             let code = exec(cmd)?;
             if code != ExitCode::SUCCESS {
@@ -239,6 +241,60 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     result
+}
+
+/// Clang compiles for MSVC's static runtime (`/MT`) unless told otherwise,
+/// but Rust links the DLL one (`/MD`) unless `+crt-static` is set, as
+/// cc-rs does for MSVC's `cl.exe`. Callers that choose one themselves,
+/// such as CMake with `--dependent-lib=`, keep theirs.
+fn msvc_runtime(config: &Config, args: &[String]) -> Option<&'static str> {
+    let chosen = args
+        .iter()
+        .any(|a| a.starts_with("-fms-runtime-lib") || a.starts_with("--dependent-lib="));
+    (config.target.libc == Libc::Msvc && !chosen).then(|| {
+        if link::msvc_static_crt(args) {
+            "-fms-runtime-lib=static"
+        } else {
+            "-fms-runtime-lib=dll"
+        }
+    })
+}
+
+/// The `lld-link` wrapper for MSVC targets (`CARGO_TARGET_<T>_LINKER`):
+/// rustc's link.exe-style arguments go to `rust-lld -flavor link`, with the
+/// SDK's library directories after its own. Response files pass through, as
+/// lld-link reads rustc's UTF-16 ones itself.
+pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
+    let rust_libdir = config.target_libdir();
+    let env = LinkEnv {
+        target: &config.target,
+        sysroot: config.sysroot.as_deref(),
+        sdkroot: None,
+        rust_libdir: &rust_libdir,
+        extra_lib_dirs: Vec::new(),
+        late_lib_dirs: Vec::new(),
+        cxx: false,
+    };
+    // rustc passes `-flavor link` itself, taking `lld-link` for rust-lld.
+    let rest = match args.as_slice() {
+        [f, l, rest @ ..] if f == "-flavor" && l == "link" => rest,
+        _ => &args[..],
+    };
+    let mut cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
+    cmd.args(["-flavor", "link"])
+        .args(rest)
+        // LNK4099: Microsoft's static runtime names PDBs it does not ship.
+        .args(["/Brepro", "/ignore:4099"])
+        .args(link::msvc_libpaths(&env)?);
+    if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
+        let rendered: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+        eprintln!(
+            "cargo-portable: {} {}",
+            Path::new(cmd.get_program()).display(),
+            rendered.join(" ")
+        );
+    }
+    exec_lld(cmd)
 }
 
 /// A clang command for the target. With a macOS SDK from `SDKROOT`, the
@@ -353,7 +409,9 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     );
     let stdcxx = args.iter().any(|a| a == "-lstdc++")
         || args.windows(2).any(|w| w[0] == "-l" && w[1] == "stdc++");
-    if requests_libcxx(args) || cxx || (elf && stdcxx) {
+    // MSVC targets link Microsoft's C++ library, which the objects name.
+    let msvc = config.target.libc == Libc::Msvc;
+    if !msvc && (requests_libcxx(args) || cxx || (elf && stdcxx)) {
         let clang = config.clang()?;
         extra_lib_dirs.push(cross_sysroot::libcxx::prepare(&clang, &config.target)?);
     }
@@ -423,7 +481,8 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     // lld reads response files with Windows quoting on Windows hosts; ELF
     // can be told otherwise, and Mach-O always uses GNU quoting. mold and
     // wild always use GNU quoting.
-    let windows_quoting = cfg!(windows) && mingw;
+    // lld-link always reads them with Windows quoting.
+    let windows_quoting = msvc || (cfg!(windows) && mingw);
     if config.target.is_elf() && linker == link::Linker::RustLld {
         cmd.arg("--rsp-quoting=posix");
     }

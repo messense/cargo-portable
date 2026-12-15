@@ -6,6 +6,15 @@
   does (to place wrapper links in `target/cargo-portable`), it now also writes
   `target/CACHEDIR.TAG`, matching Cargo's behavior (existing directories are
   left untouched).
+- Added `{x86_64,aarch64,i686}-pc-windows-msvc` targets. `cargo portable
+  fetch-msvc-sdk` downloads Microsoft's Visual C++ runtime and Windows SDK
+  from Microsoft's Visual Studio servers after you accept Microsoft's
+  license, checking each file's SHA-256; `CARGO_PORTABLE_MSVC_SDK` uses an
+  existing SDK in `xwin splat`'s layout instead. It fetches Visual C++ 14.51
+  unless `--crt-version` says otherwise, since later runtimes' C++ headers
+  require clang 22. C and C++ compile with clang
+  against Microsoft's headers and STL, and links run `rust-lld` as
+  `lld-link`.
 
 ## 0.3.2
 
