@@ -181,6 +181,32 @@ pub fn which(name: &str) -> Option<PathBuf> {
     })
 }
 
+/// The newest `<name>-NN` on `PATH` (as Debian installs LLVM tools), else
+/// `<name>`.
+pub fn which_versioned(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let prefix = format!("{name}-");
+    let mut best: Option<(u32, PathBuf)> = None;
+    for dir in std::env::split_paths(&path) {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let file = e.file_name();
+            let file = file.to_string_lossy();
+            let stem = file.strip_suffix(".exe").unwrap_or(&file);
+            if let Some(v) = stem
+                .strip_prefix(&prefix)
+                .and_then(|v| v.parse::<u32>().ok())
+                && best.as_ref().is_none_or(|b| v > b.0)
+            {
+                best = Some((v, e.path()));
+            }
+        }
+    }
+    best.map(|b| b.1).or_else(|| which(name))
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;

@@ -462,18 +462,30 @@ fn write_cmake_toolchain(
     if target.libc == Libc::Msvc {
         // CMake picks the debug runtime for Debug builds, which the SDK
         // lacks and Rust never links.
+        // Rust's runtime, as cc-rs picks it: `+crt-static` reaches cmake-rs
+        // through Cargo's CARGO_CFG_TARGET_FEATURE.
         text.push_str(
             "if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)\n  \
-             set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)\n\
+             if(\"$ENV{CARGO_CFG_TARGET_FEATURE}\" MATCHES \"(^|,)crt-static(,|$)\")\n    \
+             set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)\n  \
+             else()\n    \
+             set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)\n  \
+             endif()\n\
              endif()\n",
         );
         // CMake requires a resource compiler for Windows clang, though it
         // runs one only for .rc files. rustup has none; without llvm-rc,
-        // name the C compiler, which fails only on those files.
-        let rc = cross_sysroot::toolchain::which("llvm-rc")
+        // name the C compiler, which fails only on those files. $RC wins.
+        let rc = cross_sysroot::toolchain::which_versioned("llvm-rc")
             .map(|p| cmake_path(&p))
             .unwrap_or_else(|| tool(Tool::Cc));
-        text.push_str(&format!("set(CMAKE_RC_COMPILER \"{rc}\")\n"));
+        text.push_str(&format!(
+            "if(DEFINED ENV{{RC}})\n  \
+             set(CMAKE_RC_COMPILER \"$ENV{{RC}}\")\n\
+             else()\n  \
+             set(CMAKE_RC_COMPILER \"{rc}\")\n\
+             endif()\n"
+        ));
     }
     if target.libc == Libc::Darwin {
         // Otherwise CMake on macOS asks xcrun for Xcode's SDK.

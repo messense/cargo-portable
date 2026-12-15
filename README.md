@@ -230,6 +230,18 @@ that works with clang 20; 14.52 and later need clang 22, so pass
 `--crt-version 14.52` (or newer) only with clang 22. CMake
 builds (cmake-rs) use the Ninja generator, so `ninja` must be on `PATH`.
 
+Some things still need tools or settings from you:
+
+- `.rc` resource files in CMake builds need `llvm-rc` (or `llvm-rc-NN`) on
+  `PATH`, or `RC` set to a resource compiler.
+- `.asm` files that cc-rs assembles need `CC_MASM_ASM_<target>` set to
+  `llvm-ml` (for example `llvm-ml-20`), since there is no `ml64.exe`.
+- Use `-C target-feature=+crt-static` for the static runtime. cc-rs ignores
+  `Build::static_crt(true)` with clang's GNU-style driver.
+- `libz-ng-sys` 1.1.33 and earlier fail to link: zlib-ng names its library
+  `z-ng.lib` under clang's GNU-style driver, while `libz-ng-sys` asks for
+  `zlibstatic-ng` on every MSVC target.
+
 ## C and C++ dependencies
 
 Crates that compile C or C++ through `cc-rs`, `cmake`, or autotools need a

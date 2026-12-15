@@ -232,29 +232,7 @@ fn find_exe(target: &Target) -> Result<PathBuf> {
     if let Some(c) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) {
         return Ok(PathBuf::from(c));
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut best: Option<(u32, PathBuf)> = None;
-    for dir in std::env::split_paths(&path) {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            let stem = name.strip_suffix(".exe").unwrap_or(&name);
-            if let Some(v) = stem
-                .strip_prefix("clang-")
-                .and_then(|v| v.parse::<u32>().ok())
-                && best.as_ref().is_none_or(|b| v > b.0)
-            {
-                best = Some((v, e.path()));
-            }
-        }
-    }
-    if let Some((_, p)) = best {
-        return Ok(p);
-    }
-    if let Some(p) = crate::toolchain::which("clang") {
+    if let Some(p) = crate::toolchain::which_versioned("clang") {
         return Ok(p);
     }
     if let Some(p) = crate::toolchain::which("zig").or_else(python_ziglang) {
