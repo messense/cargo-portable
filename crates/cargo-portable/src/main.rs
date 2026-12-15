@@ -18,6 +18,7 @@ usage:
   cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
+  cargo portable <cc|c++> --target <target> [clang/gcc args]
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
@@ -62,6 +63,22 @@ options:
   --version <ver>      Select a specific SDK version (e.g. 15.4, 15, or MacOSX15.4.sdk)
   --catalog-url <url>  Override Apple's Software Update catalog URL
   --list               List available SDK packages from the catalog without downloading
+";
+
+const CC_USAGE: &str = "\
+Compile and link C or C++ for a target, as Cargo builds do
+
+usage:
+  cargo portable cc --target <target> [clang/gcc args]
+  cargo portable c++ --target <target> [clang/gcc args]
+
+Runs the same driver as the `cc` and `c++` wrappers that `cargo portable`
+gives Cargo, with the same sysroot, headers, and rust-lld link, for example:
+  cargo portable cc --target aarch64-unknown-linux-gnu.2.17 hello.c -o hello
+  cargo portable c++ --target x86_64-pc-windows-gnullvm hello.cpp -o hello.exe
+
+Every other argument goes to the driver. Pass exactly one target;
+universal2-apple-darwin is not supported here.
 ";
 
 const CARGO_COMMANDS: &[&str] = &[
@@ -110,6 +127,11 @@ enum CliAction {
     CargoPassthrough {
         subcommand: String,
         args: Vec<OsString>,
+    },
+    Cc {
+        target: Target,
+        args: Vec<OsString>,
+        cxx: bool,
     },
     Cargo {
         subcommand: String,
@@ -163,6 +185,9 @@ fn real_main() -> Result<ExitCode> {
             bindgen,
             manifest_path,
         } => print_env(targets, shell, cmake, bindgen, manifest_path),
+        CliAction::Cc { target, args, cxx } => {
+            cargo_portable::run_cc(&Toolchain::detect()?, &target, args, cxx)
+        }
         CliAction::CargoPassthrough { subcommand, args } => {
             let status = Command::new(cargo())
                 .arg(subcommand)
@@ -223,6 +248,8 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "sysroot" => parse_sysroot(args),
         "fetch-macos-sdk" => parse_fetch_macos_sdk(args),
         "env" => parse_env(args),
+        "cc" => parse_cc(args, false),
+        "c++" => parse_cc(args, true),
         c if CARGO_COMMANDS.contains(&c) => parse_cargo(c, args),
         other => bail!("unknown command `{other}`\n\n{USAGE}"),
     }
@@ -246,6 +273,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         "env" => Ok(CliAction::Help(ENV_USAGE)),
         "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
         "fetch-macos-sdk" => Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE)),
+        "cc" | "c++" => Ok(CliAction::Help(CC_USAGE)),
         c if CARGO_COMMANDS.contains(&c) => Ok(CliAction::CargoPassthrough {
             subcommand: c.to_string(),
             args: vec![OsString::from("--help")],
@@ -375,6 +403,44 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
         cmake,
         bindgen,
         manifest_path,
+    })
+}
+
+/// `cargo portable cc|c++`: take `--target` out and pass every other
+/// argument to the driver unchanged. A lone `-h`/`--help` prints our usage;
+/// with other arguments it reaches clang as usual.
+fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
+    if matches!(args.as_slice(), [a] if a == "-h" || a == "--help") {
+        return Ok(CliAction::Help(CC_USAGE));
+    }
+    let mut specs = Vec::new();
+    let mut rest = Vec::new();
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        if a == "--target" {
+            let v = it.next().context("--target needs a value")?;
+            specs.push(os_to_utf8(&v, "--target")?);
+        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
+            specs.push(os_to_utf8(v, "--target")?);
+        } else {
+            rest.push(a);
+        }
+    }
+    let (mut targets, universal) = expand_targets(&specs)?;
+    if universal {
+        bail!("{UNIVERSAL2} is not supported here; run once per macOS target");
+    }
+    let target = match (targets.pop(), targets.is_empty()) {
+        (Some(t), true) => t,
+        (None, _) => bail!(
+            "pass --target, for example --target aarch64-unknown-linux-gnu.2.17\n\n{CC_USAGE}"
+        ),
+        (Some(_), false) => bail!("pass exactly one --target"),
+    };
+    Ok(CliAction::Cc {
+        target,
+        args: rest,
+        cxx,
     })
 }
 
@@ -1094,6 +1160,67 @@ mod tests {
                 manifest_path: Some(PathBuf::from(raw_path)),
                 user_message_format: None,
             }
+        );
+    }
+
+    #[test]
+    fn parse_cli_cc_takes_target_anywhere_and_keeps_driver_args() {
+        assert_eq!(
+            parse_cli(os(&[
+                "portable",
+                "c++",
+                "hello.cpp",
+                "-o",
+                "hello.exe",
+                "--target=x86_64-pc-windows-gnullvm",
+                "-O2",
+            ]))
+            .unwrap(),
+            CliAction::Cc {
+                target: Target::parse("x86_64-pc-windows-gnullvm").unwrap(),
+                args: os(&["hello.cpp", "-o", "hello.exe", "-O2"]),
+                cxx: true,
+            }
+        );
+        assert_eq!(
+            parse_cli(os(&[
+                "cc",
+                "--target",
+                "aarch64-unknown-linux-gnu.2.17",
+                "-c",
+                "x.c"
+            ]))
+            .unwrap(),
+            CliAction::Cc {
+                target: Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap(),
+                args: os(&["-c", "x.c"]),
+                cxx: false,
+            }
+        );
+        assert_eq!(
+            parse_cli(os(&["cc", "--help"])).unwrap(),
+            CliAction::Help(CC_USAGE)
+        );
+        assert_eq!(
+            parse_cli(os(&["help", "c++"])).unwrap(),
+            CliAction::Help(CC_USAGE)
+        );
+        // With a target, --help goes to clang.
+        assert!(matches!(
+            parse_cli(os(&["cc", "--target=x86_64-unknown-linux-musl", "--help"])).unwrap(),
+            CliAction::Cc { args, .. } if args == os(&["--help"])
+        ));
+        assert!(parse_cli(os(&["cc", "x.c"])).is_err());
+        assert!(parse_cli(os(&["cc", "--target"])).is_err());
+        assert!(parse_cli(os(&["cc", "--target=universal2-apple-darwin", "x.c"])).is_err());
+        assert!(
+            parse_cli(os(&[
+                "cc",
+                "--target=x86_64-unknown-linux-musl",
+                "--target=aarch64-unknown-linux-musl",
+                "x.c",
+            ]))
+            .is_err()
         );
     }
 

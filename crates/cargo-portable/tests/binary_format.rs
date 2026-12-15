@@ -437,3 +437,51 @@ fn macos_macho_architecture_and_build_version() {
         );
     }
 }
+
+/// `cargo portable c++` builds and links a C++ program that throws and
+/// catches, pinned to glibc 2.17, and the result runs on the host.
+#[test]
+fn standalone_cxx_links_glibc_executable_that_catches() {
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    if !(cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && target_installed("x86_64-unknown-linux-gnu"))
+    {
+        eprintln!("skipping {spec}: needs an x86_64 Linux host with the target installed");
+        return;
+    }
+    let target = cargo_portable::Target::parse(spec).unwrap();
+    if !cross_sysroot::clang::find(&target).is_ok_and(|c| c.check_cxx_version(&target).is_ok()) {
+        eprintln!("skipping {spec}: no clang that can build libc++");
+        return;
+    }
+    let tmp = TempDir::new("standalone-cxx");
+    let src = tmp.path().join("hello.cpp");
+    let exe = tmp.path().join("hello");
+    fs::write(
+        &src,
+        "#include <cstdio>\n#include <stdexcept>\nint main() { try { throw std::runtime_error(\"caught\"); } \
+         catch (const std::exception &e) { std::puts(e.what()); } }\n",
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .args(["portable", "c++", "--target", spec])
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("spawn cargo-portable c++");
+    assert!(
+        out.status.success(),
+        "cargo portable c++ failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let bytes = fs::read(&exe).expect("read ELF");
+    let elf = ElfFile64::<Endianness>::parse(&*bytes).expect("parse ELF");
+    let max = elf_glibc_verneed_versions(&elf, &bytes).into_iter().max();
+    assert!(max.is_some_and(|v| v <= (2, 17, 0)), "max GLIBC {max:?}");
+
+    let run = Command::new(&exe).output().expect("run hello");
+    assert!(run.status.success(), "hello exited with {:?}", run.status);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "caught\n");
+}
