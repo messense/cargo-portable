@@ -555,7 +555,7 @@ fn standalone_cxx_links_glibc_executable_that_catches() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "caught\n");
 }
 
-/// `-Clink-arg=-fuse-ld=mold` (or wild) links with that linker instead of
+/// `-Clink-arg=-fuse-ld=mold` (or wild, or `--ld-path=`) links with that linker instead of
 /// rust-lld, with the same glibc 2.17 pin, and the binary runs.
 #[test]
 fn linux_glibc_links_with_mold_and_wild() {
@@ -566,13 +566,18 @@ fn linux_glibc_links_with_mold_and_wild() {
         eprintln!("skipping {spec}: needs an x86_64 Linux host with the target installed");
         return;
     }
-    for (linker, comment) in [("mold", "mold "), ("wild", "Wild ")] {
+    for (linker, flag, comment) in [
+        ("mold", "-fuse-ld=mold", "mold "),
+        // clang's spelling, which takes precedence over rustc's -fuse-ld=lld.
+        ("mold", "--ld-path=mold", "mold "),
+        ("wild", "-fuse-ld=wild", "Wild "),
+    ] {
         if Command::new(linker).arg("--version").output().is_err() {
             eprintln!("skipping {linker}: not on PATH");
             continue;
         }
         let tmp = TempDir::new(&format!("fuse-ld-{linker}"));
-        let flags = format!("-Clink-arg=-fuse-ld={linker}");
+        let flags = format!("-Clink-arg={flag}");
         let bin = build_hello(spec, tmp.path(), &[("RUSTFLAGS", &flags)]);
 
         let bytes = fs::read(&bin).expect("read ELF");

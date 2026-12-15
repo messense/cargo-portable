@@ -177,6 +177,8 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 ```
 
 The linker must be on `PATH`, or named by path (`-fuse-ld=/path/to/mold`).
+clang's `--ld-path=/path/to/mold` works too and, as in clang, takes
+precedence over `-fuse-ld=`.
 mold works on every Linux target; wild works on `x86_64`, `aarch64`,
 `riscv64gc`, and `loongarch64`. Other targets link with `rust-lld` and print
 a note. mold and wild cannot link LLVM bitcode, so cross-language LTO

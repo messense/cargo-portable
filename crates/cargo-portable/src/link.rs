@@ -167,6 +167,7 @@ fn is_driver_only(a: &str) -> bool {
             | "-static-libstdc++"
             | "-fno-use-linker-plugin"
     ) || a.starts_with("-fuse-ld=")
+        || a.starts_with("--ld-path=")
         || a.starts_with("--unwindlib=")
         || a.starts_with("--rtlib=")
         || a.starts_with("-B")
@@ -199,11 +200,16 @@ pub enum Linker<'a> {
 /// The linker a link uses, and a note when the link asked for one it cannot
 /// use. As with gcc and clang, the last `-fuse-ld=` wins, so a user's
 /// `-Clink-arg=-fuse-ld=mold` overrides the `-fuse-ld=lld` rustc passes.
-/// mold and wild run only for Linux targets, and wild only on the
-/// architectures it links correctly (on powerpc64le it writes binaries that
-/// crash); everything else links with rust-lld.
+/// As with clang, the last `--ld-path=` takes precedence over any
+/// `-fuse-ld=`. mold and wild run only for Linux targets, and wild only on
+/// the architectures it links correctly (on powerpc64le it writes binaries
+/// that crash); everything else links with rust-lld.
 pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Option<String>) {
-    let Some(requested) = args.iter().rev().find_map(|a| a.strip_prefix("-fuse-ld=")) else {
+    let last = |prefix: &str| args.iter().rev().find_map(|a| a.strip_prefix(prefix));
+    let Some((flag, requested)) = last("--ld-path=")
+        .map(|r| ("--ld-path", r))
+        .or_else(|| last("-fuse-ld=").map(|r| ("-fuse-ld", r)))
+    else {
         return (Linker::RustLld, None);
     };
     let name = Path::new(requested)
@@ -233,7 +239,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
             (Linker::Wild(requested, emulation), None)
         }
         _ => fallback(format!(
-            "-fuse-ld={requested} is not supported (use mold, wild, or lld)"
+            "{flag}={requested} is not supported (use mold, wild, or lld)"
         )),
     }
 }
@@ -941,6 +947,15 @@ mod tests {
             unsupported
         );
         assert_eq!(pick(x86, &["-fuse-ld=gold"]), unsupported);
+        // clang's --ld-path= wins over -fuse-ld= wherever it appears.
+        assert_eq!(
+            pick(x86, &["--ld-path=/usr/bin/mold", "-fuse-ld=lld"]),
+            (r#"Mold("/usr/bin/mold")"#.into(), false)
+        );
+        assert_eq!(
+            pick(x86, &["-fuse-ld=mold", "--ld-path=/usr/bin/ld.lld"]),
+            lld
+        );
     }
 
     #[test]

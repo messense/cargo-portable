@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed links with clang's `--ld-path=` (for example
+  `-Clink-arg=--ld-path=/usr/bin/mold`): it now selects mold or wild like
+  `-fuse-ld=`, taking precedence as in clang, instead of reaching `rust-lld`
+  as `unknown argument '--ld-path=...'`.
+
 ## 0.3.0
 
 - Added dynamic linking for musl targets: with

@@ -94,7 +94,8 @@ only to target artifacts, so host artifacts stay cached.
   bitcode version matches `rustc`'s LLVM version. Link lines over 4096 bytes
   are written to a temporary response file with POSIX or Windows quoting as
   required by `rust-lld`. For Linux targets, the last `-fuse-ld=mold` or
-  `-fuse-ld=wild` (overriding the `-fuse-ld=lld` rustc passes) runs that
+  `-fuse-ld=wild` (overriding the `-fuse-ld=lld` rustc passes), or the last
+  `--ld-path=`, which clang lets override any `-fuse-ld=`, runs that
   linker with the same GNU ld arguments instead; wild also gets `-m
   <emulation>`, since it otherwise assumes the host architecture, and runs
   only on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64` (it rejects
