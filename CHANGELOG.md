@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Added `cargo portable cc` and `cargo portable c++` to compile and link C
+  and C++ for a target outside Cargo with the same driver, sysroot, and
+  headers that Cargo builds use, for example
+  `cargo portable cc --target aarch64-unknown-linux-gnu.2.17 hello.c -o hello`.
+- Fixed C++ exceptions in executables linked by the `cc`/`c++` driver on
+  Linux and BSD (one-step builds, CMake, autoconf): ELF links now pass
+  `--eh-frame-hdr` as gcc does, so a thrown exception is no longer
+  `std::terminate`. Links done by `rustc` already passed it.
 - Added `cargo portable audit [--target <arch>-unknown-linux-gnu.<glibc>] <file>...`
   to report an ELF file's architecture, interpreter, direct dependencies, and
   minimum glibc, and to fail with the offending symbols when it exceeds the

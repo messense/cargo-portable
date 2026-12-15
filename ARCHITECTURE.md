@@ -29,6 +29,12 @@ For each target, `Setup::prepare` writes a wrapper directory under
   path, zig builtins path, and version line.
 - A `toolchain.cmake` file for `env --cmake`.
 
+`cargo portable cc` and `cargo portable c++` skip the wrapper directory.
+`run_cc` in [`crates/cargo-portable/src/lib.rs`](crates/cargo-portable/src/lib.rs)
+prepares the same sysroot, resolves clang the same way, builds the same
+in-memory `Config`, and calls the same driver. Their output therefore
+matches the wrappers', byte for byte.
+
 Pre-resolving `rustc`, `rust-lld`, and `clang` into `config` keeps the
 per-compile wrapper overhead around 1.4 ms per call instead of spawning
 `rustc` or scanning `PATH` on every C/C++ file.
@@ -77,7 +83,9 @@ only to target artifacts, so host artifacts stay cached.
   unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
   (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). Default
   flags stay deterministic and overridable: Linux ELF adds `--build-id=sha1`
-  (unless `--build-id*` or `-r` is given), `riscv64gc` adds
+  (unless `--build-id*` or `-r` is given), ELF executables and shared
+  libraries get `--eh-frame-hdr` as with gcc (without it, C++ exceptions
+  terminate), `riscv64gc` adds
   `--plugin-opt=-target-abi=lp64d` for LTO, glibc and BSD skip their default
   `--dynamic-linker` when the caller passes an explicit one, MinGW adds
   `--no-insert-timestamp`, and macOS adds `-headerpad_max_install_names` and

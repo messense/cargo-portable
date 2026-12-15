@@ -128,6 +128,23 @@ build commands directly).
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.
 
+### Compile C and C++ without Cargo
+
+`cargo portable cc` and `cargo portable c++` run the same C and C++ driver
+that Cargo builds use, with the same sysroot, headers, `libc++`, and
+`rust-lld` link, for one `--target`:
+
+```sh
+cargo portable cc --target aarch64-unknown-linux-gnu.2.17 hello.c -o hello
+cargo portable c++ --target x86_64-pc-windows-gnullvm hello.cpp -o hello.exe
+cargo portable cc --target aarch64-apple-darwin -c util.c -o util.o
+```
+
+Every argument other than `--target` goes to the driver, which accepts the
+usual gcc and clang flags (`-c`, `-I`, `-D`, `-L`, `-l`, `-Wl,...`). For
+build systems that need a compiler path, such as CMake or `./configure`, use
+the `CC_<target>` and `CXX_<target>` wrappers from `cargo portable env`.
+
 ## Supported targets
 
 | Targets | Notes |

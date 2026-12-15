@@ -414,6 +414,15 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     {
         out.push("--build-id=sha1".into());
     }
+    // gcc and clang always pass this for ELF; without PT_GNU_EH_FRAME the
+    // unwinder cannot find .eh_frame and C++ throws terminate. rustc passes
+    // it on its own links.
+    if matches!(env.target.libc, Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..))
+        && !relocatable
+        && !user.iter().any(|a| a == "--eh-frame-hdr")
+    {
+        out.push("--eh-frame-hdr".into());
+    }
     if env.target.arch() == "riscv64gc"
         && !relocatable
         && !user.iter().any(|a| a.contains("target-abi"))
@@ -847,6 +856,7 @@ mod tests {
                 "/sr/crtbeginS.o",
                 "-L/sr",
                 "--build-id=sha1",
+                "--eh-frame-hdr",
                 "x.o",
                 "--as-needed",
                 "-z",
@@ -1179,6 +1189,32 @@ mod tests {
                 );
             }
         }
+
+        // ELF executables get --eh-frame-hdr once, as gcc adds it; -r does not.
+        for spec in [
+            "x86_64-unknown-linux-gnu.2.28",
+            "x86_64-unknown-linux-musl",
+            "x86_64-unknown-freebsd",
+        ] {
+            let t = Target::parse(spec).unwrap();
+            let env = env_for(&t);
+            for args in [s(&["x.o", "-o", "out"]), s(&["-Wl,--eh-frame-hdr", "x.o"])] {
+                let out = lld_args(&env, &args).unwrap();
+                let n = out.iter().filter(|a| *a == "--eh-frame-hdr").count();
+                assert_eq!(n, 1, "{spec} {args:?}: {out:?}");
+            }
+            let reloc = lld_args(&env, &s(&["-r", "x.o"])).unwrap();
+            assert!(
+                !reloc.contains(&"--eh-frame-hdr".into()),
+                "{spec}: {reloc:?}"
+            );
+        }
+        let mingw = lld_args(
+            &env_for(&Target::parse("x86_64-pc-windows-gnullvm").unwrap()),
+            &s(&["x.o"]),
+        )
+        .unwrap();
+        assert!(!mingw.contains(&"--eh-frame-hdr".into()));
 
         // MinGW: --no-insert-timestamp unless overridden or -r.
         let mingw = Target::parse("x86_64-pc-windows-gnullvm").unwrap();

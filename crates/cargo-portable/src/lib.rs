@@ -74,6 +74,16 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
     }
 }
 
+/// Run the `cc` (or, with `cxx`, `c++`) driver for `target` without a
+/// wrapper directory. It prepares the same sysroot and resolves the same
+/// clang as [`Setup::prepare`], so it builds what the wrapper would.
+pub fn run_cc(tc: &Toolchain, target: &Target, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
+    let sysroot = cross_sysroot::prepare(tc, target)?;
+    let clang = cross_sysroot::clang::find(target).ok();
+    let config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
+    cc::run(&config, args, cxx)
+}
+
 /// If the current process was invoked via one of the wrapper links (`cc`,
 /// `c++`, `ar`, `ranlib`), run that tool and return `Ok(Some(code))`.
 pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
