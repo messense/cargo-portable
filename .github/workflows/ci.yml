@@ -74,10 +74,13 @@ jobs:
       - name: Map Visual Studio and the Windows SDK to the xwin layout
         shell: pwsh
         run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual Studio with x86/x64 tools not found' }
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch amd64 -HostArch amd64
           $root = "$env:RUNNER_TEMP\msvc-sdk"
-          $vc = $env:VCToolsInstallDir
+          # The runner's clang 20 cannot compile the latest VS 2026 STL.
+          $vc = (Get-ChildItem "$vs\VC\Tools\MSVC" -Directory -Filter '14.44.*' | Sort-Object Name -Descending | Select-Object -First 1).FullName
+          if (!$vc) { throw 'MSVC 14.44 toolset not found' }
           $kits = $env:WindowsSdkDir
           $version = $env:WindowsSDKVersion.TrimEnd('\')
           New-Item -ItemType Directory -Path "$root\crt\lib", "$root\sdk\lib\um", "$root\sdk\lib\ucrt"
@@ -218,6 +221,7 @@ jobs:
       - name: Cross-link MSVC executables with resources without the Microsoft SDK
         if: matrix.host == 'linux-1'
         run: |
+          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
           sudo apt-get install -y -qq --no-install-recommends llvm-20 ninja-build
           scripts/check-msvc.sh
       - run: scripts/ci-test.sh ${{ matrix.zig && 'build-c' || 'build' }} "binaries/${{ matrix.host }}"
