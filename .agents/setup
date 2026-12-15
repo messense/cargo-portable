@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Prepare an Amp orb to build, lint, and cross test cargo-portable, and warm
-# the caches so the snapshot starts with everything downloaded and compiled.
+# Prepare an Amp orb to build, lint, and cross test cargo-portable.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -66,7 +65,7 @@ while read -r arch repo lib; do
     [[ -x $centos7/$arch/$lib/ld-2.17.so ]] && continue
     mkdir -p "$centos7/$arch"
     for p in glibc-2.17-317.el7 libgcc-4.8.5-44.el7; do
-        curl -sSfL --retry 3 "https://vault.centos.org/$repo/Packages/$p.$arch.rpm" |
+        curl -sSfL --compressed --retry 3 "https://vault.centos.org/$repo/Packages/$p.$arch.rpm" |
             (cd "$centos7/$arch" && rpm2cpio | cpio -idm --quiet)
     done
     test -x "$centos7/$arch/$lib/ld-2.17.so"
@@ -80,27 +79,41 @@ EOF
 done_step
 
 step "C/C++ header pack"
-# Built like CI does, from the zig release pinned in data.rs, and checked
-# against the pinned sha256s. $CARGO_PORTABLE_DATA points here.
 data_rs=crates/cross-sysroot/src/data.rs
 pack_version=$(sed -n 's/^pub const PACK_VERSION: &str = "\([^"]*\)";$/\1/p' "$data_rs")
 pack_dir=$HOME/.cache/cargo-portable-pack
+download_pack() {
+    local base part asset
+    base=$(sed -n '/^pub const BASE_URL:/{n;s/^ *"\([^"]*\)";$/\1/p;}' "$data_rs")
+    while read -r part _; do
+        asset="cross-sysroot-data-$pack_version-$part.tar.xz"
+        curl -fsSL --compressed --max-time 30 "$base/$asset" -o "$stage/$asset" || return 1
+    done < <(sed -n '/^pub const PARTS/,/^];/s/^ *"\([^"]*\)",$/\1/p' "$data_rs" | paste - -)
+    scripts/check-header-pack.sh "$stage"
+}
 if ! scripts/check-header-pack.sh "$pack_dir" >/dev/null 2>&1; then
+    # Local packs are trusted by cargo-portable. Verify before publishing them.
+    stage=$(mktemp -d "$pack_dir.XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    if ! download_pack; then
+        echo "No verified release pack available; building from Zig"
+        python3 -I scripts/build-header-pack.py "$pack_version" "$stage"
+        scripts/check-header-pack.sh "$stage"
+    fi
     rm -rf "$pack_dir"
-    python3 -I scripts/build-header-pack.py "$pack_version" "$pack_dir"
-    scripts/check-header-pack.sh "$pack_dir"
+    mv "$stage" "$pack_dir"
+    trap - EXIT
 fi
 done_step
 
-step "Fixture dependencies"
+step "Workspace and fixture dependencies"
+cargo fetch --locked -q
 for f in tests/fixtures/*/Cargo.lock; do
     (cd "$(dirname "$f")" && cargo fetch --locked -q)
 done
 done_step
 
-step "Workspace build (debug, release, clippy)"
-cargo build --workspace --all-targets --locked
-cargo test --workspace --locked --no-run
-cargo clippy --workspace --all-targets --locked
+# scripts/ci-test.sh expects the release binary. Leave debug builds and linting to CI or the caller.
+step "Workspace build (release)"
 cargo build --release --locked
 done_step
