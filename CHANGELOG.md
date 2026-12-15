@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed C++ exceptions in executables linked by the `cc`/`c++` driver on
+  Linux and BSD (one-step builds, CMake, autoconf): ELF links now pass
+  `--eh-frame-hdr` as gcc does, so a thrown exception is no longer
+  `std::terminate`. Links done by `rustc` already passed it.
+
 ## 0.2.0
 
 - Added WASI C++ support (`libc++` and `libc++abi` built with

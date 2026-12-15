@@ -76,7 +76,9 @@ only to target artifacts, so host artifacts stay cached.
   unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
   (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). Default
   flags stay deterministic and overridable: Linux ELF adds `--build-id=sha1`
-  (unless `--build-id*` or `-r` is given), `riscv64gc` adds
+  (unless `--build-id*` or `-r` is given), ELF executables and shared
+  libraries get `--eh-frame-hdr` as with gcc (without it, C++ exceptions
+  terminate), `riscv64gc` adds
   `--plugin-opt=-target-abi=lp64d` for LTO, glibc and BSD skip their default
   `--dynamic-linker` when the caller passes an explicit one, MinGW adds
   `--no-insert-timestamp`, and macOS adds `-headerpad_max_install_names` and
