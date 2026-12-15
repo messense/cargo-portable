@@ -58,6 +58,10 @@ pub enum Libc {
     Musl,
     Darwin,
     Mingw,
+    /// `*-pc-windows-msvc`: Microsoft's Visual C++ runtime and Windows SDK,
+    /// fetched from Microsoft or supplied by the user (see
+    /// [`crate::msvc_sdk`]).
+    Msvc,
     /// `wasm32-wasip*`: wasi-libc from rustup's self-contained files.
     Wasi,
     /// A BSD at a release (`major`, `minor`): the oldest one its binaries
@@ -580,11 +584,13 @@ impl Target {
             Libc::Darwin
         } else if triple.ends_with("-pc-windows-gnu") || triple.ends_with("-pc-windows-gnullvm") {
             Libc::Mingw
+        } else if triple.ends_with("-pc-windows-msvc") {
+            Libc::Msvc
         } else if triple.starts_with("wasm32-wasip") {
             Libc::Wasi
         } else {
             bail!(
-                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, *-apple-darwin, *-pc-windows-gnu[llvm], wasm32-wasip* and *-unknown-{{freebsd,netbsd}}[.version]"
+                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, *-apple-darwin, *-pc-windows-{{gnu,gnullvm,msvc}}, wasm32-wasip* and *-unknown-{{freebsd,netbsd}}[.version]"
             );
         };
         Ok(Self {
@@ -680,9 +686,11 @@ impl Target {
         self.triple == "wasm32-wasip1-threads"
     }
 
-    /// The part of the header pack with the target's C headers.
+    /// The part of the header pack with the target's C headers. MSVC
+    /// targets have none: their headers come with the MSVC SDK.
     pub fn pack_part(&self) -> &'static str {
         match self.libc {
+            Libc::Msvc => "msvc",
             Libc::Glibc(_) | Libc::Musl => "linux",
             Libc::Darwin => "darwin",
             Libc::Mingw => "windows",
@@ -741,7 +749,10 @@ mod tests {
         );
         assert!(Target::parse("aarch64-apple-darwin.2.17").is_err());
         assert!(Target::parse("x86_64-unknown-linux-gnu.2").is_err());
-        assert!(Target::parse("x86_64-pc-windows-msvc").is_err());
+        let msvc = Target::parse("aarch64-pc-windows-msvc").unwrap();
+        assert_eq!(msvc.libc, Libc::Msvc);
+        assert_eq!(msvc.clang_triple(), "aarch64-pc-windows-msvc");
+        assert!(Target::parse("x86_64-pc-windows-msvc.10").is_err());
         let t = Target::parse("x86_64-unknown-freebsd").unwrap();
         assert_eq!(t.bsd_version(), Some((14, 0)));
         assert_eq!(t.clang_triple(), "x86_64-unknown-freebsd14.0");

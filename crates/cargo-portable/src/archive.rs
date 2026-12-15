@@ -13,16 +13,24 @@ use cross_sysroot::{Libc, ar};
 use crate::wrapper::Config;
 
 fn kind(config: &Config) -> ar::Kind {
-    if config.target.libc == Libc::Darwin {
-        ar::Kind::Darwin
-    } else {
-        ar::Kind::Gnu
+    match config.target.libc {
+        Libc::Darwin => ar::Kind::Darwin,
+        Libc::Msvc => ar::Kind::Coff,
+        _ => ar::Kind::Gnu,
     }
 }
 
 pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     // CMake passes long member lists in @response files.
     let args = crate::link::expand_response_files(args)?;
+    if config.target.libc == Libc::Msvc
+        && let Some(out) = args.iter().find_map(|a| {
+            let lower = a.to_ascii_lowercase();
+            (lower.starts_with("-out:") || lower.starts_with("/out:")).then(|| &a[5..])
+        })
+    {
+        return lib(config, Path::new(out), &args);
+    }
     // Skip llvm-ar style options such as --format=gnu or -D before the op.
     let mut it = args
         .iter()
@@ -84,6 +92,30 @@ pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
         's' => ar::write(path, &existing()?, kind(config))?,
         _ => bail!("ar: unsupported operation `{ops}`"),
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `lib.exe -out:<archive> [options] <inputs>`, the form cc-rs uses for
+/// MSVC targets with any archiver not named `llvm-ar`. Inputs are objects
+/// and archives, whose members are added, as when cc-rs passes the
+/// archive it is appending to. Options start with `-`, or with `/` (and do
+/// not name an existing file, since Unix paths start with `/` too).
+fn lib(config: &Config, out: &Path, args: &[String]) -> Result<ExitCode> {
+    let mut members = Vec::new();
+    for a in args {
+        let path = Path::new(a);
+        if a.starts_with('-') || (a.starts_with('/') && !path.is_file()) {
+            continue;
+        }
+        let data = fs::read(path).with_context(|| format!("lib: {a}"))?;
+        if data.starts_with(b"!<arch>\n") {
+            members.extend(ar::read(path)?);
+        } else {
+            let name = path.file_name().context("bad member path")?;
+            members.push((name.to_string_lossy().into_owned(), data));
+        }
+    }
+    ar::write(out, &members, kind(config))?;
     Ok(ExitCode::SUCCESS)
 }
 

@@ -4,6 +4,7 @@
 # usage: scripts/ci-test.sh build <out dir>        build every fixture for every target and
 #                                                   copy the results to <out dir>
 #        scripts/ci-test.sh build-c <out dir>      the same for the C and C++ fixtures only
+#        scripts/ci-test.sh build-msvc <out dir>   build Windows fixtures with the MSVC SDK
 #        scripts/ci-test.sh build-corpus <out dir> build the real-world -sys crate corpus
 #        scripts/ci-test.sh run <dir>...            run each binary this host can run
 #
@@ -458,6 +459,19 @@ build() {
     fi
 }
 
+# Only the MSVC job has an SDK. Keep bindgen mandatory on both architectures.
+build_msvc() {
+    local out=${1:?usage: $0 build-msvc <out dir>} t
+    local tools="$(dirname "${CARGO_PORTABLE_BIN:-$root/target/release/cargo-portable}"):$PATH"
+    mkdir -p "$out"
+    for t in x86_64-pc-windows-msvc i686-pc-windows-msvc; do
+        build_one hello "$t" "$tools" "$out"
+        build_one ctest "$t" "$tools" "$out"
+        build_one cpptest "$t" "$tools" "$out"
+        build_bindgen "$t" "$tools" "$out"
+    done
+}
+
 # build_corpus <out dir>: build tests/corpus across CORPUS_TARGETS (uses full
 # host PATH since openssl-src needs perl/make and aws-lc-sys needs cmake).
 build_corpus() {
@@ -698,9 +712,10 @@ shift || true
 case $cmd in
 build) build "$@" ;;
 build-c) build "${1:-}" c ;;
+build-msvc) build_msvc "$@" ;;
 build-corpus) build_corpus "$@" ;;
 run) run "$@" ;;
-*) echo "usage: $0 build|build-c|build-corpus <out dir> | run <dir>..." >&2; exit 2 ;;
+*) echo "usage: $0 build|build-c|build-msvc|build-corpus <out dir> | run <dir>..." >&2; exit 2 ;;
 esac
 
 if ((failures > 0)); then

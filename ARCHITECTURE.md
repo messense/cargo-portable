@@ -23,7 +23,7 @@ For each target, `Setup::prepare` writes a wrapper directory under
 `target/cargo-portable/<target>/` containing:
 
 - Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
-  executable named `cc`, `c++`, `ar`, `ranlib`, and `wasm-ld`.
+  executable named `cc`, `c++`, `ar`, `ranlib`, `wasm-ld`, and `lld-link`.
 - For `*-windows-gnu`, a shared `target/cargo-portable/bin/` with a link
   named `<arch>-w64-mingw32-dlltool` (`dlltool.exe` on Windows hosts), the
   name rustc looks up for raw-dylib imports. It is appended to `PATH`, so a
@@ -241,6 +241,46 @@ verifies its `.sha256` file.
   `rust-lld -flavor link /lib /def:` from the preprocessed mingw-w64 `.def`
   files in the `windows` header pack part. An empty `libuuid.a` satisfies
   CMake's default `-luuid`.
+
+### Windows MSVC (`windows-msvc`)
+
+[`crates/cross-sysroot/src/msvc_sdk.rs`](crates/cross-sysroot/src/msvc_sdk.rs)
+implements `cargo portable fetch-msvc-sdk` the way `xwin` does, in about 600
+lines and with no external tools. It reads Visual Studio's release channel
+(`aka.ms/vs/18/stable/channel`) and package manifest, then downloads, per
+architecture, the Visual C++ runtime headers and libraries (`Desktop` and
+`Store` VSIX packages, which are zip archives) and the Windows SDK and
+Universal CRT MSI installers. `msi` reads each installer's `Directory`,
+`Component`, `File`, and `Media` tables to map files to cabinets, so only the
+cabinets holding wanted files are fetched. Cabinets are MSZIP, and every
+folder is inflated once, front to back, with `miniz_oxide` (the `cab` crate
+restarts a folder for every file, which takes minutes for the SDK's 1,600
+headers). Every payload is checked against the manifest's SHA-256. Debug
+runtime libraries and C++/WinRT headers are skipped. Libraries are written
+lowercase, with hard links for the `Kernel32.lib` and `KERNEL32.lib`
+spellings objects name. The result uses `xwin splat`'s layout under
+`cache/msvc-sdk/<crt>_<sdk>-<arch>`, and `cache/msvc-sdk/current` names the
+versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
+
+- Compiles use `--target=<arch>-pc-windows-msvc`, the SDK's five include
+  directories as `-internal-isystem`, and on non-Windows hosts a cached
+  case-insensitive VFS overlay over them. The wrapper adds
+  `-fms-runtime-lib=dll` (or `static` under `+crt-static`), since clang
+  otherwise compiles for `/MT` while Rust links `/MD`. C++ uses Microsoft's
+  STL, so no `libc++` is built and `CXXSTDLIB_<t>` is not set.
+- `CARGO_TARGET_<T>_LINKER` is the `lld-link` wrapper. rustc passes it
+  link.exe-style arguments; it runs `rust-lld -flavor link` with them plus
+  `/Brepro`, `/ignore:4099`, and the SDK's `/libpath:`s. gcc-style link lines
+  from CMake or one-step `cc x.c -o x.exe` go through `cc` and are translated
+  to `lld-link` options, with `msvcrt` (or `libcmt`) and `oldnames` as
+  default libraries. Response files use Windows quoting.
+- `ar` writes COFF archives and also accepts cc-rs's `lib.exe`-style
+  `-out:<lib> <objects>` form, which cc-rs uses for every MSVC archiver not
+  named `llvm-ar`.
+- Build commands always export `CMAKE_TOOLCHAIN_FILE_<t>` and
+  `CMAKE_GENERATOR_<t>=Ninja` for MSVC targets: cmake-rs otherwise looks for
+  Visual Studio, and CMake's Windows-clang support needs the toolchain file's
+  `CMAKE_RC_COMPILER` and `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`.
 
 ### WASI
 

@@ -18,6 +18,7 @@ usage:
   cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
+  cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [clang/gcc args]
   cargo portable audit [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
 
@@ -26,6 +27,7 @@ targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          wasm32-wasip1, wasm32-wasip2,
          <arch>-apple-darwin, {x86_64,i686}-pc-windows-gnu,
          {x86_64,aarch64}-pc-windows-gnullvm,
+         {x86_64,aarch64,i686}-pc-windows-msvc (after fetch-msvc-sdk),
          universal2-apple-darwin (builds both macOS targets; `build` merges
          them into target/universal2-apple-darwin)
 ";
@@ -64,6 +66,26 @@ options:
   --version <ver>      Select a specific SDK version (e.g. 15.4, 15, or MacOSX15.4.sdk)
   --catalog-url <url>  Override Apple's Software Update catalog URL
   --list               List available SDK packages from the catalog without downloading
+";
+
+const FETCH_MSVC_SDK_USAGE: &str = "\
+Fetch Microsoft's Visual C++ runtime and Windows SDK, which
+*-pc-windows-msvc targets build with, from Microsoft's Visual Studio servers
+
+usage:
+  cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
+
+The files come under the Visual Studio Build Tools license, which asks to be
+accepted first. Builds then use the SDK this fetched last for their
+architecture; set CARGO_PORTABLE_MSVC_SDK to use another one, such as an
+`xwin splat` output. Prints each fetched SDK's path to stdout.
+
+options:
+  --accept-license     Accept Microsoft's license without asking
+  --arch <arch>        x86_64 (default), aarch64, or i686; repeat or separate with commas
+  --crt-version <ver>  Pin the Visual C++ runtime (e.g. 14.44); default: 14.51, the newest clang 20 can use
+  --sdk-version <ver>  Pin the Windows SDK (e.g. 10.0.26100); default: the newest
+  --list               List the available versions without downloading them
 ";
 
 const CC_USAGE: &str = "\
@@ -135,6 +157,13 @@ enum CliAction {
         catalog_url: Option<String>,
         list: bool,
     },
+    FetchMsvcSdk {
+        arches: Vec<String>,
+        crt_version: Option<String>,
+        sdk_version: Option<String>,
+        accept_license: bool,
+        list: bool,
+    },
     Env {
         targets: Vec<Target>,
         shell: Shell,
@@ -197,6 +226,13 @@ fn real_main() -> Result<ExitCode> {
             catalog_url,
             list,
         } => run_fetch_macos_sdk(version, catalog_url, list),
+        CliAction::FetchMsvcSdk {
+            arches,
+            crt_version,
+            sdk_version,
+            accept_license,
+            list,
+        } => run_fetch_msvc_sdk(arches, crt_version, sdk_version, accept_license, list),
         CliAction::Env {
             targets,
             shell,
@@ -267,6 +303,7 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "sysroot" => parse_sysroot(args),
         "audit" => parse_audit(args),
         "fetch-macos-sdk" => parse_fetch_macos_sdk(args),
+        "fetch-msvc-sdk" => parse_fetch_msvc_sdk(args),
         "env" => parse_env(args),
         "cc" => parse_cc(args, false),
         "c++" => parse_cc(args, true),
@@ -294,6 +331,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
         "audit" => Ok(CliAction::Help(AUDIT_USAGE)),
         "fetch-macos-sdk" => Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE)),
+        "fetch-msvc-sdk" => Ok(CliAction::Help(FETCH_MSVC_SDK_USAGE)),
         "cc" | "c++" => Ok(CliAction::Help(CC_USAGE)),
         c if CARGO_COMMANDS.contains(&c) => Ok(CliAction::CargoPassthrough {
             subcommand: c.to_string(),
@@ -406,6 +444,61 @@ fn parse_fetch_macos_sdk(args: Vec<OsString>) -> Result<CliAction> {
     Ok(CliAction::FetchMacosSdk {
         version,
         catalog_url,
+        list,
+    })
+}
+
+fn parse_fetch_msvc_sdk(args: Vec<OsString>) -> Result<CliAction> {
+    let (mut arches, mut crt_version, mut sdk_version) = (Vec::new(), None, None);
+    let (mut accept_license, mut list) = (false, false);
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let mut value = |flag: &str| -> Result<Option<String>> {
+            let v = if a == flag {
+                it.next().with_context(|| format!("{flag} needs a value"))?
+            } else if let Some(v) = strip_os_prefix(&a, &format!("{flag}=")) {
+                v.to_os_string()
+            } else {
+                return Ok(None);
+            };
+            let s = os_to_utf8(&v, flag)?;
+            if s.is_empty() {
+                bail!("{flag} needs a value");
+            }
+            Ok(Some(s))
+        };
+        if a == "-h" || a == "--help" {
+            return Ok(CliAction::Help(FETCH_MSVC_SDK_USAGE));
+        } else if a == "--accept-license" {
+            accept_license = true;
+        } else if a == "--list" {
+            list = true;
+        } else if let Some(v) = value("--arch")? {
+            arches.extend(v.split(',').filter(|a| !a.is_empty()).map(String::from));
+        } else if let Some(v) = value("--crt-version")? {
+            crt_version = Some(v);
+        } else if let Some(v) = value("--sdk-version")? {
+            sdk_version = Some(v);
+        } else {
+            bail!(
+                "unexpected argument `{}` for `fetch-msvc-sdk`\n\n{FETCH_MSVC_SDK_USAGE}",
+                a.to_string_lossy()
+            );
+        }
+    }
+    for a in &arches {
+        if !matches!(a.as_str(), "x86_64" | "aarch64" | "i686") {
+            bail!("--arch `{a}` is not one of x86_64, aarch64, or i686");
+        }
+    }
+    if arches.is_empty() {
+        arches.push("x86_64".into());
+    }
+    Ok(CliAction::FetchMsvcSdk {
+        arches,
+        crt_version,
+        sdk_version,
+        accept_license,
         list,
     })
 }
@@ -768,6 +861,60 @@ fn run_fetch_macos_sdk(
     );
     let sdk = cross_sysroot::macos_sdk::fetch(version.as_deref(), catalog_url.as_deref())?;
     println!("{}", sdk.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_fetch_msvc_sdk(
+    arches: Vec<String>,
+    crt_version: Option<String>,
+    sdk_version: Option<String>,
+    accept_license: bool,
+    list: bool,
+) -> Result<ExitCode> {
+    use cross_sysroot::msvc_sdk;
+    use std::io::IsTerminal;
+    if list {
+        let packages = msvc_sdk::Packages::load()?;
+        let default = packages.default_crt_version();
+        println!("Visual C++ runtime versions:");
+        for v in packages.crt_versions() {
+            let mark = if Some(&v) == default.as_ref() {
+                " (default)"
+            } else {
+                ""
+            };
+            println!("  {v}{mark}");
+        }
+        println!("Windows SDK versions:");
+        for (i, v) in packages.sdk_versions().iter().enumerate() {
+            println!("  {v}{}", if i == 0 { " (default)" } else { "" });
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !accept_license {
+        let question = format!(
+            "The Visual C++ runtime and Windows SDK come under Microsoft's license at\n  {}\n",
+            msvc_sdk::LICENSE_URL
+        );
+        if !std::io::stdin().is_terminal() {
+            bail!("{question}Pass --accept-license to accept it.");
+        }
+        eprint!("{question}Do you accept it (yes/no)? ");
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if answer.trim() != "yes" {
+            bail!("the license was not accepted");
+        }
+    }
+    let packages = msvc_sdk::Packages::load()?;
+    for root in msvc_sdk::fetch(
+        &packages,
+        &arches,
+        crt_version.as_deref(),
+        sdk_version.as_deref(),
+    )? {
+        println!("{}", root.display());
+    }
     Ok(ExitCode::SUCCESS)
 }
 

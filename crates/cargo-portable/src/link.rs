@@ -225,7 +225,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         )
     };
     match name {
-        "lld" | "rust-lld" => (Linker::RustLld, None),
+        "lld" | "rust-lld" | "lld-link" => (Linker::RustLld, None),
         "mold" | "wild" if !linux => fallback(format!("{name} is used only for Linux targets")),
         "mold" => (Linker::Mold(requested), None),
         "wild" => {
@@ -251,7 +251,93 @@ pub fn lld_args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         Libc::Mingw => mingw(env, args),
         Libc::Darwin => darwin(env, args),
         Libc::Wasi => wasi(env, args),
+        Libc::Msvc => msvc(env, args),
     }
+}
+
+/// Whether MSVC code links the static runtime (`libcmt`) rather than the
+/// DLL one (`msvcrt`): asked for on the command line as clang does, or by
+/// `-C target-feature=+crt-static`, which Cargo tells build scripts in
+/// `CARGO_CFG_TARGET_FEATURE`.
+pub fn msvc_static_crt(args: &[String]) -> bool {
+    if let Some(a) = args
+        .iter()
+        .rev()
+        .find_map(|a| a.strip_prefix("-fms-runtime-lib="))
+    {
+        return a.starts_with("static");
+    }
+    std::env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"))
+}
+
+/// The SDK's library directories, as `lld-link` options.
+pub fn msvc_libpaths(env: &LinkEnv) -> Result<Vec<String>> {
+    let root = env.sysroot.context("no MSVC SDK")?;
+    Ok(cross_sysroot::msvc_sdk::lib_dirs(root, env.target)?
+        .into_iter()
+        .map(|d| format!("/libpath:{}", d.display()))
+        .collect())
+}
+
+/// A gcc-style link line, as CMake and one-step `cc x.c -o x.exe` builds
+/// give clang for MSVC targets, as `lld-link` options. As with clang, the
+/// default libraries are the C runtime and `oldnames`.
+fn msvc(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = ["-flavor", "link", "/nologo", "/Brepro", "/ignore:4099"]
+        .map(String::from)
+        .into();
+    let lib = |l: &str| {
+        if l.to_ascii_lowercase().ends_with(".lib") {
+            l.to_string()
+        } else {
+            format!("{l}.lib")
+        }
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let a = a.as_str();
+        if let Some(rest) = a.strip_prefix("-Wl,") {
+            out.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
+        } else if a == "-Xlinker" {
+            out.extend(it.next().cloned());
+        } else if a == "-o" {
+            out.push(format!("/out:{}", it.next().context("-o needs a value")?));
+        } else if a == "-L" {
+            out.push(format!(
+                "/libpath:{}",
+                it.next().context("-L needs a value")?
+            ));
+        } else if a == "-l" {
+            out.push(lib(it.next().context("-l needs a value")?));
+        } else if a == "-target" || a == "--target" {
+            it.next();
+        } else if a == "-shared" {
+            out.push("/dll".into());
+        } else if a == "-mwindows" || a == "-mconsole" {
+            out.push(format!("/subsystem:{}", &a[2..]));
+        } else if let Some(o) = a.strip_prefix("-o") {
+            out.push(format!("/out:{o}"));
+        } else if let Some(d) = a.strip_prefix("-L") {
+            out.push(format!("/libpath:{d}"));
+        } else if let Some(l) = a.strip_prefix("-l") {
+            out.push(lib(l));
+        } else if !a.starts_with('-') {
+            // Objects, archives, and import libraries such as kernel32.lib.
+            out.push(a.to_string());
+        }
+        // Other driver options (-O2, -g, -fuse-ld=lld-link, ...) do not
+        // reach the linker.
+    }
+    out.extend(msvc_libpaths(env)?);
+    if defaults(args).1 {
+        let crt = if msvc_static_crt(args) {
+            "libcmt"
+        } else {
+            "msvcrt"
+        };
+        out.extend([format!("/defaultlib:{crt}"), "/defaultlib:oldnames".into()]);
+    }
+    Ok(out)
 }
 
 /// Generic gcc → GNU ld translation shared by ELF and MinGW.
@@ -936,6 +1022,63 @@ mod tests {
             response_file(&args, true),
             "\"a b\"\n\"C:\\dir\\\\\"\n\"say \\\"hi\\\"\"\n\"\"\n\"plain\"\n"
         );
+    }
+
+    #[test]
+    fn msvc_gnu_link_lines_become_lld_link_options() {
+        let target = Target::parse("aarch64-pc-windows-msvc").unwrap();
+        let env = LinkEnv {
+            target: &target,
+            sysroot: Some(Path::new("/sdk")),
+            sdkroot: None,
+            rust_libdir: Path::new("/rust/lib"),
+            extra_lib_dirs: vec![],
+            late_lib_dirs: vec![],
+            cxx: false,
+        };
+        // CMake's link line for Windows clang.
+        let cmake = s(&[
+            "-fuse-ld=lld-link",
+            "-nostartfiles",
+            "-nostdlib",
+            "-O2",
+            "main.obj",
+            "-o",
+            "app.exe",
+            "-Xlinker",
+            "/MANIFEST:EMBED",
+            "-Wl,/subsystem:console,/version:0.0",
+            "-L",
+            "dep",
+            "-lkernel32",
+            "-l",
+            "util.lib",
+            "libz.a",
+        ]);
+        assert_eq!(
+            lld_args(&env, &cmake).unwrap()[5..],
+            s(&[
+                "main.obj",
+                "/out:app.exe",
+                "/MANIFEST:EMBED",
+                "/subsystem:console",
+                "/version:0.0",
+                "/libpath:dep",
+                "kernel32.lib",
+                "util.lib",
+                "libz.a",
+                "/libpath:/sdk/crt/lib/aarch64",
+                "/libpath:/sdk/sdk/lib/um/aarch64",
+                "/libpath:/sdk/sdk/lib/ucrt/aarch64",
+            ])
+        );
+        // `cc x.o -o x.exe` gets clang's default libraries, for the runtime
+        // the compile chose.
+        let onestep = lld_args(&env, &s(&["x.o", "-shared", "-o", "x.dll"])).unwrap();
+        assert!(onestep.ends_with(&s(&["/defaultlib:msvcrt", "/defaultlib:oldnames"])));
+        assert!(onestep.contains(&"/dll".into()));
+        let static_crt = lld_args(&env, &s(&["x.o", "-fms-runtime-lib=static", "-o", "x.exe"]));
+        assert!(static_crt.unwrap().contains(&"/defaultlib:libcmt".into()));
     }
 
     #[test]

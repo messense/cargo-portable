@@ -194,11 +194,54 @@ a note. mold and wild cannot link LLVM bitcode, so cross-language LTO
 | `{x86_64,aarch64}-apple-darwin` | `libSystem` only on any host; set `SDKROOT` for frameworks |
 | `universal2-apple-darwin` | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/` |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org`; `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool` |
+| `{x86_64,aarch64,i686}-pc-windows-msvc` | Needs Microsoft's Visual C++ runtime and Windows SDK, which `cargo portable fetch-msvc-sdk` downloads from Microsoft (see [Windows MSVC](#windows-msvc)) |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 (default) or later |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 (default) or later |
 | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip1-threads` | C and C++ (`-fno-exceptions`; single-threaded for `wasip1`/`wasip2`, threaded for `wasip1-threads`). Older Apple clang lacks the `wasm32` target (use Homebrew LLVM or zig on macOS) |
 
-For `*-pc-windows-msvc`, use [cargo-xwin](https://github.com/rust-cross/cargo-xwin).
+## Windows MSVC
+
+`*-pc-windows-msvc` targets link Microsoft's Visual C++ runtime and Windows
+SDK, even for pure Rust. Microsoft does not allow redistributing them, so
+`cargo-portable` never ships them. Fetch them once from Microsoft's Visual
+Studio servers, which asks you to accept the
+[Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714):
+
+```sh
+rustup target add x86_64-pc-windows-msvc
+cargo portable fetch-msvc-sdk                      # x86_64; asks to accept the license
+cargo portable fetch-msvc-sdk --accept-license --arch aarch64,i686
+cargo portable fetch-msvc-sdk --list               # available versions
+cargo portable build --release --target x86_64-pc-windows-msvc
+```
+
+Each architecture downloads about 200 MB and takes about 550 MB on disk.
+Every download is checked against the SHA-256 in Microsoft's manifest.
+`--crt-version` and `--sdk-version` pin the Visual C++ runtime and Windows
+SDK; builds use the versions fetched last. To use an SDK you already have,
+such as the output of `xwin splat` (or cargo-xwin's cache), set
+`CARGO_PORTABLE_MSVC_SDK` to its directory.
+
+C and C++ compile with clang against Microsoft's headers and C++ standard
+library, and everything links with `rust-lld` as `lld-link`, so no Visual
+Studio, `cl.exe`, or `link.exe` is involved. C++ needs a clang the runtime's
+STL accepts. `fetch-msvc-sdk` defaults to Visual C++ 14.51, the newest
+that works with clang 20; 14.52 and later need clang 22, so pass
+`--crt-version 14.52` (or newer) only with clang 22. CMake
+builds (cmake-rs) use the Ninja generator, so `ninja` must be on `PATH`.
+
+Some things still need tools or settings from you:
+
+- `.rc` resource files in CMake builds need `llvm-rc`, `llvm-rc-NN` or `rc`
+  on `PATH`. Set `CMAKE_RC_COMPILER` or the `RC` environment variable to
+  select a specific resource compiler.
+- `.asm` files that cc-rs assembles need `CC_MASM_ASM_<target>` set to
+  `llvm-ml` (for example `llvm-ml-20`), since there is no `ml64.exe`.
+- Use `-C target-feature=+crt-static` for the static runtime. cc-rs ignores
+  `Build::static_crt(true)` with clang's GNU-style driver.
+- `libz-ng-sys` 1.1.33 and earlier fail to link: zlib-ng names its library
+  `z-ng.lib` under clang's GNU-style driver, while `libz-ng-sys` asks for
+  `zlibstatic-ng` on every MSVC target.
 
 ## C and C++ dependencies
 
@@ -268,6 +311,7 @@ SDKROOT="$(cargo portable fetch-macos-sdk --version 15.2)" \
 | `CARGO_PORTABLE_DATA` | Directory holding header pack `.tar.xz` parts or unpacked parts, instead of downloading |
 | `CARGO_PORTABLE_DATA_URL` | One or more comma-separated base URLs tried in order for downloading header pack parts. Pinned SHA-256 verification still applies, and a mismatch falls back to the next mirror |
 | `CARGO_PORTABLE_DATA_UNVERIFIED` | Set to `1` to disable SHA-256 verification when hosting a custom header pack via `CARGO_PORTABLE_DATA_URL` |
+| `CARGO_PORTABLE_MSVC_SDK` | A Visual C++ runtime and Windows SDK in `xwin splat`'s layout for `*-pc-windows-msvc`, instead of the one `fetch-msvc-sdk` fetched |
 | `CARGO_PORTABLE_RUST_MINGW` | Local `rust-mingw-*.tar.xz` tarball instead of downloading |
 | `CARGO_PORTABLE_VERBOSE` | Print every `rust-lld` command line to stderr |
 
@@ -279,7 +323,7 @@ SDKROOT="$(cargo portable fetch-macos-sdk --version 15.2)" \
 | Linker | `rust-lld` | zig's `lld` | Each target's `gcc` |
 | glibc version | Any from 2.17, per build | Any from 2.17, per build | The image's |
 | C/C++ | `clang` + header pack; `libc++` | `zig cc`; `libc++` | `gcc`; `libstdc++` |
-| Targets | glibc, musl, macOS, windows-gnu/gnullvm, FreeBSD, NetBSD, WASI (C/C++) | glibc, musl, macOS, windows-gnu | Most Rust targets, with `cross test` under qemu |
+| Targets | glibc, musl, macOS, windows-gnu/gnullvm/msvc, FreeBSD, NetBSD, WASI (C/C++) | glibc, musl, macOS, windows-gnu | Most Rust targets, with `cross test` under qemu |
 
 ## How it works
 
