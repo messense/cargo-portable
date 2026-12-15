@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - Use the workspace's lockfile for bindgen detection so a parent project's
   `Cargo.lock` won't suppress target headers on the first build.
