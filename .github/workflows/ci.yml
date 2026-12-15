@@ -57,6 +57,44 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - run: cargo check --workspace --locked
 
+  # Use the runner's licensed installation in place, without downloading or
+  # publishing any Microsoft headers or libraries.
+  msvc:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: msvc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build --release --locked
+      - name: Map Visual Studio and the Windows SDK to the xwin layout
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch amd64 -HostArch amd64
+          $root = "$env:RUNNER_TEMP\msvc-sdk"
+          $vc = $env:VCToolsInstallDir
+          $kits = $env:WindowsSdkDir
+          $version = $env:WindowsSDKVersion.TrimEnd('\')
+          New-Item -ItemType Directory -Path "$root\crt\lib", "$root\sdk\lib\um", "$root\sdk\lib\ucrt"
+          New-Item -ItemType Junction -Path "$root\crt\include" -Target "$vc\include"
+          New-Item -ItemType Junction -Path "$root\sdk\include" -Target "$kits\Include\$version"
+          foreach ($arch in 'x86', 'x64') {
+            $name = if ($arch -eq 'x64') { 'x86_64' } else { 'x86' }
+            New-Item -ItemType Junction -Path "$root\crt\lib\$name" -Target "$vc\lib\$arch"
+            foreach ($lib in 'um', 'ucrt') {
+              New-Item -ItemType Junction -Path "$root\sdk\lib\$lib\$name" -Target "$kits\Lib\$version\$lib\$arch"
+            }
+          }
+          "CARGO_PORTABLE_MSVC_SDK=$root" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
+      - run: scripts/ci-test.sh build-msvc binaries/msvc
+      - run: scripts/ci-test.sh run binaries/msvc
+
   # The C/C++ header pack, built from zig's lib/ directory (zig is not run).
   pack:
     runs-on: ubuntu-24.04
@@ -177,6 +215,11 @@ jobs:
       - run: '"${CLANG:-clang}" --version'
         if: ${{ !matrix.zig }}
       - run: cargo build --release --locked
+      - name: Cross-link MSVC executables with resources without the Microsoft SDK
+        if: matrix.host == 'linux-1'
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends llvm-20 ninja-build
+          scripts/check-msvc.sh
       - run: scripts/ci-test.sh ${{ matrix.zig && 'build-c' || 'build' }} "binaries/${{ matrix.host }}"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
