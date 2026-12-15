@@ -5,7 +5,8 @@
 - Fixed `*-windows-gnu` builds of `windows-sys` 0.60 and later, and so of
   anything on current tokio, mio, or dirs: rustc's raw-dylib imports run
   `<arch>-w64-mingw32-dlltool`, which `cargo-portable` now provides itself
-  (appended to `PATH`, so an installed binutils `dlltool` still wins),
+  (appended to `PATH`, so an installed binutils `dlltool` still wins;
+  `cargo portable env` prints it as an addition to the shell's own `PATH`),
   instead of failing with `error calling dlltool ... No such file or directory`.
 - `BINDGEN_EXTRA_CLANG_ARGS_<target>` is now exported by default for cross
   targets when `Cargo.lock` lists `bindgen` (or has not been written yet), so

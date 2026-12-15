@@ -918,7 +918,32 @@ fn print_env(
     if bindgen {
         vars.extend(s.bindgen_env()?);
     }
+    let sep = if cfg!(windows) { ';' } else { ':' };
     for (k, v) in vars {
+        // PATH holds this process's PATH plus our directories. Print only the
+        // additions, appended to the shell's own PATH, so eval-ing the output
+        // never replaces the PATH of the shell that runs it.
+        if k == "PATH" {
+            let ours: Vec<PathBuf> = std::env::var_os("PATH")
+                .map(|p| std::env::split_paths(&p).collect())
+                .unwrap_or_default();
+            for dir in std::env::split_paths(&v).filter(|d| !ours.contains(d)) {
+                let dir = dir.to_string_lossy();
+                match shell {
+                    Shell::Fish => println!("set -gx PATH $PATH {};", sh_quote(&dir)),
+                    Shell::Powershell => println!(
+                        "$env:PATH = $env:PATH + \"{sep}{}\"",
+                        dir.replace('`', "``")
+                            .replace('"', "`\"")
+                            .replace('$', "`$")
+                    ),
+                    Shell::Sh => {
+                        println!("export PATH=\"$PATH\"{}", sh_quote(&format!("{sep}{dir}")))
+                    }
+                }
+            }
+            continue;
+        }
         match shell {
             Shell::Fish => println!("set -gx {k} {};", sh_quote(&v)),
             Shell::Powershell => println!(
