@@ -423,6 +423,7 @@ fn write_lib(dir: &Path, name: &str, data: &[u8]) -> Result<()> {
     let Some(stem) = lower.strip_suffix(".lib").filter(|_| !cfg!(windows)) else {
         return Ok(());
     };
+    let main_meta = fs::metadata(&main)?;
     let capital = format!("{}{}", stem[..1].to_ascii_uppercase(), &lower[1..]);
     let names: BTreeSet<String> = [
         name.to_string(),
@@ -434,11 +435,26 @@ fn write_lib(dir: &Path, name: &str, data: &[u8]) -> Result<()> {
     .collect();
     for n in names {
         let link = dir.join(n);
+        if same_file(&main_meta, &link) {
+            continue;
+        }
+        let _ = fs::remove_file(&link);
         if fs::hard_link(&main, &link).is_err() {
-            fs::copy(&main, &link)?;
+            fs::write(&link, data)?;
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(b).is_ok_and(|m| m.dev() == a.dev() && m.ino() == a.ino())
+}
+
+#[cfg(not(unix))]
+fn same_file(_a: &fs::Metadata, _b: &Path) -> bool {
+    false
 }
 
 /// Extract the entries of a VSIX (a zip archive) that `dest` maps to a
