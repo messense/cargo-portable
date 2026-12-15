@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - When `cargo-portable` creates the Cargo `target/` directory before Cargo
   does (to place wrapper links in `target/cargo-portable`), it now also writes
