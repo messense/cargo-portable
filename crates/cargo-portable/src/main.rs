@@ -18,6 +18,7 @@ usage:
   cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
+  cargo portable audit [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
@@ -64,6 +65,19 @@ options:
   --list               List available SDK packages from the catalog without downloading
 ";
 
+const AUDIT_USAGE: &str = "\
+Report an ELF binary's architecture, interpreter, direct dependencies, and
+the minimum glibc its symbol version requirements imply
+
+usage:
+  cargo portable audit [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
+
+--target fails, listing the offending symbols, when a file needs a newer
+glibc than the target's version (2.17 on most targets without a suffix) or
+is built for another architecture. The files are only read, so any host can
+audit binaries for any architecture.
+";
+
 const CARGO_COMMANDS: &[&str] = &[
     "build", "b", "check", "c", "clippy", "test", "t", "run", "r", "rustc", "doc", "install",
     "bench",
@@ -94,6 +108,10 @@ enum CliAction {
     Version,
     Sysroot {
         targets: Vec<Target>,
+    },
+    Audit {
+        target: Option<Target>,
+        files: Vec<PathBuf>,
     },
     FetchMacosSdk {
         version: Option<String>,
@@ -151,6 +169,7 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         CliAction::Sysroot { targets } => run_sysroot(targets),
+        CliAction::Audit { target, files } => run_audit(target, files),
         CliAction::FetchMacosSdk {
             version,
             catalog_url,
@@ -221,6 +240,7 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "help" => parse_help(args),
         "-V" | "--version" => Ok(CliAction::Version),
         "sysroot" => parse_sysroot(args),
+        "audit" => parse_audit(args),
         "fetch-macos-sdk" => parse_fetch_macos_sdk(args),
         "env" => parse_env(args),
         c if CARGO_COMMANDS.contains(&c) => parse_cargo(c, args),
@@ -245,6 +265,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
     match topic.as_str() {
         "env" => Ok(CliAction::Help(ENV_USAGE)),
         "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
+        "audit" => Ok(CliAction::Help(AUDIT_USAGE)),
         "fetch-macos-sdk" => Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE)),
         c if CARGO_COMMANDS.contains(&c) => Ok(CliAction::CargoPassthrough {
             subcommand: c.to_string(),
@@ -277,6 +298,38 @@ fn parse_sysroot(args: Vec<OsString>) -> Result<CliAction> {
     }
     let (targets, _) = expand_targets(&specs)?;
     Ok(CliAction::Sysroot { targets })
+}
+
+fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
+    let mut target = None;
+    let mut files = Vec::new();
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let spec = if a == "-h" || a == "--help" {
+            return Ok(CliAction::Help(AUDIT_USAGE));
+        } else if a == "--target" {
+            os_to_utf8(&it.next().context("--target needs a value")?, "--target")?
+        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
+            os_to_utf8(v, "--target")?
+        } else if a.as_encoded_bytes().starts_with(b"-") {
+            bail!(
+                "unexpected argument `{}` for `audit`\n\n{AUDIT_USAGE}",
+                a.to_string_lossy()
+            );
+        } else {
+            files.push(PathBuf::from(a));
+            continue;
+        };
+        let t = Target::parse(&spec)?;
+        if t.glibc().is_none() {
+            bail!("audit --target takes a *-linux-gnu[.<glibc version>] target, not `{spec}`");
+        }
+        target = Some(t);
+    }
+    if files.is_empty() {
+        bail!("pass a file to audit\n\n{AUDIT_USAGE}");
+    }
+    Ok(CliAction::Audit { target, files })
 }
 
 fn parse_fetch_macos_sdk(args: Vec<OsString>) -> Result<CliAction> {
@@ -556,6 +609,41 @@ fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
                 tc.target_libdir(&t.triple).join("self-contained").display()
             ),
         }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_audit(target: Option<Target>, files: Vec<PathBuf>) -> Result<ExitCode> {
+    let mut failed = Vec::new();
+    for file in &files {
+        let bytes =
+            std::fs::read(file).with_context(|| format!("failed to read {}", file.display()))?;
+        let audit = cargo_portable::audit::Audit::parse(&bytes)
+            .with_context(|| format!("failed to audit {}", file.display()))?;
+        print!("{}:\n{audit}", file.display());
+        let Some(target) = &target else { continue };
+        let exceeding = audit
+            .check(target)
+            .with_context(|| file.display().to_string())?;
+        if exceeding.is_empty() {
+            println!("  target:       {target}: ok");
+            continue;
+        }
+        let (need, pin) = (exceeding.last().unwrap().glibc, target.glibc().unwrap());
+        println!("  target:       {target}: needs glibc {need}, newer than {pin}, for");
+        for req in exceeding {
+            for line in req.to_string().lines() {
+                println!("    {line}");
+            }
+        }
+        failed.push(file.display().to_string());
+    }
+    if !failed.is_empty() {
+        bail!(
+            "{} needs a newer glibc than {}",
+            failed.join(", "),
+            target.unwrap()
+        );
     }
     Ok(ExitCode::SUCCESS)
 }

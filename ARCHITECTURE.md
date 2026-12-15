@@ -14,7 +14,8 @@ The workspace has two crates:
   downloads split header pack parts, and builds `libc++`/`libc++abi`.
 - [`crates/cargo-portable`](crates/cargo-portable): CLI (`cargo portable`)
   and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`, `wasm-ld`),
-  plus universal2 Mach-O merging via `fat-macho`.
+  plus universal2 Mach-O merging via `fat-macho` and `cargo portable audit`,
+  which reads ELF symbol version requirements with `goblin`.
 
 ## Wrapper model and environment scoping
 

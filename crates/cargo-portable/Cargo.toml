@@ -22,6 +22,7 @@ anyhow.workspace = true
 cargo-config2 = "0.1.49"
 cross-sysroot.workspace = true
 fat-macho.workspace = true
+goblin = { version = "0.10.7", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
 
 [dev-dependencies]
 object = { version = "0.39", default-features = false, features = ["read_core", "elf", "macho", "coff", "pe", "std"] }

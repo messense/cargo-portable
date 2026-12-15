@@ -64,6 +64,41 @@ directory, so building `.2.17` after `.2.28` replaces the previous
 artifacts. Pass `--target-dir` to keep builds for multiple versions side by
 side.
 
+### Auditing glibc requirements
+
+`cargo portable audit` reads an ELF binary or shared library and reports its
+architecture, interpreter, direct dependencies (`DT_NEEDED`), and the minimum
+glibc its symbol version requirements imply. It only parses the file, so it
+works on any host and for any architecture:
+
+```console
+$ cargo portable audit target/aarch64-unknown-linux-gnu/release/hello
+target/aarch64-unknown-linux-gnu/release/hello:
+  architecture: aarch64 (ELF64, little-endian)
+  interpreter:  /lib/ld-linux-aarch64.so.1
+  needed:       libgcc_s.so.1, libc.so.6
+  min glibc:    2.34 (GLIBC_2.34 from libc.so.6)
+```
+
+In CI, pass `--target` with a glibc version to fail when a binary needs a
+newer glibc than that, or is built for another architecture. The output
+lists each imported symbol that exceeds the pin:
+
+```console
+$ cargo portable audit --target aarch64-unknown-linux-gnu.2.28 target/aarch64-unknown-linux-gnu/release/hello
+...
+  target:       aarch64-unknown-linux-gnu.2.28: needs glibc 2.34, newer than 2.28, for
+    gettid@GLIBC_2.30 (libc.so.6)
+    __libc_start_main@GLIBC_2.34 (libc.so.6)
+    ...
+cargo-portable: error: target/aarch64-unknown-linux-gnu/release/hello needs a newer glibc than aarch64-unknown-linux-gnu.2.28
+```
+
+Without a version suffix, `--target` checks against the oldest glibc Rust
+supports on that architecture, as builds do. Binaries linked with
+`-z pack-relative-relocs` require `GLIBC_ABI_DT_RELR`, which glibc 2.36
+introduced, and `audit` counts it as 2.36.
+
 ### Use with plain Cargo, CI, and maturin
 
 `cargo portable env` prepares the sysroot and wrappers and prints the
