@@ -82,7 +82,8 @@ jobs:
   # Every host cross builds the fixtures for every target. The -zig hosts
   # build only the C/C++ fixtures, with zig's clang from the ziglang Python
   # package: found through python3 on Linux, where PATH has no clang, and
-  # given as CLANG on Windows, whose PATH has LLVM's clang.
+  # given as CLANG on Windows, whose PATH has LLVM's clang. macOS runners have
+  # 3 cores, so two of them split the macOS host's builds.
   build:
     needs: pack
     strategy:
@@ -91,8 +92,12 @@ jobs:
         include:
           - host: linux
             os: ubuntu-24.04
-          - host: macos
+          - host: macos-1
             os: macos-15
+            shard: 1/2
+          - host: macos-2
+            os: macos-15
+            shard: 2/2
           - host: windows
             os: windows-2025
           - host: linux-zig
@@ -105,6 +110,7 @@ jobs:
     env:
       CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
       CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack
+      CI_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

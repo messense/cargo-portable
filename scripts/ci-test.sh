@@ -26,6 +26,8 @@
 #      CI_C_TARGETS        the same for C_TARGETS (and skips bindgen and WASI)
 #      CORPUS_TARGETS      the same for the corpus targets
 #      CI_JOBS             how many C targets `build` builds at once (default: the CPU count)
+#      CI_SHARD            k/n: `build` builds every nth target of each list, from the kth,
+#                          so n hosts split one host's builds
 #      CENTOS7_ROOT        CentOS 7 glibc + libgcc RPMs extracted into one directory per
 #                          RPM arch (x86_64, i686, aarch64, armv7hl, ppc64le), for running on
 #                          Linux; patchelf points the binaries at it
@@ -378,6 +380,15 @@ build_c_all() {
     rm -rf "$work"
 }
 
+# shard <target>...: the targets CI_SHARD (k/n) builds: every nth, from the kth.
+shard() {
+    local k=${CI_SHARD%/*} n=${CI_SHARD#*/} i=0 t
+    for t in "$@"; do
+        if ((i % n == k - 1)); then printf '%s ' "$t"; fi
+        i=$((i + 1))
+    done
+}
+
 # build <out dir> [c]: with c, only the C and C++ fixtures.
 build() {
     local out=${1:?usage: $0 build <out dir>} t
@@ -392,6 +403,12 @@ build() {
     fi
     if [[ -n ${CI_HELLO_TARGETS:-} ]]; then
         read -r -a HELLO_TARGETS <<<"$CI_HELLO_TARGETS"
+    fi
+    if [[ -n ${CI_SHARD:-} ]]; then
+        read -r -a HELLO_TARGETS <<<"$(shard "${HELLO_TARGETS[@]}")"
+        read -r -a c_targets <<<"$(shard "${c_targets[@]}")"
+        read -r -a BINDGEN_TARGETS <<<"$(shard "${BINDGEN_TARGETS[@]}")"
+        read -r -a WASI_TARGETS <<<"$(shard "${WASI_TARGETS[@]}")"
     fi
     if [[ ${2:-} == c ]]; then
         check_mingw_crt "${c_targets[@]}"
