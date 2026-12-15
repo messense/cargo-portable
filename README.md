@@ -232,8 +232,9 @@ builds (cmake-rs) use the Ninja generator, so `ninja` must be on `PATH`.
 
 Some things still need tools or settings from you:
 
-- `.rc` resource files in CMake builds need `llvm-rc` (or `llvm-rc-NN`) on
-  `PATH`, or `RC` set to a resource compiler.
+- `.rc` resource files in CMake builds need `llvm-rc`, `llvm-rc-NN` or `rc`
+  on `PATH`. Set `CMAKE_RC_COMPILER` or the `RC` environment variable to
+  select a specific resource compiler.
 - `.asm` files that cc-rs assembles need `CC_MASM_ASM_<target>` set to
   `llvm-ml` (for example `llvm-ml-20`), since there is no `ml64.exe`.
 - Use `-C target-feature=+crt-static` for the static runtime. cc-rs ignores

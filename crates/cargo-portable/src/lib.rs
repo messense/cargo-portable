@@ -473,18 +473,22 @@ fn write_cmake_toolchain(
              endif()\n\
              endif()\n",
         );
-        // CMake requires a resource compiler for Windows clang, though it
-        // runs one only for .rc files. rustup has none; without llvm-rc,
-        // name the C compiler, which fails only on those files. $RC wins.
+        // CMake enables RC even without resources. Leave llvm-rc unresolved
+        // if missing so only builds with .rc files need it. Windows-Clang
+        // checks RC's name before CMake parses $RC to enable preprocessing.
         let rc = cross_sysroot::toolchain::which_versioned("llvm-rc")
+            .or_else(|| cross_sysroot::toolchain::which("rc"))
             .map(|p| cmake_path(&p))
-            .unwrap_or_else(|| tool(Tool::Cc));
+            .unwrap_or_else(|| "llvm-rc".into());
         text.push_str(&format!(
-            "if(DEFINED ENV{{RC}})\n  \
-             set(CMAKE_RC_COMPILER \"$ENV{{RC}}\")\n\
-             else()\n  \
-             set(CMAKE_RC_COMPILER \"{rc}\")\n\
-             endif()\n"
+            r#"if(NOT CMAKE_RC_COMPILER)
+  if("$ENV{{RC}}" STREQUAL "")
+    set(CMAKE_RC_COMPILER "{rc}")
+  else()
+    set(CMAKE_RC_COMPILER_INIT "$ENV{{RC}}")
+  endif()
+endif()
+"#
         ));
     }
     if target.libc == Libc::Darwin {
