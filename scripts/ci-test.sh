@@ -371,7 +371,7 @@ build_c() {
 # cargo locks one for the whole build. Lanes take every CI_JOBS-th target
 # (bash 3.2 on macOS has no `wait -n`); the logs print in target order.
 build_c_all() {
-    local path=$1 out=$2 jobs work i j
+    local path=$1 out=$2 jobs work i j n
     shift 2
     local targets=("$@") pids=()
     jobs=${CI_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
@@ -390,7 +390,9 @@ build_c_all() {
     done
     for ((j = 0; j < ${#targets[@]}; j++)); do
         cat "$work/log-$j" 2>/dev/null || true
-        failures=$((failures + $(grep -c '^FAIL ' "$work/log-$j" 2>/dev/null || true)))
+        # A lane that died early leaves no log; grep -c then prints nothing.
+        n=$(grep -c '^FAIL ' "$work/log-$j" 2>/dev/null) || true
+        failures=$((failures + ${n:-0}))
     done
     rm -rf "$work"
 }
