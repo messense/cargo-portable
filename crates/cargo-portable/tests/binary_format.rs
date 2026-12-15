@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use object::read::elf::{ElfFile64, ProgramHeader as _, SectionHeader as _};
 use object::read::macho::{LoadCommandVariant, MachHeader as _, MachOFile64};
 use object::read::pe::PeFile64;
-use object::{Architecture, Endianness, LittleEndian, Object as _, elf, macho};
+use object::{Architecture, Endianness, LittleEndian, Object as _, ObjectSection as _, elf, macho};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -553,4 +553,41 @@ fn standalone_cxx_links_glibc_executable_that_catches() {
     let run = Command::new(&exe).output().expect("run hello");
     assert!(run.status.success(), "hello exited with {:?}", run.status);
     assert_eq!(String::from_utf8_lossy(&run.stdout), "caught\n");
+}
+
+/// `-Clink-arg=-fuse-ld=mold` (or wild) links with that linker instead of
+/// rust-lld, with the same glibc 2.17 pin, and the binary runs.
+#[test]
+fn linux_glibc_links_with_mold_and_wild() {
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    if !(cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && target_installed("x86_64-unknown-linux-gnu"))
+    {
+        eprintln!("skipping {spec}: needs an x86_64 Linux host with the target installed");
+        return;
+    }
+    for (linker, comment) in [("mold", "mold "), ("wild", "Wild ")] {
+        if Command::new(linker).arg("--version").output().is_err() {
+            eprintln!("skipping {linker}: not on PATH");
+            continue;
+        }
+        let tmp = TempDir::new(&format!("fuse-ld-{linker}"));
+        let flags = format!("-Clink-arg=-fuse-ld={linker}");
+        let bin = build_hello(spec, tmp.path(), &[("RUSTFLAGS", &flags)]);
+
+        let bytes = fs::read(&bin).expect("read ELF");
+        let elf = ElfFile64::<Endianness>::parse(&*bytes).expect("parse ELF");
+        let section = elf.section_by_name(".comment").expect(".comment section");
+        let text = String::from_utf8_lossy(section.data().unwrap()).into_owned();
+        assert!(
+            text.contains(comment),
+            "{linker} did not link hello: {text:?}"
+        );
+        let max = elf_glibc_verneed_versions(&elf, &bytes).into_iter().max();
+        assert!(max.is_some_and(|v| v <= (2, 17, 0)), "max GLIBC {max:?}");
+
+        let run = Command::new(&bin).output().expect("run hello");
+        assert!(run.status.success(), "hello exited with {:?}", run.status);
+        assert!(String::from_utf8_lossy(&run.stdout).starts_with("hello "));
+    }
 }

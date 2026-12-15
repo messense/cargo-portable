@@ -8,14 +8,25 @@ use anyhow::{Context, Result, bail};
 
 use crate::toolchain::Toolchain;
 
-/// Fetch a URL into memory, honoring the usual proxy environment variables.
-pub(crate) fn fetch(url: &str) -> Result<Vec<u8>> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+/// An HTTP agent that honors the usual proxy environment variables and
+/// verifies certificates with the OS trust store, so corporate CAs and
+/// TLS-inspecting proxies work without extra setup.
+pub(crate) fn http_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .proxy(ureq::Proxy::try_from_env())
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build()
-        .into();
+        .into()
+}
+
+/// Fetch a URL into memory with [`http_agent`].
+pub(crate) fn fetch(url: &str) -> Result<Vec<u8>> {
     eprintln!("cargo-portable: downloading {url}");
-    let mut body = agent
+    let mut body = http_agent()
         .get(url)
         .call()
         .with_context(|| format!("failed to download {url}"))?
