@@ -29,23 +29,29 @@ static void *worker(void *arg) {
 
 /* Before 2.33 the headers turn these into __xstat, __lxstat, __fxstat,
  * __fxstatat and __xmknod(at) calls (libc_nonshared.a's wrappers); from 2.33
- * they are libc symbols of their own. The *64 forms take the same path. */
+ * they are libc symbols of their own. The *64 forms take the same path; they
+ * are glibc-only, since musl 1.2.4 removed them. */
 static int stat_probe(void) {
     struct stat st;
-    struct stat64 st64;
     if (stat("/", &st) != 0 || !S_ISDIR(st.st_mode) || lstat("/", &st) != 0) {
         return 0;
     }
+#ifdef __GLIBC__
+    struct stat64 st64;
     if (stat64("/", &st64) != 0 || lstat64("/", &st64) != 0 || st64.st_ino != st.st_ino) {
         return 0;
     }
+#endif
     int fd = open("/dev/null", O_RDONLY);
     if (fd < 0) {
         return 0;
     }
-    int ok = fstat(fd, &st) == 0 && S_ISCHR(st.st_mode) && fstat64(fd, &st64) == 0 &&
-             fstatat(AT_FDCWD, "/dev/null", &st, 0) == 0 &&
-             fstatat64(AT_FDCWD, "/dev/null", &st64, 0) == 0 && st64.st_rdev == st.st_rdev;
+    int ok = fstat(fd, &st) == 0 && S_ISCHR(st.st_mode) &&
+             fstatat(AT_FDCWD, "/dev/null", &st, 0) == 0;
+#ifdef __GLIBC__
+    ok = ok && fstat64(fd, &st64) == 0 && fstatat64(AT_FDCWD, "/dev/null", &st64, 0) == 0 &&
+         st64.st_rdev == st.st_rdev;
+#endif
     /* fcntl is fcntl64 on 32-bit ARM, and __fcntl_time64 with 64-bit time. */
     int flags = fcntl(fd, F_GETFL);
     int dupfd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
@@ -130,9 +136,12 @@ static int thread_probe(void) {
         return 0;
     }
     sem_destroy(&sem);
+#ifdef __GLIBC__
+    /* Static musl's dlsym always fails. */
     if (dlsym(RTLD_DEFAULT, "malloc") == NULL) {
         return 0;
     }
+#endif
     timer_t timer;
     struct sigevent sev;
     memset(&sev, 0, sizeof sev);
