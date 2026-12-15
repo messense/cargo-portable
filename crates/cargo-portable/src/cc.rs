@@ -367,28 +367,49 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
             lld_args = link::lld_args(&env, args)?;
         }
     }
+    let mingw = config.target.libc == Libc::Mingw;
+    let (linker, note) = link::select_linker(&config.target, args);
+    if let Some(note) = note {
+        eprintln!("cargo-portable: note: {note}");
+    }
+    // mold and wild take the GNU ld arguments rust-lld gets after
+    // `-flavor gnu`; wild also needs the emulation, or it assumes the host's.
+    // `head` counts the arguments that must stay on the command line.
+    let (mut cmd, lld_args, head) = match linker {
+        link::Linker::RustLld => {
+            // `-flavor` and MinGW's `-m` must stay on the command line,
+            // where lld looks for them.
+            let head = if mingw { 4 } else { 2 };
+            let cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
+            (cmd, lld_args, head)
+        }
+        link::Linker::Mold(program) => (Command::new(program), lld_args[2..].to_vec(), 0),
+        link::Linker::Wild(program, emulation) => {
+            let mut args = vec!["-m".to_string(), emulation.to_string()];
+            args.extend_from_slice(&lld_args[2..]);
+            (Command::new(program), args, 2)
+        }
+    };
     if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
         eprintln!(
             "cargo-portable: {} {}",
-            config.rust_lld.display(),
+            Path::new(cmd.get_program()).display(),
             lld_args.join(" ")
         );
     }
-    let mut cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
     if lld_args.iter().map(|a| a.len() + 1).sum::<usize>() < 4096 {
         cmd.args(lld_args);
         return exec_lld(cmd);
     }
     // Windows limits a command line to 32K characters, which a link line
-    // easily exceeds, so pass long ones in a response file. `-flavor` and
-    // MinGW's `-m` must stay on the command line, where lld looks for them.
-    let mingw = config.target.libc == Libc::Mingw;
-    let (head, rest) = lld_args.split_at(if mingw { 4 } else { 2 });
+    // easily exceeds, so pass long ones in a response file.
+    let (head, rest) = lld_args.split_at(head);
     cmd.args(head);
     // lld reads response files with Windows quoting on Windows hosts; ELF
-    // can be told otherwise, and Mach-O always uses GNU quoting.
+    // can be told otherwise, and Mach-O always uses GNU quoting. mold and
+    // wild always use GNU quoting.
     let windows_quoting = cfg!(windows) && mingw;
-    if config.target.is_elf() {
+    if config.target.is_elf() && linker == link::Linker::RustLld {
         cmd.arg("--rsp-quoting=posix");
     }
     let rsp = std::env::temp_dir().join(format!(

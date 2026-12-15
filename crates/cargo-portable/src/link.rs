@@ -186,6 +186,58 @@ fn is_driver_only(a: &str) -> bool {
         || a.starts_with("-I")
 }
 
+/// The program that performs a link.
+#[derive(Debug, PartialEq)]
+pub enum Linker<'a> {
+    RustLld,
+    /// mold, run as this name on `PATH` or path.
+    Mold(&'a str),
+    /// wild, run as this name on `PATH` or path, with its GNU ld emulation.
+    Wild(&'a str, &'static str),
+}
+
+/// The linker a link uses, and a note when the link asked for one it cannot
+/// use. As with gcc and clang, the last `-fuse-ld=` wins, so a user's
+/// `-Clink-arg=-fuse-ld=mold` overrides the `-fuse-ld=lld` rustc passes.
+/// mold and wild run only for Linux targets, and wild only on the
+/// architectures it links correctly (on powerpc64le it writes binaries that
+/// crash); everything else links with rust-lld.
+pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Option<String>) {
+    let Some(requested) = args.iter().rev().find_map(|a| a.strip_prefix("-fuse-ld=")) else {
+        return (Linker::RustLld, None);
+    };
+    let name = Path::new(requested)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(requested);
+    let name = name.strip_prefix("ld.").unwrap_or(name);
+    let linux = matches!(target.libc, Libc::Glibc(_) | Libc::Musl);
+    let fallback = |why: String| {
+        (
+            Linker::RustLld,
+            Some(format!("{why}; linking with rust-lld")),
+        )
+    };
+    match name {
+        "lld" | "rust-lld" => (Linker::RustLld, None),
+        "mold" | "wild" if !linux => fallback(format!("{name} is used only for Linux targets")),
+        "mold" => (Linker::Mold(requested), None),
+        "wild" => {
+            let emulation = match target.arch() {
+                "x86_64" => "elf_x86_64",
+                "aarch64" => "aarch64linux",
+                "riscv64gc" => "elf64lriscv",
+                "loongarch64" => "elf64loongarch",
+                arch => return fallback(format!("wild does not support {arch}")),
+            };
+            (Linker::Wild(requested, emulation), None)
+        }
+        _ => fallback(format!(
+            "-fuse-ld={requested} is not supported (use mold, wild, or lld)"
+        )),
+    }
+}
+
 /// Build the `rust-lld` command line for this link.
 pub fn lld_args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     match env.target.libc {
@@ -807,6 +859,52 @@ mod tests {
             response_file(&args, true),
             "\"a b\"\n\"C:\\dir\\\\\"\n\"say \\\"hi\\\"\"\n\"\"\n\"plain\"\n"
         );
+    }
+
+    #[test]
+    fn fuse_ld_picks_mold_or_wild_only_where_they_work() {
+        let pick = |spec: &str, args: &[&str]| {
+            let t = Target::parse(spec).unwrap();
+            let args = s(args);
+            let (linker, note) = select_linker(&t, &args);
+            (format!("{linker:?}"), note.is_some())
+        };
+        let lld = ("RustLld".to_string(), false);
+        let x86 = "x86_64-unknown-linux-gnu.2.17";
+        assert_eq!(pick(x86, &["x.o"]), lld);
+        // rustc passes -fuse-ld=lld first; the user's link-arg comes later.
+        assert_eq!(
+            pick(x86, &["-fuse-ld=lld", "x.o", "-fuse-ld=mold"]),
+            (r#"Mold("mold")"#.into(), false)
+        );
+        assert_eq!(pick(x86, &["-fuse-ld=mold", "-fuse-ld=lld"]), lld);
+        assert_eq!(
+            pick("aarch64-unknown-linux-musl", &["-fuse-ld=/opt/bin/ld.mold"]),
+            (r#"Mold("/opt/bin/ld.mold")"#.into(), false)
+        );
+        assert_eq!(
+            pick("riscv64gc-unknown-linux-gnu", &["-fuse-ld=wild"]),
+            (r#"Wild("wild", "elf64lriscv")"#.into(), false)
+        );
+        // wild links powerpc64le binaries that crash, and rejects armv7.
+        let unsupported = ("RustLld".to_string(), true);
+        assert_eq!(
+            pick("powerpc64le-unknown-linux-gnu", &["-fuse-ld=wild"]),
+            unsupported
+        );
+        assert_eq!(
+            pick("armv7-unknown-linux-gnueabihf", &["-fuse-ld=wild"]),
+            unsupported
+        );
+        assert_eq!(
+            pick("x86_64-unknown-freebsd", &["-fuse-ld=mold"]),
+            unsupported
+        );
+        assert_eq!(
+            pick("aarch64-apple-darwin", &["-fuse-ld=mold"]),
+            unsupported
+        );
+        assert_eq!(pick(x86, &["-fuse-ld=gold"]), unsupported);
     }
 
     #[test]

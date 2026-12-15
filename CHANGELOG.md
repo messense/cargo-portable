@@ -14,6 +14,11 @@
   to report an ELF file's architecture, interpreter, direct dependencies, and
   minimum glibc, and to fail with the offending symbols when it exceeds the
   target's glibc version.
+- Added mold and wild as linkers for Linux targets: `-fuse-ld=mold` or
+  `-fuse-ld=wild` (for example `-Clink-arg=-fuse-ld=mold` in rustflags)
+  now links with that program instead of being ignored. wild is used on
+  `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64`; other targets keep
+  `rust-lld` and print a note.
 - Downloads now verify HTTPS certificates with the operating system's trust
   store instead of a bundled Mozilla root list, so corporate CAs and
   TLS-inspecting proxies work without extra setup. On Linux, `SSL_CERT_FILE`

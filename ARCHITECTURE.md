@@ -93,7 +93,13 @@ only to target artifacts, so host artifacts stay cached.
   pure-Rust `-Clto=thin` builds and for cross-language LTO when the clang
   bitcode version matches `rustc`'s LLVM version. Link lines over 4096 bytes
   are written to a temporary response file with POSIX or Windows quoting as
-  required by `rust-lld`.
+  required by `rust-lld`. For Linux targets, the last `-fuse-ld=mold` or
+  `-fuse-ld=wild` (overriding the `-fuse-ld=lld` rustc passes) runs that
+  linker with the same GNU ld arguments instead; wild also gets `-m
+  <emulation>`, since it otherwise assumes the host architecture, and runs
+  only on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64` (it rejects
+  other emulations, and its `powerpc64le` output crashes). Any other
+  `-fuse-ld=` value or target links with `rust-lld` and prints a note.
 - **One-step invocations** (`cc x.c -o x`, used by autoconf and CMake
   compiler probes) separate compile and link flags (including two-token
   flags such as `-I <dir>`, `-D <def>`, `-L <dir>`, `-l <lib>`, and

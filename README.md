@@ -145,6 +145,25 @@ usual gcc and clang flags (`-c`, `-I`, `-D`, `-L`, `-l`, `-Wl,...`). For
 build systems that need a compiler path, such as CMake or `./configure`, use
 the `CC_<target>` and `CXX_<target>` wrappers from `cargo portable env`.
 
+### Faster linking with mold or wild
+
+Links use `rust-lld` by default. For Linux targets, pass `-fuse-ld=mold` or
+`-fuse-ld=wild` to link with [mold](https://github.com/rui314/mold) or
+[wild](https://github.com/davidlattimore/wild) instead, keeping the same
+sysroot and glibc pin:
+
+```toml
+# .cargo/config.toml
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+```
+
+The linker must be on `PATH`, or named by path (`-fuse-ld=/path/to/mold`).
+mold works on every Linux target; wild works on `x86_64`, `aarch64`,
+`riscv64gc`, and `loongarch64`. Other targets link with `rust-lld` and print
+a note. mold and wild cannot link LLVM bitcode, so cross-language LTO
+(`-Clinker-plugin-lto`) needs `rust-lld`.
+
 ## Supported targets
 
 | Targets | Notes |
