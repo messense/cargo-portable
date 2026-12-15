@@ -25,6 +25,7 @@
 #      CI_HELLO_TARGETS    space-separated targets that replace HELLO_TARGETS
 #      CI_C_TARGETS        the same for C_TARGETS (and skips bindgen and WASI)
 #      CORPUS_TARGETS      the same for the corpus targets
+#      CI_JOBS             how many C targets `build` builds at once (default: the CPU count)
 #      CENTOS7_ROOT        CentOS 7 glibc + libgcc RPMs extracted into one directory per
 #                          RPM arch (x86_64, i686, aarch64, armv7hl, ppc64le), for running on
 #                          Linux; patchelf points the binaries at it
@@ -126,7 +127,7 @@ build_one() {
     [[ $2 == *windows* ]] && ext=.exe
     [[ $2 == wasm32-* ]] && ext=.wasm
     if (cd "$fixtures/$1" && PATH=$3 cargo portable build -q --release --target "$2"); then
-        cp "$fixtures/$1/target/$triple/release/$1$ext" "$4/$1--$2$ext"
+        cp "${CARGO_TARGET_DIR:-$fixtures/$1/target}/$triple/release/$1$ext" "$4/$1--$2$ext"
         pass "build $name"
     else
         fail "build $name" "build failed"
@@ -203,7 +204,7 @@ build_bindgen() {
         eval "$(PATH=$2 cargo portable env --bindgen --target "$1")"
         PATH=$2 cargo build -q --release --target "$triple"
     ); then
-        cp "$fixtures/bindgen/target/$triple/release/bindgen$ext" "$3/bindgen--$1$ext"
+        cp "${CARGO_TARGET_DIR:-$fixtures/bindgen/target}/$triple/release/bindgen$ext" "$3/bindgen--$1$ext"
         pass "build bindgen $1"
     else
         fail "build bindgen $1" "build failed"
@@ -323,6 +324,60 @@ check_mingw_crt() {
     done
 }
 
+# build_c <target> <PATH> <out dir>: the C and C++ fixtures for one target.
+build_c() {
+    # ring 0.17 (used by ctest) does not support these architectures.
+    case $1 in
+    powerpc64le-* | s390x-* | armv5te-* | riscv64gc-* | loongarch64-*) ;;
+    *) build_one ctest "$1" "$2" "$3" ;;
+    esac
+    build_one cpptest "$1" "$2" "$3"
+    # Windows hosts have no make for CMake's Makefile generator or for
+    # configure scripts.
+    if [[ $host != windows ]]; then
+        build_driver "$1" "$2" "$3"
+        # configure and CMake need the host's sh, make and cmake. CLANG
+        # keeps any other clang on PATH from being picked.
+        # Not for Windows on Arm: cross compiling, zlib-ng ignores the
+        # compiler and reads CMAKE_SYSTEM_PROCESSOR, whose ARM64 (what
+        # the cmake crate passes) it takes for x86.
+        if [[ -z ${ZIGLANG_PYTHON:-} && $1 != aarch64-pc-windows-* ]]; then
+            CLANG=$(PATH=$2 command -v clang) build_one sysdeps "$1" "$2:$PATH" "$3"
+        fi
+    fi
+}
+
+# build_c_all <PATH> <out dir> <target>...: build_c for every target, in
+# CI_JOBS lanes at once. Most of the time goes to single-threaded C compiles
+# (sqlite's amalgamation, configure, CMake's checks), so serial builds leave
+# the runner's other cores idle. Each lane has its own target directory, as
+# cargo locks one for the whole build. Lanes take every CI_JOBS-th target
+# (bash 3.2 on macOS has no `wait -n`); the logs print in target order.
+build_c_all() {
+    local path=$1 out=$2 jobs work i j
+    shift 2
+    local targets=("$@") pids=()
+    jobs=${CI_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
+    work=$(mktemp -d)
+    for ((i = 0; i < jobs && i < ${#targets[@]}; i++)); do
+        (
+            export CARGO_TARGET_DIR=$work/target$i
+            for ((j = i; j < ${#targets[@]}; j += jobs)); do
+                build_c "${targets[j]}" "$path" "$out" >"$work/log-$j" 2>&1
+            done
+        ) &
+        pids+=($!)
+    done
+    for i in "${!pids[@]}"; do
+        wait "${pids[i]}" || fail "build lane $i" "exited early"
+    done
+    for ((j = 0; j < ${#targets[@]}; j++)); do
+        cat "$work/log-$j" 2>/dev/null || true
+        failures=$((failures + $(grep -c '^FAIL ' "$work/log-$j" 2>/dev/null || true)))
+    done
+    rm -rf "$work"
+}
+
 # build <out dir> [c]: with c, only the C and C++ fixtures.
 build() {
     local out=${1:?usage: $0 build <out dir>} t
@@ -349,27 +404,7 @@ build() {
         done
         check_host_fresh "$clang_path"
     fi
-    for t in "${c_targets[@]}"; do
-        # ring 0.17 (used by ctest) does not support these architectures.
-        case $t in
-        powerpc64le-* | s390x-* | armv5te-* | riscv64gc-* | loongarch64-*) ;;
-        *) build_one ctest "$t" "$clang_path" "$out" ;;
-        esac
-        build_one cpptest "$t" "$clang_path" "$out"
-        # Windows hosts have no make for CMake's Makefile generator or for
-        # configure scripts.
-        if [[ $host != windows ]]; then
-            build_driver "$t" "$clang_path" "$out"
-            # configure and CMake need the host's sh, make and cmake. CLANG
-            # keeps any other clang on PATH from being picked.
-            # Not for Windows on Arm: cross compiling, zlib-ng ignores the
-            # compiler and reads CMAKE_SYSTEM_PROCESSOR, whose ARM64 (what
-            # the cmake crate passes) it takes for x86.
-            if [[ -z ${ZIGLANG_PYTHON:-} && $t != aarch64-pc-windows-* ]]; then
-                CLANG=$(PATH=$clang_path command -v clang) build_one sysdeps "$t" "$clang_path:$PATH" "$out"
-            fi
-        fi
-    done
+    build_c_all "$clang_path" "$out" "${c_targets[@]}"
     if [[ -z ${CI_C_TARGETS:-} ]]; then
         if has_libclang; then
             for t in "${BINDGEN_TARGETS[@]}"; do

@@ -28,7 +28,7 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -48,7 +48,7 @@ jobs:
   msrv:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Read rust-version
         id: msrv
         run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
@@ -61,10 +61,10 @@ jobs:
   pack:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Cache header pack
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/pack
           key: header-pack-${{ env.PACK_VERSION }}-${{ hashFiles('scripts/build-header-pack.py') }}
@@ -74,7 +74,7 @@ jobs:
       # The pack must be reproducible, so anyone can check the published one.
       - name: Check the pinned sha256s
         run: scripts/check-header-pack.sh .cache/pack
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: header-pack
           path: .cache/pack/
@@ -106,7 +106,7 @@ jobs:
       CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
       CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: >-
@@ -119,6 +119,11 @@ jobs:
             x86_64-pc-windows-gnullvm, aarch64-pc-windows-gnullvm,
             x86_64-unknown-freebsd, aarch64-unknown-freebsd, i686-unknown-freebsd, x86_64-unknown-netbsd,
             wasm32-wasip1, wasm32-wasip2
+      # cargo-portable's own build; the fixtures build from scratch.
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.host }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The header pack's libc++ needs clang 20; the runner's default is older.
       # libclang-20-dev supplies libclang for the bindgen fixture.
       - name: Install clang 20
@@ -127,7 +132,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends clang-20 libclang-20-dev
           echo CLANG=/usr/bin/clang-20 >> "$GITHUB_ENV"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: matrix.zig
         with:
           python-version: '3.x'
@@ -141,7 +146,7 @@ jobs:
           else
             echo "ZIGLANG_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: header-pack
           path: .cache/pack/
@@ -149,14 +154,14 @@ jobs:
         if: ${{ !matrix.zig }}
       - run: cargo build --release --locked
       - run: scripts/ci-test.sh ${{ matrix.zig && 'build-c' || 'build' }} "binaries/${{ matrix.host }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: binaries-${{ matrix.host }}
           path: binaries/${{ matrix.host }}/
           if-no-files-found: error
       # The Linux run job audits the glibc binaries with it.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.host == 'linux'
         with:
           name: cargo-portable-linux
@@ -183,7 +188,7 @@ jobs:
     env:
       CENTOS7_ROOT: ${{ github.workspace }}/.cache/centos7
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install qemu
         if: runner.os == 'Linux'
         run: |
@@ -195,7 +200,7 @@ jobs:
       - name: Cache CentOS 7 glibc
         if: runner.os == 'Linux'
         id: centos7
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/centos7
           key: centos7-glibc-2.17-317.el7-libgcc-4.8.5-44.el7-5arch
@@ -220,7 +225,7 @@ jobs:
         if: runner.os == 'macOS'
         run: sudo softwareupdate --install-rosetta --agree-to-license
       # The i686 cdylib loads only in a 32-bit Python.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: runner.os == 'Windows'
         id: python32
         with:
@@ -230,13 +235,13 @@ jobs:
       - name: Use the 32-bit Python for i686
         if: runner.os == 'Windows'
         run: echo "PYTHON32=$(cygpath -u '${{ steps.python32.outputs.python-path }}')" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: binaries-*
           path: binaries/
       # The Linux build's cargo-portable audits the glibc binaries. When that
       # build failed, build it here so the other hosts' binaries still run.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: runner.os == 'Linux'
         id: cargo-portable
         continue-on-error: true
@@ -272,8 +277,8 @@ jobs:
             targets: x86_64-unknown-netbsd
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: binaries-*
           path: binaries/
