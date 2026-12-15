@@ -21,6 +21,9 @@
 #      ZIGLANG_PYTHON      a python with the `ziglang` package: on Linux and macOS the C
 #                          fixtures then build with no clang on PATH, so cargo-portable
 #                          must find zig through this python
+#      CI_HELLO_TARGETS    space-separated targets that replace HELLO_TARGETS
+#      CI_C_TARGETS        the same for C_TARGETS (and skips bindgen and WASI)
+#      CORPUS_TARGETS      the same for the corpus targets
 #      CENTOS7_ROOT        CentOS 7 glibc + libgcc RPMs extracted into one directory per
 #                          RPM arch (x86_64, i686, aarch64, armv7hl, ppc64le), for running on
 #                          Linux; patchelf points the binaries at it
@@ -281,6 +284,44 @@ check_host_fresh() {
     done
 }
 
+# check_mingw_crt <target>...: the crt2.o (executables) and dllcrt2.o (DLLs)
+# each windows-gnu(llvm) link starts with, picked as link.rs's mingw() does:
+# the prepared sysroot's copy, which replaces rust-std's where it is unusable
+# (i686-pc-windows-gnu's are x86_64 objects), else rust-std's self-contained
+# one. Each must exist and be a COFF object for the target's machine.
+check_mingw_crt() {
+    local t sr sc crt f machine want from
+    for t in "$@"; do
+        case $t in
+        x86_64-pc-windows-*) want=8664 ;;
+        i686-pc-windows-*) want=014c ;;
+        aarch64-pc-windows-*) want=aa64 ;;
+        *) continue ;;
+        esac
+        sr=$(PATH=$(dirname "$bin"):$PATH cargo portable sysroot --target "$t" 2>/dev/null | tail -n 1) || sr=""
+        sc=$(rustc --print target-libdir --target "$t")
+        if [[ $host == windows ]]; then
+            sc=$(cygpath -u "$sc")
+            [[ -z $sr ]] || sr=$(cygpath -u "$sr")
+        fi
+        sc=$sc/self-contained
+        for crt in crt2.o dllcrt2.o; do
+            if [[ -n $sr && -f $sr/$crt ]]; then
+                f=$sr/$crt from=sysroot
+            else
+                f=$sc/$crt from=rust-std
+            fi
+            # IMAGE_FILE_HEADER.Machine, little-endian, at offset 0.
+            machine=$(od -An -tx1 -N2 "$f" 2>/dev/null | awk '{print $2 $1}')
+            if [[ $machine == "$want" ]]; then
+                pass "crt $crt $t ($from)"
+            else
+                fail "crt $crt $t ($from)" "$f has machine ${machine:-none}, want $want"
+            fi
+        done
+    done
+}
+
 # build <out dir> [c]: with c, only the C and C++ fixtures.
 build() {
     local out=${1:?usage: $0 build <out dir>} t
@@ -289,17 +330,23 @@ build() {
     local nocc clang_path
     nocc=$(make_path)
     clang_path=$(make_path clang cc)
-    if [[ ${2:-} != c ]]; then
+    local c_targets=("${C_TARGETS[@]}")
+    if [[ -n ${CI_C_TARGETS:-} ]]; then
+        read -r -a c_targets <<<"$CI_C_TARGETS"
+    fi
+    if [[ -n ${CI_HELLO_TARGETS:-} ]]; then
+        read -r -a HELLO_TARGETS <<<"$CI_HELLO_TARGETS"
+    fi
+    if [[ ${2:-} == c ]]; then
+        check_mingw_crt "${c_targets[@]}"
+    else
+        check_mingw_crt "${HELLO_TARGETS[@]}"
         for t in "${HELLO_TARGETS[@]}"; do
             build_one hello "$t" "$nocc" "$out"
             # linkme, which rustlib uses, has no NetBSD support.
             [[ $t == universal2-* || $t == *-netbsd* ]] || build_rustlib "$t" "$clang_path" "$out"
         done
         check_host_fresh "$clang_path"
-    fi
-    local c_targets=("${C_TARGETS[@]}")
-    if [[ -n ${CI_C_TARGETS:-} ]]; then
-        read -r -a c_targets <<<"$CI_C_TARGETS"
     fi
     for t in "${c_targets[@]}"; do
         # ring 0.17 (used by ctest) does not support these architectures.
@@ -347,11 +394,18 @@ build_corpus() {
     local out=${1:?usage: $0 build-corpus <out dir>} t triple ext
     bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
     mkdir -p "$out"
+    # glibc targets on both sides of the ABI changes the probes check (see
+    # check_probe_abi): stat in 2.33, libpthread and 32-bit time64 in 2.34.
     local targets=(
         x86_64-unknown-linux-gnu.2.17
         aarch64-unknown-linux-gnu.2.17
         armv7-unknown-linux-gnueabihf.2.17
         i686-unknown-linux-gnu.2.17
+        x86_64-unknown-linux-gnu.2.33
+        x86_64-unknown-linux-gnu.2.34
+        aarch64-unknown-linux-gnu.2.34
+        armv7-unknown-linux-gnueabihf.2.34
+        i686-unknown-linux-gnu.2.34
         x86_64-unknown-linux-musl
         aarch64-unknown-linux-musl
         i686-unknown-linux-musl
@@ -433,6 +487,44 @@ check_glibc() {
     }
 }
 
+# check_probe_abi <binary> <target>: the corpus's glibc probes must bind to
+# the symbol form their glibc version introduced, which a binary built with
+# the wrong headers or stubs would miss while still running on a newer glibc.
+check_probe_abi() {
+    local minor syms want=() missing=() s
+    [[ $2 == *-linux-gnu*.* ]] || return 0
+    minor=${2#*-linux-gnu*.2.} minor=${minor%%.*}
+    syms=$(readelf --dyn-syms -W "$1" | awk '{print $8}')
+    if ((minor < 33)); then
+        # The headers inline stat and mknod to libc_nonshared's wrappers.
+        want+=(__xstat __xstat64 __fxstatat64 __xmknodat)
+    else
+        want+=(mknod@GLIBC_2.33 mknodat@GLIBC_2.33)
+    fi
+    if ((minor >= 34)); then
+        # libpthread, libdl and librt merged into libc.
+        want+=(pthread_create@GLIBC_2.34 pthread_key_create@GLIBC_2.34 dlsym@GLIBC_2.34 timer_create@GLIBC_2.34)
+        if readelf -d "$1" | grep -Eq 'NEEDED.*\[lib(pthread|dl|rt)\.so'; then
+            echo "still needs libpthread, libdl or librt"
+            return 1
+        fi
+    fi
+    if [[ $2 == i686-* || $2 == armv7-* ]] && ((minor >= 34)); then
+        # 64-bit time_t (the probes set _TIME_BITS=64 from 2.34).
+        want+=(__stat64_time64@GLIBC_2.34 __clock_gettime64@GLIBC_2.34 __fcntl_time64@GLIBC_2.34)
+    elif ((minor >= 33)); then
+        want+=(stat@GLIBC_2.33 fstatat@GLIBC_2.33)
+    fi
+    for s in "${want[@]}"; do
+        # A bare name matches any version of it.
+        grep -Eq "^${s}(@|$)" <<<"$syms" || missing+=("$s")
+    done
+    if ((${#missing[@]})); then
+        echo "missing ${missing[*]}"
+        return 1
+    fi
+}
+
 # Load a cdylib and call its export where this host can (with ctypes), else
 # check that it exports the function.
 cdylib_run() {
@@ -471,6 +563,10 @@ run() {
             [[ -n $how ]] || continue
             name="run $fixture $target ($(basename "$dir"))"
             if [[ $host == linux ]] && ! err=$(check_glibc "$path" "$target"); then
+                fail "$name" "$err"
+                continue
+            fi
+            if [[ $host == linux && $fixture == corpus ]] && ! err=$(check_probe_abi "$path" "$target"); then
                 fail "$name" "$err"
                 continue
             fi
