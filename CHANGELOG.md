@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - Fixed links with clang's `--ld-path=` (for example
   `-Clink-arg=--ld-path=/usr/bin/mold`): it now selects mold or wild like
