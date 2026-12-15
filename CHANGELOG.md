@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - Fixed `*-windows-gnu` builds of `windows-sys` 0.60 and later, and so of
   anything on current tokio, mio, or dirs: rustc's raw-dylib imports run
