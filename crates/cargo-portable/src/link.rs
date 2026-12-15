@@ -962,6 +962,68 @@ mod tests {
     }
 
     #[test]
+    fn mingw_crt_objects_from_sysroot_or_self_contained() {
+        // rust-std's self-contained layout: no sysroot copies, so both come
+        // from <rust libdir>/self-contained, as for x86_64 and gnullvm.
+        let crt = |env: &LinkEnv, args: &[&str]| {
+            let out = lld_args(env, &s(args)).unwrap();
+            let crts: Vec<String> = out
+                .iter()
+                .filter(|a| a.ends_with("crt2.o"))
+                .cloned()
+                .collect();
+            if let Some(c) = crts.first() {
+                // Startup code comes before the user's objects.
+                assert!(out.iter().position(|a| a == c) < out.iter().position(|a| a == "x.o"));
+            }
+            crts
+        };
+        for triple in [
+            "x86_64-pc-windows-gnu",
+            "x86_64-pc-windows-gnullvm",
+            "aarch64-pc-windows-gnullvm",
+        ] {
+            let t = Target::parse(triple).unwrap();
+            let env = env_for(&t);
+            assert_eq!(
+                crt(&env, &["x.o", "-o", "x.exe"]),
+                ["/rust/lib/self-contained/crt2.o"],
+                "{triple}"
+            );
+            assert_eq!(
+                crt(&env, &["-shared", "x.o", "-o", "x.dll"]),
+                ["/rust/lib/self-contained/dllcrt2.o"],
+                "{triple}"
+            );
+            assert!(crt(&env, &["-nostartfiles", "x.o", "-o", "x.exe"]).is_empty());
+        }
+
+        // The prepared sysroot's copies win (i686-pc-windows-gnu, whose
+        // rust-std crt objects are x86_64), each one independently.
+        let sr = std::env::temp_dir().join(format!("cp-mingw-crt-{}", std::process::id()));
+        std::fs::create_dir_all(&sr).unwrap();
+        std::fs::write(sr.join("crt2.o"), "").unwrap();
+        let t = Target::parse("i686-pc-windows-gnu").unwrap();
+        let mut env = env_for(&t);
+        env.sysroot = Some(&sr);
+        assert_eq!(
+            crt(&env, &["x.o", "-o", "x.exe"]),
+            [path(sr.join("crt2.o"))]
+        );
+        assert_eq!(
+            crt(&env, &["-shared", "x.o", "-o", "x.dll"]),
+            ["/rust/lib/self-contained/dllcrt2.o"]
+        );
+        std::fs::write(sr.join("dllcrt2.o"), "").unwrap();
+        assert_eq!(
+            crt(&env, &["-shared", "x.o", "-o", "x.dll"]),
+            [path(sr.join("dllcrt2.o"))]
+        );
+        assert!(crt(&env, &["-nostdlib", "-shared", "x.o"]).is_empty());
+        std::fs::remove_dir_all(&sr).unwrap();
+    }
+
+    #[test]
     fn finds_libraries_no_search_dir_has() {
         let dir = std::env::temp_dir().join(format!("cp-missing-libs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

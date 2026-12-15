@@ -71,9 +71,46 @@ jobs:
           scripts/ci-test.sh build-c binaries/extra-arches
           scripts/ci-test.sh run binaries/extra-arches
 
+  # Early warning for the next Rust release: rustc's link lines and rust-std's
+  # self-contained layout (MinGW crt2.o/dllcrt2.o, musl crt objects) can
+  # change on nightly before they reach stable. Non-blocking: a failure here
+  # is a heads-up, not a broken build.
+  rust-nightly:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    env:
+      CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
+      CI_HELLO_TARGETS: >-
+        x86_64-unknown-linux-gnu.2.34 aarch64-unknown-linux-musl
+        x86_64-pc-windows-gnu i686-pc-windows-gnu x86_64-pc-windows-gnullvm
+        aarch64-apple-darwin
+      CI_C_TARGETS: x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: >-
+            x86_64-unknown-linux-gnu, aarch64-unknown-linux-musl,
+            x86_64-unknown-linux-musl, x86_64-pc-windows-gnu,
+            i686-pc-windows-gnu, x86_64-pc-windows-gnullvm, aarch64-apple-darwin
+      - name: Install clang 20 and qemu
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            clang-20 cmake qemu-user
+          echo CLANG=/usr/bin/clang-20 >> "$GITHUB_ENV"
+      - run: rustc -vV
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked
+      - name: Build fixtures with nightly Rust
+        run: scripts/ci-test.sh build binaries/rust-nightly
+      - name: Run them
+        run: scripts/ci-test.sh run binaries/rust-nightly
+
   # Real-world -sys crates (aws-lc-rs, openssl-sys vendored, zstd-sys,
-  # bzip2-sys, libgit2-sys) and glibc 2.17 ABI probes, built against the
-  # published header pack and executed under CentOS 7 ld.so / qemu-user.
+  # bzip2-sys, libgit2-sys) and glibc ABI probes on both sides of the 2.33
+  # and 2.34 changes, built against the published header pack and executed
+  # under CentOS 7 ld.so (2.17) or Debian's cross glibc / qemu-user.
   corpus:
     runs-on: ubuntu-24.04
     env:

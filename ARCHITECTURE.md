@@ -303,11 +303,22 @@ changes never reuse stale cached sysroots.
   with `object`.
 - `tests/corpus`: nightly real-world `-sys` crate suite (`aws-lc-rs`,
   `openssl-sys` vendored, `zstd-sys`, `bzip2-sys`, `libgit2-sys`, and
-  glibc 2.17 `stat`/`fcntl`/`pthread`/`clock_gettime` ABI probes), run by
+  glibc ABI probes), run by
   [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) across
   glibc, musl (including `i686-unknown-linux-musl`), macOS, and FreeBSD
   alongside the extended Linux C/C++ architecture matrix (`powerpc64le`,
-  `s390x`, `riscv64gc`, `loongarch64`, `armv5te`).
+  `s390x`, `riscv64gc`, `loongarch64`, `armv5te`). The probes build for
+  glibc 2.17, 2.33, and 2.34, and `ci-test.sh run` checks that each binary
+  binds the symbol versions its glibc introduced: `__xstat` before 2.33 and
+  `stat@GLIBC_2.33` after, `pthread_create`/`dlsym`/`timer_create@GLIBC_2.34`
+  with no `libpthread`/`libdl`/`librt`, and on 32-bit targets from 2.34
+  `_TIME_BITS=64` (`__stat64_time64`, `__clock_gettime64`, `__fcntl_time64`).
+- MinGW startup objects: `ci-test.sh build` checks that the `crt2.o` and
+  `dllcrt2.o` each windows-gnu(llvm) link uses, the prepared sysroot's copy
+  (i686) or rust-std's `self-contained` one, are COFF objects for the
+  target's machine.
+- A non-blocking nightly job builds and runs a few fixtures with nightly
+  Rust, as early warning for link-line and rust-std layout changes.
 
 PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) cross-builds
 on Linux, macOS, Windows, `linux-zig`, and `windows-zig`, and runs every
