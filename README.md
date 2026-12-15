@@ -128,6 +128,24 @@ build commands directly).
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.
 
+### musl shared libraries and musllinux wheels
+
+musl targets link statically by default, and rustc builds no `cdylib` for
+them. With `-C target-feature=-crt-static`, rustc builds the `cdylib` and
+links binaries dynamically against `libc.musl-<arch>.so.1`, Alpine's soname,
+which auditwheel's musllinux policy requires; binaries load
+`/lib/ld-musl-<arch>.so.1`. The unwinder links statically, as in static
+builds, so libc is the only dependency and wheels need nothing bundled:
+
+```sh
+eval "$(cargo portable env --target x86_64-unknown-linux-musl)"
+RUSTFLAGS="-C target-feature=-crt-static" \
+  maturin build --release --target x86_64-unknown-linux-musl --compatibility musllinux_1_2
+```
+
+A `cargo portable cc` link with `-shared` is dynamic too; C executables stay
+static.
+
 ### Compile C and C++ without Cargo
 
 `cargo portable cc` and `cargo portable c++` run the same C and C++ driver
@@ -170,7 +188,7 @@ a note. mold and wild cannot link LLVM bitcode, so cross-language LTO
 | --- | --- |
 | `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]`, `armv5te-unknown-linux-gnueabi[.<glibc>]` | glibc 2.17 to 2.44 |
 | `riscv64gc-unknown-linux-gnu[.<glibc>]`, `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.29 / 2.36 to 2.44 |
-| `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | Static linking via rustup's self-contained musl |
+| `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | Static linking via rustup's self-contained musl; shared libraries and `-crt-static` binaries link dynamically |
 | `{x86_64,aarch64}-apple-darwin` | `libSystem` only on any host; set `SDKROOT` for frameworks |
 | `universal2-apple-darwin` | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/` |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org` |

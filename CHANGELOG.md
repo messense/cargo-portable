@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added dynamic linking for musl targets: with
+  `-C target-feature=-crt-static`, Rust `cdylib`s (such as musllinux Python
+  extensions) and binaries link against `libc.musl-<arch>.so.1`, Alpine's
+  soname that auditwheel requires, and load `/lib/ld-musl-<arch>.so.1`. The
+  unwinder links statically, so libc is the only dependency. `-shared` links
+  by `cargo portable cc` are dynamic too, instead of copying `libc.a` into
+  the shared object.
 - Added `cargo portable cc` and `cargo portable c++` to compile and link C
   and C++ for a target outside Cargo with the same driver, sysroot, and
   headers that Cargo builds use, for example

@@ -366,6 +366,38 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             });
             // rustup's self-contained musl: crt objects, libc.a, libunwind.a.
             let sc = env.rust_libdir.join("self-contained");
+            // Link against the sysroot's stub libc.so for a shared object,
+            // which must not carry its own libc.a, or when the shared unwinder
+            // is asked for, as rustc does with `-C target-feature=-crt-static`.
+            // Other links stay static.
+            let dynamic =
+                !is_static && !relocatable && (shared || user.iter().any(|a| a == "-lgcc_s"));
+            let mut pie = pie;
+            if dynamic {
+                let sr = env
+                    .sysroot
+                    .context("dynamic musl links need the musl sysroot")?;
+                // Ahead of the self-contained directory, whose libc.a would win.
+                out.push(format!("-L{}", sr.display()));
+                if !shared {
+                    if !has_dynamic_linker(&user) {
+                        let ldso = cross_sysroot::musl::ldso(env.target)?;
+                        out.push(format!("--dynamic-linker={ldso}"));
+                    }
+                    if !args.iter().any(|a| a == "-pie" || a == "-no-pie") {
+                        out.push("-pie".into());
+                        pie = true;
+                    }
+                }
+                // rustc asks for libgcc_s's unwinder; link LLVM's libunwind
+                // statically instead, as static links do. The output then
+                // needs only libc, which is all auditwheel's musllinux policy
+                // allows and all a minimal musl system has.
+                let unwind = path(sc.join("libunwind.a"));
+                for a in user.iter_mut().filter(|a| *a == "-lgcc_s") {
+                    *a = unwind.clone();
+                }
+            }
             if start || libs {
                 out.push(format!("-L{}", sc.display()));
             }
@@ -375,7 +407,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                 }
                 tail.push("-lc".into());
             }
-            // 32-bit musl sysroots carry libc_nonshared.a with compiler-rt
+            // On 32-bit targets the sysroot's libc_nonshared.a has compiler-rt
             // __atomic_* helpers (and a weak EH personality on 32-bit ARM).
             // Append it even with -nodefaultlibs or -shared so rustc links
             // resolve __atomic_* while std's personality still wins.
@@ -390,7 +422,11 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             if start {
                 let s = if shared || pie { "S" } else { "" };
                 if !shared {
-                    out.push(path(sc.join(if pie { "rcrt1.o" } else { "crt1.o" })));
+                    out.push(path(sc.join(match (pie, dynamic) {
+                        (true, true) => "Scrt1.o",
+                        (true, false) => "rcrt1.o",
+                        (false, _) => "crt1.o",
+                    })));
                 }
                 out.push(path(sc.join("crti.o")));
                 out.push(path(sc.join(format!("crtbegin{s}.o"))));
@@ -1238,12 +1274,56 @@ mod tests {
             let reloc = lld_args(&env, &s(&["-r", "-nostdlib", "x.o", "-o", "out.o"])).unwrap();
             assert!(!reloc.contains(&"/sr/libc_nonshared.a".into()));
         }
-        // 64-bit musl has sysroot = None and adds no libc_nonshared.a.
-        let t64 = Target::parse("x86_64-unknown-linux-musl").unwrap();
-        let mut env64 = env_for(&t64);
-        env64.sysroot = None;
-        let out = lld_args(&env64, &s(&["-nodefaultlibs", "x.o", "-o", "out"])).unwrap();
-        assert!(!out.iter().any(|a| a.contains("libc_nonshared.a")));
+    }
+
+    #[test]
+    fn musl_links_dynamically_for_shared_objects_and_libgcc_s() {
+        let t = Target::parse("aarch64-unknown-linux-musl").unwrap();
+        let env = env_for(&t);
+        let sc = "/rust/lib/self-contained";
+        let dynamic_linker = |out: &[String]| out.iter().any(|a| a.starts_with("--dynamic-linker"));
+        // rustc's links with -C target-feature=-crt-static.
+        let so = s(&[
+            "-shared",
+            "-nodefaultlibs",
+            "x.o",
+            "-lgcc_s",
+            "-lc",
+            "-o",
+            "libx.so",
+        ]);
+        let so = lld_args(&env, &so).unwrap();
+        let exe = s(&["-pie", "-nodefaultlibs", "x.o", "-lgcc_s", "-lc", "-o", "x"]);
+        let exe = lld_args(&env, &exe).unwrap();
+        for out in [&so, &exe] {
+            // The stub libc.so must come before self-contained's libc.a.
+            let stub = out.iter().position(|a| a == "-L/sr").unwrap();
+            let static_libc = out.iter().position(|a| *a == format!("-L{sc}")).unwrap();
+            assert!(stub < static_libc, "{out:?}");
+            // The unwinder links statically, so only libc is needed.
+            assert!(!out.contains(&"-lgcc_s".into()), "{out:?}");
+            assert!(out.contains(&format!("{sc}/libunwind.a")), "{out:?}");
+        }
+        assert!(
+            exe.contains(&"--dynamic-linker=/lib/ld-musl-aarch64.so.1".into()),
+            "{exe:?}"
+        );
+        assert!(exe.contains(&format!("{sc}/Scrt1.o")), "{exe:?}");
+        assert!(
+            !dynamic_linker(&so) && !so.iter().any(|a| a.ends_with("crt1.o")),
+            "{so:?}"
+        );
+        // Links with crt-static, and C executables, stay static.
+        for args in [
+            s(&["-static-pie", "-nostartfiles", "x.o", "-lc", "-o", "x"]),
+            s(&["x.o", "-o", "x"]),
+        ] {
+            let out = lld_args(&env, &args).unwrap();
+            assert!(
+                !out.contains(&"-L/sr".into()) && !dynamic_linker(&out),
+                "{out:?}"
+            );
+        }
     }
 
     #[test]
