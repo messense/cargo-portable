@@ -5,8 +5,8 @@ edition = "2024"
 
 # Real-world -sys crate regression suite (run nightly by .github/workflows/nightly.yml):
 # exercises CMake/asm (aws-lc-rs), Perl+make (openssl-sys vendored), heavy cc-rs
-# builds (zstd-sys, bzip2-sys, libgit2-sys), and glibc 2.17 ABI probes (stat, fcntl,
-# pthread, clock_gettime).
+# builds (zstd-sys, bzip2-sys, libgit2-sys), and glibc ABI probes (stat and mknod
+# across 2.33, pthread/libdl/librt across 2.34, 32-bit time64 from 2.34, fcntl).
 [dependencies]
 aws-lc-rs = "1"
 bzip2-sys = { version = "0.1", features = ["static"] }
