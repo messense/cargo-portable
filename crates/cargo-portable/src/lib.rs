@@ -116,19 +116,49 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
         return Ok(None);
     };
     let argv0 = PathBuf::from(argv0);
-    let Some(tool) = argv0
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .and_then(Tool::from_name)
-    else {
+    let Some(name) = argv0.file_stem().and_then(|s| s.to_str()) else {
         return Ok(None);
     };
-    // Resolve the wrapper directory from the link itself, not its target.
-    let dir = argv0
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    run_tool(tool, dir, args.collect()).map(Some)
+    if let Some(tool) = Tool::from_name(name) {
+        return run_tool(tool, argv0.parent().unwrap(), args.collect()).map(Some);
+    }
+    // Tools in <target>/bin may be invoked by bare name through PATH.
+    // Resolve the link itself, not its target (the cargo-portable binary).
+    let cross_dir = || -> Result<PathBuf> {
+        let link = if argv0.components().count() == 1 {
+            cross_sysroot::toolchain::which(name).context("cannot locate cross tool on PATH")?
+        } else {
+            argv0.clone()
+        };
+        Ok(link
+            .parent()
+            .and_then(Path::parent)
+            .context("missing cross tool directory")?
+            .to_owned())
+    };
+    #[cfg(target_os = "linux")]
+    if name == "install_name_tool" {
+        // CMake requires this even for static Darwin libraries. LLVM's
+        // objcopy selects its Mach-O editor by argv[0] and needs libLLVM.
+        use std::os::unix::process::CommandExt;
+        let config = wrapper::Config::read(&cross_dir()?)?;
+        let mut paths = vec![config.rust_sysroot.join("lib")];
+        if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        let err = Command::new(config.rust_lld.with_file_name("rust-objcopy"))
+            .arg0(name)
+            .env("LD_LIBRARY_PATH", std::env::join_paths(paths)?)
+            .args(args)
+            .exec();
+        return Err(err).context("failed to run rust-objcopy as install_name_tool");
+    }
+    if let Some((_, suffix)) = name.rsplit_once('-')
+        && let Some(&(_, tool)) = wrapper::PREFIXED_TOOLS.iter().find(|(n, _)| *n == suffix)
+    {
+        return run_tool(tool, &cross_dir()?, args.collect()).map(Some);
+    }
+    Ok(None)
 }
 
 /// Parse target specs, expanding `universal2-apple-darwin` into both macOS
@@ -188,6 +218,7 @@ impl Setup {
         exe: &Path,
     ) -> Result<Self> {
         let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
+        let mut bins = Vec::new();
         // Resolve clang once, so the wrappers need not search for it on each
         // compile. Pure Rust builds need none.
         let clang = targets
@@ -198,6 +229,11 @@ impl Setup {
             let dir = wrapper_root.join(t.spec());
             let config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
             wrapper::create_for_exe(&dir, &config, exe)?;
+            if t.triple != tc.host && !matches!(t.libc, Libc::Msvc | Libc::Wasi) {
+                let bin = dir.join("bin");
+                wrapper::create_cross_tools(&bin, t, exe)?;
+                bins.push(bin);
+            }
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
             let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
             let lower = t.triple.replace('-', "_");
@@ -254,13 +290,8 @@ impl Setup {
             if t.libc == Libc::Mingw && !t.is_gnullvm() {
                 let bin = wrapper_root.join("bin");
                 wrapper::create_dlltool(&bin, t, exe)?;
-                if !env.iter().any(|(k, _)| k == "PATH") {
-                    let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
-                        .map(|p| std::env::split_paths(&p).collect())
-                        .unwrap_or_default();
-                    paths.push(bin);
-                    let joined = std::env::join_paths(paths).context("cannot add to PATH")?;
-                    env.push(("PATH".into(), joined.to_string_lossy().into_owned()));
+                if !bins.contains(&bin) {
+                    bins.push(bin);
                 }
             }
             // The link driver uses the generated SDK unless the user set
@@ -278,6 +309,14 @@ impl Setup {
                     sysroot.dir.as_ref().unwrap().display().to_string(),
                 ));
             }
+        }
+        if !bins.is_empty() {
+            let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
+                .map(|p| std::env::split_paths(&p).collect())
+                .unwrap_or_default();
+            paths.extend(bins);
+            let joined = std::env::join_paths(paths).context("cannot add to PATH")?;
+            env.push(("PATH".into(), joined.to_string_lossy().into_owned()));
         }
         let clang = clang.map(|c| {
             let version = c.version().ok();

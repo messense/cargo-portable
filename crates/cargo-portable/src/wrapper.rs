@@ -148,6 +148,34 @@ pub fn create_for_exe(dir: &Path, config: &Config, exe: &Path) -> Result<()> {
     config.write(&dir.join("config"))
 }
 
+/// Autoconf's --host lookup ignores Cargo's target-scoped CC and AR.
+pub(crate) const PREFIXED_TOOLS: &[(&str, Tool)] = &[
+    ("gcc", Tool::Cc),
+    ("cc", Tool::Cc),
+    ("g++", Tool::Cxx),
+    ("c++", Tool::Cxx),
+    ("ar", Tool::Ar),
+    ("ranlib", Tool::Ranlib),
+];
+
+/// Keep these names separate so PATH never exposes the unprefixed compilers.
+pub(crate) fn create_cross_tools(dir: &Path, target: &Target, exe: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    for (name, _) in PREFIXED_TOOLS {
+        let link = dir.join(format!(
+            "{}-{name}{}",
+            target.triple,
+            std::env::consts::EXE_SUFFIX
+        ));
+        link_exe(exe, &link).with_context(|| format!("failed to create {}", link.display()))?;
+    }
+    #[cfg(target_os = "linux")]
+    if target.libc == cross_sysroot::Libc::Darwin {
+        link_exe(exe, &dir.join("install_name_tool"))?;
+    }
+    Ok(())
+}
+
 /// Create the `dlltool` rustc runs for `*-windows-gnu` raw-dylib imports in
 /// `dir`, under the name rustc looks for on `PATH`, linking to `exe`.
 pub fn create_dlltool(dir: &Path, target: &Target, exe: &Path) -> Result<()> {

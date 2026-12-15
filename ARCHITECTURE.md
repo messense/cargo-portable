@@ -24,6 +24,12 @@ For each target, `Setup::prepare` writes a wrapper directory under
 
 - Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
   executable named `cc`, `c++`, `ar`, `ranlib`, `wasm-ld`, and `lld-link`.
+- For cross targets except MSVC and WASI, a `bin/` subdirectory containing
+  `<triple>-gcc`, `-cc`, `-g++`, `-c++`, `-ar` and `-ranlib` for Autoconf.
+  Appending this subdirectory to `PATH` keeps host compilers separate. On
+  Linux, Darwin targets also get `install_name_tool` here. It invokes the
+  Rust toolchain's `rust-objcopy` with the name that selects LLVM's Mach-O
+  editor, which CMake requires even for static libraries.
 - For `*-windows-gnu`, a shared `target/cargo-portable/bin/` with a link
   named `<arch>-w64-mingw32-dlltool` (`dlltool.exe` on Windows hosts), the
   name rustc looks up for raw-dylib imports. It is appended to `PATH`, so a
@@ -47,9 +53,9 @@ per-compile wrapper overhead around 1.4 ms per call instead of spawning
 `cargo-portable` exports only target-scoped variables (`CARGO_TARGET_<T>_LINKER`,
 `CC_<t>`, `CXX_<t>`, `AR_<t>`, `RANLIB_<t>`, `CXXSTDLIB_<t>`, and optionally
 `CMAKE_TOOLCHAIN_FILE_<t>` with `--cmake` and `BINDGEN_EXTRA_CLANG_ARGS_<t>`
-with `--bindgen`), plus `PATH` for the `windows-gnu` `dlltool`. Build
-commands export `BINDGEN_EXTRA_CLANG_ARGS_<t>` for cross targets when the
-nearest `Cargo.lock` lists `bindgen` or does not exist yet (its header pack
+with `--bindgen`), plus `PATH` for cross tools. Build commands export
+`BINDGEN_EXTRA_CLANG_ARGS_<t>` for cross targets when the
+workspace's `Cargo.lock` lists `bindgen` or does not exist yet (its header pack
 download would otherwise run on every pure Rust build); `CARGO_PORTABLE_BINDGEN`
 forces it on (`1`) or off (`0`). On cross targets where the
 target triple differs from the host, `cargo-portable` scopes `pkg-config`
@@ -241,6 +247,10 @@ verifies its `.sha256` file.
   `rust-lld -flavor link /lib /def:` from the preprocessed mingw-w64 `.def`
   files in the `windows` header pack part. An empty `libuuid.a` satisfies
   CMake's default `-luuid`.
+
+For both MinGW targets, `-ldxguid` needs GUID data rather than DLL imports.
+If no library is available, clang builds `libdxguid.a` on demand by defining
+`INITGUID` before including the DirectX headers.
 
 ### Windows MSVC (`windows-msvc`)
 

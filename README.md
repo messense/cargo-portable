@@ -123,7 +123,12 @@ that use `cmake-rs`, keeping CMake's `find_path` and `find_library` from
 picking up host headers or libraries. Pass `--bindgen` to also export
 `BINDGEN_EXTRA_CLANG_ARGS_<target>` with the target and header pack flags
 for `bindgen`. `cargo portable` build commands set it themselves for cross
-targets whenever `Cargo.lock` lists `bindgen`.
+targets when the workspace's `Cargo.lock` lists `bindgen` or doesn't exist yet.
+
+For Autotools projects that run `configure --host=$TARGET`, cross builds
+and `cargo portable env` (except MSVC and WASI) append tools such as
+`aarch64-unknown-linux-gnu-gcc` to `PATH`. Existing cross compilers take
+precedence, and unprefixed commands such as `gcc` still build for the host.
 
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.

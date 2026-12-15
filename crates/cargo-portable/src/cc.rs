@@ -181,18 +181,45 @@ fn onestep_compile_args(args: &[String], srcs: &[usize]) -> Vec<String> {
     out
 }
 
-/// Drop compile-only flags and their values before passing one-step args to the
-/// linker.
-fn onestep_link_args(link_args: Vec<String>) -> Vec<String> {
+/// CMake can add the host's /usr/include as a system directory. Search it
+/// after the target headers so features.h cannot override the glibc pin.
+fn defer_host_headers(args: &mut [String]) {
+    let mut it = args.iter_mut();
+    while let Some(a) = it.next() {
+        if a == "-isystem" {
+            if it
+                .next()
+                .is_some_and(|p| Path::new(p) == Path::new("/usr/include"))
+            {
+                *a = "-idirafter".into();
+            }
+        } else if takes_value(a) {
+            it.next();
+        } else if a
+            .strip_prefix("-isystem")
+            .is_some_and(|p| Path::new(p) == Path::new("/usr/include"))
+        {
+            *a = "-idirafter/usr/include".into();
+        }
+    }
+}
+
+/// CMake repeats CFLAGS even on commands that only link objects.
+fn link_args(args: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
-    let mut it = link_args.into_iter();
+    let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            _ if takes_link_value(&a) => {
+                out.push(a);
+                out.extend(it.next());
+            }
             "-x" | "-I" | "-D" | "-U" | "-include" | "-imacros" | "-isystem" | "-iquote"
             | "-idirafter" | "-iframework" | "-MF" | "-MT" | "-MQ" => {
                 it.next();
             }
             "-MD" | "-MMD" | "-MP" => {}
+            _ if a.starts_with("-idirafter") || a.starts_with("-isystem") => {}
             _ => out.push(a),
         }
     }
@@ -200,7 +227,10 @@ fn onestep_link_args(link_args: Vec<String>) -> Vec<String> {
 }
 
 pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
-    let args = link::expand_response_files(args)?;
+    let mut args = link::expand_response_files(args)?;
+    if matches!(config.target.libc, Libc::Glibc(_) | Libc::Musl) {
+        defer_host_headers(&mut args);
+    }
     if is_compile_only(&args) {
         let mut cmd = compile_command(config, &config.clang()?, cxx)?;
         cmd.args(msvc_runtime(config, &args));
@@ -209,7 +239,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
     }
     let srcs = sources(&args);
     if srcs.is_empty() {
-        return link(config, &args, cxx);
+        return link(config, &link_args(args), cxx);
     }
     // `cc x.c -o x`, as autoconf and CMake's compiler checks run it: compile
     // each source to a temporary object, then link those with our linker.
@@ -224,7 +254,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
     std::fs::create_dir_all(&tmp)?;
     let result = (|| {
         let compile = onestep_compile_args(&args, &srcs);
-        let mut link_args = args.clone();
+        let mut objects = args.clone();
         for (n, &i) in srcs.iter().enumerate() {
             let obj = tmp.join(format!("{n}.o")).display().to_string();
             let mut cmd = compile_command(config, &clang, cxx)?;
@@ -234,10 +264,9 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
             if code != ExitCode::SUCCESS {
                 return Ok(code);
             }
-            link_args[i] = obj;
+            objects[i] = obj;
         }
-        let out = onestep_link_args(link_args);
-        link(config, &out, cxx)
+        link(config, &link_args(objects), cxx)
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     result
@@ -430,7 +459,12 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     // needs; generate the others the link names from mingw-w64's definitions.
     if config.target.libc == Libc::Mingw {
         for name in link::missing_libs(&lld_args) {
-            if let Some(dir) =
+            if name == "dxguid" {
+                env.late_lib_dirs.push(cross_sysroot::mingw_dxguid(
+                    &config.clang()?,
+                    &config.target,
+                )?);
+            } else if let Some(dir) =
                 cross_sysroot::mingw_import_lib(&config.rust_lld, &config.target, &name)?
             {
                 env.late_lib_dirs.push(dir);
@@ -588,13 +622,31 @@ mod tests {
 
         let mut linked = args.clone();
         linked[0] = "0.o".into();
-        let link = onestep_link_args(linked);
+        let link = link_args(linked);
         assert!(!link.contains(&"-I".into()) && !link.contains(&"inc".into()));
         assert!(!link.contains(&"-D".into()) && !link.contains(&"FOO=1".into()));
         assert!(link.contains(&"-L".into()) && link.contains(&"/lib/dir".into()));
         assert!(link.contains(&"-l".into()) && link.contains(&"m".into()));
         assert!(link.contains(&"-framework".into()) && link.contains(&"Security".into()));
         assert!(link.contains(&"-F".into()) && link.contains(&"/Frameworks".into()));
+    }
+
+    #[test]
+    fn cmake_object_link_drops_include_paths_but_keeps_linker_values() {
+        let args = s(&[
+            "-idirafter",
+            "khronos",
+            "src.c.o",
+            "-Xlinker",
+            "-x",
+            "-o",
+            "app",
+        ]);
+        assert!(sources(&args).is_empty());
+        assert_eq!(
+            link_args(args),
+            s(&["src.c.o", "-Xlinker", "-x", "-o", "app"])
+        );
     }
 
     #[test]
@@ -714,7 +766,7 @@ mod tests {
 
         let mut linked = args.clone();
         linked[2] = "0.o".into();
-        let link_in = onestep_link_args(linked);
+        let link_in = link_args(linked);
         assert!(link_in.contains(&"-flto=thin".into()));
 
         let target = cross_sysroot::Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
