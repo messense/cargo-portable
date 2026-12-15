@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Added dynamic linking for musl targets: with
   `-C target-feature=-crt-static`, Rust `cdylib`s (such as musllinux Python
