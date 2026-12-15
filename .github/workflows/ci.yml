@@ -146,6 +146,13 @@ jobs:
           name: binaries-${{ matrix.host }}
           path: binaries/${{ matrix.host }}/
           if-no-files-found: error
+      # The Linux run job audits the glibc binaries with it.
+      - uses: actions/upload-artifact@v4
+        if: matrix.host == 'linux'
+        with:
+          name: cargo-portable-linux
+          path: target/release/cargo-portable
+          if-no-files-found: error
 
   # Every host runs what it can of the binaries all three hosts built: Linux
   # under qemu-user (glibc 2.17 under CentOS 7's own ld-2.17.so where CentOS 7
@@ -218,6 +225,25 @@ jobs:
         with:
           pattern: binaries-*
           path: binaries/
+      # The Linux build's cargo-portable audits the glibc binaries. When that
+      # build failed, build it here so the other hosts' binaries still run.
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Linux'
+        id: cargo-portable
+        continue-on-error: true
+        with:
+          name: cargo-portable-linux
+          path: .cache/bin/
+      - name: Use the Linux build's cargo-portable
+        if: steps.cargo-portable.outcome == 'success'
+        run: |
+          chmod +x .cache/bin/cargo-portable
+          echo "CARGO_PORTABLE_BIN=$PWD/.cache/bin/cargo-portable" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.cargo-portable.outcome == 'failure'
+      - name: Build cargo-portable
+        if: steps.cargo-portable.outcome == 'failure'
+        run: cargo build --release --locked
       - run: scripts/ci-test.sh run binaries/binaries-*/
 
   # The FreeBSD and NetBSD binaries every host built, run on those OSes in

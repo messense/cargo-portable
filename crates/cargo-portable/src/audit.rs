@@ -1,0 +1,230 @@
+//! `cargo portable audit`: read an ELF binary's architecture, interpreter,
+//! direct dependencies, and the glibc versions its symbols require, without
+//! loading it or looking at the host's libraries.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use anyhow::{Context, Result, bail};
+use goblin::elf::{Elf, header};
+
+use crate::{GlibcVersion, Libc, Target};
+
+/// What `audit` reads from one ELF file.
+#[derive(Debug)]
+pub struct Audit {
+    /// Rust's `target_arch` name for `e_machine`, such as `x86_64` or `arm`.
+    pub arch: &'static str,
+    pub is_64: bool,
+    pub little_endian: bool,
+    pub interpreter: Option<String>,
+    /// `DT_NEEDED` entries in order.
+    pub needed: Vec<String>,
+    /// Every `GLIBC_*` version the file requires, oldest first.
+    pub glibc: Vec<GlibcRequirement>,
+}
+
+/// A `GLIBC_*` entry in `.gnu.version_r` and the symbols bound to it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GlibcRequirement {
+    /// The library the version comes from, such as `libc.so.6`.
+    pub library: String,
+    /// The version name, such as `GLIBC_2.34` or `GLIBC_ABI_DT_RELR`.
+    pub name: String,
+    /// The oldest glibc that defines the version.
+    pub glibc: GlibcVersion,
+    /// Imported symbols bound to the version, sorted.
+    pub symbols: Vec<String>,
+}
+
+impl Audit {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        if !bytes.starts_with(b"\x7fELF") {
+            bail!("not an ELF file; audit reads Linux ELF binaries and shared libraries");
+        }
+        let elf = Elf::parse(bytes).context("failed to parse ELF")?;
+        let str_at = |offset| elf.dynstrtab.get_at(offset).unwrap_or("").to_string();
+
+        // Version index (`vna_other`) -> requirement, for glibc versions only.
+        let mut by_index = BTreeMap::new();
+        if let Some(verneed) = &elf.verneed {
+            for need in verneed.iter() {
+                for aux in need.iter() {
+                    let name = str_at(aux.vna_name);
+                    if let Some(glibc) = glibc_version(&name) {
+                        let req = GlibcRequirement {
+                            library: str_at(need.vn_file),
+                            name,
+                            glibc,
+                            symbols: Vec::new(),
+                        };
+                        by_index.insert(aux.vna_other & 0x7fff, req);
+                    }
+                }
+            }
+        }
+        if let Some(versym) = &elf.versym {
+            for (i, sym) in elf.dynsyms.iter().enumerate() {
+                if sym.st_shndx != 0 {
+                    continue; // defined here, not imported
+                }
+                let Some(v) = versym.get_at(i) else { continue };
+                if let Some(req) = by_index.get_mut(&v.version()) {
+                    req.symbols.push(str_at(sym.st_name));
+                }
+            }
+        }
+        let mut glibc: Vec<_> = by_index.into_values().collect();
+        for req in &mut glibc {
+            req.symbols.sort();
+            req.symbols.dedup();
+        }
+        glibc.sort_by(|a, b| (a.glibc, &a.name).cmp(&(b.glibc, &b.name)));
+
+        Ok(Self {
+            arch: elf_arch(elf.header.e_machine, elf.is_64),
+            is_64: elf.is_64,
+            little_endian: elf.little_endian,
+            interpreter: elf.interpreter.map(str::to_string),
+            needed: elf.libraries.iter().map(|s| s.to_string()).collect(),
+            glibc,
+        })
+    }
+
+    /// The oldest glibc that has every version the file requires.
+    pub fn min_glibc(&self) -> Option<&GlibcRequirement> {
+        self.glibc.last()
+    }
+
+    /// Check the file against a `*-linux-gnu*` target: the architecture must
+    /// match and no glibc requirement may exceed the target's version.
+    /// Returns the requirements that exceed it.
+    pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
+        let Libc::Glibc(pin) = target.libc else {
+            bail!("audit --target takes a *-linux-gnu[.<glibc version>] target, not `{target}`");
+        };
+        let want = target_arch(target.arch());
+        if self.arch != want || self.little_endian != (want != "s390x") {
+            bail!(
+                "the file is {}, but `{target}` is {want}",
+                self.arch_description()
+            );
+        }
+        Ok(self.glibc.iter().filter(|r| r.glibc > pin).collect())
+    }
+
+    fn arch_description(&self) -> String {
+        format!(
+            "{} (ELF{}, {}-endian)",
+            self.arch,
+            if self.is_64 { 64 } else { 32 },
+            if self.little_endian { "little" } else { "big" }
+        )
+    }
+}
+
+impl fmt::Display for Audit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "  architecture: {}", self.arch_description())?;
+        writeln!(
+            f,
+            "  interpreter:  {}",
+            self.interpreter.as_deref().unwrap_or("none")
+        )?;
+        let needed = if self.needed.is_empty() {
+            "none".to_string()
+        } else {
+            self.needed.join(", ")
+        };
+        writeln!(f, "  needed:       {needed}")?;
+        match self.min_glibc() {
+            Some(r) => writeln!(
+                f,
+                "  min glibc:    {} ({} from {})",
+                r.glibc, r.name, r.library
+            ),
+            None => writeln!(f, "  min glibc:    none (no GLIBC_* version requirements)"),
+        }
+    }
+}
+
+/// One line per symbol, `pthread_create@GLIBC_2.34 (libc.so.6)`, or one line
+/// for the version itself when no symbol uses it.
+impl fmt::Display for GlibcRequirement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.symbols.is_empty() {
+            write!(f, "{} ({}", self.name, self.library)?;
+            if !self.name.ends_with(&self.glibc.to_string()) {
+                write!(f, ", glibc {}", self.glibc)?;
+            }
+            return f.write_str(")");
+        }
+        for (i, sym) in self.symbols.iter().enumerate() {
+            if i > 0 {
+                f.write_str("\n")?;
+            }
+            write!(f, "{sym}@{} ({})", self.name, self.library)?;
+        }
+        Ok(())
+    }
+}
+
+/// The glibc release a version name implies: `GLIBC_2.17` is 2.17, and
+/// `GLIBC_ABI_DT_RELR` (linked with `-z pack-relative-relocs`) is 2.36.
+/// `GLIBC_PRIVATE` and other names imply no release.
+fn glibc_version(name: &str) -> Option<GlibcVersion> {
+    if name == "GLIBC_ABI_DT_RELR" {
+        return Some(GlibcVersion::new(2, 36, 0));
+    }
+    name.strip_prefix("GLIBC_")?.parse().ok()
+}
+
+/// Rust's `target_arch` for an ELF `e_machine`.
+fn elf_arch(machine: u16, is_64: bool) -> &'static str {
+    match machine {
+        header::EM_X86_64 => "x86_64",
+        header::EM_386 => "x86",
+        header::EM_AARCH64 => "aarch64",
+        header::EM_ARM => "arm",
+        header::EM_PPC64 => "powerpc64",
+        header::EM_S390 => "s390x",
+        header::EM_RISCV if is_64 => "riscv64",
+        header::EM_RISCV => "riscv32",
+        header::EM_LOONGARCH => "loongarch64",
+        other => header::machine_to_str(other),
+    }
+}
+
+/// Rust's `target_arch` for the architecture part of a glibc target triple.
+fn target_arch(arch: &str) -> &str {
+    match arch {
+        "i586" | "i686" => "x86",
+        "armv5te" | "armv7" => "arm",
+        "powerpc64le" => "powerpc64",
+        "riscv64gc" => "riscv64",
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glibc_version_names() {
+        assert_eq!(
+            glibc_version("GLIBC_2.2.5"),
+            Some(GlibcVersion::new(2, 2, 5))
+        );
+        assert_eq!(
+            glibc_version("GLIBC_2.34"),
+            Some(GlibcVersion::new(2, 34, 0))
+        );
+        assert_eq!(
+            glibc_version("GLIBC_ABI_DT_RELR"),
+            Some(GlibcVersion::new(2, 36, 0))
+        );
+        assert_eq!(glibc_version("GLIBC_PRIVATE"), None);
+        assert_eq!(glibc_version("GCC_3.0"), None);
+    }
+}

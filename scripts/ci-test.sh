@@ -15,7 +15,8 @@
 # under wine when it is installed; macOS runs the Darwin binaries (x86_64 under
 # Rosetta); Windows runs the Windows binaries.
 #
-# env: CARGO_PORTABLE_BIN  the cargo-portable executable (default target/release/cargo-portable)
+# env: CARGO_PORTABLE_BIN  the cargo-portable executable (default target/release/cargo-portable);
+#                          `run` on Linux audits glibc binaries with it
 #      CARGO_PORTABLE_DATA the header pack, for the C/C++ fixtures
 #      CLANG               the clang to build them with (C++ needs clang 20 or newer)
 #      ZIGLANG_PYTHON      a python with the `ziglang` package: on Linux and macOS the C
@@ -476,15 +477,11 @@ runner() {
 }
 
 
-# The binary must not need a glibc version newer than the target's.
+# The binary must be for the target's architecture and not need a glibc
+# version newer than the target's; `audit` lists the symbols that do.
 check_glibc() {
-    local want=${2#*-linux-gnu*.} max
     [[ $2 == *-linux-gnu*.* ]] || return 0
-    max=$(readelf -V "$1" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n 1)
-    [[ $(printf '%s\n%s\n' "$max" "$want" | sort -V | tail -n 1) == "$want" ]] || {
-        echo "needs GLIBC_$max, newer than $want"
-        return 1
-    }
+    "$bin" audit --target "$2" "$1" 2>&1
 }
 
 # check_probe_abi <binary> <target>: the corpus's glibc probes must bind to
@@ -544,6 +541,7 @@ cdylib_run() {
 run() {
     local dir path file fixture target how out err name ran=0
     (($# > 0)) || { echo "usage: $0 run <dir>..." >&2; exit 2; }
+    [[ $host != linux ]] || bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
     for dir in "$@"; do
         for path in "$dir"/*--*; do
             file=$(basename "$path" .exe)

@@ -10,6 +10,10 @@
   Linux and BSD (one-step builds, CMake, autoconf): ELF links now pass
   `--eh-frame-hdr` as gcc does, so a thrown exception is no longer
   `std::terminate`. Links done by `rustc` already passed it.
+- Added `cargo portable audit [--target <arch>-unknown-linux-gnu.<glibc>] <file>...`
+  to report an ELF file's architecture, interpreter, direct dependencies, and
+  minimum glibc, and to fail with the offending symbols when it exceeds the
+  target's glibc version.
 
 ## 0.2.0
 

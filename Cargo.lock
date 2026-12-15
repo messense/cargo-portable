@@ -85,6 +85,7 @@ dependencies = [
  "cargo-config2",
  "cross-sysroot",
  "fat-macho",
+ "goblin",
  "object",
 ]
 

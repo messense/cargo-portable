@@ -114,6 +114,19 @@ fn build_hello(spec: &str, target_dir: &Path, extra_env: &[(&str, &str)]) -> Pat
     bin
 }
 
+fn audit(target: &str, file: &Path) -> (bool, String, String) {
+    let out = Command::new(cargo_portable_bin())
+        .args(["portable", "audit", "--target", target])
+        .arg(file)
+        .output()
+        .expect("spawn cargo-portable audit");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 fn elf_interp(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<String> {
     let endian = elf.endian();
     for ph in elf.elf_program_headers() {
@@ -249,6 +262,12 @@ fn linux_glibc_headers_interp_verneed_and_build_id() {
             max_ver <= (2, 17, 0),
             "{spec}: max GLIBC version {max_ver:?} exceeds 2.17.0 (all: {glibc_versions:?})"
         );
+        let (ok, stdout, stderr) = audit(spec, &default_bin);
+        assert!(ok, "{spec}: audit failed:\n{stdout}{stderr}");
+        assert!(
+            stdout.contains(&format!("interpreter:  {expected_interp}")),
+            "{spec}: audit output:\n{stdout}"
+        );
         let build_id = elf_gnu_build_id(&elf, &bytes)
             .unwrap_or_else(|| panic!("{spec}: missing NT_GNU_BUILD_ID in PT_NOTE"));
         assert_eq!(
@@ -286,6 +305,56 @@ fn linux_glibc_headers_interp_verneed_and_build_id() {
         eprintln!(
             "skipping linux_glibc_headers_interp_verneed_and_build_id: no glibc targets installed"
         );
+    }
+}
+
+#[test]
+fn audit_fails_binaries_newer_than_the_glibc_pin() {
+    let mut aarch64_bin = None;
+    for triple in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {
+        if !target_installed(triple) {
+            eprintln!("skipping audit for {triple}: rustup target is not installed");
+            continue;
+        }
+        let dir = TempDir::new(&format!("audit-{triple}"));
+        let bin = build_hello(&format!("{triple}.2.34"), dir.path(), &[]);
+
+        let (ok, stdout, stderr) = audit(&format!("{triple}.2.34"), &bin);
+        assert!(ok, "{triple}: audit at 2.34 failed:\n{stdout}{stderr}");
+        assert!(
+            stdout.contains("min glibc:    2.34 (GLIBC_2.34 from libc.so.6)"),
+            "{stdout}"
+        );
+
+        // 2.34 moved __libc_start_main and the pthread symbols into libc.
+        let (ok, stdout, stderr) = audit(&format!("{triple}.2.28"), &bin);
+        assert!(!ok, "{triple}: audit at 2.28 passed:\n{stdout}");
+        assert!(
+            stdout.contains("needs glibc 2.34, newer than 2.28"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("    __libc_start_main@GLIBC_2.34 (libc.so.6)\n"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("    gettid@GLIBC_2.30 (libc.so.6)\n"),
+            "{stdout}"
+        );
+        assert!(
+            !stdout.contains("@GLIBC_2.17 "),
+            "lists symbols within the pin:\n{stdout}"
+        );
+        assert!(stderr.contains("needs a newer glibc than"), "{stderr}");
+
+        match aarch64_bin.take() {
+            None => aarch64_bin = Some((bin, dir)),
+            Some((arm, _dir)) => {
+                let (ok, _, stderr) = audit(&format!("{triple}.2.34"), &arm);
+                assert!(!ok, "audit passed an aarch64 binary for {triple}");
+                assert!(stderr.contains("the file is aarch64"), "{stderr}");
+            }
+        }
     }
 }
 

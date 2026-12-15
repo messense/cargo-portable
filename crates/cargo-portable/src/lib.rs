@@ -3,6 +3,7 @@
 //! under those names, and merge universal2 macOS artifacts.
 
 mod archive;
+pub mod audit;
 mod cc;
 mod link;
 pub mod wrapper;

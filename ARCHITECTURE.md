@@ -14,7 +14,8 @@ The workspace has two crates:
   downloads split header pack parts, and builds `libc++`/`libc++abi`.
 - [`crates/cargo-portable`](crates/cargo-portable): CLI (`cargo portable`)
   and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`, `wasm-ld`),
-  plus universal2 Mach-O merging via `fat-macho`.
+  plus universal2 Mach-O merging via `fat-macho` and `cargo portable audit`,
+  which reads ELF symbol version requirements with `goblin`.
 
 ## Wrapper model and environment scoping
 
@@ -324,3 +325,7 @@ on Linux, macOS, Windows, `linux-zig`, and `windows-zig`, and runs every
 host's binaries on Linux (`qemu-user` with CentOS 7's `ld-2.17.so` for
 glibc 2.17), macOS (native + Rosetta), Windows (native + 32-bit Python for
 i686 `cdylib`), and FreeBSD/NetBSD QEMU VMs (`scripts/bsd-run.sh`).
+Before running a glibc binary, the Linux run job checks it with
+`cargo portable audit --target <target>`, so a binary built for the wrong
+architecture or needing a newer glibc than its target fails. It uses the
+Linux build job's `cargo-portable`, or builds one when that job failed.
