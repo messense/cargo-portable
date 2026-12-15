@@ -122,8 +122,8 @@ Pass `--cmake` to also export `CMAKE_TOOLCHAIN_FILE_<target>` for crates
 that use `cmake-rs`, keeping CMake's `find_path` and `find_library` from
 picking up host headers or libraries. Pass `--bindgen` to also export
 `BINDGEN_EXTRA_CLANG_ARGS_<target>` with the target and header pack flags
-for `bindgen` (or set `CARGO_PORTABLE_BINDGEN=1` when running `cargo portable`
-build commands directly).
+for `bindgen`. `cargo portable` build commands set it themselves for cross
+targets whenever `Cargo.lock` lists `bindgen`.
 
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.
@@ -193,7 +193,7 @@ a note. mold and wild cannot link LLVM bitcode, so cross-language LTO
 | `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | Static linking via rustup's self-contained musl; shared libraries and `-crt-static` binaries link dynamically |
 | `{x86_64,aarch64}-apple-darwin` | `libSystem` only on any host; set `SDKROOT` for frameworks |
 | `universal2-apple-darwin` | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/` |
-| `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org` |
+| `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org`; `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool` |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 (default) or later |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 (default) or later |
 | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip1-threads` | C and C++ (`-fno-exceptions`; single-threaded for `wasip1`/`wasip2`, threaded for `wasip1-threads`). Older Apple clang lacks the `wasm32` target (use Homebrew LLVM or zig on macOS) |
@@ -263,7 +263,7 @@ SDKROOT="$(cargo portable fetch-macos-sdk --version 15.2)" \
 | --- | --- |
 | `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang` |
 | `SDKROOT` | macOS SDK to use for Darwin targets instead of the generated `libSystem` SDK |
-| `CARGO_PORTABLE_BINDGEN` | Set to `1` to export `BINDGEN_EXTRA_CLANG_ARGS_<target>` automatically during `cargo portable` commands |
+| `CARGO_PORTABLE_BINDGEN` | `cargo portable` commands export `BINDGEN_EXTRA_CLANG_ARGS_<target>` for cross targets when `Cargo.lock` lists `bindgen`; set to `1` to always export it (host triple included) or `0` to never |
 | `CARGO_PORTABLE_CACHE_DIR` | Override the cache directory (defaults to the platform cache dir) |
 | `CARGO_PORTABLE_DATA` | Directory holding header pack `.tar.xz` parts or unpacked parts, instead of downloading |
 | `CARGO_PORTABLE_DATA_URL` | One or more comma-separated base URLs tried in order for downloading header pack parts. Pinned SHA-256 verification still applies, and a mismatch falls back to the next mirror |

@@ -304,11 +304,39 @@ fn has_dynamic_linker(user: &[String]) -> bool {
     })
 }
 
+/// Point `-l<from>` (or `-l <from>`) at `<to>`, or drop it when `to` is `None`.
+fn rename_lib(user: &mut Vec<String>, from: &str, to: Option<&str>) {
+    let joined = format!("-l{from}");
+    let mut i = 0;
+    while i < user.len() {
+        let len = if user[i] == joined {
+            1
+        } else if user[i] == "-l" && user.get(i + 1).is_some_and(|l| l == from) {
+            2
+        } else {
+            i += 1;
+            continue;
+        };
+        match to {
+            Some(to) => {
+                user.splice(i..i + len, [format!("-l{to}")]);
+                i += 1;
+            }
+            None => {
+                user.drain(i..i + len);
+            }
+        }
+    }
+}
+
 fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     let pie = args.iter().any(|a| a == "-pie" || a == "-static-pie");
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
+    // Build scripts that assume gcc ask for libstdc++ by name; the C++ they
+    // compiled through CXX_<target> uses the libc++ we ship.
+    rename_lib(&mut user, "stdc++", Some("c++"));
     let relocatable = is_relocatable(&user);
     let mut out = vec!["-flavor".to_string(), "gnu".to_string()];
     let mut tail = Vec::new();
@@ -576,6 +604,13 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let args = &args[..];
     let mut user = Vec::new();
     let (shared, _) = gnu_common(args, &mut user);
+    // MSYS2 names winpthreads libwinpthread; rust-mingw ships it as
+    // libpthread. rust-mingw has no libatomic, which x86 needs only for
+    // 16-byte atomics, so drop it as Linux links do.
+    if !env.target.is_gnullvm() {
+        rename_lib(&mut user, "winpthread", Some("pthread"));
+    }
+    rename_lib(&mut user, "atomic", None);
     let relocatable = is_relocatable(&user);
     let mut out = vec![
         "-flavor".to_string(),
@@ -1350,6 +1385,39 @@ mod tests {
             // BSD does not receive Linux's --build-id=sha1.
             assert!(!out.iter().any(|a| a.starts_with("--build-id")));
         }
+    }
+
+    #[test]
+    fn gcc_library_names_map_to_shipped_ones() {
+        // snmalloc-sys and others name gcc's libstdc++; ELF links get libc++
+        // in the same place, joined or split.
+        let t = Target::parse("aarch64-unknown-linux-gnu").unwrap();
+        let out = lld_args(
+            &env_for(&t),
+            &s(&["x.o", "-lstdc++", "y.o", "-l", "stdc++", "-lz", "-o", "out"]),
+        )
+        .unwrap();
+        let user: Vec<&str> = out
+            .iter()
+            .map(String::as_str)
+            .skip_while(|a| *a != "x.o")
+            .take(4)
+            .collect();
+        assert_eq!(user, ["x.o", "-lc++", "y.o", "-lc++"]);
+        assert!(!out.iter().any(|a| a.contains("stdc++")));
+
+        // windows-gnu: MSYS2's libwinpthread is rust-mingw's libpthread, and
+        // there is no libatomic.
+        let t = Target::parse("x86_64-pc-windows-gnu").unwrap();
+        let args = s(&["x.o", "-lwinpthread", "-latomic", "-lbcrypt", "-o", "x.exe"]);
+        let out = lld_args(&env_for(&t), &args).unwrap();
+        let pthread = out.iter().position(|a| a == "-lpthread").unwrap();
+        assert!(pthread < out.iter().position(|a| a == "-lbcrypt").unwrap());
+        assert!(!out.contains(&"-lwinpthread".into()) && !out.contains(&"-latomic".into()));
+        // llvm-mingw has a real libwinpthread, so gnullvm keeps the name.
+        let t = Target::parse("x86_64-pc-windows-gnullvm").unwrap();
+        let out = lld_args(&env_for(&t), &args).unwrap();
+        assert!(out.contains(&"-lwinpthread".into()));
     }
 
     #[test]

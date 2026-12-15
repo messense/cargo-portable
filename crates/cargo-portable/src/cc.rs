@@ -25,7 +25,15 @@ fn is_compile_only(args: &[String]) -> bool {
     args.iter().any(|a| {
         matches!(
             a.as_str(),
-            "-c" | "-E" | "-S" | "-M" | "-MM" | "-fsyntax-only" | "--version" | "-"
+            "-c" | "-E"
+                | "-S"
+                | "-M"
+                | "-MM"
+                | "-fsyntax-only"
+                | "--version"
+                | "-dumpmachine"
+                | "-dumpversion"
+                | "-"
         ) || (!inputs && matches!(a.as_str(), "-v" | "-###"))
             || a.starts_with("-print-")
             || a.starts_with("--print-")
@@ -337,8 +345,15 @@ pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 
 fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     let mut extra_lib_dirs = Vec::new();
-    // Prepare libc++ only when the link asks for it.
-    if requests_libcxx(args) || cxx {
+    // Prepare libc++ only when the link asks for it. ELF links take
+    // -lstdc++ as libc++ too.
+    let elf = matches!(
+        config.target.libc,
+        Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..)
+    );
+    let stdcxx = args.iter().any(|a| a == "-lstdc++")
+        || args.windows(2).any(|w| w[0] == "-l" && w[1] == "stdc++");
+    if requests_libcxx(args) || cxx || (elf && stdcxx) {
         let clang = config.clang()?;
         extra_lib_dirs.push(cross_sysroot::libcxx::prepare(&clang, &config.target)?);
     }
@@ -521,6 +536,15 @@ mod tests {
         assert!(link.contains(&"-l".into()) && link.contains(&"m".into()));
         assert!(link.contains(&"-framework".into()) && link.contains(&"Security".into()));
         assert!(link.contains(&"-F".into()) && link.contains(&"/Frameworks".into()));
+    }
+
+    #[test]
+    fn gcc_queries_go_to_clang() {
+        // libbpf's Makefile reads $(CC) -dumpmachine.
+        for q in ["-dumpmachine", "-dumpversion", "-print-file-name=libc.so"] {
+            assert!(is_compile_only(&s(&[q])), "{q}");
+        }
+        assert!(!is_compile_only(&s(&["x.o", "-o", "x"])));
     }
 
     #[test]

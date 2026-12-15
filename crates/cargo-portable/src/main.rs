@@ -742,6 +742,28 @@ fn env_flag(val: Option<&OsStr>) -> bool {
         .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
+/// Whether the nearest `Cargo.lock` above the manifest (or the current
+/// directory) names `bindgen`, or there is no lockfile yet to tell.
+fn lockfile_may_have_bindgen(manifest_path: Option<&Path>) -> Result<bool> {
+    let start = match manifest_path {
+        Some(m) => std::path::absolute(m)?
+            .parent()
+            .unwrap_or(Path::new("."))
+            .to_path_buf(),
+        None => std::env::current_dir()?,
+    };
+    let Some(lock) = start
+        .ancestors()
+        .map(|d| d.join("Cargo.lock"))
+        .find(|p| p.is_file())
+    else {
+        return Ok(true);
+    };
+    let text = std::fs::read_to_string(&lock)
+        .with_context(|| format!("failed to read {}", lock.display()))?;
+    Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
+}
+
 fn run_cargo(
     cmd: &str,
     targets: Vec<Target>,
@@ -764,8 +786,29 @@ fn run_cargo(
     let tc = Toolchain::detect()?;
     let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
     let mut s = Setup::prepare(&tc, &targets, &root)?;
-    if env_flag(std::env::var_os("CARGO_PORTABLE_BINDGEN").as_deref()) {
-        s.env.extend(s.bindgen_env()?);
+    match std::env::var_os("CARGO_PORTABLE_BINDGEN") {
+        Some(v) => {
+            if env_flag(Some(&v)) {
+                s.env.extend(s.bindgen_env()?);
+            }
+        }
+        // Without the target's headers, bindgen parses the host's
+        // /usr/include, so cross builds get them whenever bindgen may run.
+        // The host triple keeps its own headers, as the pkg-config guard does.
+        None if targets.iter().any(|t| t.triple != tc.host)
+            && lockfile_may_have_bindgen(manifest_path.as_deref())? =>
+        {
+            let host_key = format!("BINDGEN_EXTRA_CLANG_ARGS_{}", tc.host.replace('-', "_"));
+            match s.bindgen_env() {
+                Ok(vars) => s
+                    .env
+                    .extend(vars.into_iter().filter(|(k, _)| *k != host_key)),
+                Err(e) => {
+                    eprintln!("cargo-portable: warning: skipping bindgen header flags: {e:#}")
+                }
+            }
+        }
+        None => {}
     }
     host_linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
 

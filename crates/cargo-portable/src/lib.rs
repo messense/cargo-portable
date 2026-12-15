@@ -5,6 +5,7 @@
 mod archive;
 pub mod audit;
 mod cc;
+mod dlltool;
 mod link;
 pub mod wrapper;
 
@@ -27,9 +28,13 @@ pub enum Tool {
     Ar,
     Ranlib,
     WasmLd,
+    /// `<arch>-w64-mingw32-dlltool`, which rustc looks up on `PATH`; it needs
+    /// no target config, so it is not in [`Tool::ALL`].
+    Dlltool,
 }
 
 impl Tool {
+    /// The tools in each target's wrapper directory.
     pub const ALL: [Tool; 5] = [Tool::Cc, Tool::Cxx, Tool::Ar, Tool::Ranlib, Tool::WasmLd];
 
     pub const fn as_str(self) -> &'static str {
@@ -39,6 +44,7 @@ impl Tool {
             Self::Ar => "ar",
             Self::Ranlib => "ranlib",
             Self::WasmLd => "wasm-ld",
+            Self::Dlltool => "dlltool",
         }
     }
 
@@ -49,6 +55,7 @@ impl Tool {
             "ar" => Some(Self::Ar),
             "ranlib" => Some(Self::Ranlib),
             "wasm-ld" => Some(Self::WasmLd),
+            n if n == "dlltool" || n.ends_with("-dlltool") => Some(Self::Dlltool),
             _ => None,
         }
     }
@@ -64,6 +71,9 @@ impl Tool {
 
 /// Run a wrapper tool using the config written in `config_dir`.
 pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<ExitCode> {
+    if tool == Tool::Dlltool {
+        return dlltool::run(args);
+    }
     let config = wrapper::Config::read(config_dir)?;
     match tool {
         Tool::Cc => cc::run(&config, args, false),
@@ -71,6 +81,7 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
         Tool::Ar => archive::ar(&config, args),
         Tool::Ranlib => archive::ranlib(&config, args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),
+        Tool::Dlltool => unreachable!(),
     }
 }
 
@@ -204,6 +215,21 @@ impl Setup {
             // We build and ship libc++ for every target.
             env.push((format!("CXXSTDLIB_{lower}"), "c++".into()));
             env.extend(pkg_config_env);
+            // windows-sys 0.60+ imports through raw-dylib, for which rustc runs
+            // `<arch>-w64-mingw32-dlltool` from PATH on `*-windows-gnu`. Append
+            // ours, so a binutils dlltool the user installed still wins.
+            if t.libc == Libc::Mingw && !t.is_gnullvm() {
+                let bin = wrapper_root.join("bin");
+                wrapper::create_dlltool(&bin, t, exe)?;
+                if !env.iter().any(|(k, _)| k == "PATH") {
+                    let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
+                        .map(|p| std::env::split_paths(&p).collect())
+                        .unwrap_or_default();
+                    paths.push(bin);
+                    let joined = std::env::join_paths(paths).context("cannot add to PATH")?;
+                    env.push(("PATH".into(), joined.to_string_lossy().into_owned()));
+                }
+            }
             // The link driver uses the generated SDK unless the user set
             // SDKROOT (needed for frameworks). Off macOS, exporting it also
             // stops rustc from asking xcrun, which does not exist there, and

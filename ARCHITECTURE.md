@@ -24,6 +24,11 @@ For each target, `Setup::prepare` writes a wrapper directory under
 
 - Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
   executable named `cc`, `c++`, `ar`, `ranlib`, and `wasm-ld`.
+- For `*-windows-gnu`, a shared `target/cargo-portable/bin/` with a link
+  named `<arch>-w64-mingw32-dlltool` (`dlltool.exe` on Windows hosts), the
+  name rustc looks up for raw-dylib imports. It is appended to `PATH`, so a
+  binutils `dlltool` on `PATH` wins. `implib` parses rustc's `.def` file and
+  `ar_archive_writer` writes the import library as `llvm-dlltool` does.
 - A `config` file storing the resolved target spec, sysroot path, user
   `SDKROOT` (if any), `rust_sysroot`, `rust_lld` path, and resolved `clang`
   path, zig builtins path, and version line.
@@ -42,7 +47,11 @@ per-compile wrapper overhead around 1.4 ms per call instead of spawning
 `cargo-portable` exports only target-scoped variables (`CARGO_TARGET_<T>_LINKER`,
 `CC_<t>`, `CXX_<t>`, `AR_<t>`, `RANLIB_<t>`, `CXXSTDLIB_<t>`, and optionally
 `CMAKE_TOOLCHAIN_FILE_<t>` with `--cmake` and `BINDGEN_EXTRA_CLANG_ARGS_<t>`
-with `--bindgen` or `CARGO_PORTABLE_BINDGEN=1`). On cross targets where the
+with `--bindgen`), plus `PATH` for the `windows-gnu` `dlltool`. Build
+commands export `BINDGEN_EXTRA_CLANG_ARGS_<t>` for cross targets when the
+nearest `Cargo.lock` lists `bindgen` or does not exist yet (its header pack
+download would otherwise run on every pure Rust build); `CARGO_PORTABLE_BINDGEN`
+forces it on (`1`) or off (`0`). On cross targets where the
 target triple differs from the host, `cargo-portable` scopes `pkg-config`
 variables so crates calling `pkg-config` do not pick up host libraries unless
 the user set explicit target `PKG_CONFIG_*` overrides. Build scripts and proc
@@ -65,8 +74,8 @@ only to target artifacts, so host artifacts stay cached.
 ### Driver translation (`cc`, `c++`, `ar`, `ranlib`)
 
 - **Compile-only invocations** (`-c`, `-E`, `-S`, `-M`, `-MM`, `-fsyntax-only`,
-  `--version`, `-print-*`, `-v` with no inputs) strip any incoming
-  `--target`/`-target` (working around `cc-rs` passing
+  `--version`, `-dumpmachine`, `-dumpversion`, `-print-*`, `-v` with no
+  inputs) strip any incoming `--target`/`-target` (working around `cc-rs` passing
   `arm-unknown-linux-gnueabihf` for `armv7`) and invoke `clang` with the
   header pack flags. Clang receives `--no-default-config` (on Clang 16+,
   Apple Clang 15+, and `zig clang`) to ignore host `.cfg` files, plus
@@ -81,7 +90,8 @@ only to target artifacts, so host artifacts stay cached.
   arguments (`-flavor gnu`, `darwin`, or `wasm`). Like `gcc`, `cc` adds
   startup objects and default libraries (`-lc`, and `-lc++` for `c++`)
   unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
-  (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). Default
+  (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). On ELF targets
+  `-lstdc++` links the bundled `libc++`, for build scripts written for gcc. Default
   flags stay deterministic and overridable: Linux ELF adds `--build-id=sha1`
   (unless `--build-id*` or `-r` is given), ELF executables and shared
   libraries get `--eh-frame-hdr` as with gcc (without it, C++ exceptions
@@ -223,7 +233,8 @@ verifies its `.sha256` file.
   `rust-mingw` and `crt2.o`/`dllcrt2.o` come from Rust 1.99 (the last
   release with working 32-bit `rust-mingw` and `crt2.o`), and rustup's
   `rsbegin.o` and `rsend.o` are patched so DWARF panic unwinding works under
-  `rust-lld`.
+  `rust-lld`. Links map MSYS2's `-lwinpthread` to rust-mingw's `libpthread`
+  and drop `-latomic`, which rust-mingw lacks.
 - **`windows-gnullvm`**: links UCRT and `libunwind` like `llvm-mingw`. When
   a link names a Windows DLL import library absent from `rust-mingw`,
   `cross_sysroot::mingw_import_lib` generates `lib<name>.a` on demand with

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Fixed `*-windows-gnu` builds of `windows-sys` 0.60 and later, and so of
+  anything on current tokio, mio, or dirs: rustc's raw-dylib imports run
+  `<arch>-w64-mingw32-dlltool`, which `cargo-portable` now provides itself
+  (appended to `PATH`, so an installed binutils `dlltool` still wins),
+  instead of failing with `error calling dlltool ... No such file or directory`.
+- `BINDGEN_EXTRA_CLANG_ARGS_<target>` is now exported by default for cross
+  targets when `Cargo.lock` lists `bindgen` (or has not been written yet), so
+  `bindgen` parses the target's headers instead of the host's `/usr/include`
+  (`'bits/libc-header-start.h' file not found` for `librocksdb-sys` and
+  others). Set `CARGO_PORTABLE_BINDGEN=0` to turn it off, or `1` to also set
+  it for the host triple.
+- Links now map library names build scripts copy from gcc toolchains:
+  `-lstdc++` links the bundled `libc++` on Linux and BSD, and on
+  `*-windows-gnu`, `-lwinpthread` links rust-mingw's `libpthread` and
+  `-latomic` is dropped (fixes `snmalloc-sys`).
+- `cc -dumpmachine` and `cc -dumpversion` now answer like clang instead of
+  failing in `rust-lld` (libbpf's Makefile).
+
 ## 0.3.1
 
 - Fixed links with clang's `--ld-path=` (for example

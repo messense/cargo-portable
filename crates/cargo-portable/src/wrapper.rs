@@ -148,6 +148,19 @@ pub fn create_for_exe(dir: &Path, config: &Config, exe: &Path) -> Result<()> {
     config.write(&dir.join("config"))
 }
 
+/// Create the `dlltool` rustc runs for `*-windows-gnu` raw-dylib imports in
+/// `dir`, under the name rustc looks for on `PATH`, linking to `exe`.
+pub fn create_dlltool(dir: &Path, target: &Target, exe: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let name = if cfg!(windows) {
+        "dlltool.exe".to_string()
+    } else {
+        format!("{}-w64-mingw32-dlltool", target.arch())
+    };
+    let link = dir.join(name);
+    link_exe(exe, &link).with_context(|| format!("failed to create {}", link.display()))
+}
+
 #[cfg(unix)]
 fn link_exe(exe: &Path, link: &Path) -> Result<()> {
     if fs::read_link(link).ok().as_deref() == Some(exe) {
