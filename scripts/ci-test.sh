@@ -28,6 +28,9 @@
 #      CI_JOBS             how many C targets `build` builds at once (default: the CPU count)
 #      CI_SHARD            k/n: `build` builds every nth target of each list, from the kth,
 #                          so n hosts split one host's builds
+#      ALPINE_ROOT         Alpine minirootfs extracted into one directory per Alpine arch
+#                          (x86_64, x86, aarch64, armv7, ppc64le), for running the
+#                          dynamically linked musl binaries on Linux with its loader
 #      CENTOS7_ROOT        CentOS 7 glibc + libgcc RPMs extracted into one directory per
 #                          RPM arch (x86_64, i686, aarch64, armv7hl, ppc64le), for running on
 #                          Linux; patchelf points the binaries at it
@@ -74,7 +77,7 @@ expected() {
     ctest) echo "sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
     cpptest) echo "from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
     onestep | cmake) echo "cdriver add=5" ;;
-    rustlib) echo "rustlib linkme=3 inventory=2 add=5" ;;
+    rustlib | rustlibdyn) echo "rustlib linkme=3 inventory=2 add=5" ;;
     rustlibtest) echo "test result: ok. 1 passed" ;;
     cdylib) echo "cdylib add=5" ;;
     sysdeps) echo "sysdeps jemalloc=true zng=true zlib=2" ;;
@@ -258,6 +261,18 @@ build_rustlib() {
         pass "build rustlib $1"
     else
         fail "build rustlib $1" "build failed"
+    fi
+    # Without crt-static, musl links dynamically and rustc builds the cdylib.
+    if [[ $1 == *-linux-musl* ]]; then
+        local dyn=$fixtures/rustlib/target/dynamic
+        if (cd "$fixtures/rustlib" && PATH=$2 CARGO_TARGET_DIR=$dyn RUSTFLAGS="-Ctarget-feature=-crt-static" \
+            cargo portable build -q --release --target "$1"); then
+            cp "$dyn/$triple/release/rustlib" "$3/rustlibdyn--$1"
+            cp "$dyn/$triple/release/librustlib.so" "$3/cdylib--$1.so"
+            pass "build rustlibdyn $1"
+        else
+            fail "build rustlibdyn $1" "build failed"
+        fi
     fi
     if exe=$(cd "$fixtures/rustlib" && PATH=$2 cargo portable test -q --release --lib --no-run \
         --target "$1" --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n 1) &&
@@ -587,7 +602,33 @@ cdylib_run() {
             "$(if [[ $host == windows ]]; then cygpath -w "$1"; else echo "$1"; fi)"
         ;;
     linux:*-linux-gnu*) if readelf --dyn-syms -W "$1" | grep -qw rustlib_add; then echo "cdylib add=5"; fi ;;
+    # Only Alpine's libc soname, which auditwheel's musllinux policy allows.
+    linux:*-linux-musl*)
+        if [[ $(readelf -d "$1" | grep -c NEEDED) == 1 ]] &&
+            readelf -d "$1" | grep -Eq 'NEEDED.*\[libc\.musl-[a-z0-9_]+\.so\.1\]' &&
+            readelf --dyn-syms -W "$1" | grep -qw rustlib_add; then
+            echo "cdylib add=5"
+        fi
+        ;;
     esac
+}
+
+# How to run <target>'s dynamically linked musl binaries: under Alpine's musl
+# loader from ALPINE_ROOT. Empty when this host cannot.
+musl_runner() {
+    local qemu a
+    [[ $host == linux && -n ${ALPINE_ROOT:-} ]] || return 0
+    case $1 in
+    x86_64-*) a=x86_64 ;;
+    i686-*) a=x86 ;;
+    aarch64-*) a=aarch64 ;;
+    armv7-*) a=armv7 ;;
+    powerpc64le-*) a=ppc64le ;;
+    *) return 0 ;;
+    esac
+    read -r qemu _ <<<"$(linux_arch "$1")"
+    [[ $qemu != - ]] || qemu='env'
+    echo "$qemu $(echo "$ALPINE_ROOT/$a"/lib/ld-musl-*.so.1)"
 }
 
 run() {
@@ -606,10 +647,11 @@ run() {
                 # i686 DLLs load only in the 32-bit Python at PYTHON32.
                 *:aarch64-pc-windows-*) continue ;;
                 windows:i686-pc-windows-*) [[ -n ${PYTHON32:-} ]] || continue; how=cdylib_run ;;
-                linux:*-linux-gnu* | macos:aarch64-apple-darwin | windows:*windows*) how=cdylib_run ;;
+                linux:*-linux-gnu* | linux:*-linux-musl* | macos:aarch64-apple-darwin | windows:*windows*) how=cdylib_run ;;
                 *) continue ;;
                 esac
             fi
+            [[ $fixture != rustlibdyn ]] || how=$(musl_runner "$target")
             [[ -n $how ]] || continue
             name="run $fixture $target ($(basename "$dir"))"
             if [[ $host == linux ]] && ! err=$(check_glibc "$path" "$target"); then

@@ -150,9 +150,23 @@ Uses rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
 `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`), dropping `-lm`,
 `-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv`, `-lxnet`, and
 `-latomic` because musl folds them into `libc.a`. On 32-bit x86 and 32-bit
-ARM musl, `cross-sysroot` builds a `libc_nonshared.a` with the `__atomic_*`
-helpers (plus the weak EH personality routine on 32-bit ARM), which the link
-driver appends even under `-nodefaultlibs` or `-shared`.
+ARM musl, [`crates/cross-sysroot/src/musl.rs`](crates/cross-sysroot/src/musl.rs)
+builds a `libc_nonshared.a` with the `__atomic_*` helpers (plus the weak EH
+personality routine on 32-bit ARM, and `__stack_chk_fail_local` on i386),
+which the link driver appends even under `-nodefaultlibs` or `-shared`.
+
+Links with `-shared`, or that ask for `-lgcc_s` (rustc's links with
+`-C target-feature=-crt-static`), are dynamic: a shared object must not carry
+its own copy of `libc.a`, and static musl has no `libgcc_s`. Every other link
+stays static.
+`musl.rs` generates a stub `libc.so` from the default-visibility symbols of
+rustup's `libc.a`, with Alpine's soname `libc.musl-<arch>.so.1`, which
+auditwheel's musllinux policy whitelists (musl's loader accepts any `libc.*`
+name as itself). The link driver searches it ahead of the self-contained
+directory, uses `Scrt1.o` and `--dynamic-linker=/lib/ld-musl-<arch>.so.1` for
+executables, and replaces `-lgcc_s` with the self-contained `libunwind.a`.
+The output then needs only libc: minimal musl systems have no `libgcc_s`, and
+a wheel repaired on a glibc host would bundle glibc's.
 
 ### FreeBSD and NetBSD
 

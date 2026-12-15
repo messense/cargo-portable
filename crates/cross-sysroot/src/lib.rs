@@ -12,6 +12,7 @@ mod download;
 pub mod glibc;
 pub mod libcxx;
 pub mod macos_sdk;
+pub mod musl;
 pub mod target;
 pub mod toolchain;
 
@@ -40,8 +41,8 @@ pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
 pub struct Sysroot {
     pub target: Target,
     /// Directory the linker searches (`-L`), or the SDK root on macOS.
-    /// `None` for musl, where rustup's self-contained files are enough,
-    /// except on 32-bit x86/ARM (see [`Libc::Musl`]'s case in [`prepare`]).
+    /// `None` for WASI. On musl it holds only what rustup's self-contained
+    /// files lack (see [`musl`]).
     pub dir: Option<PathBuf>,
 }
 
@@ -57,32 +58,21 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             );
             Some(cache::entry(&key, |out| glibc::build(tc, target, out))?)
         }
-        // rustup's self-contained musl is enough on 64-bit targets, but 32-bit
-        // targets need the `__atomic_*` helpers (and 32-bit ARM also needs the
-        // weak personality routine `libc_nonshared.a` has for glibc).
-        Libc::Musl
-            if matches!(target.arch(), "i686" | "i586")
-                || target.arch().starts_with("arm")
-                || target.arch().starts_with("thumb") =>
-        {
-            let key = format!("musl/{}-{VERSION}", target.triple);
-            Some(cache::entry(&key, |out| {
-                let mut members = Vec::new();
-                let mut add = |name: &str, src: &str| -> Result<()> {
-                    let obj = tc.compile_obj(&target.triple, src, out, name)?;
-                    members.push((format!("{name}.o"), fs::read(&obj)?));
-                    fs::remove_file(obj)?;
-                    fs::remove_file(out.join(format!("{name}.rs")))?;
-                    Ok(())
-                };
-                add("atomic", ATOMIC_RT)?;
-                if target.arch().starts_with("arm") || target.arch().starts_with("thumb") {
-                    add("eh_personality", glibc::ARM_EH_PERSONALITY)?;
-                }
-                ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
-            })?)
+        // The stub libc.so comes from rustup's libc.a, which a toolchain
+        // update can change.
+        Libc::Musl => {
+            let key = format!(
+                "musl/{}-{}{}-{VERSION}",
+                target.triple,
+                tc.release,
+                tc.commit_date
+                    .as_deref()
+                    .map(|d| format!("-{d}"))
+                    .unwrap_or_default()
+            );
+            Some(cache::entry(&key, |out| musl::build(tc, target, out))?)
         }
-        Libc::Musl | Libc::Wasi => None,
+        Libc::Wasi => None,
         Libc::Bsd(os, ..) => {
             let key = format!(
                 "{}/{}-{VERSION}-{}",
@@ -915,8 +905,49 @@ int main(void) {
         }
         let t64 = Target::parse("aarch64-unknown-linux-musl").unwrap();
         if tc.check_target_installed(&t64.triple).is_ok() {
-            let sr = prepare(&tc, &t64).unwrap();
-            assert!(sr.dir.is_none(), "64-bit musl should keep sysroot dir None");
+            let dir = prepare(&tc, &t64).unwrap().dir.unwrap();
+            assert!(ar::read(&dir.join("libc_nonshared.a")).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn musl_stub_libc_has_alpine_soname_and_only_public_symbols() {
+        use object::{Object as _, ObjectSymbol as _};
+        let tc = Toolchain::detect().unwrap();
+        for (spec, soname) in [
+            ("x86_64-unknown-linux-musl", "libc.musl-x86_64.so.1"),
+            ("i686-unknown-linux-musl", "libc.musl-x86.so.1"),
+            ("armv7-unknown-linux-musleabihf", "libc.musl-armv7.so.1"),
+        ] {
+            let t = Target::parse(spec).unwrap();
+            if tc.check_target_installed(&t.triple).is_err() {
+                continue;
+            }
+            let dir = prepare(&tc, &t).unwrap().dir.unwrap();
+            let data = fs::read(dir.join(soname)).unwrap();
+            let elf = object::File::parse(data.as_slice()).unwrap();
+            let syms: Vec<_> = elf
+                .dynamic_symbols()
+                .map(|s| s.name().unwrap().to_string())
+                .collect();
+            // environ is data, which a function stub would break.
+            for public in ["malloc", "memcpy", "dlopen", "pthread_create", "environ"] {
+                assert!(syms.iter().any(|s| s == public), "{spec}: no {public}");
+            }
+            // musl's hidden internals are not part of libc.so.
+            assert!(
+                !syms.iter().any(|s| s == "__libc"),
+                "{spec}: exports __libc"
+            );
+            let environ = elf
+                .dynamic_symbols()
+                .find(|s| s.name() == Ok("environ"))
+                .unwrap();
+            assert_eq!(environ.kind(), object::SymbolKind::Data, "{spec}");
+            assert_eq!(
+                environ.size(),
+                if spec.starts_with("x86_64") { 8 } else { 4 }
+            );
         }
     }
 }

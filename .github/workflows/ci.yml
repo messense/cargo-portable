@@ -192,6 +192,7 @@ jobs:
             os: windows-2025
     runs-on: ${{ matrix.os }}
     env:
+      ALPINE_ROOT: ${{ github.workspace }}/.cache/alpine
       CENTOS7_ROOT: ${{ github.workspace }}/.cache/centos7
     steps:
       - uses: actions/checkout@v7
@@ -227,6 +228,22 @@ jobs:
           armv7hl altarch/7.9.2009/os/armhfp lib
           ppc64le altarch/7.9.2009/os/ppc64le lib64
           EOF
+      # musl's loader for the dynamically linked musl binaries.
+      - name: Cache Alpine musl
+        if: runner.os == 'Linux'
+        id: alpine
+        uses: actions/cache@v6
+        with:
+          path: .cache/alpine
+          key: alpine-minirootfs-3.21.10-5arch
+      - name: Download Alpine musl
+        if: runner.os == 'Linux' && steps.alpine.outputs.cache-hit != 'true'
+        run: |
+          for arch in x86_64 x86 aarch64 armv7 ppc64le; do
+            mkdir -p "$ALPINE_ROOT/$arch" && cd "$ALPINE_ROOT/$arch"
+            curl -sSfL --retry 3 "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/$arch/alpine-minirootfs-3.21.10-$arch.tar.gz" | tar xz
+            ls lib/ld-musl-*.so.1
+          done
       - name: Install Rosetta
         if: runner.os == 'macOS'
         run: sudo softwareupdate --install-rosetta --agree-to-license
