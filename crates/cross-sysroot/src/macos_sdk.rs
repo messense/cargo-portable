@@ -13,7 +13,8 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use flate2::read::{GzDecoder, ZlibDecoder};
 
-use crate::{cache, darwin_sdk_version, download};
+use crate::download::{self, http_agent};
+use crate::{cache, darwin_sdk_version};
 
 /// Apple's public merged macOS Software Update catalog URL.
 pub const DEFAULT_CATALOG_URL: &str = "https://swscan.apple.com/content/catalogs/others/index-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog";
@@ -307,13 +308,6 @@ fn parse_sdk_url(url: &str) -> Option<(String, String)> {
         cache::hash(url.as_bytes())
     };
     Some((package_name.to_string(), hash_id))
-}
-
-fn http_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .proxy(ureq::Proxy::try_from_env())
-        .build()
-        .into()
 }
 
 fn fetch_range(agent: &ureq::Agent, url: &str, start: u64, len: u64) -> Result<Vec<u8>> {

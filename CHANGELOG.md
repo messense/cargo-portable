@@ -14,6 +14,10 @@
   to report an ELF file's architecture, interpreter, direct dependencies, and
   minimum glibc, and to fail with the offending symbols when it exceeds the
   target's glibc version.
+- Downloads now verify HTTPS certificates with the operating system's trust
+  store instead of a bundled Mozilla root list, so corporate CAs and
+  TLS-inspecting proxies work without extra setup. On Linux, `SSL_CERT_FILE`
+  and `SSL_CERT_DIR` select the CA bundle.
 
 ## 0.2.0
 
