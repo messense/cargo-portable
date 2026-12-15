@@ -562,6 +562,40 @@ fn cargo() -> OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
+const CACHEDIR_TAG: &str = "\
+Signature: 8a477f597d28d172789f06886806bc55
+# This file is a cache directory tag created by cargo-portable.
+# For information about cache directory tags see https://bford.info/cachedir/
+";
+
+/// Ensure the cargo target directory exists, writing `CACHEDIR.TAG` when we
+/// create it before cargo does (cargo skips tagging an existing directory).
+fn ensure_target_dir(dir: &Path) -> Result<()> {
+    if dir.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create {}", parent.display()))?;
+    }
+    match std::fs::create_dir(dir) {
+        Ok(()) => {
+            let tag = dir.join("CACHEDIR.TAG");
+            std::fs::write(&tag, CACHEDIR_TAG)
+                .with_context(|| format!("failed to write {}", tag.display()))?;
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("failed to create {}", dir.display())),
+    }
+}
+
+fn wrapper_root(manifest: Option<&Path>) -> Result<PathBuf> {
+    let target = target_dir(manifest)?;
+    ensure_target_dir(&target)?;
+    Ok(target.join("cargo-portable"))
+}
+
 /// The cargo target directory, where the wrapper links live.
 fn target_dir(manifest: Option<&Path>) -> Result<PathBuf> {
     if let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
@@ -784,7 +818,7 @@ fn run_cargo(
     }
 
     let tc = Toolchain::detect()?;
-    let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
+    let root = wrapper_root(manifest_path.as_deref())?;
     let mut s = Setup::prepare(&tc, &targets, &root)?;
     match std::env::var_os("CARGO_PORTABLE_BINDGEN") {
         Some(v) => {
@@ -909,7 +943,7 @@ fn print_env(
     manifest_path: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
-    let root = target_dir(manifest_path.as_deref())?.join("cargo-portable");
+    let root = wrapper_root(manifest_path.as_deref())?;
     let s = Setup::prepare(&tc, &targets, &root)?;
     let mut vars = s.env_vars();
     if cmake {
@@ -987,6 +1021,37 @@ mod tests {
 
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn ensure_target_dir_writes_cachedir_tag_only_when_creating() {
+        let base = std::env::temp_dir().join(format!("cp-cachedir-tag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+
+        // Fresh target dir (with missing parents) gets CACHEDIR.TAG.
+        let fresh = base.join("nested/target");
+        ensure_target_dir(&fresh).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(fresh.join("CACHEDIR.TAG")).unwrap(),
+            CACHEDIR_TAG
+        );
+
+        // Pre-existing dir without CACHEDIR.TAG is left untouched, matching cargo.
+        let existing = base.join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        ensure_target_dir(&existing).unwrap();
+        assert!(!existing.join("CACHEDIR.TAG").exists());
+
+        // Existing CACHEDIR.TAG is not overwritten.
+        let custom = "Signature: 8a477f597d28d172789f06886806bc55\n# custom\n";
+        std::fs::write(existing.join("CACHEDIR.TAG"), custom).unwrap();
+        ensure_target_dir(&existing).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(existing.join("CACHEDIR.TAG")).unwrap(),
+            custom
+        );
+
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
