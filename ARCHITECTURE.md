@@ -19,8 +19,9 @@ The workspace has two crates:
 
 ## Wrapper model and environment scoping
 
-For each target, `Setup::prepare` writes a wrapper directory under
-`target/cargo-portable/<target>/` containing:
+For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<target>/`
+or its `libcxx18/` subdirectory. The distinct paths make `cc-rs` rebuild C++
+objects when the compiler switches packs. Each directory contains:
 
 - Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
   executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `wasm-ld`, `lld-link`,
@@ -341,8 +342,8 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
 
 [`scripts/build-header-pack.py`](scripts/build-header-pack.py) builds split
 `.tar.xz` parts (`linux`, `darwin`, `windows`, `wasi`, `freebsd`, `netbsd`,
-`openbsd`, and `libcxx`) from a pinned Zig release without executing `zig`,
-verifying the upstream Zig tarball and `libcxx.zig` against
+`openbsd`, `libcxx`, and `libcxx18`) from pinned Zig releases without executing `zig`,
+verifying each upstream Zig tarball and `libcxx.zig` against
 `UPSTREAM_SHA256`. Each part is published on GitHub Releases (`data-<ver>`) and checked against
 the sha256 pins in
 [`crates/cross-sysroot/src/data.rs`](crates/cross-sysroot/src/data.rs).
@@ -359,9 +360,11 @@ the pinned hashes are built and verified in CI on `ubuntu-24.04` via
 vendored ABI data, verify the rebuilt pack, and open an update PR.
 
 For C++, [`crates/cross-sysroot/src/libcxx.rs`](crates/cross-sysroot/src/libcxx.rs)
-compiles `libc++` and `libc++abi` from the `libcxx` part in parallel with
-the active clang and archives them once per target, pack version, and clang
-version.
+compiles `libc++` and `libc++abi` in parallel with the active clang. Clang
+16–19 and Apple clang 15–16 use `libcxx18` from Zig 0.13.0, built as C++20.
+Newer compilers use `libcxx`, built as C++23. Both user code and the runtime
+use the same pack's headers and configuration. The archive cache separates
+the two variants by part name, target, pack version, and clang version.
 
 Every cache entry in [`crates/cross-sysroot/src/cache.rs`](crates/cross-sysroot/src/cache.rs)
 is built in a temporary directory under a file lock and renamed into place.

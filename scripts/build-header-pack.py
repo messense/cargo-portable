@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Build the cross-sysroot header pack from a pinned zig release.
+"""Build the cross-sysroot header pack from pinned zig releases.
 
 The pack is split into parts, so a build downloads only what its target
 needs: one part per OS with its C headers (and, for Windows, mingw-w64's
-import library definitions, preprocessed per arch), and a libcxx part with
+import library definitions, preprocessed per arch), and one of two libcxx parts with
 the libc++/libc++abi sources and the lists of files zig compiles for them.
 Every part unpacks into the same layout and carries its upstream licenses
 and a `parts/<part>` file naming the pack version. The zig binary is never
-run: only files from its lib/ directory, and src/libs/libcxx.zig from its
+run: only files from its lib/ directory, and libcxx.zig from its
 source, are read.
 
 usage: scripts/build-header-pack.py [--allow-unpinned] <pack version> <output dir>
@@ -31,13 +31,17 @@ import tarfile
 import urllib.error
 import urllib.request
 
-ZIG_URL = "https://ziglang.org/download/{v}/zig-x86_64-linux-{v}.tar.xz"
 ZIG_MIRROR_SOURCE = "github-messense-cargo-portable"
 LIBCXX_ZIG_URL = "https://codeberg.org/ziglang/zig/raw/tag/{v}/src/libs/libcxx.zig"
+LIBCXX18_ZIG_URL = "https://raw.githubusercontent.com/ziglang/zig/0.13.0/src/libcxx.zig"
 
 # Pinned sha256s of upstream inputs per Zig release, so pack rebuilds never
 # silently consume modified or floating upstream files.
 UPSTREAM_SHA256 = {
+    "0.13.0": {
+        "zig": "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea",
+        "libcxx.zig": "211d62692955326ad41da1cc7aa6aa1c3363d3e5106f3173b2f8070a10de7928",
+    },
     "0.17.1": {
         "zig": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
         "libcxx.zig": "8841f6225a2694adad95ec37f2f7054c091589cf0a2281e91c519031e15ea134",
@@ -92,14 +96,15 @@ zig-{v}
 This part of the cargo-portable header pack is built from zig {zig}'s lib/
 directory by scripts/build-header-pack.py in
 https://github.com/messense/cargo-portable. Each file keeps its upstream
-license, in the licenses/ directory:
+license, in the {licenses}/ directory:
 
 {files}"""
 
 
 def zig_urls(version, mirrors_env=None):
     """Candidate Zig tarball URLs: ZIG_MIRRORS first, then ziglang.org."""
-    filename = f"zig-x86_64-linux-{version}.tar.xz"
+    platform = "linux-x86_64" if version == "0.13.0" else "x86_64-linux"
+    filename = f"zig-{platform}-{version}.tar.xz"
     raw = os.environ.get("ZIG_MIRRORS", "") if mirrors_env is None else mirrors_env
     urls = []
     for entry in raw.split(","):
@@ -107,7 +112,7 @@ def zig_urls(version, mirrors_env=None):
         if not base:
             continue
         urls.append(f"{base}/{filename}?source={ZIG_MIRROR_SOURCE}")
-    urls.append(ZIG_URL.format(v=version))
+    urls.append(f"https://ziglang.org/download/{version}/{filename}")
     return urls
 
 
@@ -284,6 +289,42 @@ def mingw_defs(files):
     return defs
 
 
+def libcxx_part(zig, src, legacy=False):
+    if legacy:
+        files = [f for f in zig_files(src, "libcxx_files") if not f.startswith("src/support/ibm/")]
+    else:
+        files = zig_files(src, "libcxx_base_files") + zig_files(src, "libcxx_thread_files")
+    members = {}
+    dirs = ("libcxx/include/", "libcxx/src/", "libcxx/libc/", "libcxxabi/include/", "libcxxabi/src/")
+    for m in zig.getmembers():
+        rel = m.name.partition("/lib/")[2]
+        if m.isfile() and rel.startswith(dirs):
+            members[rel] = zig.extractfile(m).read()
+    for lib, sources in [("libcxx", files), ("libcxxabi", zig_files(src, "libcxxabi_files"))]:
+        for f in sources:
+            assert f"{lib}/{f}" in members, f
+        members[f"{lib}-files.txt"] = ("\n".join(sources) + "\n").encode()
+    return members
+
+
+def libcxx18_part(pack_version):
+    pins = UPSTREAM_SHA256["0.13.0"]
+    data = fetch_any(zig_urls("0.13.0"), pins["zig"])
+    src = fetch(LIBCXX18_ZIG_URL, pins["libcxx.zig"]).decode()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as zig:
+        members = libcxx_part(zig, src, legacy=True)
+        for dest, path, wanted in LICENSES:
+            if not wanted or "libcxx" in wanted:
+                name = os.path.normpath(f"zig-linux-x86_64-0.13.0/lib/{path}")
+                members["licenses/" + dest] = zig.extractfile(name).read()
+    # Both variants can be unpacked into one CARGO_PORTABLE_DATA directory.
+    part = {"libcxx18/" + name: data for name, data in members.items()}
+    part["parts/libcxx18"] = NOTICE.format(
+        v=pack_version, zig="0.13.0", files=NOTICES["libcxx"], licenses="libcxx18/licenses"
+    ).encode()
+    return part
+
+
 def main():
     args = sys.argv[1:]
     allow_unpinned = False
@@ -303,12 +344,8 @@ def main():
         LIBCXX_ZIG_URL.format(v=version), pins.get("libcxx.zig"), allow_unpinned
     ).decode()
 
-    lists = {
-        "libcxx-files.txt": zig_files(libcxx_zig, "libcxx_base_files") + zig_files(libcxx_zig, "libcxx_thread_files"),
-        "libcxxabi-files.txt": zig_files(libcxx_zig, "libcxxabi_files"),
-    }
-
     parts = {p: {} for p in NOTICES}
+    parts["libcxx"] = libcxx_part(zig, libcxx_zig)
     mingw = {}
     licenses = {}
     prefix = f"zig-x86_64-linux-{version}/lib/"
@@ -332,28 +369,21 @@ def main():
             # wasi-libc's headers build on musl's generic ones, as in zig.
             if parts_of[2] == "generic-musl":
                 parts["wasi"][keep] = zig.extractfile(m).read()
-        elif parts_of[0] == "libcxx" and parts_of[1] in ("include", "src", "libc"):
-            part, keep = "libcxx", rel
-        elif parts_of[0] == "libcxxabi" and parts_of[1] in ("include", "src"):
-            part, keep = "libcxx", rel
         for dest, src, _ in LICENSES:
             if rel == src:
                 licenses[dest] = zig.extractfile(m).read()
         if part:
             parts[part][keep] = zig.extractfile(m).read()
 
-    for f in lists["libcxx-files.txt"]:
-        assert f"libcxx/{f}" in parts["libcxx"], f
-    for f in lists["libcxxabi-files.txt"]:
-        assert f"libcxxabi/{f}" in parts["libcxx"], f
     parts["windows"].update(mingw_defs(mingw))
-    for name, files in lists.items():
-        parts["libcxx"][name] = ("\n".join(files) + "\n").encode()
     for dest, _, wanted in LICENSES:
         for part in wanted or parts:
             parts[part]["licenses/" + dest] = licenses[dest]
     for part, notice in NOTICES.items():
-        parts[part][f"parts/{part}"] = NOTICE.format(v=pack_version, zig=version, files=notice).encode()
+        parts[part][f"parts/{part}"] = NOTICE.format(
+            v=pack_version, zig=version, files=notice, licenses="licenses"
+        ).encode()
+    parts["libcxx18"] = libcxx18_part(pack_version)
 
     os.makedirs(out_dir, exist_ok=True)
     sums = []

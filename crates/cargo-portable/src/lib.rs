@@ -251,7 +251,15 @@ impl Setup {
             .and_then(|t| cross_sysroot::clang::find(t).ok());
         for t in targets {
             let sysroot = cross_sysroot::prepare(tc, t)?;
-            let dir = wrapper_root.join(t.spec());
+            let mut dir = wrapper_root.join(t.spec());
+            // cc-rs tracks CXX, not the config next to it. Change the wrapper
+            // path when switching packs so Cargo rebuilds native objects.
+            if t.libc != Libc::Msvc
+                && let Some(pack) = clang.as_ref().and_then(|c| c.libcxx_pack(t).ok())
+                && pack != cross_sysroot::libcxx::Pack::Current
+            {
+                dir.push(pack.name());
+            }
             let config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
             wrapper::create_for_exe(&dir, &config, exe)?;
             if t.triple != tc.host && !matches!(t.libc, Libc::Msvc | Libc::Wasi) {

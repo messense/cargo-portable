@@ -10,21 +10,46 @@ use anyhow::{Context, Result, bail};
 
 use crate::{GlibcVersion, Libc, Target, ar, cache, clang, data};
 
+/// Matching libc++ headers and runtime sources for a clang driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pack {
+    Current,
+    V18,
+}
+
+impl Pack {
+    /// Part name in the header pack.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Current => "libcxx",
+            Self::V18 => "libcxx18",
+        }
+    }
+
+    pub(crate) fn root(self, dir: &Path) -> PathBuf {
+        match self {
+            Self::Current => dir.to_owned(),
+            Self::V18 => dir.join(self.name()),
+        }
+    }
+}
+
 /// Return a directory holding `libc++.a` (libc++ and libc++abi together, so
 /// cc-rs's `-lc++` is enough) and `libc++abi.a`.
 pub fn prepare(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
-    clang.check_cxx_version(target)?;
-    let pack = data::part("libcxx")?;
+    let pack = clang.libcxx_pack(target)?;
+    let dir = data::part(pack.name())?;
     let libc = data::part(target.pack_part())?;
     let key = format!(
-        "libcxx/{}-{}-{}-{}-{}",
+        "{}/{}-{}-{}-{}-{}",
+        pack.name(),
         target.spec(),
         crate::VERSION,
-        data::id(&pack, "libcxx"),
+        data::id(&dir, pack.name()),
         data::id(&libc, target.pack_part()),
         cache::hash(clang.version()?.as_bytes())
     );
-    cache::entry(&key, |out| build(clang, &pack, target, out))
+    cache::entry(&key, |out| build(clang, pack, &dir, target, out))
 }
 
 fn file_list(pack: &Path, name: &str) -> Result<Vec<String>> {
@@ -56,7 +81,12 @@ fn filter_cxx_files(files: Vec<String>, target: &Target) -> Vec<String> {
     files
         .into_iter()
         .filter(|f| windows || !f.starts_with("src/support/win32/"))
-        .filter(|f| !(wasi && f.starts_with("src/filesystem/")))
+        // libc++ 18's time zone database also requires filesystem support.
+        .filter(|f| {
+            !wasi
+                || !(f.starts_with("src/filesystem/")
+                    || matches!(f.as_str(), "src/tz.cpp" | "src/tzdb_list.cpp"))
+        })
         .filter(|f| !(wasi_single_threaded && LIBCXX_THREAD_FILES.contains(&f.as_str())))
         .collect()
 }
@@ -81,20 +111,29 @@ fn filter_abi_files(files: Vec<String>, target: &Target) -> Vec<String> {
         .collect()
 }
 
-fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Result<()> {
-    let cxx_files = filter_cxx_files(file_list(pack, "libcxx-files.txt")?, target);
-    let abi_files = filter_abi_files(file_list(pack, "libcxxabi-files.txt")?, target);
+fn build(
+    clang: &clang::Clang,
+    variant: Pack,
+    dir: &Path,
+    target: &Target,
+    out: &Path,
+) -> Result<()> {
+    let pack = variant.root(dir);
+    let cxx_files = filter_cxx_files(file_list(&pack, "libcxx-files.txt")?, target);
+    let abi_files = filter_abi_files(file_list(&pack, "libcxxabi-files.txt")?, target);
 
-    let mut common = clang.target_flags(target, Some(pack))?;
+    let mut common = clang.target_flags(target, Some(dir))?;
     common.extend(
         [
             "-w",
             "-O2",
             "-DNDEBUG",
-            "-std=c++23",
+            match variant {
+                Pack::V18 => "-std=c++20",
+                Pack::Current => "-std=c++23",
+            },
             "-fvisibility=hidden",
             "-fvisibility-inlines-hidden",
-            "-D_LIBCPP_BUILDING_LIBRARY",
         ]
         .map(String::from),
     );
@@ -109,7 +148,7 @@ fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Resu
     let mut cxx_flags = common.clone();
     cxx_flags.extend(
         [
-            "-DLIBC_NAMESPACE=__llvm_libc_common_utils",
+            "-D_LIBCPP_BUILDING_LIBRARY",
             "-DLIBCXX_BUILDING_LIBCXXABI",
             "-D_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER",
             "-faligned-allocation",
@@ -124,6 +163,23 @@ fn build(clang: &clang::Clang, pack: &Path, target: &Target, out: &Path) -> Resu
     ]));
     let mut abi_flags = common;
     abi_flags.extend(["-D_LIBCXXABI_BUILDING_LIBRARY", "-fstrict-aliasing"].map(String::from));
+    match variant {
+        Pack::V18 => {
+            // libc++abi supplies operator new/delete in Zig 0.13.
+            cxx_flags.push("-D_LIBCPP_DISABLE_NEW_DELETE_DEFINITIONS".into());
+            abi_flags.extend(
+                [
+                    "-D_LIBCPP_DISABLE_EXTERN_TEMPLATE",
+                    "-D_LIBCPP_ENABLE_CXX17_REMOVED_UNEXPECTED_FUNCTIONS",
+                ]
+                .map(String::from),
+            );
+        }
+        Pack::Current => {
+            cxx_flags.push("-DLIBC_NAMESPACE=__llvm_libc_common_utils".into());
+            abi_flags.push("-D_LIBCPP_BUILDING_LIBRARY".into());
+        }
+    }
     if target.libc == Libc::Wasi && !target.is_wasi_threads() {
         abi_flags.push("-D_LIBCXXABI_HAS_NO_THREADS".into());
     }
@@ -270,6 +326,8 @@ mod tests {
         ]);
 
         let wasip1 = Target::parse("wasm32-wasip1").unwrap();
+        let tz = s(&["src/tz.cpp", "src/tzdb_list.cpp"]);
+        assert!(filter_cxx_files(tz, &wasip1).is_empty());
         assert_eq!(
             filter_cxx_files(all_cxx.clone(), &wasip1),
             s(&["src/vector.cpp"])

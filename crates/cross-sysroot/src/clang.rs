@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use anyhow::{Result, bail};
 
-use crate::{Libc, Target, cache, data};
+use crate::{Libc, Target, cache, data, libcxx::Pack};
 
 /// A clang driver: a stock clang, or zig's bundled one run as `zig clang`.
 pub struct Clang {
@@ -60,6 +60,10 @@ impl Clang {
     /// The flags that point clang at the target and the pack's headers:
     /// the target OS's part, and for C++ the libcxx part.
     pub fn target_flags(&self, target: &Target, libcxx: Option<&Path>) -> Result<Vec<String>> {
+        let libcxx = match libcxx {
+            Some(path) => Some((path, self.libcxx_pack(target)?)),
+            None => None,
+        };
         target_flags_for(target, Some(self), libcxx, None, true)
     }
 
@@ -98,12 +102,8 @@ impl Clang {
     /// directories, ready to receive the user's compile arguments.
     pub fn compile_command(&self, target: &Target, cxx: bool) -> Result<Command> {
         // MSVC targets use Microsoft's C++ standard library, from the SDK.
-        let cxx = cxx && target.libc != Libc::Msvc;
-        if cxx {
-            self.check_cxx_version(target)?;
-        }
-        let libcxx = if cxx {
-            Some(data::part("libcxx")?)
+        let libcxx = if cxx && target.libc != Libc::Msvc {
+            Some(data::part(self.libcxx_pack(target)?.name())?)
         } else {
             None
         };
@@ -112,22 +112,29 @@ impl Clang {
         Ok(cmd)
     }
 
-    /// The header pack's libc++ supports clang 20 and Apple clang 17 (Xcode 26)
-    /// or newer, and warns on every C++ compile with older ones.
+    /// Check whether either libc++ pack supports this compiler.
     pub fn check_cxx_version(&self, target: &Target) -> Result<()> {
+        self.libcxx_pack(target).map(|_| ())
+    }
+
+    /// Select a compatible libc++ without downloading it.
+    pub fn libcxx_pack(&self, target: &Target) -> Result<Pack> {
         let line = self.version()?;
         if let Some((apple, major)) = parse_version(&line) {
-            let min = if apple { 17 } else { 20 };
+            let (min, current) = if apple { (15, 17) } else { (16, 20) };
             if major < min {
                 let kind = if apple { "Apple clang" } else { "clang" };
                 bail!(
                     "compiling C++ for {target} needs {kind} {min} or newer for libc++, but {} is `{line}`; \
-                     install a newer clang (or zig 0.15 or newer) or set CLANG to one",
+                     install a newer clang or zig, or set CLANG to one",
                     self.exe.display()
                 );
             }
+            if major < current {
+                return Ok(Pack::V18);
+            }
         }
-        Ok(())
+        Ok(Pack::Current)
     }
 }
 
@@ -183,7 +190,7 @@ pub fn bindgen_args(
 fn target_flags_for(
     target: &Target,
     clang: Option<&Clang>,
-    libcxx: Option<&Path>,
+    libcxx: Option<(&Path, Pack)>,
     sdkroot: Option<&Path>,
     codegen: bool,
 ) -> Result<Vec<String>> {
@@ -337,7 +344,7 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
         .collect()
 }
 
-/// libc++ configuration defines, shared by user code and the libc++ build.
+/// Current libc++ configuration defines, shared by user code and the libc++ build.
 pub fn libcxx_defines(target: &Target) -> Vec<String> {
     let wasi = target.libc == Libc::Wasi;
     let has_threads = !wasi || target.is_wasi_threads();
@@ -372,6 +379,31 @@ pub fn libcxx_defines(target: &Target) -> Vec<String> {
     ));
     if target.is_elf() {
         d.push("-D_LIBCPP_HAS_TIME_ZONE_DATABASE".into());
+    }
+    d
+}
+
+// libc++ 18 tests for the presence of these macros, not their numeric value.
+fn libcxx18_defines(target: &Target) -> Vec<String> {
+    let mut d: Vec<String> = [
+        "-D_LIBCPP_ABI_VERSION=1",
+        "-D_LIBCPP_ABI_NAMESPACE=__1",
+        "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS",
+        "-D_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS",
+        "-D_LIBCPP_HAS_NO_VENDOR_AVAILABILITY_ANNOTATIONS",
+        "-D_LIBCPP_PSTL_CPU_BACKEND_SERIAL",
+        "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_NONE",
+    ]
+    .map(String::from)
+    .into();
+    if matches!(target.libc, Libc::Musl | Libc::Wasi) {
+        d.push("-D_LIBCPP_HAS_MUSL_LIBC".into());
+    }
+    if target.libc == Libc::Wasi {
+        d.push("-D_LIBCPP_HAS_NO_FILESYSTEM".into());
+        if !target.is_wasi_threads() {
+            d.push("-D_LIBCPP_HAS_NO_THREADS".into());
+        }
     }
     d
 }
@@ -529,7 +561,7 @@ fn write_json_str(out: &mut String, s: &str) {
 
 struct TargetFlagOptions<'a> {
     libc: &'a Path,
-    libcxx: Option<&'a Path>,
+    libcxx: Option<(&'a Path, Pack)>,
     builtins: Option<&'a Path>,
     shims: Option<&'a Path>,
     vfs_overlay: Option<&'a Path>,
@@ -545,14 +577,18 @@ fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<Stri
     }
     f.push(format!("--target={}", target.clang_triple()));
     f.push("-nostdlibinc".into());
-    if let Some(libcxx) = opts.libcxx {
+    if let Some((dir, pack)) = opts.libcxx {
+        let libcxx = pack.root(dir);
         // libc++'s headers wrap the libc ones, so they must come first.
         f.push("-nostdinc++".into());
         for d in ["libcxx/include", "libcxxabi/include"] {
             f.push("-isystem".into());
             f.push(libcxx.join(d).display().to_string());
         }
-        f.extend(libcxx_defines(target));
+        f.extend(match pack {
+            Pack::Current => libcxx_defines(target),
+            Pack::V18 => libcxx18_defines(target),
+        });
     }
     // The builtin headers (stddef.h, stdarg.h, ...) go between libc++ and
     // libc: libc++'s stddef.h `#include_next`s the builtin one, and macOS's
@@ -693,6 +729,25 @@ mod tests {
     }
 
     #[test]
+    fn selects_libcxx_by_compiler_version() {
+        let target = Target::parse("x86_64-unknown-linux-gnu").unwrap();
+        for (line, expected) in [
+            ("clang version 15.0.7", None),
+            ("clang version 16.0.0", Some(Pack::V18)),
+            ("Debian clang version 19.1.7", Some(Pack::V18)),
+            ("clang version 20.1.0", Some(Pack::Current)),
+            ("Apple clang version 14.0.3", None),
+            ("Apple clang version 15.0.0", Some(Pack::V18)),
+            ("Apple clang version 16.0.0", Some(Pack::V18)),
+            ("Apple clang version 17.0.0", Some(Pack::Current)),
+            ("custom compiler", Some(Pack::Current)),
+        ] {
+            let clang = Clang::from_parts("clang".into(), None, Some(line.into()));
+            assert_eq!(clang.libcxx_pack(&target).ok(), expected, "{line}");
+        }
+    }
+
+    #[test]
     fn no_default_config_version_gating() {
         let stock15 = Clang::from_parts("clang".into(), None, Some("clang version 15.0.7".into()));
         let stock16 = Clang::from_parts("clang".into(), None, Some("clang version 16.0.0".into()));
@@ -764,7 +819,7 @@ mod tests {
         let f = build_target_flags(
             &glibc,
             &TargetFlagOptions {
-                libcxx: Some(Path::new("/libcxx")),
+                libcxx: Some((Path::new("/libcxx"), Pack::Current)),
                 builtins: Some(Path::new("/zig/lib/include")),
                 ..default_opts(&pack)
             },
@@ -1073,7 +1128,7 @@ mod tests {
             let cxx_flags = build_target_flags(
                 &t,
                 &TargetFlagOptions {
-                    libcxx: Some(Path::new("/libcxx")),
+                    libcxx: Some((Path::new("/libcxx"), Pack::Current)),
                     ..default_opts(&pack)
                 },
             );
@@ -1097,7 +1152,7 @@ mod tests {
         let cxx_flags = build_target_flags(
             &threads,
             &TargetFlagOptions {
-                libcxx: Some(Path::new("/libcxx")),
+                libcxx: Some((Path::new("/libcxx"), Pack::Current)),
                 ..default_opts(&pack)
             },
         );

@@ -24,8 +24,8 @@ For each target it prepares, and caches:
   compat helpers for msvcrt, and on-demand import libraries generated from
   mingw-w64 `.def` files;
 - for C and C++ (including C for `wasm32-wasip1` and `wasm32-wasip2`): clang
-  flags pointing at a header pack built from a pinned zig release, downloaded
-  per OS, and libc++/libc++abi built once per target.
+  flags pointing at headers downloaded per OS, and libc++/libc++abi built
+  once per target and compiler version.
 
 Everything is assembled with `rustc --emit=obj` and `global_asm!`, so no
 binutils, gcc or cross toolchain is needed.
@@ -61,8 +61,8 @@ cache directory plus `cargo-portable`.
   symbol lists; if a new glibc release ships before Zig updates, regenerate
   `abilists` directly with `libc-abi-tools`.
 - **Rebuilding header packs:** `scripts/build-header-pack.py` verifies the
-  upstream Zig tarball and `libcxx.zig` against `UPSTREAM_SHA256` before
-  packing each OS part and `libcxx`. Because `liblzma` output can vary
+  upstream Zig tarballs and `libcxx.zig` files against `UPSTREAM_SHA256` before
+  packing each OS part, `libcxx`, and `libcxx18`. Because `liblzma` output can vary
   across OS versions, the pinned hashes in `src/data.rs` are generated and
   checked by CI on `ubuntu-24.04` via `scripts/check-header-pack.sh`.
 - **Upstream Rust changes to watch:** `rust-lang/rust#163942` (moving mingw

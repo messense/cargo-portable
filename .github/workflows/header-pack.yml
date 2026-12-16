@@ -49,7 +49,7 @@ jobs:
           notes=$(mktemp)
           trap 'rm -f "$notes"' EXIT
           {
-            echo "C/C++ header pack $PACK_VERSION, built from Zig ${PACK_VERSION%-*} by \`scripts/build-header-pack.py\`, one part per OS plus libc++."
+            echo "C/C++ header pack $PACK_VERSION, built by \`scripts/build-header-pack.py\`: one part per OS and libc++ from Zig ${PACK_VERSION%-*}, plus libc++ 18 from Zig 0.13.0."
             echo ""
             echo '```'
             cat dist/SHA256SUMS

@@ -54,6 +54,10 @@ pub const PARTS: &[(&str, &str)] = &[
         "libcxx",
         "ad8631a49c84f1ac7850c2bbd7699f9ee25ef94ac558ca5df7878bba499c335b",
     ),
+    (
+        "libcxx18",
+        "ba248b76a5c9c50fc1b08104e55a993dbfd000ae1583e0d911f5c8a3bf4d7cad",
+    ),
 ];
 
 /// The tarball name of a part.

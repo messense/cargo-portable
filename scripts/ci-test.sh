@@ -19,7 +19,7 @@
 # env: CARGO_PORTABLE_BIN  the cargo-portable executable (default target/release/cargo-portable);
 #                          `run` on Linux audits glibc binaries with it
 #      CARGO_PORTABLE_DATA the header pack, for the C/C++ fixtures
-#      CLANG               the clang to build them with (C++ needs clang 20 or newer)
+#      CLANG               the clang to build them with (libc++ needs clang 16 or newer)
 #      ZIGLANG_PYTHON      a python with the `ziglang` package: on Linux and macOS the C
 #                          fixtures then build with no clang on PATH, so cargo-portable
 #                          must find zig through this python

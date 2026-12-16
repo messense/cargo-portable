@@ -7,8 +7,9 @@
 Cross-compile Rust projects to Linux (any glibc version or musl), macOS,
 Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure
 Rust builds need nothing besides `rustup`. C dependencies need a stock clang;
-[C++ dependencies](#c-and-c-dependencies) need clang 20+, Apple clang 17+,
-or zig 0.15+. No Docker, gcc, or cross-compiler sysroot is required.
+[C++ dependencies](#c-and-c-dependencies) using libc++ need clang 16+, Apple
+clang 15+, or a compatible zig clang. No Docker, gcc, or cross-compiler
+sysroot is required.
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
@@ -277,12 +278,17 @@ Crates that compile C or C++ through `cc-rs`, `cmake`, or autotools need a
 4. `zig` on `PATH`
 5. The `ziglang` Python package (`pip install ziglang`)
 
-Any stock clang works for C. C++ requires clang 20 or newer (Apple clang 17
-or newer, or zig 0.15 or newer). On the first C or C++ build for a target OS,
+Any stock clang works for C. For C++, `cargo-portable` automatically selects
+libc++ 18 for clang 16–19 or Apple clang 15–16, and libc++ 22 for clang 20+
+or Apple clang 17+. Zig uses its bundled clang version. If a dependency needs
+newer library features such as `std::atomic_ref` or `std::flat_map`, set
+`CLANG` to a newer compiler. [MSVC targets](#windows-msvc) use Microsoft's STL instead.
+
+On the first C or C++ build for a target OS,
 `cargo-portable` downloads that OS's header pack part once (about 2 MB for
-Linux, 0.7 MB for macOS, 5.5 MB for Windows, and 1.1 MB for `libc++` sources
-on C++ builds) and caches it. For C++, `libc++` and `libc++abi` are built
-once per target and cached.
+Linux, 0.7 MB for macOS, 5.5 MB for Windows) and caches it. C++ builds
+download only the selected libc++ sources (about 1 MB). `libc++` and
+`libc++abi` are built once per target and compiler version and cached.
 
 Build scripts and proc macros continue to build for the host with the host's
 own toolchain, and your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply
