@@ -19,9 +19,11 @@ The workspace has two crates:
 
 ## Wrapper model and environment scoping
 
-For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<target>/`
-or its `libcxx18/` subdirectory. The distinct paths make `cc-rs` rebuild C++
-objects when the compiler switches packs. Each directory contains:
+For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<target>/<key>/`.
+The key hashes the wrapper config (including Clang's path and version) and
+the driver's version, path, size and modification time. This makes `cc-rs`
+rebuild native objects even when both compilers use the same libc++ pack.
+Each directory contains:
 
 - Links to the `cargo-portable`
   executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `wasm-ld`, `lld-link`,
@@ -87,13 +89,15 @@ settings remain intact.
 Cargo applies `target.<host>.linker` to build scripts and proc macros as
 well (`target-applies-to-host` is unstable), which would rebuild every host
 artifact whenever you alternate between the host triple and another target.
-When `cargo portable <cmd>` builds only the host triple (with no `--config`
-CLI flags), `host_linker_in_rustflags` in
+When `cargo portable <cmd>` builds a single target (with no `--config`
+CLI flags), `linker_in_rustflags` in
 [`crates/cargo-portable/src/main.rs`](crates/cargo-portable/src/main.rs)
 reads the user's effective rustflags with `cargo-config2` (from
 `--manifest-path`'s parent directory or `cwd`) and passes `-Clinker=<wrapper>`
 ahead of them in `CARGO_ENCODED_RUSTFLAGS`. With `--target`, rustflags apply
-only to target artifacts, so host artifacts stay cached.
+only to target artifacts, so host artifacts stay cached. Cargo also gives
+each set of rustflags its own build script output directory, keeping CMake
+from reusing another compiler's configuration.
 
 ### Driver translation (`cc`, `c++`, `ar`, `ranlib`)
 

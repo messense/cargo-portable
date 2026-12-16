@@ -340,25 +340,24 @@ impl Setup {
         let clang = targets
             .first()
             .and_then(|t| cross_sysroot::clang::find(t).ok());
+        // Development builds can share a package version. Identify the driver
+        // without reading the entire executable on every Cargo invocation.
+        let meta = exe.metadata()?;
+        let driver = format!(
+            "{}:{exe:?}:{}:{:?}",
+            env!("CARGO_PKG_VERSION"),
+            meta.len(),
+            meta.modified().ok()
+        );
         for t in targets {
             let sysroot = cross_sysroot::prepare(tc, t)?;
-            let mut dir = wrapper_root.join(t.spec());
-            // cc-rs tracks CXX, not the config next to it. Change the wrapper
-            // path when switching packs so Cargo rebuilds native objects.
-            if t.libc != Libc::Msvc
-                && let Some(pack) = clang.as_ref().and_then(|c| c.libcxx_pack(t).ok())
-                && pack != cross_sysroot::libcxx::Pack::Current
-            {
-                dir.push(pack.name());
-            }
             let mut config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
-            if let Some(prefix) = &native_prefix {
-                // Keep wrappers already exported by another shell usable.
-                dir.push(cross_sysroot::cache::hash(
-                    prefix.as_os_str().as_encoded_bytes(),
-                ));
-                config.native_prefix = Some(prefix.clone());
-            }
+            config.native_prefix = native_prefix.clone();
+            // Cargo and cc-rs track the linker and compiler paths, not the
+            // adjacent config. Keep previously exported wrappers usable too.
+            let key =
+                cross_sysroot::cache::hash(format!("{driver}\n{}", config.serialize()).as_bytes());
+            let dir = wrapper_root.join(t.spec()).join(key);
             wrapper::create_for_exe(&dir, &config, exe)?;
             if t.triple != tc.host && !matches!(t.libc, Libc::Msvc | Libc::Wasi) {
                 let bin = dir.join("bin");

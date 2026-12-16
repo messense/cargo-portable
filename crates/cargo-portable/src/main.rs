@@ -1671,7 +1671,7 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         }
         None => {}
     }
-    host_linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
+    linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
 
     c.arg(cmd);
     if build.isolated {
@@ -1739,12 +1739,14 @@ fn external_words(rest: &[OsString]) -> usize {
 /// macros as well (`target-applies-to-host` is unstable), so building for
 /// the host triple and then for another target rebuilds every host artifact
 /// and reruns every build script. With `--target`, rustflags reach only
-/// target artifacts, so pass the host triple's linker there instead, ahead
+/// target artifacts and key their build script OUT_DIRs. This also keeps
+/// CMake from reconfiguring a previous compiler's build tree and losing
+/// its cross settings. Pass the target linker in rustflags, ahead
 /// of the rustflags cargo would otherwise use so that a `-C linker` of the
 /// user's still wins. `CARGO_ENCODED_RUSTFLAGS` applies to every `--target`
 /// and cargo-config2 does not read `--config` arguments, so builds with
 /// either keep the linker variable.
-fn host_linker_in_rustflags(
+fn linker_in_rustflags(
     tc: &Toolchain,
     targets: &[Target],
     rest: &[OsString],
@@ -1756,7 +1758,7 @@ fn host_linker_in_rustflags(
         .iter()
         .take_while(|a| *a != "--")
         .any(|a| a == "--config" || strip_os_prefix(a, "--config=").is_some());
-    if t.triple != tc.host || user_config {
+    if user_config {
         return Ok(());
     }
     let key = format!(
@@ -2024,8 +2026,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_cargo_projects_in_parent_directories() {
-    #[test]
     fn features_can_enable_bindgen_outside_the_lockfile() {
         let dir = std::env::temp_dir().join(format!("cargo-portable-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2041,6 +2041,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn finds_cargo_projects_in_parent_directories() {
         let root =
             std::env::temp_dir().join(format!("cargo-portable-project-{}", std::process::id()));
         let nested = root.join("crate/src");
@@ -2603,7 +2605,7 @@ mod tests {
     }
 
     #[test]
-    fn host_linker_in_rustflags_reads_manifest_dir_config() {
+    fn linker_in_rustflags_reads_manifest_dir_config() {
         let dir = std::env::temp_dir().join(format!("cp-host-rf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".cargo")).unwrap();
@@ -2628,7 +2630,7 @@ mod tests {
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
             "/wrap/cc".into(),
         )];
-        host_linker_in_rustflags(&tc, &[target], &[], Some(&manifest), &mut env).unwrap();
+        linker_in_rustflags(&tc, &[target], &[], Some(&manifest), &mut env).unwrap();
         assert!(
             !env.iter()
                 .any(|(k, _)| k == "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER")
@@ -2646,6 +2648,14 @@ mod tests {
         {
             assert!(parts.contains(&"-C") && parts.contains(&"debuginfo=1"));
         }
+        // Cross builds also need the wrapper path in the OUT_DIR fingerprint.
+        let cross = Target::parse("aarch64-unknown-linux-gnu").unwrap();
+        let mut env = vec![(
+            "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER".into(),
+            "/cross/cc".into(),
+        )];
+        linker_in_rustflags(&tc, &[cross], &[], Some(&manifest), &mut env).unwrap();
+        assert!(env.iter().any(|(k, v)| k == "CARGO_ENCODED_RUSTFLAGS" && v.starts_with("-Clinker=/cross/cc")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

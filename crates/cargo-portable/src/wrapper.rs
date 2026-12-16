@@ -54,7 +54,7 @@ impl Config {
             .flat_map(|p| [p.join("lib"), p.join("lib64")])
     }
 
-    fn write(&self, path: &Path) -> Result<()> {
+    pub(crate) fn serialize(&self) -> String {
         let mut s = format!(
             "target={}\nrust_sysroot={}\nrust_lld={}\n",
             self.target,
@@ -79,7 +79,7 @@ impl Config {
                 s.push_str(&format!("clang_zig_builtins={}\n", d.display()));
             }
         }
-        write_if_changed(path, s.as_bytes())
+        s
     }
 
     pub fn read(dir: &Path) -> Result<Self> {
@@ -157,7 +157,7 @@ pub fn create_for_exe(dir: &Path, config: &Config, exe: &Path) -> Result<()> {
         let link = dir.join(tool.exe_name());
         link_exe(exe, &link).with_context(|| format!("failed to create {}", link.display()))?;
     }
-    config.write(&dir.join("config"))
+    write_if_changed(&dir.join("config"), config.serialize().as_bytes())
 }
 
 /// Autoconf's --host lookup ignores Cargo's target-scoped CC and AR.

@@ -1231,10 +1231,12 @@ fn macos_macho_architecture_and_build_version() {
             let unsupported = Command::new(xcrun).arg("--show-sdk-path").output().unwrap();
             assert!(!unsupported.status.success());
 
-            let tool = dir
+            let tool = fs::read_dir(dir.path().join("cargo-portable").join(triple))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
                 .path()
-                .join("cargo-portable")
-                .join(triple)
                 .join("bin/install_name_tool");
             let out = Command::new(tool)
                 .env_remove("LD_LIBRARY_PATH")
@@ -1515,6 +1517,52 @@ fn offline_sdk_fetches_stop_before_http_and_keep_the_license_prompt() {
         let stderr = error(&[command, "--list"]);
         assert!(stderr.contains("offline mode"), "{stderr}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn project_wrappers_track_clang_upgrades_within_a_pack() {
+    use std::os::unix::fs::PermissionsExt;
+    let triple = "x86_64-unknown-linux-gnu";
+    if !target_installed(triple) {
+        return;
+    }
+    let tmp = TempDir::new("clang-upgrade");
+    let clang = tmp.path().join("clang");
+    let wrapper = |major: u8| {
+        fs::write(
+            &clang,
+            format!("#!/bin/sh\necho 'clang version {major}.0.0'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&clang, fs::Permissions::from_mode(0o755)).unwrap();
+        let out = Command::new(cargo_portable_bin())
+            .args(["env", "--shell", "sh", "--target", triple])
+            .env("CLANG", &clang)
+            .env("CARGO_TARGET_DIR", tmp.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        PathBuf::from(unquote_sh_value(
+            stdout
+                .lines()
+                .find_map(|l| l.strip_prefix("export CXX_x86_64_unknown_linux_gnu="))
+                .unwrap(),
+        ))
+    };
+    let old = wrapper(20);
+    assert_eq!(old, wrapper(20));
+    assert_ne!(old, wrapper(21));
+    assert!(
+        fs::read_to_string(old.with_file_name("config"))
+            .unwrap()
+            .contains("clang version 20.0.0")
+    );
 }
 
 /// `env` outside a project keeps wrappers in the cache directory. A second
