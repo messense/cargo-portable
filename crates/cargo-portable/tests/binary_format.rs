@@ -755,7 +755,27 @@ fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
     fs::write(old.with_file_name("unrelated.so"), b"not an ELF").unwrap();
     assert_eq!(build("2.17", true), old);
     // Simulate a stale binary in Cargo's cache without changing its fingerprint.
-    fs::copy(new, &old).unwrap();
+    // On filesystems or Cargo versions that clone or copy the intermediate
+    // binary instead of hard-linking it, replace every copy under the profile
+    // directory so a fresh build does not re-uplift the original binary.
+    fn replace_copies(dir: &Path, expected: &[u8], replacement: &Path) -> usize {
+        let mut replaced = 0;
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                replaced += replace_copies(&path, expected, replacement);
+            } else if path
+                .metadata()
+                .is_ok_and(|m| m.len() == expected.len() as u64)
+                && fs::read(&path).is_ok_and(|bytes| bytes == expected)
+            {
+                fs::copy(replacement, &path).unwrap();
+                replaced += 1;
+            }
+        }
+        replaced
+    }
+    assert!(replace_copies(old.parent().unwrap(), &original, &new) > 0);
     build("2.17", false);
 }
 
