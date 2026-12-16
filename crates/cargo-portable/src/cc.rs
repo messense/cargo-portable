@@ -584,6 +584,8 @@ fn is_macos_sdk_error(stderr: &str) -> bool {
         // The generated SDK aliases libiconv to libSystem, so -liconv
         // resolves but the actual iconv symbols can still be missing.
         line.contains("framework not found for -framework ")
+            || line.contains("undefined symbol: _CF")
+            || line.contains("undefined symbol: _kCF")
             || line.ends_with("library not found for -lobjc")
             || line.ends_with("undefined symbol: _iconv")
             || line.ends_with("undefined symbol: _iconv_open")
@@ -619,7 +621,7 @@ fn exec_lld(mut cmd: Command, config: &Config) -> Result<ExitCode> {
             && is_macos_sdk_error(&stderr)
         {
             eprintln!(
-                "cargo-portable: note: the default macOS SDK only provides libSystem. \
+                "cargo-portable: note: the default macOS SDK provides libSystem and a subset of CoreFoundation. \
                  Set SDKROOT to a full macOS SDK and retry. \
                  To download one, run `cargo portable fetch-macos-sdk` and use the path it prints."
             );

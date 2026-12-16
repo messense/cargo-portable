@@ -13,8 +13,7 @@ bzip2-sys = { version = "0.1", features = ["static"] }
 openssl-sys = { version = "0.9", features = ["vendored"] }
 zstd-sys = "2"
 
-# libgit2 on macOS links -framework Security and -framework CoreFoundation,
-# which need a real macOS SDK in SDKROOT rather than the generated libSystem SDK.
+# libgit2 on macOS links Security, which needs a full macOS SDK in SDKROOT.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 libgit2-sys = { version = "0.18", default-features = false, features = ["vendored"] }
 

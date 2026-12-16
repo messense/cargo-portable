@@ -221,7 +221,7 @@ def update_data_rs(
 def update_licenses(path: Path, zig_version: str) -> None:
     text = path.read_text(encoding="utf-8")
     text = _sub_once(
-        r"(The files in this directory come from zig )[^']+'s lib/ directory",
+        r"(The following files come from zig )[^']+'s lib/ directory",
         rf"\g<1>{zig_version}'s lib/ directory",
         text,
         "zig version line in LICENSES",
