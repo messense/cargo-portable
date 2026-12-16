@@ -116,6 +116,7 @@ dependencies = [
  "goblin",
  "implib",
  "object",
+ "serde_json",
  "toml",
 ]
 
