@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Resolve native unwinder references against Rust's bundled libunwind on
+  static musl targets, including when a dependency ships its own `libunwind.a`.
+- Use clang's CL frontend for MSVC dependencies so `libffi-sys` selects
+  Clang assembly on x64 and `libz-ng-sys` finds its static library.
+- Support case-insensitive MSVC SDK library names and Debug builds of
+  CMake projects that predate CMP0091.
+- Let CMake find dependencies built for the same Cargo target via cmake-rs.
+
 ## 0.4.1
 
 - Use the workspace's lockfile for bindgen detection so a parent project's

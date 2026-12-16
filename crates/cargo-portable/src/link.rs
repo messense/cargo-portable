@@ -273,10 +273,19 @@ pub fn msvc_static_crt(args: &[String]) -> bool {
 /// The SDK's library directories, as `lld-link` options.
 pub fn msvc_libpaths(env: &LinkEnv) -> Result<Vec<String>> {
     let root = env.sysroot.context("no MSVC SDK")?;
-    Ok(cross_sysroot::msvc_sdk::lib_dirs(root, env.target)?
-        .into_iter()
+    let mut dirs = cross_sysroot::msvc_sdk::lib_dirs(root, env.target)?;
+    let mut args: Vec<_> = dirs
+        .iter()
         .map(|d| format!("/libpath:{}", d.display()))
-        .collect())
+        .collect();
+    if !cfg!(windows) {
+        dirs.retain(|d| d.is_dir());
+        if !dirs.is_empty() {
+            let overlay = cross_sysroot::clang::msvc_vfs_overlay(&dirs)?;
+            args.push(format!("/vfsoverlay:{}", overlay.display()));
+        }
+    }
+    Ok(args)
 }
 
 /// A gcc-style link line, as CMake and one-step `cc x.c -o x.exe` builds
@@ -509,14 +518,18 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                         pie = true;
                     }
                 }
-                // rustc asks for libgcc_s's unwinder; link LLVM's libunwind
-                // statically instead, as static links do. The output then
-                // needs only libc, which is all auditwheel's musllinux policy
-                // allows and all a minimal musl system has.
-                let unwind = path(sc.join("libunwind.a"));
-                for a in user.iter_mut().filter(|a| *a == "-lgcc_s") {
-                    *a = unwind.clone();
-                }
+            }
+            // Both rustc's dynamic links and native crates such as snmalloc-sys
+            // on static musl ask for GCC's unwinder. rustup ships LLVM's
+            // static libunwind instead, so dynamic outputs need only libc.
+            for a in user.iter_mut().filter(|a| *a == "-lgcc_s") {
+                *a = path(sc.join("libunwind.a"));
+            }
+            // A native -L directory can shadow rustc's -lunwind with an
+            // archive that lacks the _Unwind_* ABI. Keep the requested
+            // library first and resolve any remaining symbols from rustup.
+            if is_static && user.iter().any(|a| a == "-lunwind") {
+                tail.push(path(sc.join("libunwind.a")));
             }
             if start || libs {
                 out.push(format!("-L{}", sc.display()));
@@ -1507,6 +1520,12 @@ mod tests {
             "{so:?}"
         );
         // Links with crt-static, and C executables, stay static.
+        let native = lld_args(&env, &s(&["-static", "x.o", "-lgcc_s"])).unwrap();
+        assert!(!dynamic_linker(&native) && !native.contains(&"-lgcc_s".into()));
+        assert!(native.contains(&format!("{sc}/libunwind.a")));
+        let shadowed = lld_args(&env, &s(&["-static-pie", "-L/native", "-lunwind"])).unwrap();
+        let unwind = shadowed.iter().position(|a| a == "-lunwind").unwrap();
+        assert!(shadowed[unwind + 1..].contains(&format!("{sc}/libunwind.a")));
         for args in [
             s(&["-static-pie", "-nostartfiles", "x.o", "-lc", "-o", "x"]),
             s(&["x.o", "-o", "x"]),

@@ -23,7 +23,7 @@ For each target, `Setup::prepare` writes a wrapper directory under
 `target/cargo-portable/<target>/` containing:
 
 - Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
-  executable named `cc`, `c++`, `ar`, `ranlib`, `wasm-ld`, and `lld-link`.
+  executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `wasm-ld`, and `lld-link`.
 - For cross targets except MSVC and WASI, a `bin/` subdirectory containing
   `<triple>-gcc`, `-cc`, `-g++`, `-c++`, `-ar` and `-ranlib` for Autoconf.
   Prepending this subdirectory to `PATH` makes target-prefixed tools use
@@ -274,16 +274,21 @@ spellings objects name. The result uses `xwin splat`'s layout under
 `cache/msvc-sdk/<crt>_<sdk>-<arch>`, and `cache/msvc-sdk/current` names the
 versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
 
+- `CC_<t>` and `CXX_<t>` both name the `clang-cl` wrapper. It runs the
+  configured clang with `--driver-mode=cl` so cc-rs, CMake and build scripts
+  agree on the compiler frontend. The explicit `cargo portable cc` and
+  `cargo portable c++` commands keep their GNU-style interface.
 - Compiles use `--target=<arch>-pc-windows-msvc`, the SDK's five include
   directories as `-internal-isystem`, and on non-Windows hosts a cached
-  case-insensitive VFS overlay over them. The wrapper adds
-  `-fms-runtime-lib=dll` (or `static` under `+crt-static`), since clang
-  otherwise compiles for `/MT` while Rust links `/MD`. C++ uses Microsoft's
+  case-insensitive VFS overlay over them. The wrappers default to Rust's
+  `/MD` (or `/MT` under `+crt-static`). C++ uses Microsoft's
   STL, so no `libc++` is built and `CXXSTDLIB_<t>` is not set.
 - `CARGO_TARGET_<T>_LINKER` is the `lld-link` wrapper. rustc passes it
   link.exe-style arguments; it runs `rust-lld -flavor link` with them plus
-  `/Brepro`, `/ignore:4099`, and the SDK's `/libpath:`s. gcc-style link lines
-  from CMake or one-step `cc x.c -o x.exe` go through `cc` and are translated
+  `/Brepro`, `/ignore:4099`, and the SDK's `/libpath:`s. On non-Windows hosts
+  a separate VFS overlay makes SDK library names case-insensitive, too.
+  CMake calls the same linker directly. GNU-style link lines such as
+  `cc x.c -o x.exe` go through `cc` and are translated
   to `lld-link` options, with `msvcrt` (or `libcmt`) and `oldnames` as
   default libraries. Response files use Windows quoting.
 - `ar` writes COFF archives and also accepts cc-rs's `lib.exe`-style

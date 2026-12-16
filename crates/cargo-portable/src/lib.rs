@@ -25,6 +25,7 @@ pub const UNIVERSAL2: &str = "universal2-apple-darwin";
 pub enum Tool {
     Cc,
     Cxx,
+    ClangCl,
     Ar,
     Ranlib,
     WasmLd,
@@ -38,9 +39,10 @@ pub enum Tool {
 
 impl Tool {
     /// The tools in each target's wrapper directory.
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Cc,
         Tool::Cxx,
+        Tool::ClangCl,
         Tool::Ar,
         Tool::Ranlib,
         Tool::WasmLd,
@@ -51,6 +53,7 @@ impl Tool {
         match self {
             Self::Cc => "cc",
             Self::Cxx => "c++",
+            Self::ClangCl => "clang-cl",
             Self::Ar => "ar",
             Self::Ranlib => "ranlib",
             Self::WasmLd => "wasm-ld",
@@ -63,6 +66,7 @@ impl Tool {
         match name {
             "cc" => Some(Self::Cc),
             "c++" => Some(Self::Cxx),
+            "clang-cl" => Some(Self::ClangCl),
             "ar" => Some(Self::Ar),
             "ranlib" => Some(Self::Ranlib),
             "wasm-ld" => Some(Self::WasmLd),
@@ -79,6 +83,14 @@ impl Tool {
             self.as_str().to_string()
         }
     }
+
+    fn compilers(target: &Target) -> (Self, Self) {
+        if target.libc == Libc::Msvc {
+            (Self::ClangCl, Self::ClangCl)
+        } else {
+            (Self::Cc, Self::Cxx)
+        }
+    }
 }
 
 /// Run a wrapper tool using the config written in `config_dir`.
@@ -90,6 +102,7 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
     match tool {
         Tool::Cc => cc::run(&config, args, false),
         Tool::Cxx => cc::run(&config, args, true),
+        Tool::ClangCl => cc::run_clang_cl(&config, args),
         Tool::Ar => archive::ar(&config, args),
         Tool::Ranlib => archive::ranlib(&config, args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),
@@ -271,8 +284,9 @@ impl Setup {
                 _ => Tool::Cc,
             };
             env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(linker)));
-            env.push((format!("CC_{lower}"), tool_path(Tool::Cc)));
-            env.push((format!("CXX_{lower}"), tool_path(Tool::Cxx)));
+            let (cc, cxx) = Tool::compilers(t);
+            env.push((format!("CC_{lower}"), tool_path(cc)));
+            env.push((format!("CXX_{lower}"), tool_path(cxx)));
             env.push((format!("AR_{lower}"), tool_path(Tool::Ar)));
             env.push((format!("RANLIB_{lower}"), tool_path(Tool::Ranlib)));
             // We build and ship libc++ for every target but MSVC, whose
@@ -502,6 +516,7 @@ fn write_cmake_toolchain(
     // musl has no sysroot of its own; any directory without headers works
     // as the root.
     let root = cmake_path(root.unwrap_or(dir));
+    let (cc, cxx) = Tool::compilers(target);
     let mut text = format!(
         "# Written by cargo-portable for {target}.\n\
          set(CMAKE_SYSTEM_NAME {system})\n\
@@ -515,12 +530,25 @@ fn write_cmake_toolchain(
          set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)\n\
          set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)\n\
          set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n",
-        tool(Tool::Cc),
-        tool(Tool::Cxx),
+        tool(cc),
+        tool(cxx),
         tool(Tool::Ar),
         tool(Tool::Ranlib),
         root,
     );
+    // cmake-rs puts registered dependencies' OUT_DIRs on CMAKE_PREFIX_PATH.
+    // Allow those target builds without importing the host's other prefixes.
+    text.push_str(&format!(
+        r#"file(TO_CMAKE_PATH "$ENV{{CMAKE_PREFIX_PATH}}" _portable_prefixes)
+foreach(_prefix IN LISTS _portable_prefixes)
+  if(_prefix MATCHES "/{}/[^/]+/build/.+/out$")
+    list(APPEND CMAKE_FIND_ROOT_PATH "${{_prefix}}")
+  endif()
+endforeach()
+unset(_portable_prefixes)
+"#,
+        target.triple
+    ));
     if target.libc == Libc::Msvc {
         // CMake picks the debug runtime for Debug builds, which the SDK
         // lacks and Rust never links.
@@ -535,6 +563,29 @@ fn write_cmake_toolchain(
              endif()\n\
              endif()\n",
         );
+        // Pre-3.15 projects ignore CMAKE_MSVC_RUNTIME_LIBRARY. Windows-Clang
+        // would bake msvcrtd into the Debug flags before our wrapper can
+        // choose the CRT. Set only the default, respecting explicit flags.
+        text.push_str(
+            r#"if(POLICY CMP0091)
+  cmake_policy(GET CMP0091 _portable_crt_policy)
+  if(NOT _portable_crt_policy STREQUAL "NEW")
+    foreach(lang C CXX)
+      set(CMAKE_${lang}_FLAGS_DEBUG "/Od /Z7" CACHE STRING "Debug flags")
+    endforeach()
+  endif()
+  unset(_portable_crt_policy)
+endif()
+"#,
+        );
+        // CMake's vs_link_exe needs the manifest tool even for compiler
+        // checks. On Unix `mt` usually controls a tape drive.
+        if let Some(mt) = cross_sysroot::toolchain::which_versioned("llvm-mt") {
+            text.push_str(&format!(
+                "set(CMAKE_MT \"{}\" CACHE FILEPATH \"Manifest tool\")\n",
+                cmake_path(&mt)
+            ));
+        }
         // CMake enables RC even without resources. Leave llvm-rc unresolved
         // if missing so only builds with .rc files need it. Windows-Clang
         // checks RC's name before CMake parses $RC to enable preprocessing.
@@ -543,14 +594,16 @@ fn write_cmake_toolchain(
             .map(|p| cmake_path(&p))
             .unwrap_or_else(|| "llvm-rc".into());
         text.push_str(&format!(
-            r#"if(NOT CMAKE_RC_COMPILER)
+            r#"set(CMAKE_LINKER "{}")
+if(NOT CMAKE_RC_COMPILER)
   if("$ENV{{RC}}" STREQUAL "")
     set(CMAKE_RC_COMPILER "{rc}")
   else()
     set(CMAKE_RC_COMPILER_INIT "$ENV{{RC}}")
   endif()
 endif()
-"#
+"#,
+            tool(Tool::LldLink)
         ));
     }
     if target.libc == Libc::Darwin {
