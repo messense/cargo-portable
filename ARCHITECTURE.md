@@ -26,8 +26,10 @@ For each target, `Setup::prepare` writes a wrapper directory under
   executable named `cc`, `c++`, `ar`, `ranlib`, `wasm-ld`, and `lld-link`.
 - For cross targets except MSVC and WASI, a `bin/` subdirectory containing
   `<triple>-gcc`, `-cc`, `-g++`, `-c++`, `-ar` and `-ranlib` for Autoconf.
-  Appending this subdirectory to `PATH` keeps host compilers separate. On
-  Linux, Darwin targets also get `install_name_tool` here. It invokes the
+  Prepending this subdirectory to `PATH` makes target-prefixed tools use
+  `cargo-portable`'s pinned sysroot instead of any pre-installed cross
+  toolchain, while unprefixed host compilers such as `gcc` stay untouched.
+  On Linux, Darwin targets also get `install_name_tool` here. It invokes the
   Rust toolchain's `rust-objcopy` with the name that selects LLVM's Mach-O
   editor, which CMake requires even for static libraries.
 - For `*-windows-gnu`, a shared `target/cargo-portable/bin/` with a link

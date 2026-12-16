@@ -9,7 +9,7 @@ mod dlltool;
 mod link;
 pub mod wrapper;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -198,6 +198,10 @@ pub struct Setup {
     /// `CMAKE_TOOLCHAIN_FILE_<triple>` for each target, naming a CMake
     /// toolchain file next to its wrappers, for `cmake` crates to use.
     pub cmake_env: Vec<(String, String)>,
+    /// Wrapper `bin/` directories prepended to `PATH` for target-prefixed cross tools.
+    pub path_prepend: Vec<PathBuf>,
+    /// Wrapper `bin/` directories appended to `PATH` (for example `*-windows-gnu` `dlltool`).
+    pub path_append: Vec<PathBuf>,
     bindgen_targets: Vec<BindgenTarget>,
     clang: Option<(PathBuf, Option<PathBuf>, Option<String>)>,
 }
@@ -218,7 +222,7 @@ impl Setup {
         exe: &Path,
     ) -> Result<Self> {
         let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
-        let mut bins = Vec::new();
+        let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
         // Resolve clang once, so the wrappers need not search for it on each
         // compile. Pure Rust builds need none.
         let clang = targets
@@ -232,7 +236,9 @@ impl Setup {
             if t.triple != tc.host && !matches!(t.libc, Libc::Msvc | Libc::Wasi) {
                 let bin = dir.join("bin");
                 wrapper::create_cross_tools(&bin, t, exe)?;
-                bins.push(bin);
+                if !path_prepend.contains(&bin) {
+                    path_prepend.push(bin);
+                }
             }
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
             let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
@@ -290,8 +296,8 @@ impl Setup {
             if t.libc == Libc::Mingw && !t.is_gnullvm() {
                 let bin = wrapper_root.join("bin");
                 wrapper::create_dlltool(&bin, t, exe)?;
-                if !bins.contains(&bin) {
-                    bins.push(bin);
+                if !path_append.contains(&bin) {
+                    path_append.push(bin);
                 }
             }
             // The link driver uses the generated SDK unless the user set
@@ -310,13 +316,13 @@ impl Setup {
                 ));
             }
         }
-        if !bins.is_empty() {
-            let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
-                .map(|p| std::env::split_paths(&p).collect())
-                .unwrap_or_default();
-            paths.extend(bins);
-            let joined = std::env::join_paths(paths).context("cannot add to PATH")?;
-            env.push(("PATH".into(), joined.to_string_lossy().into_owned()));
+        if !path_prepend.is_empty() || !path_append.is_empty() {
+            let joined = join_path_env(
+                &path_prepend,
+                std::env::var_os("PATH").as_deref(),
+                &path_append,
+            )?;
+            env.push(("PATH".into(), joined));
         }
         let clang = clang.map(|c| {
             let version = c.version().ok();
@@ -325,6 +331,8 @@ impl Setup {
         Ok(Self {
             env,
             cmake_env,
+            path_prepend,
+            path_append,
             bindgen_targets,
             clang,
         })
@@ -357,6 +365,21 @@ impl Setup {
     pub fn apply(&self, cmd: &mut Command) {
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
     }
+}
+
+fn join_path_env(
+    prepend: &[PathBuf],
+    existing: Option<&OsStr>,
+    append: &[PathBuf],
+) -> Result<String> {
+    let mut paths = Vec::with_capacity(prepend.len() + append.len());
+    paths.extend(prepend.iter().cloned());
+    if let Some(p) = existing {
+        paths.extend(std::env::split_paths(p));
+    }
+    paths.extend(append.iter().cloned());
+    let joined = std::env::join_paths(paths).context("cannot add to PATH")?;
+    Ok(joined.to_string_lossy().into_owned())
 }
 
 fn format_bindgen_env(target: &Target, args: &[String]) -> (String, String) {
@@ -751,6 +774,8 @@ mod tests {
         let setup_no_clang = Setup {
             env: vec![],
             cmake_env: vec![],
+            path_prepend: vec![],
+            path_append: vec![],
             bindgen_targets: vec![BindgenTarget {
                 target: target.clone(),
                 sdkroot: None,
@@ -859,6 +884,40 @@ mod tests {
             })
             .len(),
             2
+        );
+    }
+
+    #[test]
+    fn join_path_env_orders_prepend_existing_and_append() {
+        let prepend = vec![PathBuf::from("/prep/first"), PathBuf::from("/prep/second")];
+        let append = vec![PathBuf::from("/app/first"), PathBuf::from("/app/second")];
+        let existing =
+            std::env::join_paths([Path::new("/usr/local/bin"), Path::new("/usr/bin")]).unwrap();
+
+        let with_existing = join_path_env(&prepend, Some(&existing), &append).unwrap();
+        let entries: Vec<PathBuf> = std::env::split_paths(&with_existing).collect();
+        assert_eq!(
+            entries,
+            vec![
+                PathBuf::from("/prep/first"),
+                PathBuf::from("/prep/second"),
+                PathBuf::from("/usr/local/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/app/first"),
+                PathBuf::from("/app/second"),
+            ]
+        );
+
+        let without_existing = join_path_env(&prepend, None, &append).unwrap();
+        let entries: Vec<PathBuf> = std::env::split_paths(&without_existing).collect();
+        assert_eq!(
+            entries,
+            vec![
+                PathBuf::from("/prep/first"),
+                PathBuf::from("/prep/second"),
+                PathBuf::from("/app/first"),
+                PathBuf::from("/app/second"),
+            ]
         );
     }
 }

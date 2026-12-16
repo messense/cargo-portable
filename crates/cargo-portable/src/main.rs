@@ -1099,26 +1099,11 @@ fn print_env(
     let sep = if cfg!(windows) { ';' } else { ':' };
     for (k, v) in vars {
         // PATH holds this process's PATH plus our directories. Print only the
-        // additions, appended to the shell's own PATH, so eval-ing the output
-        // never replaces the PATH of the shell that runs it.
+        // additions against the shell's own PATH, so eval-ing the output never
+        // replaces the PATH of the shell that runs it.
         if k == "PATH" {
-            let ours: Vec<PathBuf> = std::env::var_os("PATH")
-                .map(|p| std::env::split_paths(&p).collect())
-                .unwrap_or_default();
-            for dir in std::env::split_paths(&v).filter(|d| !ours.contains(d)) {
-                let dir = dir.to_string_lossy();
-                match shell {
-                    Shell::Fish => println!("set -gx PATH $PATH {};", sh_quote(&dir)),
-                    Shell::Powershell => println!(
-                        "$env:PATH = $env:PATH + \"{sep}{}\"",
-                        dir.replace('`', "``")
-                            .replace('"', "`\"")
-                            .replace('$', "`$")
-                    ),
-                    Shell::Sh => {
-                        println!("export PATH=\"$PATH\"{}", sh_quote(&format!("{sep}{dir}")))
-                    }
-                }
+            for line in format_path_lines(shell, sep, &s.path_prepend, &s.path_append) {
+                println!("{line}");
             }
             continue;
         }
@@ -1135,6 +1120,35 @@ fn print_env(
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn format_path_lines(
+    shell: Shell,
+    sep: char,
+    prepend: &[PathBuf],
+    append: &[PathBuf],
+) -> Vec<String> {
+    let ps_escape = |s: &str| s.replace('`', "``").replace('"', "`\"").replace('$', "`$");
+    let mut lines = Vec::with_capacity(prepend.len() + append.len());
+    for dir in prepend.iter().rev() {
+        let dir = dir.to_string_lossy();
+        let line = match shell {
+            Shell::Fish => format!("set -gx PATH {} $PATH;", sh_quote(&dir)),
+            Shell::Powershell => format!("$env:PATH = \"{}{sep}\" + $env:PATH", ps_escape(&dir)),
+            Shell::Sh => format!("export PATH={}\"$PATH\"", sh_quote(&format!("{dir}{sep}"))),
+        };
+        lines.push(line);
+    }
+    for dir in append {
+        let dir = dir.to_string_lossy();
+        let line = match shell {
+            Shell::Fish => format!("set -gx PATH $PATH {};", sh_quote(&dir)),
+            Shell::Powershell => format!("$env:PATH = $env:PATH + \"{sep}{}\"", ps_escape(&dir)),
+            Shell::Sh => format!("export PATH=\"$PATH\"{}", sh_quote(&format!("{sep}{dir}"))),
+        };
+        lines.push(line);
+    }
+    lines
 }
 
 fn sh_quote(s: &str) -> String {
@@ -1652,6 +1666,40 @@ mod tests {
         assert_eq!(sh_quote(""), "''");
         assert_eq!(sh_quote("/usr/bin/cc"), "/usr/bin/cc");
         assert_eq!(sh_quote("a b"), "'a b'");
+    }
+
+    #[test]
+    fn format_path_lines_prepends_in_order_and_appends_for_all_shells() {
+        let prepend = vec![
+            PathBuf::from("/first with space/bin"),
+            PathBuf::from("/second/bin"),
+        ];
+        let append = vec![PathBuf::from("/fallback/bin")];
+
+        assert_eq!(
+            format_path_lines(Shell::Sh, ':', &prepend, &append),
+            vec![
+                "export PATH=/second/bin:\"$PATH\"",
+                "export PATH='/first with space/bin:'\"$PATH\"",
+                "export PATH=\"$PATH\":/fallback/bin",
+            ]
+        );
+        assert_eq!(
+            format_path_lines(Shell::Fish, ':', &prepend, &append),
+            vec![
+                "set -gx PATH /second/bin $PATH;",
+                "set -gx PATH '/first with space/bin' $PATH;",
+                "set -gx PATH $PATH /fallback/bin;",
+            ]
+        );
+        assert_eq!(
+            format_path_lines(Shell::Powershell, ';', &prepend, &append),
+            vec![
+                "$env:PATH = \"/second/bin;\" + $env:PATH",
+                "$env:PATH = \"/first with space/bin;\" + $env:PATH",
+                "$env:PATH = $env:PATH + \";/fallback/bin\"",
+            ]
+        );
     }
 
     #[test]

@@ -126,9 +126,10 @@ for `bindgen`. `cargo portable` build commands set it themselves for cross
 targets when the workspace's `Cargo.lock` lists `bindgen` or doesn't exist yet.
 
 For Autotools projects that run `configure --host=$TARGET`, cross builds
-and `cargo portable env` (except MSVC and WASI) append tools such as
-`aarch64-unknown-linux-gnu-gcc` to `PATH`. Existing cross compilers take
-precedence, and unprefixed commands such as `gcc` still build for the host.
+and `cargo portable env` (except MSVC and WASI) prepend tools such as
+`aarch64-unknown-linux-gnu-gcc` to `PATH` so they use `cargo-portable`'s
+pinned sysroot instead of any pre-installed cross toolchain. Unprefixed
+commands such as `gcc` still build for the host.
 
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.

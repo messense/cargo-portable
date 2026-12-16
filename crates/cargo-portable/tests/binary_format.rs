@@ -361,6 +361,8 @@ fn audit_fails_binaries_newer_than_the_glibc_pin() {
 #[cfg(unix)]
 #[test]
 fn nested_workspace_cross_build_uses_target_headers_and_prefixed_compiler() {
+    use std::os::unix::fs::PermissionsExt;
+
     let triple = "aarch64-unknown-linux-gnu";
     let target = cargo_portable::Target::parse(triple).unwrap();
     if !target_installed(triple)
@@ -370,6 +372,20 @@ fn nested_workspace_cross_build_uses_target_headers_and_prefixed_compiler() {
         return;
     }
     let tmp = TempDir::new("nested");
+    let shadow_bin = tmp.path().join("shadow-bin");
+    fs::create_dir_all(&shadow_bin).unwrap();
+    let shadow_gcc = shadow_bin.join(format!("{triple}-gcc"));
+    fs::write(
+        &shadow_gcc,
+        "#!/bin/sh\necho \"shadowed cross-gcc ran\" >&2\nexit 42\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shadow_gcc, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![shadow_bin];
+    if let Some(existing) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    let path_env = std::env::join_paths(paths).unwrap();
     // The outer project's lockfile says nothing about this first build.
     fs::write(tmp.path().join("Cargo.lock"), "version = 4\n").unwrap();
     let dir = tmp.path().join("inner");
@@ -411,6 +427,7 @@ fn nested_workspace_cross_build_uses_target_headers_and_prefixed_compiler() {
             "--manifest-path",
         ])
         .arg(dir.join("Cargo.toml"))
+        .env("PATH", &path_env)
         .env("CARGO_TARGET_DIR", tmp.path().join("target"))
         .env_remove("CARGO_PORTABLE_BINDGEN")
         .env_remove("BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu")
