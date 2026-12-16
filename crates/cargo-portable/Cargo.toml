@@ -20,6 +20,7 @@ eula = false
 [dependencies]
 anyhow.workspace = true
 cargo-config2 = "0.1.49"
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 cross-sysroot.workspace = true
 fat-macho.workspace = true
 goblin = { version = "0.10.7", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }

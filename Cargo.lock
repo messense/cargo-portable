@@ -116,6 +116,7 @@ dependencies = [
  "goblin",
  "implib",
  "object",
+ "toml",
 ]
 
 [[package]]

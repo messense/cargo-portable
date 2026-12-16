@@ -68,6 +68,33 @@ Rustup installs targets per toolchain. If the project pins Rust in
 `rust-toolchain.toml`, run `rustup target add` in the project directory,
 using the target triple without any version suffix.
 
+### Running cross-compiled programs and tests
+
+`run` and `test` use Cargo's normal execution behavior by default. To run a
+single target through an emulator, install it on `PATH` and pass `--runner`
+before `--`. Cargo passes everything after `--` to the program or test harness.
+
+```sh
+cargo portable run --target aarch64-unknown-linux-gnu.2.17 \
+  --runner qemu --runtime /usr/aarch64-linux-gnu -- 'two words'
+cargo portable test --target armv7-unknown-linux-musleabihf --runner qemu -- --nocapture
+cargo portable run --target x86_64-pc-windows-gnu --runner wine
+cargo portable test --target wasm32-wasip1 --runner wasmtime
+```
+
+For Linux, `qemu` selects the QEMU user-mode executable for the target, such
+as `qemu-aarch64`. Static musl needs no runtime. For glibc or dynamic musl,
+pass a root containing the target loader and shared libraries. For example,
+on Debian, install `qemu-user`, `libc6-arm64-cross` and `libgcc-s1-arm64-cross`
+for the first command. `--runtime` sets `QEMU_LD_PREFIX` (like `qemu -L`).
+The glibc version suffix controls linking only. **The generated sysroot
+contains link stubs and cannot run programs.**
+
+Use `wine` for Windows targets supported by your Wine installation and
+`wasmtime` for WASI. An existing Cargo runner in `.cargo/config.toml`,
+`CARGO_TARGET_<TRIPLE>_RUNNER` or `--config` takes precedence, including
+over `--runtime`. Use Cargo's runner setting for custom commands or flags.
+
 ### Pinning glibc and BSD versions
 
 Append a version suffix to `--target` to pin the minimum OS runtime version:
