@@ -114,6 +114,120 @@ fn build_hello(spec: &str, target_dir: &Path, extra_env: &[(&str, &str)]) -> Pat
     bin
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn cargo_runner_executes_run_and_test_and_respects_overrides() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("runner");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), r#"
+fn main() {
+    assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), ["two words", "--runner", "--runtime", ""]);
+    std::process::exit(37);
+}
+#[test] fn selected() {}
+#[test] fn other() { panic!() }
+"#).unwrap();
+
+    // Execute natively through a stand-in so CI needs neither QEMU nor binfmt.
+    let shim = dir.join("qemu-x86_64");
+    fs::write(
+        &shim,
+        "#!/bin/sh\ntest \"$QEMU_LD_PREFIX\" = / || exit 9\necho via-qemu\nexec \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(dir.to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let command = |cmd: &str| {
+        let mut c = Command::new(cargo_portable_bin());
+        c.current_dir(dir)
+            .env("PATH", &path)
+            .env_remove("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER")
+            .args([
+                cmd,
+                "--target=x86_64-unknown-linux-gnu.2.17",
+                "--runner",
+                "qemu",
+            ]);
+        c
+    };
+    let missing = command("run").output().unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--runtime"));
+    let invalid = command("run").arg("--runtime=src").output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("ld-linux-x86-64.so.2"));
+
+    let run = command("run")
+        .args([
+            "--runtime=/",
+            "--",
+            "two words",
+            "--runner",
+            "--runtime",
+            "",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(37), "{run:?}");
+    assert_eq!(run.stdout, b"via-qemu\n");
+    let test = command("test")
+        .args(["--runtime", "/", "--", "--exact", "selected"])
+        .output()
+        .unwrap();
+    assert!(test.status.success(), "{test:?}");
+    let stdout = String::from_utf8_lossy(&test.stdout);
+    assert!(
+        stdout.contains("via-qemu") && stdout.contains("1 passed"),
+        "{stdout}"
+    );
+
+    let env = command("r")
+        .env(
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
+            "echo from-env",
+        )
+        .output()
+        .unwrap();
+    assert!(
+        env.status.success() && env.stdout.starts_with(b"from-env "),
+        "{env:?}"
+    );
+    let inline = command("t")
+        .args([
+            "--config",
+            "target.x86_64-unknown-linux-gnu.runner=['echo','inline']",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        inline.status.success() && inline.stdout.starts_with(b"inline "),
+        "{inline:?}"
+    );
+    fs::create_dir(dir.join(".cargo")).unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[target.'cfg(unix)']\nrunner = ['echo', 'configured']\n",
+    )
+    .unwrap();
+    let file = command("run").output().unwrap();
+    assert!(
+        file.status.success() && file.stdout.starts_with(b"configured "),
+        "{file:?}"
+    );
+}
+
 fn audit(target: &str, file: &Path) -> (bool, String, String) {
     let out = Command::new(cargo_portable_bin())
         .args(["portable", "audit", "--target", target])
@@ -1081,6 +1195,13 @@ fn macos_macho_architecture_and_build_version() {
             minos >= min_expected,
             "{triple}: Mach-O minos {minos:?} < expected minimum {min_expected:?}"
         );
+        let (ok, stdout, stderr) = audit(triple, &bin);
+        assert!(
+            ok && stdout.contains("libSystem.B.dylib"),
+            "{stdout}{stderr}"
+        );
+        #[cfg(target_os = "linux")]
+        assert!(stdout.contains("@loader_path/test"), "{stdout}");
     }
 
     if checked == 0 {
@@ -1088,6 +1209,89 @@ fn macos_macho_architecture_and_build_version() {
             "skipping macos_macho_architecture_and_build_version: no Darwin targets installed"
         );
     }
+}
+
+#[test]
+fn macos_universal_deployment_pin_overrides_environment() {
+    if !target_installed("aarch64-apple-darwin") || !target_installed("x86_64-apple-darwin") {
+        eprintln!("skipping universal2: needs both Darwin targets");
+        return;
+    }
+    let dir = TempDir::new("universal2");
+    let spec = "universal2-apple-darwin.12.0";
+    let bin = build_hello(
+        spec,
+        dir.path(),
+        &[
+            ("MACOSX_DEPLOYMENT_TARGET", "15.1"),
+            (
+                "RUSTFLAGS",
+                "-C link-arg=-Wl,-platform_version,macos,14.0,15.0",
+            ),
+        ],
+    );
+    let (ok, stdout, stderr) = audit(spec, &bin);
+    assert!(ok, "{stdout}{stderr}");
+    assert_eq!(stdout.matches("min macOS:    12.0").count(), 2, "{stdout}");
+    assert!(!audit("universal2-apple-darwin.11.9", &bin).0);
+    assert!(audit("aarch64-apple-darwin.12.0", &bin).0);
+    let thin = dir.path().join("aarch64-apple-darwin/debug/hello");
+    assert!(audit("aarch64-apple-darwin.12.0", &thin).0);
+    assert!(!audit("x86_64-apple-darwin", &thin).0);
+    assert!(!audit(spec, &thin).0);
+    assert!(!audit("aarch64-unknown-linux-gnu", &thin).0);
+    let out = Command::new(cargo_portable_bin())
+        .args(["portable", "audit", "--json", "--target", spec])
+        .arg(&thin)
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports[0]["ok"], false);
+    assert_eq!(reports[1]["ok"], true);
+    assert_eq!(reports[1]["format"], "macho");
+    assert_eq!(reports[1]["target"], spec);
+    assert_eq!(reports[1]["slices"].as_array().unwrap().len(), 2);
+    assert_eq!(reports[1]["slices"][0]["min_macos"], "12.0");
+}
+
+#[test]
+fn macos_native_driver_uses_the_pinned_deployment_target() {
+    let spec = "aarch64-apple-darwin.13.0";
+    let target = cross_sysroot::Target::parse(spec).unwrap();
+    if !target_installed(&target.triple) || cross_sysroot::clang::find(&target).is_err() {
+        eprintln!("skipping {spec}: needs clang and the Darwin target");
+        return;
+    }
+    let dir = TempDir::new("macos-cc");
+    let src = dir.path().join("main.c");
+    let bin = dir.path().join("main");
+    fs::write(&src, "#if __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ != 130000\n#error wrong deployment target\n#endif\nint main(void) { return 0; }\n").unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .env("MACOSX_DEPLOYMENT_TARGET", "15.0")
+        .args([
+            "portable",
+            "cc",
+            "--target",
+            spec,
+            "-mmacosx-version-min=14.0",
+        ])
+        .arg(src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (ok, stdout, stderr) = audit(spec, &bin);
+    assert!(
+        ok && stdout.contains("min macOS:    13.0"),
+        "{stdout}{stderr}"
+    );
 }
 
 /// `cargo portable c++` builds and links a C++ program that throws and

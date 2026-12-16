@@ -68,6 +68,33 @@ Rustup installs targets per toolchain. If the project pins Rust in
 `rust-toolchain.toml`, run `rustup target add` in the project directory,
 using the target triple without any version suffix.
 
+### Running cross-compiled programs and tests
+
+`run` and `test` use Cargo's normal execution behavior by default. To run a
+single target through an emulator, install it on `PATH` and pass `--runner`
+before `--`. Cargo passes everything after `--` to the program or test harness.
+
+```sh
+cargo portable run --target aarch64-unknown-linux-gnu.2.17 \
+  --runner qemu --runtime /usr/aarch64-linux-gnu -- 'two words'
+cargo portable test --target armv7-unknown-linux-musleabihf --runner qemu -- --nocapture
+cargo portable run --target x86_64-pc-windows-gnu --runner wine
+cargo portable test --target wasm32-wasip1 --runner wasmtime
+```
+
+For Linux, `qemu` selects the QEMU user-mode executable for the target, such
+as `qemu-aarch64`. Static musl needs no runtime. For glibc or dynamic musl,
+pass a root containing the target loader and shared libraries. For example,
+on Debian, install `qemu-user`, `libc6-arm64-cross` and `libgcc-s1-arm64-cross`
+for the first command. `--runtime` sets `QEMU_LD_PREFIX` (like `qemu -L`).
+The glibc version suffix controls linking only. **The generated sysroot
+contains link stubs and cannot run programs.**
+
+Use `wine` for Windows targets supported by your Wine installation and
+`wasmtime` for WASI. An existing Cargo runner in `.cargo/config.toml`,
+`CARGO_TARGET_<TRIPLE>_RUNNER` or `--config` takes precedence, including
+over `--runtime`. Use Cargo's runner setting for custom commands or flags.
+
 ### Discover targets and check prerequisites
 
 ```sh
@@ -369,8 +396,8 @@ a note. mold and wild cannot link LLVM bitcode, so cross-language LTO
 | `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]`, `armv5te-unknown-linux-gnueabi[.<glibc>]` | glibc 2.17 to 2.44 |
 | `riscv64gc-unknown-linux-gnu[.<glibc>]`, `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.29 / 2.36 to 2.44 |
 | `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | Static linking via rustup's self-contained musl; shared libraries and `-crt-static` binaries link dynamically |
-| `{x86_64,aarch64}-apple-darwin` | `libSystem` and [common framework stubs](#macos-frameworks); set `SDKROOT` for a full SDK |
-| `universal2-apple-darwin` | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/` |
+| `{x86_64,aarch64}-apple-darwin[.version]` | [macOS deployment target](#macos-deployment-target), `libSystem` and [common framework stubs](#macos-frameworks); set `SDKROOT` for a full SDK |
+| `universal2-apple-darwin[.version]` | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/` |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org`; `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool` |
 | `{x86_64,aarch64,i686}-pc-windows-msvc` | Needs Microsoft's Visual C++ runtime and Windows SDK, which `cargo portable fetch-msvc-sdk` downloads from Microsoft (see [Windows MSVC](#windows-msvc)) |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 (default) or later |
@@ -474,6 +501,37 @@ a real macOS SDK in `SDKROOT`.
   builds may need the same features (for example, `--features pyo3/extension-module`
   for `nh3`) to avoid linking `libpython`. Embedding Python still requires
   the target Python library.
+
+## macOS deployment target
+
+Append `.major.minor` or `.major.minor.patch` to set the oldest macOS
+release your binary should run on. The suffix overrides
+`MACOSX_DEPLOYMENT_TARGET` for rustc, native tools and the linker.
+`cargo portable env` exports the same setting. Cargo and rustup still use
+the plain Rust triple, including in output paths.
+
+```sh
+cargo portable build --target aarch64-apple-darwin.13.0
+cargo portable build --release --target universal2-apple-darwin.12.0
+cargo portable audit --target universal2-apple-darwin.12.0 target/universal2-apple-darwin/release/hello
+```
+
+Without a suffix, builds inherit `MACOSX_DEPLOYMENT_TARGET` or use the
+architecture default (10.12 for x86_64, 11.0 for aarch64). Explicit pins
+must meet those minimums. Use the same suffix for every Darwin target in
+one invocation because Cargo shares the environment across targets.
+`universal2` applies a pin to both slices, so it requires 11.0 or newer.
+
+`audit` reads each Mach-O slice's architecture, minimum macOS version,
+linked dylibs and rpaths without loading the file. A Darwin `--target`
+requires the named architecture, or both architectures for `universal2`.
+With a suffix, the check also fails if a requested slice has no recorded
+macOS minimum or requires a newer version. This checks the deployment
+version recorded by the linker, not the availability of every API at runtime.
+
+`audit --json` reports `format: "macho"`, the requested `target` (or `null`),
+and a `slices` array with `arch`, `min_macos`, `dylibs` and `rpaths` for each
+architecture. `--deny-absolute-rpath` checks every slice's `LC_RPATH` entries.
 
 ## macOS frameworks
 

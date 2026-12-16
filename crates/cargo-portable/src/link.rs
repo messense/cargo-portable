@@ -967,6 +967,23 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             push_darwin_arg(&mut user, a.into());
         }
     }
+    if env.target.macos_version.is_some() {
+        // ld64 uses the last platform version. Drop overrides after unpacking
+        // -Wl and -Xlinker so only the pinned -platform_version reaches lld.
+        let mut skip = 0;
+        user.retain(|arg| {
+            if skip > 0 {
+                skip -= 1;
+                return false;
+            }
+            skip = match arg.as_str() {
+                "-platform_version" => 3,
+                "-macos_version_min" | "-macosx_version_min" => 1,
+                _ => return true,
+            };
+            false
+        });
+    }
     let relocatable = user.iter().any(|a| a == "-r");
     let sdk = env
         .sdkroot
