@@ -107,6 +107,8 @@ over `--runtime`. Use Cargo's runner setting for custom commands or flags.
 cargo portable targets
 cargo portable targets --json
 cargo portable doctor --target aarch64-unknown-linux-gnu.2.17
+cargo portable doctor --target aarch64-unknown-linux-gnu.2.17 --project \
+  --native-prefix /opt/deps/aarch64 --json
 ```
 
 `targets` lists supported Rust-to-clang mappings even when the selected Rust
@@ -124,6 +126,25 @@ Neither command builds the project, prepares a sysroot, writes to the cache
 or fetches assets. The cache check inspects directory metadata without a
 write test. A later build can still need downloads, such as MinGW libraries
 or C headers.
+
+Add `--project` to inspect the current project or pass `--manifest-path
+path/to/Cargo.toml` with it. Doctor runs `cargo metadata --frozen` for the
+Rust target without running build scripts. If Cargo needs a lockfile or
+uncached sources, doctor falls back to workspace declarations and warns that
+the results are incomplete. Run `cargo fetch` to enable the full check.
+
+Doctor looks for native dependencies, checks the target's `pkg-config`
+search paths and flags bindgen configuration problems. Pass the same
+`--native-prefix` you plan to build with to check headers, library
+architectures (including ELF objects in static archives) and shared
+libraries' glibc requirements. These are **advisory checks**: metadata
+cannot tell which libraries a build script will actually use.
+
+With or without `--project`, `--json` prints one object with `ok` and a
+`checks` array. Each check has a `check` identifier, `message`, `target`
+(`null` for host-wide checks) and `level` (`ok`, `info`, `optional`,
+`warning` or `blocker`). Only blockers set `ok` to `false` and cause a
+nonzero exit status.
 
 ### Pinning glibc and BSD versions
 

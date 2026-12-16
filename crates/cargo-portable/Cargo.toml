@@ -26,7 +26,7 @@ fat-macho.workspace = true
 goblin = { version = "0.10.7", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
 implib = { version = "0.7", default-features = false }
 ar_archive_writer = "0.5"
-object = { version = "0.39", default-features = false, features = ["read_core", "macho", "pe", "std"] }
+object = { version = "0.39", default-features = false, features = ["read_core", "archive", "macho", "pe", "std"] }
 serde_json = "1"
 
 [dev-dependencies]

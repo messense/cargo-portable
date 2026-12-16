@@ -29,6 +29,8 @@ fn discovery_help_and_invalid_arguments() {
         &["--target"],
         &["--target="],
         &["--target=wasm32-wasip1", "--target=wasm32-wasip2"],
+        &["--target=wasm32-wasip1", "--manifest-path=Cargo.toml"],
+        &["--target=wasm32-wasip1", "--project", "--native-prefix="],
     ] {
         assert!(
             !portable()
@@ -136,6 +138,31 @@ esac
         false,
     );
     assert!(old.contains("[blocker]") && old.contains("2.17"));
+    let json: serde_json::Value = serde_json::from_str(&run(
+        &[
+            "doctor",
+            "--target=aarch64-unknown-linux-gnu.2.16",
+            "--json",
+        ],
+        false,
+    ))
+    .unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(json["checks"].as_array().unwrap().iter().any(|row| {
+        row["check"] == "baseline"
+            && row["level"] == "blocker"
+            && row["target"] == "aarch64-unknown-linux-gnu.2.16"
+    }));
+    let advisory = run(
+        &[
+            "doctor",
+            "--target=aarch64-unknown-linux-gnu",
+            "--project",
+            "--manifest-path=missing.toml",
+        ],
+        true,
+    );
+    assert!(advisory.contains("[warning]") && advisory.contains("cargo metadata"));
     let windows = run(&["doctor", "--target=i686-pc-windows-msvc"], false);
     assert!(windows.contains("rustup target add i686-pc-windows-msvc"));
     assert!(windows.contains("fetch-msvc-sdk --arch i686"));
@@ -146,5 +173,111 @@ esac
     fs::remove_file(lld).unwrap();
     let broken = run(&["doctor", "--target=aarch64-unknown-linux-gnu"], false);
     assert!(broken.contains("cannot run rust-lld") && broken.contains("CARGO_PORTABLE_CACHE_DIR"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn project_diagnoses_native_inputs_without_building() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("portable-project-{}", std::process::id()));
+    for name in ["app", "pkg-config", "bindgen"] {
+        let root = dir.join(name);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
+        let deps = if name == "app" {
+            r#"[build-dependencies]
+pkg-config = { path = "../pkg-config" }
+bindgen = { path = "../bindgen" }
+"#
+        } else {
+            ""
+        };
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{deps}"),
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("app/build.rs"),
+        "compile_error!(\"must not run\");",
+    )
+    .unwrap();
+    assert!(
+        Command::new(env!("CARGO"))
+            .current_dir(dir.join("app"))
+            .args(["generate-lockfile", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::create_dir_all(dir.join("prefix/include")).unwrap();
+    fs::create_dir_all(dir.join("prefix/lib64/pkgconfig")).unwrap();
+    let lib = dir.join("prefix/lib64/libdemo.so.1");
+    fs::write(dir.join("demo.c"), "int value(void) { return 1; }").unwrap();
+    assert!(
+        Command::new("cc")
+            .current_dir(&dir)
+            .args(["-shared", "-nostdlib", "-fPIC", "demo.c", "-o"])
+            .arg(&lib)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let run = |bad: bool| {
+        let mut cmd = portable();
+        cmd.current_dir(&dir)
+            .args([
+                "doctor",
+                "--target=x86_64-unknown-linux-gnu.2.17",
+                "--project",
+                "--manifest-path",
+                "app/Cargo.toml",
+                "--native-prefix=prefix",
+                "--json",
+            ])
+            .env("PKG_CONFIG_x86_64-unknown-linux-gnu", "/bin/true")
+            .env("PKG_CONFIG_SYSROOT_DIR_x86_64-unknown-linux-gnu", "/")
+            .env("PKG_CONFIG_PATH_x86_64-unknown-linux-gnu", "")
+            .env(
+                "PKG_CONFIG_LIBDIR_x86_64-unknown-linux-gnu",
+                if bad {
+                    "missing"
+                } else {
+                    "prefix/lib64/pkgconfig"
+                },
+            )
+            .env_remove("LIBCLANG_PATH");
+        if bad {
+            cmd.env("LIBCLANG_PATH", "missing");
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["ok"], true);
+        json["checks"].as_array().unwrap().clone()
+    };
+    fs::write(dir.join("prefix/lib64/pkgconfig/demo.pc"), "Name: demo\n").unwrap();
+    let clean = run(false);
+    assert!(
+        clean.iter().all(|row| row["level"] != "warning"),
+        "{clean:?}"
+    );
+    for check in ["pkg-config", "bindgen", "native-prefix"] {
+        assert!(clean.iter().any(|row| row["check"] == check));
+    }
+    let mut data = fs::read(&lib).unwrap();
+    data[18..20].copy_from_slice(&183u16.to_le_bytes()); // EM_AARCH64
+    fs::write(&lib, data).unwrap();
+    let broken = run(true);
+    for expected in ["aarch64", "PKG_CONFIG_LIBDIR", "LIBCLANG_PATH"] {
+        assert!(
+            broken.iter().any(|row| row["level"] == "warning"
+                && row["message"].as_str().unwrap().contains(expected)),
+            "{broken:?}"
+        );
+    }
+    assert!(!dir.join("app/target").exists());
     fs::remove_dir_all(dir).unwrap();
 }

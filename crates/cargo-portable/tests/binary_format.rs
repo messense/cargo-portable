@@ -731,6 +731,41 @@ fn audit_fails_binaries_newer_than_the_glibc_pin() {
         );
         assert!(stderr.contains("needs a newer glibc than"), "{stderr}");
 
+        // Doctor checks the same version needs before a build, but a prefix
+        // can contain libraries the project never uses, so it only warns.
+        fs::create_dir(dir.path().join("include")).unwrap();
+        fs::create_dir(dir.path().join("lib")).unwrap();
+        fs::copy(&bin, dir.path().join("lib/libdemo.so.1")).unwrap();
+        for (pin, warning) in [("2.28", true), ("2.34", false)] {
+            let out = Command::new(cargo_portable_bin())
+                .args([
+                    "portable",
+                    "doctor",
+                    "--project",
+                    "--json",
+                    &format!("--target={triple}.{pin}"),
+                    "--manifest-path",
+                ])
+                .arg(hello_manifest())
+                .arg("--native-prefix")
+                .arg(dir.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let row = report["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["check"] == "native-prefix")
+                .unwrap();
+            assert_eq!(row["level"], if warning { "warning" } else { "ok" });
+            assert_eq!(
+                row["message"].as_str().unwrap().contains("GLIBC_2.34"),
+                warning
+            );
+        }
+
         let out = Command::new(cargo_portable_bin())
             .args([
                 "portable",

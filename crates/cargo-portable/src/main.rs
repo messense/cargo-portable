@@ -21,7 +21,7 @@ usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> [--target <target> [--native-prefix <dir>]] [cargo args]
   cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
   cargo portable targets [--json]
-  cargo portable doctor --target <target>
+  cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
   cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--cxx] [--offline]
@@ -93,9 +93,10 @@ const DOCTOR_USAGE: &str =
     "Check build prerequisites without preparing a sysroot or downloading assets
 
 usage:
-  cargo portable doctor --target <target>
+  cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
 
-Blockers return a nonzero exit status. Optional C/C++ tools do not.
+--project checks Cargo metadata and native dependencies without running build scripts.
+Blockers return a nonzero exit status. Optional tools and project findings do not.
 ";
 
 const SYSROOT_USAGE: &str = "\
@@ -215,6 +216,8 @@ enum CliAction {
     },
     Doctor {
         targets: Vec<Target>,
+        json: bool,
+        project: Option<discovery::Project>,
     },
     Sysroot {
         targets: Vec<Target>,
@@ -324,7 +327,11 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         CliAction::Targets { json } => discovery::list(json),
-        CliAction::Doctor { targets } => discovery::doctor(&targets),
+        CliAction::Doctor {
+            targets,
+            json,
+            project,
+        } => discovery::doctor(&targets, json, project.as_ref()),
         CliAction::Sysroot { targets } => run_sysroot(targets),
         CliAction::Prepare { targets, cxx } => run_prepare(targets, cxx),
         CliAction::Cache(command) => run_cache(command),
@@ -483,6 +490,9 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
         _ => SYSROOT_USAGE,
     };
     let mut cxx = false;
+    let mut json = false;
+    let mut project = false;
+    let mut options = discovery::Project::default();
     let mut specs = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -490,6 +500,21 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
             return Ok(CliAction::Help(usage));
         } else if cmd == "prepare" && a == "--cxx" {
             cxx = true;
+        } else if cmd == "doctor" && a == "--json" {
+            json = true;
+        } else if cmd == "doctor" && a == "--project" {
+            project = true;
+        } else if cmd == "doctor" && native_prefix_arg(&a, &mut it, &mut options.prefix)? {
+            continue;
+        } else if cmd == "doctor"
+            && let Some(path) = option_value(&a, "--manifest-path", &mut it)?
+        {
+            if path.as_encoded_bytes().starts_with(b"--") {
+                bail!("--manifest-path needs a path");
+            }
+            if options.manifest.replace(path.into()).is_some() {
+                bail!("pass --manifest-path only once");
+            }
         } else if a == "--target" {
             let v = it.next().context("--target needs a value")?;
             specs.push(os_to_utf8(&v, "--target")?);
@@ -523,7 +548,14 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
     }
     let (targets, _) = expand_targets(&specs)?;
     if cmd == "doctor" {
-        Ok(CliAction::Doctor { targets })
+        if !project && (options.manifest.is_some() || options.prefix.is_some()) {
+            bail!("--manifest-path and --native-prefix require --project");
+        }
+        Ok(CliAction::Doctor {
+            targets,
+            json,
+            project: project.then_some(options),
+        })
     } else {
         Ok(CliAction::Sysroot { targets })
     }

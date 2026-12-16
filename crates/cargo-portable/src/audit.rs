@@ -161,14 +161,24 @@ impl Audit {
         let Libc::Glibc(pin) = target.libc else {
             bail!("ELF audit requires a *-linux-gnu[.<glibc version>] target, not `{target}`");
         };
+        self.check_arch(target)?;
+        Ok(self.glibc.iter().filter(|r| r.glibc > pin).collect())
+    }
+
+    /// Check an ELF object independently of its libc version requirements.
+    pub fn check_arch(&self, target: &Target) -> Result<()> {
         let want = target_arch(target.arch());
-        if self.arch != want || self.little_endian != (want != "s390x") {
+        if !target.is_elf()
+            || self.arch != want
+            || self.little_endian != (want != "s390x")
+            || self.is_64 == matches!(want, "arm" | "x86")
+        {
             bail!(
                 "the file is {}, but `{target}` is {want}",
                 self.arch_description()
             );
         }
-        Ok(self.glibc.iter().filter(|r| r.glibc > pin).collect())
+        Ok(())
     }
 
     fn arch_description(&self) -> String {
@@ -265,7 +275,7 @@ fn elf_arch(machine: u16, is_64: bool) -> &'static str {
 fn target_arch(arch: &str) -> &str {
     match arch {
         "i586" | "i686" => "x86",
-        "armv5te" | "armv7" => "arm",
+        "armv5te" | "armv7" | "thumbv7neon" => "arm",
         "powerpc64le" => "powerpc64",
         "riscv64gc" => "riscv64",
         other => other,

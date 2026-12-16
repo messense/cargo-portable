@@ -106,7 +106,7 @@ fn note(triple: &str, args: &[OsString]) -> Option<String> {
 }
 
 /// Use an explicit tool or search PATH, skipping our own wrapper.
-fn find_real(custom: Option<OsString>) -> Option<PathBuf> {
+pub fn find_real(custom: Option<OsString>) -> Option<PathBuf> {
     let me = std::env::current_exe()
         .ok()
         .and_then(|p| p.canonicalize().ok());
