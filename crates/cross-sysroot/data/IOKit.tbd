@@ -198,5 +198,6 @@ exports:
                _IOServiceOpenAsFileDescriptor,
                _IOServiceRequestProbe,
                _IOServiceWaitQuiet,
+               _kIOMainPortDefault,
                _kIOMasterPortDefault ]
 ...

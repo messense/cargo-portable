@@ -107,6 +107,7 @@ write_stub("Security", security, arm=["SecCertificateCopyPublicKey$LEGACYMAC"])
 iokit = bindings(
     "IOKit", "io-kit-sys-0.5.0", "06d3a048d09fbb6597dbf7c69f40d14df4a49487db1487191618c893fc3b1c26"
 )
+iokit.add("kIOMainPortDefault")
 # sysinfo also imports these HID functions directly for sensor readings.
 iokit.update(
     """IOHIDServiceClientCopyProperty IOHIDEventSystemClientCopyServices

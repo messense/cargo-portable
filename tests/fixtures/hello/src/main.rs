@@ -84,6 +84,7 @@ fn macos_frameworks() {
         #[link_name = "OBJC_CLASS_$_NSString"]
         static string_class: u8;
         fn objc_getClass(name: *const std::ffi::c_char) -> *const c_void;
+        static kIOMainPortDefault: u32;
         static kIOMasterPortDefault: u32;
         static kODRecordTypeUsers: *const c_void;
         fn SecCertificateGetTypeID() -> usize;
@@ -104,6 +105,7 @@ fn macos_frameworks() {
         CFRelease(zone);
         FSEventsGetCurrentEventId();
         assert_eq!(objc_getClass(c"NSString".as_ptr()), (&raw const string_class).cast());
+        assert_eq!(kIOMainPortDefault, 0);
         assert_eq!(kIOMasterPortDefault, 0);
         assert!(!kODRecordTypeUsers.is_null());
         assert_ne!(SecCertificateGetTypeID(), SCDynamicStoreGetTypeID());
