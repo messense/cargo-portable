@@ -15,6 +15,7 @@ cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
 usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [cargo args]
+  cargo portable <other cargo subcommand> [subcommand words] --target <target> [args]
   cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
@@ -307,7 +308,14 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "env" => parse_env(args),
         "cc" => parse_cc(args, false),
         "c++" => parse_cc(args, true),
-        c if CARGO_COMMANDS.contains(&c) => parse_cargo(c, args),
+        c if c.starts_with('+') => bail!(
+            "put the toolchain before `portable`, as in `cargo {c} portable {}`",
+            args.first()
+                .map(|a| a.to_string_lossy())
+                .unwrap_or("build".into())
+        ),
+        // Cargo's own subcommands and installed ones such as `nextest`.
+        c if !c.starts_with('-') => parse_cargo(c, args),
         other => bail!("unknown command `{other}`\n\n{USAGE}"),
     }
 }
@@ -333,7 +341,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         "fetch-macos-sdk" => Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE)),
         "fetch-msvc-sdk" => Ok(CliAction::Help(FETCH_MSVC_SDK_USAGE)),
         "cc" | "c++" => Ok(CliAction::Help(CC_USAGE)),
-        c if CARGO_COMMANDS.contains(&c) => Ok(CliAction::CargoPassthrough {
+        c if !c.starts_with('-') => Ok(CliAction::CargoPassthrough {
             subcommand: c.to_string(),
             args: vec![OsString::from("--help")],
         }),
@@ -997,10 +1005,18 @@ fn run_cargo(
         }
         c.stdout(Stdio::piped());
     }
+    // A subcommand cargo installs, such as `nextest run`, takes `--target`
+    // only after its own subcommand words.
+    let at = if CARGO_COMMANDS.contains(&cmd) {
+        0
+    } else {
+        external_words(&rest)
+    };
+    c.args(&rest[..at]);
     for t in &targets {
         c.args(["--target", &t.triple]);
     }
-    c.args(&rest);
+    c.args(&rest[at..]);
     s.apply(&mut c);
     let mut child = c.spawn().context("failed to run cargo")?;
     let mut artifacts = Vec::new();
@@ -1024,6 +1040,14 @@ fn run_cargo(
     Ok(ExitCode::from(
         status.code().unwrap_or(1).clamp(0, 255) as u8
     ))
+}
+
+/// The leading words of an installed subcommand's arguments, such as `run`
+/// in `nextest run --release`, which name its own subcommand.
+fn external_words(rest: &[OsString]) -> usize {
+    rest.iter()
+        .take_while(|a| !a.as_encoded_bytes().starts_with(b"-"))
+        .count()
 }
 
 /// Cargo applies `target.<host triple>.linker` to build scripts and proc
@@ -1244,7 +1268,47 @@ mod tests {
             parse_cli(os(&["portable", "--version"])).unwrap(),
             CliAction::Version
         );
-        assert!(parse_cli(os(&["portable", "unknown"])).is_err());
+        assert!(parse_cli(os(&["portable", "--unknown"])).is_err());
+        let err = parse_cli(os(&["portable", "+nightly", "build"])).unwrap_err();
+        assert!(
+            err.to_string().contains("`cargo +nightly portable build`"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn parse_cli_passes_installed_subcommands_to_cargo() {
+        let action = parse_cli(os(&[
+            "portable",
+            "nextest",
+            "run",
+            "--target",
+            "x86_64-unknown-linux-gnu.2.17",
+            "--release",
+        ]))
+        .unwrap();
+        assert_eq!(
+            action,
+            CliAction::Cargo {
+                subcommand: "nextest".into(),
+                targets: vec![Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap()],
+                rest: os(&["run", "--release"]),
+                universal: false,
+                manifest_path: None,
+                user_message_format: None,
+            }
+        );
+        assert!(parse_cli(os(&["portable", "nextest", "run"])).is_err());
+        assert_eq!(
+            parse_cli(os(&["portable", "help", "nextest"])).unwrap(),
+            CliAction::CargoPassthrough {
+                subcommand: "nextest".into(),
+                args: os(&["--help"]),
+            }
+        );
+        assert_eq!(external_words(&os(&["run", "--release", "x"])), 1);
+        assert_eq!(external_words(&os(&["llvm-cov", "nextest"])), 2);
+        assert_eq!(external_words(&os(&["--open"])), 0);
     }
 
     #[test]
