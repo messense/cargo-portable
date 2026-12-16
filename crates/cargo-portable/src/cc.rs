@@ -609,7 +609,9 @@ fn is_static_glibc_error(stderr: &str) -> bool {
 /// for `fatal error: 'Cocoa/Cocoa.h' file not found`.
 fn missing_framework_header(stderr: &str) -> Option<&str> {
     stderr.lines().find_map(|line| {
-        let header = line.split_once("fatal error: '")?.1;
+        // Clang inserts color resets between the severity and the quote.
+        let message = line.split_once("fatal error: ")?.1;
+        let header = message.split_once('\'')?.1;
         let (header, _) = header.split_once("' file not found")?;
         let (framework, _) = header.split_once('/')?;
         framework
@@ -930,6 +932,12 @@ mod tests {
 
     #[test]
     fn finds_missing_framework_headers() {
+        assert_eq!(
+            missing_framework_header(
+                "\x1b[0;1;31mfatal error: \x1b[0m\x1b[1m'Cocoa/Cocoa.h' file not found\x1b[0m"
+            ),
+            Some("Cocoa")
+        );
         assert_eq!(
             missing_framework_header(
                 "src/notify.m:1:9: fatal error: 'Cocoa/Cocoa.h' file not found\n    1 | #import <Cocoa/Cocoa.h>"
