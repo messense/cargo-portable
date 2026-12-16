@@ -1,0 +1,19 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ _NSApp,
+               _NSAppKitVersionNumber,
+               _NSApplicationDidFinishLaunchingNotification,
+               _NSApplicationMain,
+               _NSApplicationWillTerminateNotification,
+               _NSBeep,
+               _NSPasteboardTypeFileURL,
+               _NSPasteboardTypeHTML,
+               _NSPasteboardTypePNG,
+               _NSPasteboardTypeString,
+               _NSPasteboardTypeURL ]
+    objc-classes: [ NSAlert, NSApplication, NSButton, NSColor, NSCursor, NSEvent, NSFont, NSImage, NSMenu, NSMenuItem, NSPasteboard, NSRunningApplication, NSScreen, NSView, NSWindow, NSWorkspace ]
+...

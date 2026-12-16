@@ -1,0 +1,16 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '/System/Library/Frameworks/OpenDirectory.framework/Versions/A/OpenDirectory'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ _ODNodeCreateWithName,
+               _ODQueryCopyResults,
+               _ODQueryCreateWithNode,
+               _ODRecordCopyValues,
+               _kODAttributeTypePrimaryGroupID,
+               _kODAttributeTypeRecordName,
+               _kODAttributeTypeUniqueID,
+               _kODRecordTypeUsers,
+               _kODSessionDefault ]
+...

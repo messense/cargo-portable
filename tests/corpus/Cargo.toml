@@ -10,12 +10,9 @@ edition = "2024"
 [dependencies]
 aws-lc-rs = "1"
 bzip2-sys = { version = "0.1", features = ["static"] }
+libgit2-sys = { version = "0.18", default-features = false, features = ["vendored"] }
 openssl-sys = { version = "0.9", features = ["vendored"] }
 zstd-sys = "2"
-
-# libgit2 on macOS links Security, which needs a full macOS SDK in SDKROOT.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-libgit2-sys = { version = "0.18", default-features = false, features = ["vendored"] }
 
 [build-dependencies]
 cc = "1"

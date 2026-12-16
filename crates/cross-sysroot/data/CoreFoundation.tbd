@@ -1021,6 +1021,7 @@ exports:
                _kCFURLUbiquitousItemIsUploadingKey,
                _kCFURLUbiquitousItemPercentDownloadedKey,
                _kCFURLUbiquitousItemPercentUploadedKey,
+               _kCFURLVolumeAvailableCapacityForImportantUsageKey,
                _kCFURLVolumeAvailableCapacityKey,
                _kCFURLVolumeCreationDateKey,
                _kCFURLVolumeIdentifierKey,

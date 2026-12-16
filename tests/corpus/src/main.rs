@@ -62,7 +62,6 @@ fn check_bzip2() -> bool {
     unsafe { bzip2_sys::BZ2_bzCompressEnd(&mut stream) == bzip2_sys::BZ_OK }
 }
 
-#[cfg(not(target_os = "macos"))]
 fn check_git2() -> bool {
     let (mut major, mut minor, mut rev) = (0, 0, 0);
     unsafe {
@@ -71,11 +70,6 @@ fn check_git2() -> bool {
         libgit2_sys::git_libgit2_shutdown();
     }
     major >= 1
-}
-
-#[cfg(target_os = "macos")]
-fn check_git2() -> bool {
-    true
 }
 
 fn main() {

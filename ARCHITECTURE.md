@@ -204,15 +204,16 @@ for it and its unwinder links `libc++abi`.
 
 [`crates/cross-sysroot/src/lib.rs`](crates/cross-sysroot/src/lib.rs) builds
 a minimal SDK from Zig's `libSystem.tbd` (with aliases for `libc`, `libm`,
-`libpthread`, `libiconv`, `libdl`, and `libresolv`) and `SDKSettings.json`.
+`libpthread`, `libdl`, and `libresolv`) and `SDKSettings.json`.
 `arm64e.x1-*` entries are stripped from `targets:` lists so `rust-lld` in
 Rust 1.99 and older can parse Xcode 27 `.tbd` files.
 
-`scripts/update-core-foundation.py` generates `CoreFoundation.tbd` from
-the foreign declarations in a checksum-pinned `core-foundation-sys` crate,
-without reading an Apple SDK. The generated SDK installs it under
-`System/Library/Frameworks/CoreFoundation.framework` so normal `-framework`
-lookup works. An explicit `SDKROOT` replaces the generated SDK entirely.
+`scripts/update-macos-stubs.py` generates link stubs from checksum-pinned Rust
+bindings and small lists of common imports, without reading an Apple SDK.
+Frameworks go under `System/Library/Frameworks/<name>.framework` for normal
+`-framework` lookup. `libobjc` and `libiconv` go under `usr/lib`. The cache
+key includes the stub contents. An explicit `SDKROOT` replaces the generated
+SDK entirely.
 
 On macOS hosts, `SDKROOT` is left unset in the Cargo environment so host
 build scripts compile with Xcode's SDK; any user-set `SDKROOT` is captured

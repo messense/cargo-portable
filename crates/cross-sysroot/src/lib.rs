@@ -34,7 +34,25 @@ pub const VERSION: &str = concat!(
 );
 
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
-static CORE_FOUNDATION_TBD: &[u8] = include_bytes!("../data/CoreFoundation.tbd");
+static DARWIN_STUBS: &[(&str, &[u8])] = &[
+    ("AppKit", include_bytes!("../data/AppKit.tbd")),
+    (
+        "CoreFoundation",
+        include_bytes!("../data/CoreFoundation.tbd"),
+    ),
+    ("CoreGraphics", include_bytes!("../data/CoreGraphics.tbd")),
+    ("CoreServices", include_bytes!("../data/CoreServices.tbd")),
+    ("Foundation", include_bytes!("../data/Foundation.tbd")),
+    ("IOKit", include_bytes!("../data/IOKit.tbd")),
+    ("OpenDirectory", include_bytes!("../data/OpenDirectory.tbd")),
+    ("Security", include_bytes!("../data/Security.tbd")),
+    (
+        "SystemConfiguration",
+        include_bytes!("../data/SystemConfiguration.tbd"),
+    ),
+    ("libiconv", include_bytes!("../data/libiconv.tbd")),
+    ("libobjc", include_bytes!("../data/libobjc.tbd")),
+];
 static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");
 pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
 
@@ -93,7 +111,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
                 "darwin/sdk-{VERSION}-{}-{}-{}",
                 cache::hash(&settings),
                 cache::hash(tbd.as_bytes()),
-                cache::hash(CORE_FOUNDATION_TBD)
+                cache::hash_parts(DARWIN_STUBS.iter().map(|&(_, data)| data))
             );
             Some(cache::entry(&key, |out| {
                 build_darwin_sdk(&tbd, &settings, out)
@@ -144,24 +162,23 @@ fn darwin_sdk_settings(data: &[u8]) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&settings)?)
 }
 
-/// A minimal macOS SDK with libSystem, its aliases and a CoreFoundation link stub.
+/// A minimal macOS SDK with libSystem, its aliases and link-only stubs.
 fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path) -> Result<()> {
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
     fs::write(lib.join("libSystem.tbd"), tbd)?;
-    for alias in [
-        "libc",
-        "libm",
-        "libpthread",
-        "libiconv",
-        "libdl",
-        "libresolv",
-    ] {
+    for alias in ["libc", "libm", "libpthread", "libdl", "libresolv"] {
         fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
-    let framework = out.join("System/Library/Frameworks/CoreFoundation.framework");
-    fs::create_dir_all(&framework)?;
-    fs::write(framework.join("CoreFoundation.tbd"), CORE_FOUNDATION_TBD)?;
+    for &(name, data) in DARWIN_STUBS {
+        let dir = if name.starts_with("lib") {
+            lib.clone()
+        } else {
+            out.join(format!("System/Library/Frameworks/{name}.framework"))
+        };
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join(format!("{name}.tbd")), data)?;
+    }
     fs::write(out.join("SDKSettings.json"), settings)?;
     Ok(())
 }

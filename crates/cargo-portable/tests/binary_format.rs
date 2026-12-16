@@ -529,7 +529,7 @@ fn missing_macos_framework_suggests_sdkroot() {
         .env("CARGO_TARGET_DIR", dir.path())
         .env_remove("SDKROOT")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env("RUSTFLAGS", "-lframework=Foundation")
+        .env("RUSTFLAGS", "-lframework=MissingTestFramework")
         .output()
         .unwrap();
     assert!(!out.status.success());

@@ -17,8 +17,8 @@ For each target it prepares, and caches:
   `libgcc_s.so.1` stub;
 - FreeBSD and NetBSD targets at any release: stub libraries from zig's BSD
   symbol lists, plus `Scrt1.o` and `crtbeginS.o` (and `crtendS.o` on NetBSD);
-- macOS targets: a minimal SDK with `libSystem.tbd` and a CoreFoundation
-  link stub generated from `core-foundation-sys` (no framework headers);
+- macOS targets: a minimal SDK with `libSystem.tbd` and link stubs for
+  common framework APIs, `libobjc` and `libiconv` (no framework headers);
 - Windows GNU (`x86_64`, `i686`) and gnullvm (`x86_64`, `aarch64`) targets:
   rust-mingw's import libraries checked against their published sha256,
   compat helpers for msvcrt, and on-demand import libraries generated from
@@ -48,8 +48,8 @@ cache directory plus `cargo-portable`.
 
 ## Maintaining data and header packs
 
-- **Refreshing CoreFoundation:** run `scripts/update-core-foundation.py`
-  to generate the stub from the pinned Rust bindings and copy their MIT license.
+- **Refreshing macOS stubs:** run `scripts/update-macos-stubs.py` to regenerate
+  the stubs from pinned Rust bindings and curated imports and copy the licenses.
 - **Refreshing vendored `abilists` and `libSystem.tbd`:** run
   `scripts/update-data.sh <zig version>`, which copies `abilists` (glibc,
   FreeBSD, NetBSD, OpenBSD) and `libSystem.tbd` / `SDKSettings.json` from a
