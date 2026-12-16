@@ -71,7 +71,9 @@ impl Toolchain {
     pub fn check_target_installed(&self, triple: &str) -> Result<()> {
         if !self.target_libdir(triple).is_dir() {
             bail!(
-                "the Rust standard library for `{triple}` is not installed; run `rustup target add {triple}`"
+                "the Rust standard library for `{triple}` is not installed for rustc {} ({}); run `rustup target add {triple}` in the project directory",
+                self.release,
+                self.sysroot.display()
             );
         }
         Ok(())
@@ -88,7 +90,9 @@ impl Toolchain {
             .args([
                 "--crate-type=lib",
                 "--emit=obj",
-                "--edition=2024",
+                // The project's rustc may predate edition 2024 even when
+                // cargo-portable itself was built with a newer toolchain.
+                "--edition=2021",
                 "--crate-name",
                 name,
             ])
