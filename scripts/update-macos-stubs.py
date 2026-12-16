@@ -10,10 +10,11 @@ import urllib.request
 
 DATA = Path(__file__).resolve().parents[1] / "crates/cross-sysroot/data"
 TARGETS = "x86_64-macos, arm64-macos"
+LICENSES = (DATA / "LICENSES").read_text(encoding="utf-8")
 
 
 def bindings(framework, crate, sha256):
-    name = crate.rsplit("-", 1)[0]
+    name, version = crate.rsplit("-", 1)
     url = f"https://static.crates.io/crates/{name}/{crate}.crate"
     with urllib.request.urlopen(url, timeout=30) as response:
         data = response.read()
@@ -32,10 +33,17 @@ def bindings(framework, crate, sha256):
                 # key.rs declares algorithm constants through the names! macro.
                 symbols.update(re.findall(r"=> (kSecKeyAlgorithm\w+)", source))
         license_file = "LICENSE" if name == "fsevent-sys" else "LICENSE-MIT"
-        license_text = archive.extractfile(f"{crate}/{license_file}").read()
+        license_text = archive.extractfile(f"{crate}/{license_file}").read().decode()
     if not symbols:
         raise SystemExit(f"no foreign declarations in {crate}")
-    (DATA / f"{framework}.LICENSE-MIT").write_bytes(license_text)
+    # The crates wrap the same MIT terms differently. Stop on new terms or attribution.
+    notice, _, terms = license_text.removeprefix("The MIT License (MIT)").strip().partition("\n\n")
+    attribution = f"{framework}.tbd ({name} {version})\n{notice}\n"
+    if (
+        attribution not in LICENSES
+        or terms.split() != LICENSES.split("The MIT License (Expat)\n")[-1].split()
+    ):
+        raise SystemExit(f"review {crate}'s license and update {DATA / 'LICENSES'}")
     return symbols
 
 

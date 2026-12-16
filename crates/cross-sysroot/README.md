@@ -49,7 +49,8 @@ cache directory plus `cargo-portable`.
 ## Maintaining data and header packs
 
 - **Refreshing macOS stubs:** run `scripts/update-macos-stubs.py` to regenerate
-  the stubs from pinned Rust bindings and curated imports and copy the licenses.
+  the stubs from pinned Rust bindings and curated imports. The script checks
+  each crate's attribution and MIT terms against `data/LICENSES`.
 - **Refreshing vendored `abilists` and `libSystem.tbd`:** run
   `scripts/update-data.sh <zig version>`, which copies `abilists` (glibc,
   FreeBSD, NetBSD, OpenBSD) and `libSystem.tbd` / `SDKSettings.json` from a

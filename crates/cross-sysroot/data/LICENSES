@@ -1,11 +1,21 @@
-scripts/update-macos-stubs.py generates the following stubs from MIT-licensed
-Rust bindings on crates.io. See the corresponding <name>.LICENSE-MIT files.
+The Rust bindings and Zig data below share the MIT license printed at the end.
+scripts/update-macos-stubs.py generates these stubs from bindings on crates.io:
 
-  CoreFoundation.tbd       core-foundation-sys 0.8.7 (Copyright 2013-2015 The Servo Project Developers)
-  CoreServices.tbd         fsevent-sys 5.2.0
-  IOKit.tbd                io-kit-sys 0.5.0
-  Security.tbd             security-framework-sys 2.17.0
-  SystemConfiguration.tbd  system-configuration-sys 0.6.0
+CoreFoundation.tbd (core-foundation-sys 0.8.7)
+Copyright (c) 2012-2013 Mozilla Foundation
+Copyright 2013-2015 The Servo Project Developers
+
+CoreServices.tbd (fsevent-sys 5.2.0)
+Copyright (c) 2015 Pierre Baillet
+
+IOKit.tbd (io-kit-sys 0.5.0)
+Copyright (c) 2017-2018 Junji Takakura
+
+Security.tbd (security-framework-sys 2.17.0)
+Copyright (c) 2015 Steven Fackler
+
+SystemConfiguration.tbd (system-configuration-sys 0.6.0)
+Copyright (c) 2024 Mullvad VPN AB
 
 AppKit.tbd, CoreGraphics.tbd, Foundation.tbd, OpenDirectory.tbd, libiconv.tbd
 and libobjc.tbd use lists of imports maintained in that script, as do the
@@ -23,11 +33,11 @@ The following files come from zig 0.17.1's lib/ directory
   netbsd.abilists   lib/libc/netbsd/abilists
   openbsd.abilists  lib/libc/openbsd/abilists
 
-Update them with scripts/update-data.sh. zig's license:
-
-The MIT License (Expat)
+Update them with scripts/update-data.sh.
 
 Copyright (c) Zig contributors
+
+The MIT License (Expat)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
