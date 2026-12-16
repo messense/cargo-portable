@@ -34,6 +34,7 @@ pub const VERSION: &str = concat!(
 );
 
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
+static CORE_FOUNDATION_TBD: &[u8] = include_bytes!("../data/CoreFoundation.tbd");
 static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");
 pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
 
@@ -87,7 +88,11 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
         }
         Libc::Darwin => {
             let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
-            let key = format!("darwin/sdk-{VERSION}-{}", cache::hash(tbd.as_bytes()));
+            let key = format!(
+                "darwin/sdk-{VERSION}-{}-{}",
+                cache::hash(tbd.as_bytes()),
+                cache::hash(CORE_FOUNDATION_TBD)
+            );
             Some(cache::entry(&key, |out| build_darwin_sdk(&tbd, out))?)
         }
         Libc::Mingw => {
@@ -116,8 +121,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     })
 }
 
-/// A minimal macOS SDK: `libSystem.tbd` (from zig) with the aliases rustc
-/// and C code link against. Frameworks need a real SDK via `SDKROOT`.
+/// A minimal macOS SDK with libSystem, its aliases and a CoreFoundation link stub.
 fn build_darwin_sdk(tbd: &str, out: &Path) -> Result<()> {
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
@@ -132,6 +136,9 @@ fn build_darwin_sdk(tbd: &str, out: &Path) -> Result<()> {
     ] {
         fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
+    let framework = out.join("System/Library/Frameworks/CoreFoundation.framework");
+    fs::create_dir_all(&framework)?;
+    fs::write(framework.join("CoreFoundation.tbd"), CORE_FOUNDATION_TBD)?;
     fs::write(out.join("SDKSettings.json"), SDK_SETTINGS)?;
     Ok(())
 }

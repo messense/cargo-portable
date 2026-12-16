@@ -315,7 +315,7 @@ impl Setup {
                 }
             }
             // The link driver uses the generated SDK unless the user set
-            // SDKROOT (needed for frameworks). Off macOS, exporting it also
+            // SDKROOT. Off macOS, exporting it also
             // stops rustc from asking xcrun, which does not exist there, and
             // no host compiler reads it. On macOS host C compiles (build
             // scripts) need Xcode's SDK, so leave SDKROOT alone there.
