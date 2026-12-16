@@ -126,8 +126,9 @@ universal2-apple-darwin is not supported here.
 
 const AUDIT_USAGE: &str = "\
 Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
-glibc and GLIBCXX, CXXABI and GCC version requirements, or Mach-O
-architecture, minimum macOS, dylibs and rpaths per slice.
+glibc and GLIBCXX, CXXABI and GCC version requirements; Mach-O architecture,
+minimum macOS, dylibs and rpaths per slice; or PE architecture, subsystem,
+declared subsystem version, DLL imports and runtime libraries.
 
 usage:
   cargo portable audit [--json] [--deny-absolute-rpath] [--target <target>] <file>...
@@ -136,11 +137,10 @@ usage:
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
 For *-apple-darwin[.<version>], require the requested slice (both for
 universal2) and check its deployment minimum against any explicit version.
-For *-linux-gnu[.<version>],
---target fails, listing the offending symbols, when a file needs a newer
-glibc than the target's version (2.17 on most targets without a suffix) or
-is built for another architecture. The files are only read, so any host can
-audit binaries for any architecture.
+For Linux GNU, check architecture and list symbols requiring newer glibc
+than the target's version (2.17 on most targets without a suffix).
+For Windows, check format and architecture. PE imports do not establish
+a compiler or minimum Windows version. Files are only read, never executed.
 ";
 
 const CARGO_COMMANDS: &[&str] = &[
@@ -463,8 +463,12 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             continue;
         };
         let t = Target::parse(&spec)?;
-        if t.glibc().is_none() && t.libc != cargo_portable::Libc::Darwin {
-            bail!("audit --target takes a *-linux-gnu or *-apple-darwin target, not `{spec}`");
+        use cargo_portable::Libc;
+        if !matches!(
+            t.libc,
+            Libc::Glibc(_) | Libc::Darwin | Libc::Mingw | Libc::Msvc
+        ) {
+            bail!("audit --target takes a Linux GNU, macOS or Windows target, not `{spec}`");
         }
         target = Some(t);
     }
@@ -1012,6 +1016,7 @@ fn run_audit(
     enum Binary {
         Elf(cargo_portable::audit::Audit),
         MachO(cargo_portable::macho::Audit),
+        Pe(cargo_portable::pe::Audit),
     }
 
     let mut reports = Vec::new();
@@ -1023,8 +1028,12 @@ fn run_audit(
             .and_then(|bytes| {
                 if cargo_portable::macho::Audit::recognizes(&bytes) {
                     cargo_portable::macho::Audit::parse(&bytes).map(Binary::MachO)
-                } else {
+                } else if cargo_portable::pe::Audit::recognizes(&bytes) {
+                    cargo_portable::pe::Audit::parse(&bytes).map(Binary::Pe)
+                } else if bytes.starts_with(b"\x7fELF") {
                     cargo_portable::audit::Audit::parse(&bytes).map(Binary::Elf)
+                } else {
+                    bail!("failed to audit {path}: expected ELF, Mach-O or PE image");
                 }
                 .with_context(|| format!("failed to audit {path}"))
             });
@@ -1037,6 +1046,20 @@ fn run_audit(
             Err(e) => return Err(e),
         };
         let (report, errors) = match audit {
+            Binary::Pe(audit) => {
+                if !json {
+                    print!("{path}:\n{audit}");
+                }
+                let mut errors = Vec::new();
+                if let Some(target) = &target {
+                    match audit.check(target) {
+                        Err(e) => errors.push(e.to_string()),
+                        Ok(()) if !json => println!("  target:       {target}: ok"),
+                        Ok(()) => {}
+                    }
+                }
+                (json.then(|| audit.json()), errors)
+            }
             Binary::MachO(audit) => {
                 let errors = audit.errors(target.as_ref(), deny_absolute_rpath);
                 if !json {
