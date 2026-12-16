@@ -1120,6 +1120,23 @@ fn macos_macho_architecture_and_build_version() {
         );
         #[cfg(target_os = "linux")]
         {
+            // Stand in for a versioned LLVM install without requiring it in CI.
+            let xcrun = dir.path().join("cargo-portable/darwin-bin/xcrun");
+            fs::copy("/bin/echo", dir.path().join("llvm-libtool-darwin-19")).unwrap();
+            let out = Command::new(&xcrun)
+                .env("PATH", dir.path())
+                .args(["libtool", "-static", "-o", "out.a", "in.a"])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.stdout, b"-static -o out.a in.a\n");
+            let unsupported = Command::new(xcrun).arg("--show-sdk-path").output().unwrap();
+            assert!(!unsupported.status.success());
+
             let tool = dir
                 .path()
                 .join("cargo-portable")

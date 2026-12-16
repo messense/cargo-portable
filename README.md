@@ -573,6 +573,11 @@ architecture. `--deny-absolute-rpath` checks every slice's `LC_RPATH` entries.
 
 ## macOS frameworks
 
+On Linux, Darwin builds provide a fallback for `xcrun libtool -static`
+when a build script needs to combine static libraries. Install
+`llvm-libtool-darwin` (or `llvm-libtool-darwin-NN`) on `PATH` to use it.
+An existing `xcrun` takes precedence. The fallback supports no other commands.
+
 Darwin targets use a generated SDK by default, even on macOS hosts. In
 addition to `libSystem`, it includes link stubs for selected APIs in
 AppKit, AudioToolbox, CoreAudio, CoreFoundation, CoreGraphics, CoreServices
