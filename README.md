@@ -204,6 +204,33 @@ if unresolved), `ok`, `errors` and, when parsed, the same ELF fields as above.
 cover the whole traversal, so a 2.17 application fails a 2.17 check if one of
 its libraries imports a `GLIBC_2.34` symbol.
 
+### Auditing Windows executables and DLLs
+
+`cargo portable audit` reads PE32 and PE32+ images on any host. It never
+runs the file, loads DLLs or searches for them on disk.
+
+```sh
+cargo portable audit app.exe plugin.dll
+cargo portable audit --json --target x86_64-pc-windows-msvc app.exe plugin.dll
+```
+
+A Windows target (`gnu`, `gnullvm` or `msvc`) checks the PE format, machine
+architecture and bitness. The declared subsystem version is a header value,
+not a verified minimum Windows version. Runtime names identify direct DLL
+dependencies, not the compiler that built the image. Delay-loaded DLLs may
+only be needed when a particular function runs. Static libraries, transitive
+dependencies and DLLs opened dynamically with `LoadLibrary` aren't listed.
+
+Parsed PE files use the same `file`, `ok`, `errors` and nullable `target`
+fields as ELF reports. `--deny-absolute-rpath` has no effect on PE.
+
+| Fields | Meaning |
+| --- | --- |
+| `format`, `kind`, `machine`, `arch`, `bits`, `endian` | `"pe"`, `"exe"` or `"dll"`, numeric COFF machine code, architecture, 32 or 64, `"little"` |
+| `subsystem`, `subsystem_version` | Subsystem and declared major.minor string, for example `"console"` and `"6.0"` |
+| `imports`, `delay_imports` | DLL names in each import table's order, empty arrays if absent |
+| `runtimes` | Recognized imports from both tables, for example `{"family":"MSVC","library":"VCRUNTIME140.dll"}`. Families include UCRT (including `api-ms-win-crt-*`), MSVCRT, MSVC and MinGW. |
+
 ### Use with plain Cargo, CI, and maturin
 
 `cargo portable env` prepares the sysroot and wrappers and prints the
@@ -238,6 +265,46 @@ commands such as `gcc` still build for the host.
 
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.
+
+### Preparing for offline builds
+
+Install the Rust targets and fetch your project's Cargo dependencies separately.
+Then warm cargo-portable's cache with the same target specs, Rust toolchain and
+compiler you will use offline:
+
+```sh
+rustup target add aarch64-unknown-linux-gnu x86_64-unknown-linux-musl
+cargo fetch --locked
+cargo portable prepare --target aarch64-unknown-linux-gnu.2.17 \
+    --target x86_64-unknown-linux-musl --cxx
+cargo portable build --offline --target aarch64-unknown-linux-gnu.2.17
+```
+
+`prepare` needs no Cargo project. It prepares each sysroot (including
+rust-mingw where needed) and C headers. `--cxx` also builds the matching
+libc++ and libc++abi with clang or Zig. MSVC uses Microsoft's STL instead:
+run `cargo portable fetch-msvc-sdk --arch <arch>` and accept the license
+separately, or set `CARGO_PORTABLE_MSVC_SDK`. For macOS, `prepare` uses the
+built-in stubs. If you need a full SDK, set `SDKROOT` to one before building.
+
+Cargo's `--offline` and `--frozen` disable cargo-portable downloads during
+setup and in compiler and linker wrappers. Set `CARGO_NET_OFFLINE=true` for
+standalone commands or wrappers from `cargo portable env`. Local generation
+still works, so pure Rust builds that need no downloads can start with an
+empty cache. To prepare without network access, use `prepare --offline` with
+local inputs. Pinned tarballs in `CARGO_PORTABLE_DATA` populate the same
+cache as downloads. Keep that variable set for custom or unpacked packs.
+
+`cargo portable cache dir` prints the cache root. `cache list` lists managed
+entries and `cache verify` checks their SHA-256 fingerprints against the
+contents recorded when created, without contacting a server. Mutable wrapper
+directories only have an ownership check. Verification detects local changes;
+it does not authenticate the cache. Only reuse caches from trusted sources.
+
+Run `cargo portable cache clean` **between builds** to remove managed entries,
+including fetched SDKs. It leaves lock files, unmarked entries from older
+versions, unrelated directories, project outputs, Cargo and rustup alone.
+Use `CARGO_PORTABLE_CACHE_DIR` to isolate a cache or restore it in CI.
 
 ### musl shared libraries and musllinux wheels
 

@@ -3,14 +3,19 @@
 //! linkers and build scripts at once) never see a half-written entry.
 
 use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
+
+const RECEIPT: &str = ".cargo-portable-v1";
 
 /// `$CARGO_PORTABLE_CACHE_DIR`, or the platform cache dir + `cargo-portable`.
 pub fn root() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("CARGO_PORTABLE_CACHE_DIR") {
-        return Ok(PathBuf::from(dir));
+        ensure!(!dir.is_empty(), "CARGO_PORTABLE_CACHE_DIR is empty");
+        return Ok(std::path::absolute(dir)?);
     }
     Ok(dirs::cache_dir()
         .context("cannot determine the cache directory; set CARGO_PORTABLE_CACHE_DIR")?
@@ -35,12 +40,171 @@ pub fn entry(key: &str, build: impl FnOnce(&Path) -> Result<()>) -> Result<PathB
     let tmp = sibling(&dir, &format!(".tmp{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp)?;
-    if let Err(e) = build(&tmp) {
+    let publish = || -> Result<()> {
+        build(&tmp)?;
+        // Cached wrapper sets grow as more targets are requested.
+        let digest = if key.starts_with("wrappers/") {
+            "mutable".to_string()
+        } else {
+            fingerprint(&tmp)?
+        };
+        write!(File::create_new(tmp.join(RECEIPT))?, "{key}\n{digest}")?;
+        fs::rename(&tmp, &dir)?;
+        Ok(())
+    };
+    if let Err(e) = publish() {
         let _ = fs::remove_dir_all(&tmp);
         return Err(e);
     }
-    fs::rename(&tmp, &dir)?;
     Ok(dir)
+}
+
+/// Hash names, types and contents in directory order, never following links.
+fn fingerprint(dir: &Path) -> Result<String> {
+    fn visit(dir: &Path, hash: &mut Sha256, buf: &mut [u8]) -> Result<()> {
+        let mut files = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+        files.sort_by_key(|f| f.file_name());
+        for file in files {
+            if file.file_name() == RECEIPT {
+                continue;
+            }
+            let path = file.path();
+            let kind = file.file_type()?;
+            hash.update(file.file_name().as_encoded_bytes());
+            hash.update([0]);
+            if kind.is_dir() {
+                hash.update(b"d");
+                visit(&path, hash, buf)?;
+                hash.update([0]);
+            } else if kind.is_symlink() {
+                hash.update(b"l");
+                hash.update(fs::read_link(path)?.as_os_str().as_encoded_bytes());
+                hash.update([0]);
+            } else {
+                ensure!(kind.is_file(), "unexpected file {}", path.display());
+                hash.update(b"f");
+                let mut f = File::open(path)?;
+                hash.update(f.metadata()?.len().to_le_bytes());
+                loop {
+                    let n = f.read(buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&buf[..n]);
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut hash = Sha256::new();
+    visit(dir, &mut hash, &mut [0; 32768])?;
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// A published entry with an ownership receipt matching its relative path.
+pub struct Entry {
+    key: String,
+    dir: PathBuf,
+    digest: String,
+}
+
+impl Entry {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn verify(&self) -> Result<()> {
+        if self.key.starts_with("wrappers/") {
+            ensure!(self.digest == "mutable", "invalid wrapper receipt");
+        } else {
+            ensure!(fingerprint(&self.dir)? == self.digest, "SHA-256 mismatch");
+        }
+        Ok(())
+    }
+
+    pub fn remove(&self) -> Result<()> {
+        let lock = File::options()
+            .write(true)
+            .open(sibling(&self.dir, ".lock"))?;
+        lock.lock()?;
+        ensure!(
+            fs::read_to_string(self.dir.join(RECEIPT))? == format!("{}\n{}", self.key, self.digest),
+            "cache entry changed: {}",
+            self.key
+        );
+        fs::remove_dir_all(&self.dir)?;
+        Ok(())
+    }
+}
+
+/// Inspect only known namespaces. The override can point at a shared directory;
+/// never infer ownership from a directory name, or descend through a symlink.
+pub fn entries() -> Result<Vec<Entry>> {
+    let root = root()?;
+    let mut entries = Vec::new();
+    if !root.try_exists()? {
+        return Ok(entries);
+    }
+    ensure!(
+        root.symlink_metadata()?.is_dir(),
+        "expected a non-symlink cache directory: {}",
+        root.display()
+    );
+    let mut namespaces = vec![
+        "data",
+        "glibc",
+        "musl",
+        "freebsd",
+        "netbsd",
+        "openbsd",
+        "darwin",
+        "mingw",
+        "windows",
+        "msvc",
+        "macos-sdk",
+        "msvc-sdk",
+        "libcxx",
+        "libcxx18",
+        "wrappers",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect::<Vec<_>>();
+    while let Some(namespace) = namespaces.pop() {
+        let parent = root.join(&namespace);
+        if !parent.try_exists()? || !parent.symlink_metadata()?.is_dir() {
+            continue;
+        }
+        for item in fs::read_dir(parent)? {
+            let item = item?;
+            if !item.file_type()?.is_dir() {
+                continue;
+            }
+            let key = format!("{namespace}/{}", item.file_name().to_string_lossy());
+            if matches!(key.as_str(), "mingw/dxguid" | "mingw/implib")
+                || namespace == "mingw/implib"
+            {
+                namespaces.push(key);
+                continue;
+            }
+            let receipt = item.path().join(RECEIPT);
+            if !receipt.try_exists()? || !receipt.symlink_metadata()?.is_file() {
+                continue;
+            }
+            let text = fs::read_to_string(receipt)?;
+            if let Some((owner, digest)) = text.split_once('\n')
+                && owner == key
+            {
+                entries.push(Entry {
+                    key,
+                    dir: item.path(),
+                    digest: digest.to_owned(),
+                });
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.key.cmp(&b.key));
+    Ok(entries)
 }
 
 /// A short hex digest of `data`.
@@ -49,7 +213,6 @@ pub fn hash(data: &[u8]) -> String {
 }
 
 pub(crate) fn hash_parts<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
-    use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
     for part in parts {
         digest.update(part);
