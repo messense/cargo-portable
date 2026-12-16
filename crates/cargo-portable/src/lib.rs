@@ -7,6 +7,7 @@ pub mod audit;
 mod cc;
 mod dlltool;
 mod link;
+mod pkg_config;
 pub mod wrapper;
 
 use std::ffi::{OsStr, OsString};
@@ -32,6 +33,9 @@ pub enum Tool {
     /// `lld-link`, the linker rustc runs for `*-pc-windows-msvc`. rustc
     /// passes it link.exe-style arguments, as the name tells it to.
     LldLink,
+    /// `pkg-config`, which `PKG_CONFIG_<target>` names where host libraries
+    /// are kept out; it explains a library it cannot find.
+    PkgConfig,
     /// `<arch>-w64-mingw32-dlltool`, which rustc looks up on `PATH`; it needs
     /// no target config, so it is not in [`Tool::ALL`].
     Dlltool,
@@ -39,7 +43,7 @@ pub enum Tool {
 
 impl Tool {
     /// The tools in each target's wrapper directory.
-    pub const ALL: [Tool; 7] = [
+    pub const ALL: [Tool; 8] = [
         Tool::Cc,
         Tool::Cxx,
         Tool::ClangCl,
@@ -47,6 +51,7 @@ impl Tool {
         Tool::Ranlib,
         Tool::WasmLd,
         Tool::LldLink,
+        Tool::PkgConfig,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -58,6 +63,7 @@ impl Tool {
             Self::Ranlib => "ranlib",
             Self::WasmLd => "wasm-ld",
             Self::LldLink => "lld-link",
+            Self::PkgConfig => "pkg-config",
             Self::Dlltool => "dlltool",
         }
     }
@@ -71,6 +77,7 @@ impl Tool {
             "ranlib" => Some(Self::Ranlib),
             "wasm-ld" => Some(Self::WasmLd),
             "lld-link" => Some(Self::LldLink),
+            "pkg-config" => Some(Self::PkgConfig),
             n if n == "dlltool" || n.ends_with("-dlltool") => Some(Self::Dlltool),
             _ => None,
         }
@@ -107,6 +114,7 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
         Tool::Ranlib => archive::ranlib(&config, args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),
         Tool::LldLink => cc::run_lld_link(&config, args),
+        Tool::PkgConfig => pkg_config::run(&config, args),
         Tool::Dlltool => unreachable!(),
     }
 }
@@ -457,13 +465,29 @@ fn pkg_config_env_for_target(
         }
     }
     let root = sysroot.unwrap_or(wrapper_dir);
-    vec![
+    let mut env = vec![
         (
             format!("PKG_CONFIG_SYSROOT_DIR_{lower}"),
             root.display().to_string(),
         ),
         (format!("PKG_CONFIG_LIBDIR_{lower}"), String::new()),
-    ]
+    ];
+    // Our pkg-config explains a library it cannot find, unless the user
+    // chose another pkg-config.
+    if !(is_env_set(&format!("PKG_CONFIG_{}", target.triple))
+        || is_env_set(&format!("PKG_CONFIG_{lower}"))
+        || is_env_set(&format!("{kind}_PKG_CONFIG"))
+        || is_env_set("PKG_CONFIG"))
+    {
+        env.push((
+            format!("PKG_CONFIG_{lower}"),
+            wrapper_dir
+                .join(Tool::PkgConfig.exe_name())
+                .display()
+                .to_string(),
+        ));
+    }
+    env
 }
 
 /// Write a CMake toolchain file for `target` using the wrappers in `dir`.
@@ -877,6 +901,10 @@ mod tests {
         let host_target = Target::parse(host).unwrap();
         let sysroot = Path::new("/cache/sysroot");
         let wrapper_dir = Path::new("/target/cargo-portable/aarch64-unknown-linux-gnu.2.17");
+        let pkg_config = wrapper_dir
+            .join(Tool::PkgConfig.exe_name())
+            .display()
+            .to_string();
 
         // The host triple still uses a generated glibc sysroot, even when
         // the caller leaves the glibc version at its default.
@@ -892,6 +920,10 @@ mod tests {
                     (
                         "PKG_CONFIG_LIBDIR_x86_64_unknown_linux_gnu".into(),
                         String::new()
+                    ),
+                    (
+                        "PKG_CONFIG_x86_64_unknown_linux_gnu".into(),
+                        pkg_config.clone()
                     ),
                 ]
             );
@@ -924,6 +956,10 @@ mod tests {
                     "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
                     String::new(),
                 ),
+                (
+                    "PKG_CONFIG_aarch64_unknown_linux_gnu".into(),
+                    pkg_config.clone()
+                ),
             ]
         );
 
@@ -938,6 +974,10 @@ mod tests {
                 (
                     "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
                     String::new(),
+                ),
+                (
+                    "PKG_CONFIG_aarch64_unknown_linux_gnu".into(),
+                    pkg_config.clone()
                 ),
             ]
         );
@@ -964,8 +1004,25 @@ mod tests {
                 k == "PKG_CONFIG_LIBDIR_x86_64_unknown_linux_musl"
             })
             .len(),
-            2
+            3
         );
+
+        // Choosing another pkg-config keeps the guard but not ours.
+        for key in [
+            "PKG_CONFIG",
+            "TARGET_PKG_CONFIG",
+            "PKG_CONFIG_aarch64-unknown-linux-gnu",
+            "PKG_CONFIG_aarch64_unknown_linux_gnu",
+        ] {
+            let env =
+                pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, |k| k == key);
+            assert_eq!(env.len(), 2, "{key}");
+            assert!(
+                env.iter()
+                    .all(|(k, _)| k.starts_with("PKG_CONFIG_SYSROOT_DIR_")
+                        || k.starts_with("PKG_CONFIG_LIBDIR_"))
+            );
+        }
     }
 
     #[test]

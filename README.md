@@ -283,7 +283,9 @@ own toolchain, and your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply
 as usual. For cross targets and all glibc targets, `cargo-portable` keeps
 `pkg-config` from picking up host libraries unless you configure its search
 paths yourself. Even when the Rust target matches the host, a glibc build
-uses a pinned sysroot that may lack headers for the host's libraries.
+uses a pinned sysroot that may lack headers for the host's libraries. When
+`pkg-config` then finds no library, its error ends with a note naming the
+variables to set.
 
 Note that zig's macOS C headers are a subset of Xcode's SDK, so C crates
 that need extra macOS headers (such as `sys/syscall.h` for jemalloc) require
@@ -291,6 +293,10 @@ a real macOS SDK in `SDKROOT`.
 
 ### Missing target libraries
 
+- glibc targets link glibc dynamically: the generated sysroot has no static
+  `libc.a`, so `-C target-feature=+crt-static` fails to link there. For a
+  static binary, build for the matching `*-linux-musl` target, which links
+  statically by default.
 - If `openssl-sys` cannot find OpenSSL, provide a target build of OpenSSL or
   enable the project's vendored feature (for example, `--features vendor-openssl`
   for `typst-cli`). Installing the host's development package won't supply
@@ -314,7 +320,8 @@ lets crates such as `ctrlc`, `notify`, `rustls-native-certs`, `cpal`,
 macOS provides the implementations at runtime.
 
 For missing symbols, other frameworks such as Metal, or code that includes
-framework headers, set `SDKROOT` to a full macOS SDK:
+framework headers (such as `Cocoa/Cocoa.h`), set `SDKROOT` to a full macOS
+SDK. A link or compile that fails for want of one ends with a note saying so:
 
 ```sh
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
