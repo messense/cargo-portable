@@ -10,6 +10,8 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{Context, Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 
+mod audit_elf;
+
 const USAGE: &str = "\
 cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
@@ -21,7 +23,7 @@ usage:
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [clang/gcc args]
-  cargo portable audit [--json] [--deny-absolute-rpath] [--target <target>] <file>...
+  cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
@@ -110,8 +112,10 @@ Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
 glibc and GLIBCXX, CXXABI and GCC version requirements
 
 usage:
-  cargo portable audit [--json] [--deny-absolute-rpath] [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
+  cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
 
+--recursive follows DT_NEEDED inside --sysroot only. Requires --target.
+Stage the input under that root to use its $ORIGIN search paths.
 --json writes one array of per-file reports to stdout, even on check failures.
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
 --target fails, listing the offending symbols, when a file needs a newer
@@ -153,6 +157,7 @@ enum CliAction {
     },
     Audit {
         target: Option<Target>,
+        sysroot: Option<PathBuf>,
         json: bool,
         deny_absolute_rpath: bool,
         files: Vec<PathBuf>,
@@ -227,10 +232,11 @@ fn real_main() -> Result<ExitCode> {
         CliAction::Sysroot { targets } => run_sysroot(targets),
         CliAction::Audit {
             target,
+            sysroot,
             json,
             deny_absolute_rpath,
             files,
-        } => run_audit(target, json, deny_absolute_rpath, files),
+        } => run_audit(target, sysroot, json, deny_absolute_rpath, files),
         CliAction::FetchMacosSdk {
             version,
             catalog_url,
@@ -385,6 +391,8 @@ fn parse_sysroot(args: Vec<OsString>) -> Result<CliAction> {
 
 fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
     let mut target = None;
+    let mut recursive = false;
+    let mut sysroot = None;
     let mut json = false;
     let mut deny_absolute_rpath = false;
     let mut files = Vec::new();
@@ -392,6 +400,15 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
     while let Some(a) = it.next() {
         let spec = if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(AUDIT_USAGE));
+        } else if a == "--recursive" {
+            recursive = true;
+            continue;
+        } else if a == "--sysroot" {
+            sysroot = Some(PathBuf::from(it.next().context("--sysroot needs a value")?));
+            continue;
+        } else if let Some(v) = strip_os_prefix(&a, "--sysroot=") {
+            sysroot = Some(PathBuf::from(v));
+            continue;
         } else if a == "--json" {
             json = true;
             continue;
@@ -417,11 +434,18 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
         }
         target = Some(t);
     }
+    if recursive && (sysroot.is_none() || target.is_none()) {
+        bail!("audit --recursive requires --sysroot and --target");
+    }
+    if !recursive && sysroot.is_some() {
+        bail!("audit --sysroot requires --recursive");
+    }
     if files.is_empty() {
         bail!("pass a file to audit\n\n{AUDIT_USAGE}");
     }
     Ok(CliAction::Audit {
         target,
+        sysroot,
         json,
         deny_absolute_rpath,
         files,
@@ -952,12 +976,18 @@ fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
 
 fn run_audit(
     target: Option<Target>,
+    sysroot: Option<PathBuf>,
     json: bool,
     deny_absolute_rpath: bool,
     files: Vec<PathBuf>,
 ) -> Result<ExitCode> {
     use serde_json::json;
 
+    let resolver = sysroot
+        .as_deref()
+        .zip(target.as_ref())
+        .map(|(root, target)| audit_elf::Resolver::new(root, target))
+        .transpose()?;
     let mut reports = Vec::new();
     let mut failed = Vec::new();
     for file in &files {
@@ -981,18 +1011,14 @@ fn run_audit(
         }
         let mut errors = Vec::new();
         if deny_absolute_rpath {
-            for (tag, paths) in audit.search_paths() {
-                for entry in paths.iter().filter(|p| p.starts_with('/')) {
-                    errors.push(format!("absolute {tag} entry: {entry}"));
-                }
-            }
+            errors.extend(audit_elf::absolute_paths(&audit));
         }
         if let Some(target) = &target {
             match audit.check(target) {
                 Err(e) if json => errors.push(e.to_string()),
                 Err(e) => return Err(e.context(path)),
                 Ok(exceeding) => {
-                    if !json {
+                    if !json && (resolver.is_none() || !exceeding.is_empty()) {
                         print_glibc_check(target, &exceeding);
                     }
                     if !exceeding.is_empty() {
@@ -1001,15 +1027,35 @@ fn run_audit(
                 }
             }
         }
+        if !json && !errors.is_empty() {
+            failed.push(format!("{path} {}", errors.join("; ")));
+        }
+        let mut dependencies = Vec::new();
+        if let Some(resolver) = &resolver {
+            for dep in resolver.walk(file, &audit, deny_absolute_rpath) {
+                let chain = dep.chain.join(" -> ");
+                let diagnostics = dep.errors.iter().map(|e| format!("{chain}: {e}"));
+                if json {
+                    errors.extend(diagnostics);
+                    dependencies.push(dep.json());
+                } else {
+                    failed.extend(diagnostics);
+                    if let (Some(child), Some(path)) = (dep.audit, dep.path) {
+                        print!("{chain} ({path}):\n{child}");
+                    }
+                }
+            }
+        }
         if json {
             let mut report = audit.json();
+            if resolver.is_some() {
+                report["dependencies"] = dependencies.into();
+            }
             report["file"] = json!(path);
             report["target"] = json!(target.as_ref().map(ToString::to_string));
             report["ok"] = json!(errors.is_empty());
             report["errors"] = json!(errors);
             reports.push(report);
-        } else if !errors.is_empty() {
-            failed.push(format!("{path} {}", errors.join("; ")));
         }
     }
     if json {
@@ -1391,6 +1437,15 @@ mod tests {
 
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn recursive_audit_requires_an_explicit_target_and_root() {
+        let target = "--target=aarch64-unknown-linux-gnu.2.17";
+        assert!(parse_audit(os(&["--recursive", target, "app"])).is_err());
+        assert!(parse_audit(os(&["--recursive", "--sysroot=root", "app"])).is_err());
+        assert!(parse_audit(os(&[target, "--sysroot=root", "app"])).is_err());
+        assert!(parse_audit(os(&["--recursive", target, "--sysroot=root", "app"])).is_ok());
     }
 
     #[test]

@@ -308,6 +308,189 @@ fn linux_glibc_headers_interp_verneed_and_build_id() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn audit_recursive_elf() {
+    use cargo_portable::{Target, Toolchain, cross_sysroot::clang};
+    use serde_json::{Value, json};
+    use std::os::unix::fs::symlink;
+
+    let pin = "aarch64-unknown-linux-gnu.2.17";
+    let newer = "aarch64-unknown-linux-gnu.2.34";
+    let Ok(cc) = clang::find(&Target::parse(pin).unwrap()) else {
+        eprintln!("skipping recursive ELF audit: no clang or zig");
+        return;
+    };
+    let tools = Toolchain::detect().unwrap();
+    let dir = TempDir::new("audit-recursive");
+    let host = dir.path();
+    let root = host.join("root");
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::create_dir_all(root.join("private")).unwrap();
+    let build = |output: &str, src: &str, args: &[&str]| {
+        fs::write(host.join("input.c"), src).unwrap();
+        assert!(
+            cc.command()
+                .current_dir(host)
+                .args(["--target=aarch64-linux-gnu", "-fPIC", "-c", "input.c"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            tools
+                .lld("gnu")
+                .current_dir(host)
+                .args(["-o", output, "input.o"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    fs::write(
+        host.join("versions"),
+        "GLIBC_2.17 { global: old*; }; GLIBC_2.34 { global: recent*; };",
+    )
+    .unwrap();
+    let leaf = "int recent(void) { return 1; }";
+    build(
+        "root/private/libleaf.so",
+        leaf,
+        &[
+            "-shared",
+            "-soname",
+            "libleaf.so",
+            "--version-script=versions",
+        ],
+    );
+    build(
+        "root/private/libbridge.so",
+        "extern int recent(void); int old(void) { return recent(); }",
+        &[
+            "-shared",
+            "-soname",
+            "libbridge.so",
+            "--version-script=versions",
+            "root/private/libleaf.so",
+        ],
+    );
+    // Close a cycle, and put compatible decoys on the host search path.
+    build(
+        "root/private/libleaf.so",
+        leaf,
+        &[
+            "-shared",
+            "-soname",
+            "libleaf.so",
+            "--version-script=versions",
+            "root/private/libbridge.so",
+        ],
+    );
+    build("libbridge.so", "int old(void) { return 0; }", &["-shared"]);
+    fs::copy(host.join("libbridge.so"), host.join("libleaf.so")).unwrap();
+    let app = root.join("bin/app");
+    let link = |tags: &str| {
+        build(
+            "root/bin/app",
+            "extern int old(void); int _start(void) { return old(); }",
+            &[
+                tags,
+                "-rpath",
+                "${ORIGIN}/../private",
+                "root/private/libbridge.so",
+            ],
+        )
+    };
+    let run = |target: &str, json: bool| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.env("LD_LIBRARY_PATH", host)
+            .current_dir(host)
+            .args([
+                "portable",
+                "audit",
+                "--recursive",
+                "--target",
+                target,
+                "--sysroot",
+            ])
+            .arg(&root);
+        if json {
+            cmd.arg("--json");
+        }
+        cmd.arg(&app).output().unwrap()
+    };
+    link("--disable-new-dtags");
+    assert!(audit(pin, &app).0);
+    let out = run(pin, true);
+    assert!(!out.status.success());
+    let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let report = &reports[0];
+    assert_eq!(report["min_glibc"], "2.17");
+    assert_eq!(report["ok"], false);
+    let deps = report["dependencies"].as_array().unwrap();
+    assert_eq!(deps.len(), 2);
+    assert_eq!(deps[0]["min_glibc"], "2.34");
+    assert_eq!(deps[0]["ok"], false);
+    assert_eq!(deps[1]["needed"], json!(["libbridge.so"]));
+    assert!(String::from_utf8_lossy(&run(pin, false).stderr).contains("recent@GLIBC_2.34"));
+    assert!(run(newer, false).status.success());
+
+    // RUNPATH finds the bridge but cannot find its child. Neither the
+    // working directory nor LD_LIBRARY_PATH may supply the missing leaf.
+    link("--enable-new-dtags");
+    let out = run(newer, true);
+    assert!(!out.status.success());
+    let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let missing = &reports[0]["dependencies"][1];
+    assert_eq!(missing["chain"], json!([app, "libbridge.so", "libleaf.so"]));
+    assert!(missing["path"].is_null());
+    assert!(
+        String::from_utf8_lossy(&run(newer, false).stderr)
+            .contains("app -> libbridge.so -> libleaf.so: not found")
+    );
+
+    let lib = root.join("usr/lib/aarch64-linux-gnu");
+    fs::create_dir_all(&lib).unwrap();
+    let alias = lib.join("libleaf.so");
+    for escape in [
+        host.join("libleaf.so"),
+        PathBuf::from("../../../../libleaf.so"),
+    ] {
+        symlink(escape, &alias).unwrap();
+        assert!(!run(newer, false).status.success());
+        fs::remove_file(&alias).unwrap();
+    }
+    symlink("/private/libleaf.so", &alias).unwrap();
+    assert!(run(newer, true).status.success());
+    let mut bytes = fs::read(root.join("private/libleaf.so")).unwrap();
+    bytes[18..20].copy_from_slice(&elf::EM_X86_64.to_le_bytes());
+    fs::write(root.join("private/libleaf.so"), bytes).unwrap();
+    let out = run(newer, false);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("libbridge.so -> libleaf.so: the file is x86_64")
+    );
+
+    // An absolute DT_NEEDED must not bypass the root even if that exact
+    // file exists on the host. Only its staged counterpart can satisfy it.
+    let absolute = host.join("libbridge.so");
+    build(
+        "root/bin/app",
+        "extern int old(void); int _start(void) { return old(); }",
+        &[absolute.to_str().unwrap()],
+    );
+    let out = run(pin, true);
+    assert!(!out.status.success());
+    let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports[0]["needed"], json!([absolute]));
+    let staged = root.join(absolute.strip_prefix("/").unwrap());
+    fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    fs::copy(absolute, staged).unwrap();
+    assert!(run(pin, false).status.success());
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn audit_elf_runtime_versions_and_search_paths() {
