@@ -10,6 +10,7 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{Context, Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 
+mod discovery;
 mod runner;
 
 const USAGE: &str = "\
@@ -18,6 +19,8 @@ cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [cargo args]
   cargo portable <other cargo subcommand> [subcommand words] --target <target> [args]
+  cargo portable targets [--json]
+  cargo portable doctor --target <target>
   cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
@@ -51,6 +54,21 @@ and libraries
 
 --bindgen also sets BINDGEN_EXTRA_CLANG_ARGS_<target> with the target and
 header pack flags for bindgen
+";
+
+const TARGETS_USAGE: &str = "List supported mappings and Rust standard library installation status
+
+usage:
+  cargo portable targets [--json]
+";
+
+const DOCTOR_USAGE: &str =
+    "Check build prerequisites without preparing a sysroot or downloading assets
+
+usage:
+  cargo portable doctor --target <target>
+
+Blockers return a nonzero exit status. Optional C/C++ tools do not.
 ";
 
 const SYSROOT_USAGE: &str = "\
@@ -154,6 +172,12 @@ enum CliAction {
     UsageError,
     Help(&'static str),
     Version,
+    Targets {
+        json: bool,
+    },
+    Doctor {
+        targets: Vec<Target>,
+    },
     Sysroot {
         targets: Vec<Target>,
     },
@@ -231,6 +255,8 @@ fn real_main() -> Result<ExitCode> {
             println!("cargo-portable {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
+        CliAction::Targets { json } => discovery::list(json),
+        CliAction::Doctor { targets } => discovery::doctor(&targets),
         CliAction::Sysroot { targets } => run_sysroot(targets),
         CliAction::Audit {
             target,
@@ -319,7 +345,13 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "-h" | "--help" => Ok(CliAction::Help(USAGE)),
         "help" => parse_help(args),
         "-V" | "--version" => Ok(CliAction::Version),
-        "sysroot" => parse_sysroot(args),
+        "targets" => match args.as_slice() {
+            [] => Ok(CliAction::Targets { json: false }),
+            [a] if a == "--json" => Ok(CliAction::Targets { json: true }),
+            [a] if a == "--help" || a == "-h" => Ok(CliAction::Help(TARGETS_USAGE)),
+            _ => bail!("unexpected arguments for `targets`\n\n{TARGETS_USAGE}"),
+        },
+        "sysroot" | "doctor" => parse_target_args(&cmd, args),
         "audit" => parse_audit(args),
         "fetch-macos-sdk" => parse_fetch_macos_sdk(args),
         "fetch-msvc-sdk" => parse_fetch_msvc_sdk(args),
@@ -354,6 +386,8 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
     match topic.as_str() {
         "env" => Ok(CliAction::Help(ENV_USAGE)),
+        "targets" => Ok(CliAction::Help(TARGETS_USAGE)),
+        "doctor" => Ok(CliAction::Help(DOCTOR_USAGE)),
         "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
         "audit" => Ok(CliAction::Help(AUDIT_USAGE)),
         "fetch-macos-sdk" => Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE)),
@@ -367,12 +401,17 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
     }
 }
 
-fn parse_sysroot(args: Vec<OsString>) -> Result<CliAction> {
+fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
+    let usage = if cmd == "doctor" {
+        DOCTOR_USAGE
+    } else {
+        SYSROOT_USAGE
+    };
     let mut specs = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
-            return Ok(CliAction::Help(SYSROOT_USAGE));
+            return Ok(CliAction::Help(usage));
         } else if a == "--target" {
             let v = it.next().context("--target needs a value")?;
             specs.push(os_to_utf8(&v, "--target")?);
@@ -380,7 +419,7 @@ fn parse_sysroot(args: Vec<OsString>) -> Result<CliAction> {
             specs.push(os_to_utf8(v, "--target")?);
         } else {
             bail!(
-                "unexpected argument `{}` for `sysroot`\n\n{SYSROOT_USAGE}",
+                "unexpected argument `{}` for `{cmd}`\n\n{usage}",
                 a.to_string_lossy()
             );
         }
@@ -388,8 +427,15 @@ fn parse_sysroot(args: Vec<OsString>) -> Result<CliAction> {
     if specs.is_empty() {
         bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
     }
+    if cmd == "doctor" && specs.len() != 1 {
+        bail!("pass exactly one --target to doctor");
+    }
     let (targets, _) = expand_targets(&specs)?;
-    Ok(CliAction::Sysroot { targets })
+    if cmd == "doctor" {
+        Ok(CliAction::Doctor { targets })
+    } else {
+        Ok(CliAction::Sysroot { targets })
+    }
 }
 
 fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
