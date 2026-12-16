@@ -200,7 +200,7 @@ pub fn fetch(version: Option<&str>, catalog_url: Option<&str>) -> Result<PathBuf
             }
         }
 
-        let agent = http_agent();
+        let agent = http_agent()?;
         for pkg in &candidates {
             match probe_sdk_version(&agent, &pkg.url) {
                 Ok(Some(probed)) if sdk_version_matches(&probed, want) => {
@@ -1792,7 +1792,7 @@ mod tests {
         );
         let candidates = filter_full_sdk_candidates(&pkgs);
         assert!(!candidates.is_empty());
-        let agent = http_agent();
+        let agent = http_agent().unwrap();
         let ver = probe_sdk_version(&agent, &candidates[0].url).unwrap();
         assert!(
             ver.as_deref().is_some_and(|v| v.contains('.')),
@@ -1812,7 +1812,7 @@ mod tests {
             .find(|p| p.package_name == "CLTools_macOSLMOS_SDK")
             .copied()
             .unwrap_or(candidates[0]);
-        let agent = http_agent();
+        let agent = http_agent().unwrap();
         let probed = probe_sdk_version(&agent, &pkg.url).unwrap().unwrap();
         let data = download::fetch(&pkg.url).unwrap();
         let out = temp_test_dir("live-extract");
