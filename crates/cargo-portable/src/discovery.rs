@@ -7,6 +7,38 @@ use cargo_portable::{Libc, Target, Toolchain, UNIVERSAL2, expand_targets};
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
+mod project;
+pub use project::Project;
+
+#[derive(Default)]
+struct Report {
+    target: Option<String>,
+    checks: Option<Vec<serde_json::Value>>,
+    blocked: bool,
+}
+
+impl Report {
+    fn add(&mut self, level: &str, check: &str, message: impl Into<String>) {
+        self.blocked |= level == "blocker";
+        let message = message.into();
+        if let Some(checks) = &mut self.checks {
+            checks.push(
+                json!({"target": self.target, "level": level, "check": check, "message": message}),
+            );
+        } else if matches!(check, "rust-lld" | "target" | "baseline") && level == "info" {
+            println!("{message}");
+        } else {
+            println!("[{level}] {message}");
+        }
+    }
+
+    fn required(&mut self, check: &str, result: Result<()>) {
+        if let Err(e) = result {
+            self.add("blocker", check, format!("{e:#}"));
+        }
+    }
+}
+
 fn baseline(t: &Target) -> Option<String> {
     match t.libc {
         Libc::Glibc(v) => Some(format!("glibc {v}")),
@@ -91,7 +123,7 @@ fn check_baseline(t: &Target) -> Result<()> {
     Ok(())
 }
 
-fn check_sdk(t: &Target) -> Result<()> {
+fn check_sdk(t: &Target, report: &mut Report) -> Result<()> {
     match t.libc {
         Libc::Msvc => {
             let root = msvc_sdk::locate(t)?;
@@ -103,7 +135,7 @@ fn check_sdk(t: &Target) -> Result<()> {
                     t.arch()
                 );
             }
-            println!("[ok] MSVC SDK: {}", root.display());
+            report.add("ok", "sdk", format!("MSVC SDK: {}", root.display()));
         }
         Libc::Darwin => match std::env::var_os("SDKROOT").map(PathBuf::from) {
             Some(root) => {
@@ -112,19 +144,19 @@ fn check_sdk(t: &Target) -> Result<()> {
                     "SDKROOT={} lacks usr/lib/libSystem.tbd; unset SDKROOT to use bundled stubs or point it to a macOS SDK",
                     root.display()
                 );
-                println!("[ok] macOS SDK: {}", root.display());
+                report.add("ok", "sdk", format!("macOS SDK: {}", root.display()));
             }
-            None => println!(
-                "[optional] Using bundled macOS stubs. For a full SDK, set SDKROOT to the path from `cargo portable fetch-macos-sdk`."
+            None => report.add("optional", "sdk",
+                "Using bundled macOS stubs. For a full SDK, set SDKROOT to the path from `cargo portable fetch-macos-sdk`."
             ),
         },
-        Libc::Mingw => println!("[info] The first build may download rust-mingw import libraries."),
+        Libc::Mingw => report.add("info", "sdk", "The first build may download rust-mingw import libraries."),
         _ => {}
     }
     Ok(())
 }
 
-fn check_cache() -> Result<()> {
+fn check_cache(report: &mut Report) -> Result<()> {
     let root = std::path::absolute(cache::root()?)?;
     for path in root.ancestors() {
         if !path.try_exists()? {
@@ -142,68 +174,99 @@ fn check_cache() -> Result<()> {
         } else {
             "not created yet"
         };
-        println!("[ok] Cache: {} ({state})", root.display());
+        report.add(
+            "ok",
+            "cache",
+            format!("Cache: {} ({state})", root.display()),
+        );
         return Ok(());
     }
     bail!("no accessible parent for {}", root.display())
 }
 
-fn check_clang(t: &Target) -> Result<()> {
+fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
     let c = clang::find(t)?;
-    println!("[optional] C/C++: {} ({})", c.exe.display(), c.version()?);
+    report.add(
+        "optional",
+        "clang",
+        format!("C/C++: {} ({})", c.exe.display(), c.version()?),
+    );
     if t.libc == Libc::Msvc {
-        println!("[optional] C++ uses the MSVC SDK");
+        report.add("optional", "clang", "C++ uses the MSVC SDK");
     } else {
-        println!("[optional] C++ pack: {}", c.libcxx_pack(t)?.name());
+        report.add(
+            "optional",
+            "clang",
+            format!("C++ pack: {}", c.libcxx_pack(t)?.name()),
+        );
     }
     Ok(())
 }
 
-pub fn doctor(targets: &[Target]) -> Result<ExitCode> {
-    let mut code = ExitCode::SUCCESS;
-    let mut check = |result: Result<()>| {
-        if let Err(e) = result {
-            println!("[blocker] {e:#}");
-            code = ExitCode::FAILURE;
-        }
+pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Result<ExitCode> {
+    let mut report = Report {
+        checks: json.then(Vec::new),
+        ..Report::default()
     };
+    if targets.len() > 1 && project.is_some_and(|p| p.prefix.is_some()) {
+        report.add(
+            "warning",
+            "native-prefix",
+            "--native-prefix requires a single build target; check each architecture separately",
+        );
+    }
     let tc = Toolchain::detect_read_only();
     match &tc {
         Ok(tc) => {
-            println!(
-                "[ok] rustc {} ({}), sysroot: {}",
-                tc.release,
-                tc.host,
-                tc.sysroot.display()
+            report.add(
+                "ok",
+                "rustc",
+                format!(
+                    "rustc {} ({}), sysroot: {}",
+                    tc.release,
+                    tc.host,
+                    tc.sysroot.display()
+                ),
             );
             let lld = tc.rust_lld();
-            println!("rust-lld: {}", lld.display());
-            check(
+            report.add("info", "rust-lld", format!("rust-lld: {}", lld.display()));
+            report.required(
+                "rust-lld",
                 toolchain::run(tc.lld("gnu").arg("--version"))
                     .context("cannot run rust-lld; reinstall the selected Rust toolchain"),
             );
         }
-        Err(e) => check(Err(anyhow::anyhow!(
-            "install the selected Rust toolchain or fix RUSTC: {e:#}"
-        ))),
+        Err(e) => report.add(
+            "blocker",
+            "rustc",
+            format!("install the selected Rust toolchain or fix RUSTC: {e:#}"),
+        ),
     }
-    check(check_cache().context("set CARGO_PORTABLE_CACHE_DIR to a writable directory"));
+    let cache =
+        check_cache(&mut report).context("set CARGO_PORTABLE_CACHE_DIR to a writable directory");
+    report.required("cache", cache);
     for t in targets {
-        println!("Target: {t} (clang: {})", t.clang_triple());
+        report.target = Some(t.to_string());
+        report.add(
+            "info",
+            "target",
+            format!("Target: {t} (clang: {})", t.clang_triple()),
+        );
         if !Target::supported_triples().any(|s| s == t.triple) {
-            check(Err(anyhow::anyhow!(
-                "unsupported mapping `{t}`; see `cargo portable targets`"
-            )));
+            report.add(
+                "blocker",
+                "target",
+                format!("unsupported mapping `{t}`; see `cargo portable targets`"),
+            );
             continue;
         }
         if let Some(base) = baseline(t) {
-            println!("Deployment baseline: {base}");
-            check(check_baseline(t));
+            report.add("info", "baseline", format!("Deployment baseline: {base}"));
+            report.required("baseline", check_baseline(t));
         }
         if let Ok(tc) = &tc {
             let lib = tc.target_libdir(&t.triple);
-            check(tc.check_target_installed(&t.triple).and_then(|()| {
-                println!("[ok] Rust standard library: {}", lib.display());
+            let installed = tc.check_target_installed(&t.triple).and_then(|()| {
                 if matches!(t.libc, Libc::Musl | Libc::Wasi) {
                     ensure!(
                         lib.join("self-contained/libc.a").is_file(),
@@ -212,14 +275,36 @@ pub fn doctor(targets: &[Target]) -> Result<ExitCode> {
                     );
                 }
                 Ok(())
-            }));
+            });
+            match installed {
+                Ok(()) => report.add(
+                    "ok",
+                    "rust-std",
+                    format!("Rust standard library: {}", lib.display()),
+                ),
+                Err(e) => report.add("blocker", "rust-std", format!("{e:#}")),
+            }
         }
-        check(check_sdk(t));
-        if let Err(e) = check_clang(t) {
-            println!(
-                "[optional] {e:#}; for native dependencies set CLANG to a working clang or zig"
+        let sdk = check_sdk(t, &mut report);
+        report.required("sdk", sdk);
+        if let Err(e) = check_clang(t, &mut report) {
+            report.add(
+                "optional",
+                "clang",
+                format!("{e:#}; for native dependencies set CLANG to a working clang or zig"),
             );
         }
+        if let Some(project) = project {
+            let native = tc.as_ref().is_ok_and(|tc| tc.host == t.triple);
+            project.check(t, native, &mut report);
+        }
     }
-    Ok(code)
+    if let Some(checks) = report.checks {
+        println!("{}", json!({"ok": !report.blocked, "checks": checks}));
+    }
+    Ok(if report.blocked {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }

@@ -12,6 +12,8 @@ pub mod pe;
 mod pkg_config;
 pub mod wrapper;
 
+pub use pkg_config::{find_real as find_pkg_config, libdir as pkg_config_libdir};
+
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -143,7 +145,8 @@ pub fn run_cc_with_native_prefix(
     cc::run(&config, args, cxx)
 }
 
-fn resolve_native_prefix(p: &Path) -> Result<PathBuf> {
+/// Validate and absolutize a prefix as the build wrappers do.
+pub fn resolve_native_prefix(p: &Path) -> Result<PathBuf> {
     anyhow::ensure!(
         p.is_dir(),
         "--native-prefix is not a directory: {}",
@@ -544,7 +547,7 @@ fn join_bindgen_args(args: &[String]) -> String {
 }
 
 /// In pkg-config-rs and cmake-rs lookup order.
-fn target_env_keys(key: &str, target: &Target, native: bool) -> [String; 4] {
+pub fn target_env_keys(key: &str, target: &Target, native: bool) -> [String; 4] {
     let kind = if native { "HOST" } else { "TARGET" };
     [
         format!("{key}_{}", target.triple),
