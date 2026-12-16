@@ -426,12 +426,9 @@ fn join_bindgen_args(args: &[String]) -> String {
         .join(" ")
 }
 
-/// Target-scoped `pkg-config` environment guards for cross-compilation.
-///
-/// Stops `pkg-config` from falling back to host `/usr/lib/pkgconfig` and
-/// leaking host headers/libraries unless the build targets the host triple or
-/// the user already configured `pkg-config` via target-specific or global env
-/// variables.
+/// Keep host libraries out of cross builds and pinned glibc sysroots.
+/// Even on the host triple, glibc builds use the pack's headers, so finding
+/// a system library can leave its consumers without the matching headers.
 fn pkg_config_env_for_target(
     host: &str,
     target: &Target,
@@ -439,30 +436,33 @@ fn pkg_config_env_for_target(
     wrapper_dir: &Path,
     is_env_set: impl Fn(&str) -> bool,
 ) -> Vec<(String, String)> {
-    if target.triple == host {
+    let native = target.triple == host;
+    if native && !matches!(target.libc, Libc::Glibc(_)) {
         return Vec::new();
     }
     let lower = target.triple.replace('-', "_");
-    let libdir_key = format!("PKG_CONFIG_LIBDIR_{lower}");
-    let path_key = format!("PKG_CONFIG_PATH_{lower}");
-    let sysroot_key = format!("PKG_CONFIG_SYSROOT_DIR_{lower}");
-    let user_configured = [
-        libdir_key.as_str(),
-        path_key.as_str(),
-        sysroot_key.as_str(),
+    // Respect all four spellings that pkg-config-rs checks for each setting.
+    let kind = if native { "HOST" } else { "TARGET" };
+    for key in [
         "PKG_CONFIG_LIBDIR",
         "PKG_CONFIG_PATH",
         "PKG_CONFIG_SYSROOT_DIR",
-    ]
-    .into_iter()
-    .any(is_env_set);
-    if user_configured {
-        return Vec::new();
+    ] {
+        if is_env_set(&format!("{key}_{}", target.triple))
+            || is_env_set(&format!("{key}_{lower}"))
+            || is_env_set(&format!("{kind}_{key}"))
+            || is_env_set(key)
+        {
+            return Vec::new();
+        }
     }
     let root = sysroot.unwrap_or(wrapper_dir);
     vec![
-        (sysroot_key, root.display().to_string()),
-        (libdir_key, String::new()),
+        (
+            format!("PKG_CONFIG_SYSROOT_DIR_{lower}"),
+            root.display().to_string(),
+        ),
+        (format!("PKG_CONFIG_LIBDIR_{lower}"), String::new()),
     ]
 }
 
@@ -878,9 +878,37 @@ mod tests {
         let sysroot = Path::new("/cache/sysroot");
         let wrapper_dir = Path::new("/target/cargo-portable/aarch64-unknown-linux-gnu.2.17");
 
-        // Host builds do not get pkg-config guards.
+        // The host triple still uses a generated glibc sysroot, even when
+        // the caller leaves the glibc version at its default.
+        for spec in [host, "x86_64-unknown-linux-gnu.2.17"] {
+            let target = Target::parse(spec).unwrap();
+            assert_eq!(
+                pkg_config_env_for_target(host, &target, Some(sysroot), wrapper_dir, |_| false),
+                vec![
+                    (
+                        "PKG_CONFIG_SYSROOT_DIR_x86_64_unknown_linux_gnu".into(),
+                        "/cache/sysroot".into()
+                    ),
+                    (
+                        "PKG_CONFIG_LIBDIR_x86_64_unknown_linux_gnu".into(),
+                        String::new()
+                    ),
+                ]
+            );
+        }
+        for key in [
+            "HOST_PKG_CONFIG_PATH",
+            "PKG_CONFIG_LIBDIR_x86_64-unknown-linux-gnu",
+        ] {
+            assert!(
+                pkg_config_env_for_target(host, &host_target, Some(sysroot), wrapper_dir, |k| k
+                    == key)
+                .is_empty()
+            );
+        }
+        let mac = Target::parse("aarch64-apple-darwin").unwrap();
         assert!(
-            pkg_config_env_for_target(host, &host_target, Some(sysroot), wrapper_dir, |_| false)
+            pkg_config_env_for_target(&mac.triple, &mac, Some(sysroot), wrapper_dir, |_| false)
                 .is_empty()
         );
 

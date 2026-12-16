@@ -356,7 +356,7 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
             rendered.join(" ")
         );
     }
-    exec_lld(cmd)
+    exec_lld(cmd, config)
 }
 
 /// A clang command for the target. With a macOS SDK from `SDKROOT`, the
@@ -539,7 +539,7 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     }
     if lld_args.iter().map(|a| a.len() + 1).sum::<usize>() < 4096 {
         cmd.args(lld_args);
-        return exec_lld(cmd);
+        return exec_lld(cmd, config);
     }
     // Windows limits a command line to 32K characters, which a link line
     // easily exceeds, so pass long ones in a response file.
@@ -563,7 +563,7 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     std::fs::write(&rsp, link::response_file(rest, windows_quoting))
         .with_context(|| format!("failed to write {}", rsp.display()))?;
     cmd.arg(format!("@{}", rsp.display()));
-    let code = exec_lld(cmd);
+    let code = exec_lld(cmd, config);
     let _ = std::fs::remove_file(&rsp);
     code
 }
@@ -579,7 +579,19 @@ fn is_lto_bitcode_error(stderr: &str) -> bool {
         || stderr.contains("Malformed block")
 }
 
-fn exec_lld(mut cmd: Command) -> Result<ExitCode> {
+fn is_macos_sdk_error(stderr: &str) -> bool {
+    stderr.lines().any(|line| {
+        // The generated SDK aliases libiconv to libSystem, so -liconv
+        // resolves but the actual iconv symbols can still be missing.
+        line.contains("framework not found for -framework ")
+            || line.ends_with("library not found for -lobjc")
+            || line.ends_with("undefined symbol: _iconv")
+            || line.ends_with("undefined symbol: _iconv_open")
+            || line.ends_with("undefined symbol: _iconv_close")
+    })
+}
+
+fn exec_lld(mut cmd: Command, config: &Config) -> Result<ExitCode> {
     let mut child = cmd
         .stderr(Stdio::piped())
         .spawn()
@@ -594,11 +606,24 @@ fn exec_lld(mut cmd: Command) -> Result<ExitCode> {
     if !stderr.is_empty() {
         let _ = std::io::stderr().write_all(&stderr);
     }
-    if !status.success() && is_lto_bitcode_error(&String::from_utf8_lossy(&stderr)) {
-        eprintln!(
-            "cargo-portable: note: LTO link failed while reading LLVM bitcode; \
-             ensure clang and rustc use compatible LLVM versions (or disable C/C++ -flto)"
-        );
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
+        if is_lto_bitcode_error(&stderr) {
+            eprintln!(
+                "cargo-portable: note: LTO link failed while reading LLVM bitcode; \
+                 ensure clang and rustc use compatible LLVM versions (or disable C/C++ -flto)"
+            );
+        }
+        if config.target.libc == Libc::Darwin
+            && config.sdkroot.is_none()
+            && is_macos_sdk_error(&stderr)
+        {
+            eprintln!(
+                "cargo-portable: note: the default macOS SDK only provides libSystem. \
+                 Set SDKROOT to a full macOS SDK and retry. \
+                 To download one, run `cargo portable fetch-macos-sdk` and use the path it prints."
+            );
+        }
     }
     Ok(ExitCode::from(
         status.code().unwrap_or(1).clamp(0, 255) as u8

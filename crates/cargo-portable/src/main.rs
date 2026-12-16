@@ -971,7 +971,7 @@ fn run_cargo(
         }
         // Without the target's headers, bindgen parses the host's
         // /usr/include, so cross builds get them whenever bindgen may run.
-        // The host triple keeps its own headers, as the pkg-config guard does.
+        // On the host triple, bindgen keeps its own header search paths.
         None if targets.iter().any(|t| t.triple != tc.host)
             && lockfile_may_have_bindgen(workspace.as_deref())? =>
         {

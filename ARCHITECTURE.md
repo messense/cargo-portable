@@ -59,10 +59,10 @@ with `--bindgen`), plus `PATH` for cross tools. Build commands export
 `BINDGEN_EXTRA_CLANG_ARGS_<t>` for cross targets when the
 workspace's `Cargo.lock` lists `bindgen` or does not exist yet (its header pack
 download would otherwise run on every pure Rust build); `CARGO_PORTABLE_BINDGEN`
-forces it on (`1`) or off (`0`). On cross targets where the
-target triple differs from the host, `cargo-portable` scopes `pkg-config`
-variables so crates calling `pkg-config` do not pick up host libraries unless
-the user set explicit target `PKG_CONFIG_*` overrides. Build scripts and proc
+forces it on (`1`) or off (`0`). Cross targets and glibc targets matching
+the host get target-scoped `PKG_CONFIG_LIBDIR` and `PKG_CONFIG_SYSROOT_DIR`
+so `pkg-config` cannot select host libraries outside the sysroot. Explicit
+search path or sysroot settings take precedence. Build scripts and proc
 macros keep using the host toolchain, and user `RUSTFLAGS` / `.cargo/config.toml`
 settings remain intact.
 
