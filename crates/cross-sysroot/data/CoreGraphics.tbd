@@ -1,0 +1,38 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ _CGColorSpaceCreateDeviceGray,
+               _CGColorSpaceCreateDeviceRGB,
+               _CGColorSpaceCreateWithName,
+               _CGColorSpaceRelease,
+               _CGDataProviderCopyData,
+               _CGDataProviderRelease,
+               _CGDisplayBounds,
+               _CGDisplayIsBuiltin,
+               _CGDisplayIsMain,
+               _CGDisplayPixelsHigh,
+               _CGDisplayPixelsWide,
+               _CGDisplayScreenSize,
+               _CGEventCreate,
+               _CGEventCreateKeyboardEvent,
+               _CGEventCreateMouseEvent,
+               _CGEventGetLocation,
+               _CGEventPost,
+               _CGGetActiveDisplayList,
+               _CGGetOnlineDisplayList,
+               _CGImageGetDataProvider,
+               _CGImageGetHeight,
+               _CGImageGetWidth,
+               _CGImageRelease,
+               _CGImageRetain,
+               _CGMainDisplayID,
+               _CGPointZero,
+               _CGRectContainsPoint,
+               _CGRectIntersectsRect,
+               _CGRectZero,
+               _CGSizeZero,
+               _kCGColorSpaceSRGB ]
+...

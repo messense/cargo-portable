@@ -34,7 +34,7 @@ fn freebsd_system_libs() {
 
 fn main() {
     #[cfg(target_os = "macos")]
-    core_foundation();
+    macos_frameworks();
     let h = std::thread::spawn(|| std::env::args().count());
     let n = h.join().unwrap();
     #[cfg(target_os = "freebsd")]
@@ -47,21 +47,47 @@ fn main() {
 }
 
 #[cfg(target_os = "macos")]
-fn core_foundation() {
+fn macos_frameworks() {
     use std::ffi::c_void;
 
+    #[link(name = "AppKit", kind = "framework")]
+    #[link(name = "CoreGraphics", kind = "framework")]
     #[link(name = "CoreFoundation", kind = "framework")]
+    #[link(name = "CoreServices", kind = "framework")]
+    #[link(name = "Foundation", kind = "framework")]
+    #[link(name = "IOKit", kind = "framework")]
+    #[link(name = "OpenDirectory", kind = "framework")]
+    #[link(name = "Security", kind = "framework")]
+    #[link(name = "SystemConfiguration", kind = "framework")]
+    #[link(name = "objc")]
     unsafe extern "C" {
+        static NSAppKitVersionNumber: f64;
+        static CGPointZero: [f64; 2];
         static kCFBooleanTrue: *const c_void;
         fn CFBooleanGetValue(value: *const c_void) -> u8;
         fn CFTimeZoneCopySystem() -> *const c_void;
         fn CFRelease(value: *const c_void);
+        fn FSEventsGetCurrentEventId() -> u64;
+        #[link_name = "OBJC_CLASS_$_NSString"]
+        static string_class: u8;
+        fn objc_getClass(name: *const std::ffi::c_char) -> *const c_void;
+        static kIOMasterPortDefault: u32;
+        static kODRecordTypeUsers: *const c_void;
+        fn SecCertificateGetTypeID() -> usize;
+        fn SCDynamicStoreGetTypeID() -> usize;
     }
 
     unsafe {
+        assert!(NSAppKitVersionNumber > 0.0);
+        assert_eq!(CGPointZero, [0.0, 0.0]);
         assert_ne!(CFBooleanGetValue(kCFBooleanTrue), 0);
         let zone = CFTimeZoneCopySystem();
         assert!(!zone.is_null());
         CFRelease(zone);
+        FSEventsGetCurrentEventId();
+        assert_eq!(objc_getClass(c"NSString".as_ptr()), (&raw const string_class).cast());
+        assert_eq!(kIOMasterPortDefault, 0);
+        assert!(!kODRecordTypeUsers.is_null());
+        assert_ne!(SecCertificateGetTypeID(), SCDynamicStoreGetTypeID());
     }
 }

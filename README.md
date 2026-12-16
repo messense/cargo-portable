@@ -197,7 +197,7 @@ a note. mold and wild cannot link LLVM bitcode, so cross-language LTO
 | `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]`, `armv5te-unknown-linux-gnueabi[.<glibc>]` | glibc 2.17 to 2.44 |
 | `riscv64gc-unknown-linux-gnu[.<glibc>]`, `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.29 / 2.36 to 2.44 |
 | `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | Static linking via rustup's self-contained musl; shared libraries and `-crt-static` binaries link dynamically |
-| `{x86_64,aarch64}-apple-darwin` | `libSystem` and a [CoreFoundation subset](#macos-frameworks); set `SDKROOT` for other frameworks |
+| `{x86_64,aarch64}-apple-darwin` | `libSystem` and [common framework stubs](#macos-frameworks); set `SDKROOT` for a full SDK |
 | `universal2-apple-darwin` | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/` |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org`; `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool` |
 | `{x86_64,aarch64,i686}-pc-windows-msvc` | Needs Microsoft's Visual C++ runtime and Windows SDK, which `cargo portable fetch-msvc-sdk` downloads from Microsoft (see [Windows MSVC](#windows-msvc)) |
@@ -278,15 +278,15 @@ a real macOS SDK in `SDKROOT`.
 
 ## macOS frameworks
 
-Darwin targets use a generated SDK by default, even on macOS hosts. It links
-`libSystem` and the CoreFoundation functions and globals declared by
-[`core-foundation-sys` 0.8.7](https://docs.rs/core-foundation-sys/0.8.7/).
-For example, `iana-time-zone` works without Xcode. The stub is for linking
-only: macOS provides the implementation at runtime.
+Darwin targets use a generated SDK by default, even on macOS hosts. In
+addition to `libSystem`, it includes link stubs for selected APIs in
+AppKit, CoreFoundation, CoreGraphics, CoreServices (FSEvents), Foundation, IOKit, OpenDirectory,
+Security, SystemConfiguration, `libobjc` and `libiconv`. This lets crates
+such as `ctrlc`, `notify` and `rustls-native-certs` link without Xcode.
+macOS provides the implementations at runtime.
 
-For other CoreFoundation symbols, other frameworks such as `Security` or
-`Foundation`, or C code that includes framework headers, set `SDKROOT` to
-a full macOS SDK:
+For missing symbols, other frameworks such as Metal, or code that includes
+framework headers, set `SDKROOT` to a full macOS SDK:
 
 ```sh
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \

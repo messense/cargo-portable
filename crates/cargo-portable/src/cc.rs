@@ -581,15 +581,17 @@ fn is_lto_bitcode_error(stderr: &str) -> bool {
 
 fn is_macos_sdk_error(stderr: &str) -> bool {
     stderr.lines().any(|line| {
-        // The generated SDK aliases libiconv to libSystem, so -liconv
-        // resolves but the actual iconv symbols can still be missing.
+        if let Some((_, symbol)) = line.split_once("undefined symbol: _") {
+            // A framework stub can resolve even if it lacks a particular API.
+            return [
+                "CF", "kCF", "Sec", "kSec", "SC", "kSC", "IO", "kIO", "FSEvent", "NS", "OBJC_",
+                "objc_", "OD", "kOD", "iconv", "CG", "kCG",
+            ]
+            .iter()
+            .any(|prefix| symbol.starts_with(prefix));
+        }
         line.contains("framework not found for -framework ")
-            || line.contains("undefined symbol: _CF")
-            || line.contains("undefined symbol: _kCF")
             || line.ends_with("library not found for -lobjc")
-            || line.ends_with("undefined symbol: _iconv")
-            || line.ends_with("undefined symbol: _iconv_open")
-            || line.ends_with("undefined symbol: _iconv_close")
     })
 }
 
@@ -621,7 +623,7 @@ fn exec_lld(mut cmd: Command, config: &Config) -> Result<ExitCode> {
             && is_macos_sdk_error(&stderr)
         {
             eprintln!(
-                "cargo-portable: note: the default macOS SDK provides libSystem and a subset of CoreFoundation. \
+                "cargo-portable: note: the default macOS SDK provides libSystem and a subset of common framework APIs. \
                  Set SDKROOT to a full macOS SDK and retry. \
                  To download one, run `cargo portable fetch-macos-sdk` and use the path it prints."
             );

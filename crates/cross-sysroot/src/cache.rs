@@ -45,8 +45,17 @@ pub fn entry(key: &str, build: impl FnOnce(&Path) -> Result<()>) -> Result<PathB
 
 /// A short hex digest of `data`.
 pub fn hash(data: &[u8]) -> String {
+    hash_parts([data])
+}
+
+pub(crate) fn hash_parts<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(data)
+    let mut digest = Sha256::new();
+    for part in parts {
+        digest.update(part);
+    }
+    digest
+        .finalize()
         .iter()
         .take(6)
         .map(|b| format!("{b:02x}"))
