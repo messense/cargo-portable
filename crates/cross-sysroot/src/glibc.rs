@@ -212,16 +212,14 @@ fn stub_asm(abi: &Abilists, syms: &LibSymbols, is_libc: bool, ptr64: bool) -> St
     s
 }
 
-/// Build a complete glibc sysroot for `target` into `out`.
-pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
+/// Check the requested glibc against the embedded ABI and Rust's minimum.
+pub fn check_version(target: &Target) -> Result<()> {
+    version_index(&Abilists::parse(ABILISTS)?, target).map(|_| ())
+}
+
+fn version_index(abi: &Abilists<'_>, target: &Target) -> Result<usize> {
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;
-    let abi = Abilists::parse(ABILISTS)?;
-    let ti = abi
-        .targets
-        .iter()
-        .position(|t| *t == arch.abilists)
-        .with_context(|| format!("`{}` is not in abilists", arch.abilists))?;
     let Some(tv) = abi.versions.iter().position(|v| *v == want) else {
         let list: Vec<_> = abi.versions.iter().map(|v| v.to_string()).collect();
         bail!(
@@ -236,6 +234,20 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             target.triple
         );
     }
+    Ok(tv)
+}
+
+/// Build a complete glibc sysroot for `target` into `out`.
+pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
+    let arch = target.gnu_arch()?;
+    let want = target.glibc().context("not a glibc target")?;
+    let abi = Abilists::parse(ABILISTS)?;
+    let ti = abi
+        .targets
+        .iter()
+        .position(|t| *t == arch.abilists)
+        .with_context(|| format!("`{}` is not in abilists", arch.abilists))?;
+    let tv = version_index(&abi, target)?;
 
     let work_dir = out.join("work");
     let work = work_dir.as_path();
