@@ -38,8 +38,8 @@ impl Pack {
 /// cc-rs's `-lc++` is enough) and `libc++abi.a`.
 pub fn prepare(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
     let pack = clang.libcxx_pack(target)?;
-    let dir = data::part(pack.name())?;
-    let libc = data::part(target.pack_part())?;
+    let dir = data::part_for(target, pack.name())?;
+    let libc = data::part_for(target, target.pack_part())?;
     let key = format!(
         "{}/{}-{}-{}-{}-{}",
         pack.name(),

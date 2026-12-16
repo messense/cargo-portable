@@ -1087,6 +1087,28 @@ fn linux_glibc_links_with_mold_and_wild() {
     }
 }
 
+#[test]
+fn offline_sdk_fetches_stop_before_http_and_keep_the_license_prompt() {
+    let tmp = TempDir::new("offline-sdk");
+    let error = |args: &[&str]| {
+        let out = Command::new(cargo_portable_bin())
+            .args(args)
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{args:?}");
+        assert!(!stderr.contains("cargo-portable: downloading"), "{stderr}");
+        stderr
+    };
+    assert!(error(&["fetch-msvc-sdk"]).contains("--accept-license"));
+    for command in ["fetch-msvc-sdk", "fetch-macos-sdk"] {
+        let stderr = error(&[command, "--list"]);
+        assert!(stderr.contains("offline mode"), "{stderr}");
+    }
+}
+
 /// `env` outside a project keeps wrappers in the cache directory. A second
 /// run with another `SDKROOT` must get its own wrappers and leave the first
 /// shell's config alone.

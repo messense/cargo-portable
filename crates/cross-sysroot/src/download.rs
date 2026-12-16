@@ -8,11 +8,18 @@ use anyhow::{Context, Result, bail};
 
 use crate::toolchain::Toolchain;
 
+pub(crate) fn offline() -> bool {
+    std::env::var("CARGO_NET_OFFLINE").is_ok_and(|s| s == "true" || s == "1")
+}
+
 /// An HTTP agent that honors the usual proxy environment variables and
 /// verifies certificates with the OS trust store, so corporate CAs and
 /// TLS-inspecting proxies work without extra setup.
-pub(crate) fn http_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+pub(crate) fn http_agent() -> Result<ureq::Agent> {
+    if offline() {
+        bail!("offline mode forbids downloads; rerun the fetch command online");
+    }
+    Ok(ureq::Agent::config_builder()
         .proxy(ureq::Proxy::try_from_env())
         .tls_config(
             ureq::tls::TlsConfig::builder()
@@ -20,13 +27,14 @@ pub(crate) fn http_agent() -> ureq::Agent {
                 .build(),
         )
         .build()
-        .into()
+        .into())
 }
 
 /// Fetch a URL into memory with [`http_agent`].
 pub(crate) fn fetch(url: &str) -> Result<Vec<u8>> {
+    let agent = http_agent().with_context(|| format!("cannot fetch {url}"))?;
     eprintln!("cargo-portable: downloading {url}");
-    let mut body = http_agent()
+    let mut body = agent
         .get(url)
         .call()
         .with_context(|| format!("failed to download {url}"))?
@@ -130,6 +138,11 @@ pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()>
     let data = if let Some(p) = std::env::var_os("CARGO_PORTABLE_RUST_MINGW") {
         fs::read(&p).with_context(|| format!("failed to read {}", Path::new(&p).display()))?
     } else {
+        if offline() {
+            bail!(
+                "rust-mingw for {triple} is missing offline; run `cargo portable prepare --target {triple}` online or set CARGO_PORTABLE_RUST_MINGW"
+            );
+        }
         fetch_rust_mingw(tc, triple)?
     };
     let prefix = Path::new("rust-mingw/lib/rustlib")
@@ -151,6 +164,11 @@ pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()>
 /// standard library are x86_64 objects; take them from 1.99's instead,
 /// which matches the rust-mingw used for this target.
 fn i686_crt_objects(triple: &str, out: &Path) -> Result<()> {
+    if offline() {
+        bail!(
+            "missing rust-std 1.99.0 CRT objects offline; run `cargo portable prepare --target {triple}` online"
+        );
+    }
     let data = fetch_checked(&format!(
         "https://static.rust-lang.org/dist/rust-std-1.99.0-{triple}.tar.xz"
     ))?;
