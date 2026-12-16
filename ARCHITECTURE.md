@@ -23,7 +23,8 @@ For each target, `Setup::prepare` writes a wrapper directory under
 `target/cargo-portable/<target>/` containing:
 
 - Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
-  executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `wasm-ld`, and `lld-link`.
+  executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `wasm-ld`, `lld-link`,
+  and `pkg-config`.
 - For cross targets except MSVC and WASI, a `bin/` subdirectory containing
   `<triple>-gcc`, `-cc`, `-g++`, `-c++`, `-ar` and `-ranlib` for Autoconf.
   Prepending this subdirectory to `PATH` makes target-prefixed tools use
@@ -61,8 +62,12 @@ workspace's `Cargo.lock` lists `bindgen` or does not exist yet (its header pack
 download would otherwise run on every pure Rust build); `CARGO_PORTABLE_BINDGEN`
 forces it on (`1`) or off (`0`). Cross targets and glibc targets matching
 the host get target-scoped `PKG_CONFIG_LIBDIR` and `PKG_CONFIG_SYSROOT_DIR`
-so `pkg-config` cannot select host libraries outside the sysroot. Explicit
-search path or sysroot settings take precedence. Build scripts and proc
+so `pkg-config` cannot select host libraries outside the sysroot, and
+`PKG_CONFIG_<t>` naming the `pkg-config` wrapper, which runs the first other
+`pkg-config` or `pkgconf` on `PATH` and, when a query fails, names the
+variables that supply target libraries. Explicit search path or sysroot
+settings take precedence, and a user's `PKG_CONFIG` keeps the guard but
+replaces the wrapper. Build scripts and proc
 macros keep using the host toolchain, and user `RUSTFLAGS` / `.cargo/config.toml`
 settings remain intact.
 

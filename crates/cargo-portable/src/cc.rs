@@ -268,7 +268,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
         let mut cmd = compile_command(config, &config.clang()?, cxx)?;
         cmd.args(msvc_runtime(config, &args));
         cmd.args(without_target(&args));
-        return exec(cmd);
+        return exec_compile(cmd, config);
     }
     let srcs = sources(&args);
     if srcs.is_empty() {
@@ -293,7 +293,7 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
             let mut cmd = compile_command(config, &clang, cxx)?;
             cmd.args(msvc_runtime(config, &args));
             cmd.args(&compile).args(["-c", &args[i], "-o", &obj]);
-            let code = exec(cmd)?;
+            let code = exec_compile(cmd, config)?;
             if code != ExitCode::SUCCESS {
                 return Ok(code);
             }
@@ -595,7 +595,32 @@ fn is_macos_sdk_error(stderr: &str) -> bool {
     })
 }
 
-fn exec_lld(mut cmd: Command, config: &Config) -> Result<ExitCode> {
+/// A static link for a glibc target, which fails first on `-lc`: the
+/// sysroot has glibc's shared libraries only.
+fn is_static_glibc_error(stderr: &str) -> bool {
+    stderr.lines().any(|line| {
+        let line = line.trim_end();
+        line.ends_with("unable to find library -lc")
+            || line.ends_with("unable to find library -lgcc_eh")
+    })
+}
+
+/// The framework whose header a compile could not find, such as `Cocoa`
+/// for `fatal error: 'Cocoa/Cocoa.h' file not found`.
+fn missing_framework_header(stderr: &str) -> Option<&str> {
+    stderr.lines().find_map(|line| {
+        let header = line.split_once("fatal error: '")?.1;
+        let (header, _) = header.split_once("' file not found")?;
+        let (framework, _) = header.split_once('/')?;
+        framework
+            .starts_with(|c: char| c.is_ascii_uppercase())
+            .then_some(framework)
+    })
+}
+
+/// Run `cmd`, passing its stderr through once it exits, and return its
+/// status with that stderr.
+fn run_capturing_stderr(mut cmd: Command) -> Result<(std::process::ExitStatus, Vec<u8>)> {
     let mut child = cmd
         .stderr(Stdio::piped())
         .spawn()
@@ -610,6 +635,38 @@ fn exec_lld(mut cmd: Command, config: &Config) -> Result<ExitCode> {
     if !stderr.is_empty() {
         let _ = std::io::stderr().write_all(&stderr);
     }
+    Ok((status, stderr))
+}
+
+const MACOS_SDK_HINT: &str = "Set SDKROOT to a full macOS SDK and retry. \
+     To download one, run `cargo portable fetch-macos-sdk` and use the path it prints.";
+
+/// Run a C or C++ compile. With the generated macOS SDK, which has no
+/// framework headers, explain how to get them when one is missing.
+fn exec_compile(mut cmd: Command, config: &Config) -> Result<ExitCode> {
+    if config.target.libc != Libc::Darwin || config.sdkroot.is_some() {
+        return exec(cmd);
+    }
+    // Clang colors only diagnostics written to a terminal.
+    if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        cmd.arg("-fcolor-diagnostics");
+    }
+    let (status, stderr) = run_capturing_stderr(cmd)?;
+    if !status.success()
+        && let Some(framework) = missing_framework_header(&String::from_utf8_lossy(&stderr))
+    {
+        eprintln!(
+            "cargo-portable: note: the default macOS SDK has no headers for the {framework} framework. \
+             {MACOS_SDK_HINT}"
+        );
+    }
+    Ok(ExitCode::from(
+        status.code().unwrap_or(1).clamp(0, 255) as u8
+    ))
+}
+
+fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
+    let (status, stderr) = run_capturing_stderr(cmd)?;
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr);
         if is_lto_bitcode_error(&stderr) {
@@ -624,8 +681,14 @@ fn exec_lld(mut cmd: Command, config: &Config) -> Result<ExitCode> {
         {
             eprintln!(
                 "cargo-portable: note: the default macOS SDK provides libSystem and a subset of common framework APIs. \
-                 Set SDKROOT to a full macOS SDK and retry. \
-                 To download one, run `cargo portable fetch-macos-sdk` and use the path it prints."
+                 {MACOS_SDK_HINT}"
+            );
+        }
+        if matches!(config.target.libc, Libc::Glibc(_)) && is_static_glibc_error(&stderr) {
+            eprintln!(
+                "cargo-portable: note: glibc targets link glibc dynamically, and the generated glibc sysroot has no static libc. \
+                 For a static binary, build for a musl target such as `{}`, which links statically by default.",
+                config.target.triple.replacen("-gnu", "-musl", 1)
             );
         }
     }
@@ -847,6 +910,44 @@ mod tests {
         assert!(lld.contains(&"-plugin-opt=mcpu=generic".into()));
         assert!(lld.contains(&"--thinlto-jobs=4".into()));
         assert!(lld.contains(&"--lto-O2".into()));
+    }
+
+    #[test]
+    fn detects_static_glibc_links() {
+        assert!(is_static_glibc_error(
+            "rust-lld: error: unable to find library -lutil\nrust-lld: error: unable to find library -lc\n"
+        ));
+        assert!(is_static_glibc_error(
+            "rust-lld: error: unable to find library -lgcc_eh"
+        ));
+        assert!(!is_static_glibc_error(
+            "rust-lld: error: unable to find library -lcrypto"
+        ));
+        assert!(!is_static_glibc_error(
+            "rust-lld: error: undefined symbol: foo"
+        ));
+    }
+
+    #[test]
+    fn finds_missing_framework_headers() {
+        assert_eq!(
+            missing_framework_header(
+                "src/notify.m:1:9: fatal error: 'Cocoa/Cocoa.h' file not found\n    1 | #import <Cocoa/Cocoa.h>"
+            ),
+            Some("Cocoa")
+        );
+        assert_eq!(
+            missing_framework_header("x.c:2:10: fatal error: 'CoreText/CoreText.h' file not found"),
+            Some("CoreText")
+        );
+        assert_eq!(
+            missing_framework_header("x.c:2:10: fatal error: 'sys/syscall.h' file not found"),
+            None
+        );
+        assert_eq!(
+            missing_framework_header("x.c:2:10: fatal error: 'config.h' file not found"),
+            None
+        );
     }
 
     #[test]
