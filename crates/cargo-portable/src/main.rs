@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 
 mod audit_elf;
+mod build;
 mod discovery;
 mod runner;
 
@@ -18,6 +19,7 @@ const USAGE: &str = "\
 cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
 usage:
+  cargo portable build --target <target> [--audit] [--isolated] [cargo args]
   cargo portable <build|check|clippy|test|run|rustc|doc|install> [--target <target> [--native-prefix <dir>]] [cargo args]
   cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
   cargo portable targets [--json]
@@ -259,8 +261,16 @@ enum CliAction {
     Cargo(CargoArgs),
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct BuildOptions {
+    audit: bool,
+    isolated: bool,
+    target_dir: Option<PathBuf>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct CargoArgs {
+    build: BuildOptions,
     subcommand: String,
     targets: Vec<Target>,
     native_prefix: Option<PathBuf>,
@@ -368,6 +378,11 @@ fn real_main() -> Result<ExitCode> {
             native_prefix.as_deref(),
         ),
         CliAction::CargoPassthrough { subcommand, args } => {
+            if matches!(subcommand.as_str(), "build" | "b") {
+                println!(
+                    "Portable build options:\n  --audit     Check linked outputs against the deployment target\n  --isolated  Separate Cargo output directories by deployment target\n"
+                );
+            }
             let status = Command::new(cargo())
                 .arg(subcommand)
                 .args(args)
@@ -569,13 +584,7 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             continue;
         };
         let t = Target::parse(&spec)?;
-        use cargo_portable::Libc;
-        if !matches!(
-            t.libc,
-            Libc::Glibc(_) | Libc::Darwin | Libc::Mingw | Libc::Msvc
-        ) {
-            bail!("audit --target takes a Linux GNU, macOS or Windows target, not `{spec}`");
-        }
+        check_audit_target(&t)?;
         target = Some(t);
     }
     if recursive && (sysroot.is_none() || target.is_none()) {
@@ -820,6 +829,17 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
     })
 }
 
+fn check_audit_target(t: &Target) -> Result<()> {
+    use cargo_portable::Libc;
+    if !matches!(
+        t.libc,
+        Libc::Glibc(_) | Libc::Darwin | Libc::Mingw | Libc::Msvc
+    ) {
+        bail!("audit --target takes a Linux GNU, macOS or Windows target, not `{t}`");
+    }
+    Ok(())
+}
+
 /// Cargo queries rustc for cfg values using the unversioned triple. Leave
 /// custom targets and invalid specifications to Cargo.
 fn normalize_metadata_filters(args: &mut [OsString]) {
@@ -859,6 +879,16 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
     let mut manifest_path = None;
     let mut user_message_format = None;
     let mut native_prefix = None;
+    let is_build = matches!(subcommand, "build" | "b");
+    // --target-dir may precede --isolated. Otherwise leave it to Cargo.
+    let mut build = BuildOptions {
+        isolated: is_build
+            && args
+                .iter()
+                .take_while(|a| *a != "--")
+                .any(|a| a == "--isolated"),
+        ..Default::default()
+    };
     let execution = matches!(subcommand, "run" | "r" | "test" | "t");
     let mut runner = None;
     let mut runtime = None;
@@ -872,6 +902,16 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
             continue;
         } else if let Some(v) = option_value(&a, "--target", &mut it)? {
             specs.push(os_to_utf8(&v, "--target")?);
+        } else if is_build && a == "--audit" {
+            build.audit = true;
+        } else if build.isolated && a == "--isolated" {
+            continue;
+        } else if build.isolated
+            && let Some(v) = option_value(&a, "--target-dir", &mut it)?
+        {
+            if build.target_dir.replace(v.into()).is_some() {
+                bail!("pass --target-dir only once");
+            }
         } else if a == "--manifest-path" {
             let v = it.next().context("--manifest-path needs a value")?;
             manifest_path = Some(PathBuf::from(&v));
@@ -901,12 +941,26 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
         }
     }
     let (targets, universal) = expand_targets(&specs)?;
+    if build.audit {
+        for target in &targets {
+            check_audit_target(target)?;
+        }
+    }
+    if build.audit || build.isolated {
+        for spec in &specs {
+            let t = Target::parse(spec)?;
+            if let Some(other) = targets.iter().find(|o| o.triple == t.triple && **o != t) {
+                bail!("conflicting deployment targets `{other}` and `{t}`; run separately");
+            }
+        }
+    }
     let runner = match runner {
         Some(name) => Some(runner::Runner::new(&name, &targets, runtime)?),
         None if runtime.is_some() => bail!("--runtime requires --runner qemu"),
         None => None,
     };
     Ok(CliAction::Cargo(CargoArgs {
+        build,
         subcommand: subcommand.to_string(),
         targets,
         native_prefix,
@@ -1081,6 +1135,7 @@ fn cargo_dirs(
     targets: &[Target],
     manifest: Option<&Path>,
     standalone: bool,
+    target_dir: Option<&Path>,
 ) -> Result<(PathBuf, Option<PathBuf>)> {
     if standalone {
         if let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
@@ -1108,10 +1163,11 @@ fn cargo_dirs(
             .map(PathBuf::from)
             .with_context(|| format!("`cargo metadata` printed no {key}"))
     };
-    Ok((
-        wrapper_root(&dir("target_directory")?)?,
-        Some(dir("workspace_root")?),
-    ))
+    let base = match target_dir {
+        Some(path) => std::path::absolute(path)?,
+        None => dir("target_directory")?,
+    };
+    Ok((wrapper_root(&base)?, Some(dir("workspace_root")?)))
 }
 
 /// Read a top-level string field from cargo's JSON without a JSON parser.
@@ -1136,23 +1192,6 @@ fn json_string_field(json: &str, key: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// Read a string array field, such as a cargo artifact's "filenames".
-fn json_string_array(json: &str, key: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(start) = json.find(&format!("\"{key}\":[")) else {
-        return out;
-    };
-    let mut rest = &json[start + key.len() + 4..];
-    while let Some(s) = rest.strip_prefix('"') {
-        let Some((v, after)) = json_string(s) else {
-            break;
-        };
-        out.push(v);
-        rest = after.strip_prefix(',').unwrap_or(after);
-    }
-    out
 }
 
 /// Decode the JSON string starting just after its opening quote; returns it
@@ -1518,6 +1557,7 @@ fn lockfile_may_have_bindgen(workspace: Option<&Path>) -> Result<bool> {
 
 fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     let CargoArgs {
+        build,
         subcommand,
         targets,
         native_prefix,
@@ -1528,15 +1568,16 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         runner,
     } = args;
     let cmd = subcommand.as_str();
-    // To merge universal2 output we read cargo's artifact messages, which
-    // need a JSON message format. The user's own format, if JSON, is echoed.
+    // Auditing and universal2 share Cargo's artifact stream. Echo only
+    // explicitly requested JSON, leaving the default diagnostics on stderr.
     let merge = universal && matches!(cmd, "build" | "b");
-    if merge
+    if (merge || build.audit)
         && user_message_format
             .as_deref()
-            .is_some_and(|f| !f.contains("json"))
+            .is_some_and(|f| !f.split(',').all(|v| v == "json" || v.starts_with("json-")))
     {
-        bail!("{UNIVERSAL2} needs a JSON --message-format, or none");
+        let option = if build.audit { "--audit" } else { UNIVERSAL2 };
+        bail!("{option} needs a JSON --message-format, or none");
     }
 
     let mut c = Command::new(cargo());
@@ -1547,7 +1588,13 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     let (root, workspace) = if cmd == "install" {
         (install_wrapper_root(&tc, &targets, &rest)?, None)
     } else {
-        cargo_dirs(&tc, &targets, manifest_path.as_deref(), false)?
+        cargo_dirs(
+            &tc,
+            &targets,
+            manifest_path.as_deref(),
+            false,
+            build.target_dir.as_deref(),
+        )?
     };
     let mut s = Setup::prepare_with_native_prefix(&tc, &targets, &root, native_prefix.as_deref())?;
     match std::env::var_os("CARGO_PORTABLE_BINDGEN") {
@@ -1577,7 +1624,15 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     host_linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
 
     c.arg(cmd);
-    if merge {
+    if build.isolated {
+        let dir = build::isolated_dir(&root, &targets)?;
+        // Keep fingerprints and intermediate objects isolated even if Cargo
+        // has a separately configured build.build-dir.
+        c.arg("--target-dir")
+            .arg(&dir)
+            .env("CARGO_BUILD_BUILD_DIR", &dir);
+    }
+    if merge || build.audit {
         if user_message_format.is_none() {
             c.arg("--message-format=json-render-diagnostics");
         }
@@ -1597,23 +1652,25 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     c.args(&rest[at..]);
     s.apply(&mut c);
     let mut child = c.spawn().context("failed to run cargo")?;
-    let mut artifacts = Vec::new();
+    let mut artifacts = build::Artifacts::default();
     if let Some(out) = child.stdout.take() {
         for line in BufReader::new(out).lines() {
             let line = line?;
             if user_message_format.is_some() {
                 println!("{line}");
             }
-            if line.contains("\"reason\":\"compiler-artifact\"") {
-                artifacts.extend(json_string_array(&line, "filenames"));
-            }
+            artifacts.record(&line);
         }
     }
     let status = child.wait().context("failed to run cargo")?;
     if status.success() && merge {
-        for out in cargo_portable::merge_universal2(&artifacts)? {
+        for out in cargo_portable::merge_universal2(&artifacts.files)? {
             eprintln!("{:>12} {}", "Universal2", out.display());
+            artifacts.merged(out);
         }
+    }
+    if status.success() && build.audit {
+        artifacts.audit(&targets, merge)?;
     }
     Ok(ExitCode::from(
         status.code().unwrap_or(1).clamp(0, 255) as u8
@@ -1689,7 +1746,7 @@ fn print_env(
     manifest_path: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
-    let (root, _) = cargo_dirs(&tc, &targets, manifest_path.as_deref(), true)?;
+    let (root, _) = cargo_dirs(&tc, &targets, manifest_path.as_deref(), true, None)?;
     let s = Setup::prepare_with_native_prefix(&tc, &targets, &root, native_prefix.as_deref())?;
     let mut vars = s.env_vars();
     if env_flag(std::env::var_os("CARGO_NET_OFFLINE").as_deref()) {
@@ -1851,15 +1908,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_artifact_filenames() {
-        let line = r#"{"reason":"compiler-artifact","filenames":["/t/a b/lib\"x\".a","/t/libx.rlib"],"executable":null}"#;
-        assert_eq!(
-            json_string_array(line, "filenames"),
-            ["/t/a b/lib\"x\".a", "/t/libx.rlib"]
-        );
-    }
-
-    #[test]
     fn finds_cargo_flag_values_before_double_dash() {
         let args = os(&["--locked", "--target-dir", "/t", "--", "--target-dir=x"]);
         assert_eq!(
@@ -1967,6 +2015,7 @@ mod tests {
         assert_eq!(
             action,
             CliAction::Cargo(CargoArgs {
+                build: BuildOptions::default(),
                 subcommand: "nextest".into(),
                 targets: vec![Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap()],
                 rest: os(&["run", "--release"]),
@@ -2061,6 +2110,7 @@ mod tests {
         assert_eq!(
             action,
             CliAction::Cargo(CargoArgs {
+                build: BuildOptions::default(),
                 subcommand: "test".into(),
                 targets: vec![Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap()],
                 rest: os(&[
@@ -2092,6 +2142,7 @@ mod tests {
         assert_eq!(
             spaced,
             CliAction::Cargo(CargoArgs {
+                build: BuildOptions::default(),
                 subcommand: "build".into(),
                 targets: vec![
                     Target::parse("aarch64-apple-darwin").unwrap(),
@@ -2405,6 +2456,7 @@ mod tests {
         assert_eq!(
             cargo_action,
             CliAction::Cargo(CargoArgs {
+                build: BuildOptions::default(),
                 subcommand: "build".into(),
                 targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                 rest: vec![
