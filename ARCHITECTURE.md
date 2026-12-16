@@ -34,7 +34,9 @@ objects when the compiler switches packs. Each directory contains:
   toolchain, while unprefixed host compilers such as `gcc` stay untouched.
   On Linux, Darwin targets also get `install_name_tool` here. It invokes the
   Rust toolchain's `rust-objcopy` with the name that selects LLVM's Mach-O
-  editor, which CMake requires even for static libraries.
+  editor, which CMake requires even for static libraries. A separate
+  `darwin-bin/` under the wrapper root goes last on `PATH` so an installed
+  `xcrun` wins over the fallback for `xcrun libtool -static`.
 - For `*-windows-gnu`, a shared `target/cargo-portable/bin/` with a link
   named `<arch>-w64-mingw32-dlltool` (`dlltool.exe` on Windows hosts), the
   name rustc looks up for raw-dylib imports. It is appended to `PATH`, so a

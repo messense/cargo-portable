@@ -188,6 +188,19 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
             .to_owned())
     };
     #[cfg(target_os = "linux")]
+    if name == "xcrun" {
+        use std::os::unix::process::CommandExt;
+        if args.next().as_deref() != Some(OsStr::new("libtool"))
+            || args.next().as_deref() != Some(OsStr::new("-static"))
+        {
+            anyhow::bail!("only `xcrun libtool -static` is supported");
+        }
+        let tool = cross_sysroot::toolchain::which_versioned("llvm-libtool-darwin")
+            .context("`xcrun libtool -static` needs llvm-libtool-darwin on PATH; install LLVM")?;
+        let err = Command::new(tool).arg("-static").args(args).exec();
+        return Err(err).context("failed to run llvm-libtool-darwin");
+    }
+    #[cfg(target_os = "linux")]
     if name == "install_name_tool" {
         // CMake requires this even for static Darwin libraries. LLVM's
         // objcopy selects its Mach-O editor by argv[0] and needs libLLVM.
@@ -417,6 +430,14 @@ impl Setup {
             {
                 env.push((generator, "Ninja".into()));
             }
+            // Leave a full xcrun on PATH ahead of our libtool-only fallback.
+            #[cfg(target_os = "linux")]
+            if t.libc == Libc::Darwin && !path_append.contains(&wrapper_root.join("darwin-bin")) {
+                let bin = wrapper_root.join("darwin-bin");
+                std::fs::create_dir_all(&bin)?;
+                wrapper::link_exe(exe, &bin.join("xcrun"))?;
+                path_append.push(bin);
+            }
             // windows-sys 0.60+ imports through raw-dylib, for which rustc runs
             // `<arch>-w64-mingw32-dlltool` from PATH on `*-windows-gnu`. Append
             // ours, so a binutils dlltool the user installed still wins.
@@ -429,7 +450,7 @@ impl Setup {
             }
             // The link driver uses the generated SDK unless the user set
             // SDKROOT. Off macOS, exporting it also
-            // stops rustc from asking xcrun, which does not exist there, and
+            // stops rustc from asking xcrun to locate the SDK, and
             // no host compiler reads it. On macOS host C compiles (build
             // scripts) need Xcode's SDK, so leave SDKROOT alone there.
             if t.libc == Libc::Darwin
