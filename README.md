@@ -175,7 +175,7 @@ file imports and the libraries that provide them. These do not count toward
 the glibc pin. It reports both `DT_RPATH` and `DT_RUNPATH` when present.
 Use `--deny-absolute-rpath` with or without `--target` to reject any
 colon-separated entry starting with `/`, such as `/home/build/lib`.
-Relative paths and `$ORIGIN/../lib` pass. `audit` never expands tokens or
+Relative paths and `$ORIGIN/../lib` pass. By default `audit` never expands tokens or
 checks whether directories or libraries exist on the host.
 
 ```sh
@@ -198,6 +198,38 @@ fields. Parsed ELF files also include:
 | `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and target checked, each a string or `null` if absent |
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and individual search path entries, empty if absent |
 | `requirements` | Array of version needs, for example `{"library":"libc.so.6","name":"GLIBC_2.34","symbols":["__libc_start_main"]}`. Imported symbols are sorted and may be empty. |
+
+#### Check the libraries you deploy
+
+```sh
+cargo portable audit --recursive --sysroot ./rootfs \
+  --target aarch64-unknown-linux-gnu.2.17 ./rootfs/bin/app
+```
+
+Use a staged target filesystem containing the actual runtime libraries.
+`--recursive` requires both `--sysroot` and `--target`. It follows `DT_NEEDED`
+breadth-first, checks each library once against the same architecture, glibc
+pin and optional `--deny-absolute-rpath` policy, and reports failures with
+their chain, such as `app -> libplugin.so -> libcodec.so: not found in sysroot`.
+The interpreter is reported but is not a `DT_NEEDED` dependency.
+
+Target absolute paths, including symlink destinations, start at the sysroot.
+`$ORIGIN` and `${ORIGIN}` use the directory of the object declaring the path.
+An input outside the sysroot has no target origin. RUNPATH replaces RPATH
+for that object's direct dependencies; only RPATH passes down to descendants.
+After these paths, the search checks `/lib/<multiarch>` and `/usr/lib/<multiarch>`
+(for example `aarch64-linux-gnu`), `/lib64` and `/usr/lib64` on 64-bit targets,
+then `/lib` and `/usr/lib`. A dependency containing `/` uses its target path
+directly. Empty and working-directory-relative search entries are ignored.
+The audit never runs the files or uses host libraries, environment search
+paths, loader caches or `ld.so.conf`.
+
+With `--json`, each parsed input gains a `dependencies` array. Entries include
+the first `chain` (input followed by dependency names), target `path` (`null`
+if unresolved), `ok`, `errors` and, when parsed, the same ELF fields as above.
+`min_glibc` always describes the individual file. The input's `ok` and `errors`
+cover the whole traversal, so a 2.17 application fails a 2.17 check if one of
+its libraries imports a `GLIBC_2.34` symbol.
 
 ### Auditing Windows executables and DLLs
 
