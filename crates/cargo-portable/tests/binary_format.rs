@@ -744,6 +744,10 @@ fn linux_glibc_links_with_mold_and_wild() {
 #[test]
 fn cached_env_wrappers_are_isolated_by_sdkroot() {
     let triple = "aarch64-apple-darwin";
+    if !target_installed(triple) {
+        eprintln!("skipping {triple}: rustup target `{triple}` is not installed");
+        return;
+    }
     let tmp = TempDir::new("sdkroot-cache");
     let cwd = tmp.path().join("shell");
     fs::create_dir_all(&cwd).unwrap();
