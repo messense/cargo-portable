@@ -88,12 +88,16 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
         }
         Libc::Darwin => {
             let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
+            let settings = darwin_sdk_settings(SDK_SETTINGS)?;
             let key = format!(
-                "darwin/sdk-{VERSION}-{}-{}",
+                "darwin/sdk-{VERSION}-{}-{}-{}",
+                cache::hash(&settings),
                 cache::hash(tbd.as_bytes()),
                 cache::hash(CORE_FOUNDATION_TBD)
             );
-            Some(cache::entry(&key, |out| build_darwin_sdk(&tbd, out))?)
+            Some(cache::entry(&key, |out| {
+                build_darwin_sdk(&tbd, &settings, out)
+            })?)
         }
         Libc::Mingw => {
             let key = format!("mingw/{}-{}-{VERSION}", target.triple, tc.release);
@@ -121,8 +125,27 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     })
 }
 
+/// Zig only ships Version. Clang 20 requires MaximumDeploymentTarget, and
+/// Clang 22 also needs a recognized SDK name to infer the supported targets.
+fn darwin_sdk_settings(data: &[u8]) -> Result<Vec<u8>> {
+    let mut settings: serde_json::Value = serde_json::from_slice(data)?;
+    if settings.get("CanonicalName").is_none() {
+        settings["CanonicalName"] = "macosx".into();
+    }
+    if settings.get("MaximumDeploymentTarget").is_none() {
+        let version = settings["Version"]
+            .as_str()
+            .context("missing SDK version")?;
+        let mut parts = version.split('.');
+        let major = parts.next().unwrap();
+        let minor = parts.next().unwrap_or("0");
+        settings["MaximumDeploymentTarget"] = format!("{major}.{minor}.99").into();
+    }
+    Ok(serde_json::to_vec(&settings)?)
+}
+
 /// A minimal macOS SDK with libSystem, its aliases and a CoreFoundation link stub.
-fn build_darwin_sdk(tbd: &str, out: &Path) -> Result<()> {
+fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path) -> Result<()> {
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
     fs::write(lib.join("libSystem.tbd"), tbd)?;
@@ -139,7 +162,7 @@ fn build_darwin_sdk(tbd: &str, out: &Path) -> Result<()> {
     let framework = out.join("System/Library/Frameworks/CoreFoundation.framework");
     fs::create_dir_all(&framework)?;
     fs::write(framework.join("CoreFoundation.tbd"), CORE_FOUNDATION_TBD)?;
-    fs::write(out.join("SDKSettings.json"), SDK_SETTINGS)?;
+    fs::write(out.join("SDKSettings.json"), settings)?;
     Ok(())
 }
 
@@ -525,6 +548,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn darwin_settings_fill_only_missing_fields() {
+        let settings = darwin_sdk_settings(br#"{"Version":"27.1.2"}"#).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&settings).unwrap(),
+            serde_json::json!({"Version":"27.1.2", "MaximumDeploymentTarget":"27.1.99", "CanonicalName":"macosx"})
+        );
+        let upstream = br#"{"Version":"27.1","MaximumDeploymentTarget":"27.9","CanonicalName":"macosx27.1","Other":true}"#;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&darwin_sdk_settings(upstream).unwrap())
+                .unwrap(),
+            serde_json::from_slice::<serde_json::Value>(upstream).unwrap()
+        );
     }
 
     #[test]
