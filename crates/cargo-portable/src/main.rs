@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 
 mod discovery;
+mod runner;
 
 const USAGE: &str = "\
 cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
@@ -28,6 +29,10 @@ usage:
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [--native-prefix <dir>] [clang/gcc args]
   cargo portable audit [--json] [--deny-absolute-rpath] [--target <target>] <file>...
+
+run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
+  QEMU needs a real --runtime for glibc, not the generated link stubs.
+  Existing Cargo runners take precedence.
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
@@ -150,17 +155,19 @@ universal2-apple-darwin is not supported here.
 
 const AUDIT_USAGE: &str = "\
 Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
-glibc and GLIBCXX, CXXABI and GCC version requirements
+glibc and GLIBCXX, CXXABI and GCC version requirements, or PE architecture,
+subsystem, declared subsystem version, DLL imports and runtime libraries.
 
 usage:
-  cargo portable audit [--json] [--deny-absolute-rpath] [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
+  cargo portable audit [--json] [--deny-absolute-rpath] [--target <target>] <file>...
 
 --json writes one array of per-file reports to stdout, even on check failures.
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
---target fails, listing the offending symbols, when a file needs a newer
-glibc than the target's version (2.17 on most targets without a suffix) or
-is built for another architecture. The files are only read, so any host can
-audit binaries for any architecture.
+--target checks format and architecture for Windows (gnu, gnullvm, msvc)
+and Linux GNU targets. For Linux GNU it also lists symbols requiring a newer
+glibc than the target's version (2.17 on most targets without a suffix).
+The files are only read. PE imports do not establish a compiler or minimum
+Windows version.
 ";
 
 const CARGO_COMMANDS: &[&str] = &[
@@ -241,15 +248,19 @@ enum CliAction {
         args: Vec<OsString>,
         cxx: bool,
     },
-    Cargo {
-        subcommand: String,
-        targets: Vec<Target>,
-        native_prefix: Option<PathBuf>,
-        rest: Vec<OsString>,
-        universal: bool,
-        manifest_path: Option<PathBuf>,
-        user_message_format: Option<String>,
-    },
+    Cargo(CargoArgs),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CargoArgs {
+    subcommand: String,
+    targets: Vec<Target>,
+    native_prefix: Option<PathBuf>,
+    rest: Vec<OsString>,
+    universal: bool,
+    manifest_path: Option<PathBuf>,
+    user_message_format: Option<String>,
+    runner: Option<runner::Runner>,
 }
 
 fn main() -> ExitCode {
@@ -357,23 +368,7 @@ fn real_main() -> Result<ExitCode> {
                 status.code().unwrap_or(1).clamp(0, 255) as u8
             ))
         }
-        CliAction::Cargo {
-            subcommand,
-            targets,
-            native_prefix,
-            rest,
-            universal,
-            manifest_path,
-            user_message_format,
-        } => run_cargo(
-            &subcommand,
-            targets,
-            native_prefix,
-            rest,
-            universal,
-            manifest_path,
-            user_message_format,
-        ),
+        CliAction::Cargo(args) => run_cargo(args),
     }
 }
 
@@ -554,8 +549,13 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             continue;
         };
         let t = Target::parse(&spec)?;
-        if t.glibc().is_none() {
-            bail!("audit --target takes a *-linux-gnu[.<glibc version>] target, not `{spec}`");
+        if t.glibc().is_none()
+            && !matches!(
+                t.libc,
+                cargo_portable::Libc::Mingw | cargo_portable::Libc::Msvc
+            )
+        {
+            bail!("audit --target takes a Linux GNU or Windows target, not `{spec}`");
         }
         target = Some(t);
     }
@@ -808,6 +808,9 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
     let mut manifest_path = None;
     let mut user_message_format = None;
     let mut native_prefix = None;
+    let execution = matches!(subcommand, "run" | "r" | "test" | "t");
+    let mut runner = None;
+    let mut runtime = None;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         if a == "--" {
@@ -816,11 +819,8 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
             break;
         } else if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
             continue;
-        } else if a == "--target" {
-            let v = it.next().context("--target needs a value")?;
+        } else if let Some(v) = option_value(&a, "--target", &mut it)? {
             specs.push(os_to_utf8(&v, "--target")?);
-        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
-            specs.push(os_to_utf8(v, "--target")?);
         } else if a == "--manifest-path" {
             let v = it.next().context("--manifest-path needs a value")?;
             manifest_path = Some(PathBuf::from(&v));
@@ -837,6 +837,14 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
         } else if let Some(v) = strip_os_prefix(&a, "--message-format=") {
             user_message_format = Some(os_to_utf8(v, "--message-format")?);
             rest.push(a);
+        } else if execution && let Some(v) = option_value(&a, "--runner", &mut it)? {
+            if runner.replace(os_to_utf8(&v, "--runner")?).is_some() {
+                bail!("pass --runner only once");
+            }
+        } else if execution && let Some(v) = option_value(&a, "--runtime", &mut it)? {
+            if runtime.replace(PathBuf::from(v)).is_some() {
+                bail!("pass --runtime only once");
+            }
         } else {
             rest.push(a);
         }
@@ -845,7 +853,12 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
         bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
     }
     let (targets, universal) = expand_targets(&specs)?;
-    Ok(CliAction::Cargo {
+    let runner = match runner {
+        Some(name) => Some(runner::Runner::new(&name, &targets, runtime)?),
+        None if runtime.is_some() => bail!("--runtime requires --runner qemu"),
+        None => None,
+    };
+    Ok(CliAction::Cargo(CargoArgs {
         subcommand: subcommand.to_string(),
         targets,
         native_prefix,
@@ -853,7 +866,26 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
         universal,
         manifest_path,
         user_message_format,
-    })
+        runner,
+    }))
+}
+
+fn option_value(
+    arg: &OsStr,
+    flag: &str,
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<Option<OsString>> {
+    let value = if arg == flag {
+        args.next().filter(|v| v != "--")
+    } else if let Some(v) = strip_os_prefix(arg, flag).and_then(|v| strip_os_prefix(v, "=")) {
+        Some(v.to_owned())
+    } else {
+        return Ok(None);
+    };
+    value
+        .filter(|v| !v.is_empty())
+        .map(Some)
+        .with_context(|| format!("{flag} needs a value"))
 }
 
 fn cargo() -> OsString {
@@ -1189,7 +1221,13 @@ fn run_audit(
     deny_absolute_rpath: bool,
     files: Vec<PathBuf>,
 ) -> Result<ExitCode> {
+    use cargo_portable::{audit, pe};
     use serde_json::json;
+
+    enum Image {
+        Elf(audit::Audit),
+        Pe(pe::Audit),
+    }
 
     let mut reports = Vec::new();
     let mut failed = Vec::new();
@@ -1198,8 +1236,14 @@ fn run_audit(
         let result = std::fs::read(file)
             .with_context(|| format!("failed to read {path}"))
             .and_then(|bytes| {
-                cargo_portable::audit::Audit::parse(&bytes)
-                    .with_context(|| format!("failed to audit {path}"))
+                if pe::Audit::recognizes(&bytes) {
+                    pe::Audit::parse(&bytes).map(Image::Pe)
+                } else if bytes.starts_with(b"\x7fELF") {
+                    audit::Audit::parse(&bytes).map(Image::Elf)
+                } else {
+                    bail!("failed to audit {path}: expected ELF or PE image");
+                }
+                .with_context(|| format!("failed to audit {path}"))
             });
         let audit = match result {
             Ok(audit) => audit,
@@ -1209,33 +1253,50 @@ fn run_audit(
             }
             Err(e) => return Err(e),
         };
-        if !json {
-            print!("{path}:\n{audit}");
-        }
         let mut errors = Vec::new();
-        if deny_absolute_rpath {
-            for (tag, paths) in audit.search_paths() {
-                for entry in paths.iter().filter(|p| p.starts_with('/')) {
-                    errors.push(format!("absolute {tag} entry: {entry}"));
+        let report = match audit {
+            Image::Pe(audit) => {
+                if !json {
+                    print!("{path}:\n{audit}");
                 }
-            }
-        }
-        if let Some(target) = &target {
-            match audit.check(target) {
-                Err(e) if json => errors.push(e.to_string()),
-                Err(e) => return Err(e.context(path)),
-                Ok(exceeding) => {
-                    if !json {
-                        print_glibc_check(target, &exceeding);
-                    }
-                    if !exceeding.is_empty() {
-                        errors.push(format!("needs a newer glibc than {target}"));
+                if let Some(target) = &target {
+                    match audit.check(target) {
+                        Err(e) => errors.push(e.to_string()),
+                        Ok(()) if !json => println!("  target:       {target}: ok"),
+                        Ok(()) => {}
                     }
                 }
+                json.then(|| audit.json())
             }
-        }
-        if json {
-            let mut report = audit.json();
+            Image::Elf(audit) => {
+                if !json {
+                    print!("{path}:\n{audit}");
+                }
+                if deny_absolute_rpath {
+                    for (tag, paths) in audit.search_paths() {
+                        for entry in paths.iter().filter(|p| p.starts_with('/')) {
+                            errors.push(format!("absolute {tag} entry: {entry}"));
+                        }
+                    }
+                }
+                if let Some(target) = &target {
+                    match audit.check(target) {
+                        Err(e) if json => errors.push(e.to_string()),
+                        Err(e) => return Err(e.context(path)),
+                        Ok(exceeding) => {
+                            if !json {
+                                print_glibc_check(target, &exceeding);
+                            }
+                            if !exceeding.is_empty() {
+                                errors.push(format!("needs a newer glibc than {target}"));
+                            }
+                        }
+                    }
+                }
+                json.then(|| audit.json())
+            }
+        };
+        if let Some(mut report) = report {
             report["file"] = json!(path);
             report["target"] = json!(target.as_ref().map(ToString::to_string));
             report["ok"] = json!(errors.is_empty());
@@ -1367,15 +1428,18 @@ fn lockfile_may_have_bindgen(workspace: Option<&Path>) -> Result<bool> {
     Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
 }
 
-fn run_cargo(
-    cmd: &str,
-    targets: Vec<Target>,
-    native_prefix: Option<PathBuf>,
-    rest: Vec<OsString>,
-    universal: bool,
-    manifest_path: Option<PathBuf>,
-    user_message_format: Option<String>,
-) -> Result<ExitCode> {
+fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
+    let CargoArgs {
+        subcommand,
+        targets,
+        native_prefix,
+        rest,
+        universal,
+        manifest_path,
+        user_message_format,
+        runner,
+    } = args;
+    let cmd = subcommand.as_str();
     // To merge universal2 output we read cargo's artifact messages, which
     // need a JSON message format. The user's own format, if JSON, is echoed.
     let merge = universal && matches!(cmd, "build" | "b");
@@ -1387,6 +1451,10 @@ fn run_cargo(
         bail!("{UNIVERSAL2} needs a JSON --message-format, or none");
     }
 
+    let mut c = Command::new(cargo());
+    if let Some(runner) = runner {
+        runner.apply(&mut c, &targets[0], &rest)?;
+    }
     let tc = Toolchain::detect()?;
     let (root, workspace) = if cmd == "install" {
         (install_wrapper_root(&tc, &targets, &rest)?, None)
@@ -1420,7 +1488,6 @@ fn run_cargo(
     }
     host_linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
 
-    let mut c = Command::new(cargo());
     c.arg(cmd);
     if merge {
         if user_message_format.is_none() {
@@ -1793,7 +1860,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             action,
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 subcommand: "nextest".into(),
                 targets: vec![Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap()],
                 rest: os(&["run", "--release"]),
@@ -1801,7 +1868,8 @@ mod tests {
                 native_prefix: None,
                 manifest_path: None,
                 user_message_format: None,
-            }
+                runner: None,
+            })
         );
         assert!(parse_cli(os(&["portable", "nextest", "run"])).is_err());
         assert_eq!(
@@ -1814,6 +1882,52 @@ mod tests {
         assert_eq!(external_words(&os(&["run", "--release", "x"])), 1);
         assert_eq!(external_words(&os(&["llvm-cov", "nextest"])), 2);
         assert_eq!(external_words(&os(&["--open"])), 0);
+    }
+
+    #[test]
+    fn parse_cli_limits_runners_to_run_and_test() {
+        for cmd in ["run", "r", "test", "t"] {
+            let CliAction::Cargo(CargoArgs { runner, rest, .. }) = parse_cli(os(&[
+                cmd,
+                "--target=aarch64-unknown-linux-gnu",
+                "--runtime=real root",
+                "--runner=qemu",
+                "--",
+                "--runtime",
+                "--runner=wine",
+            ]))
+            .unwrap() else {
+                panic!()
+            };
+            assert!(runner.is_some());
+            assert_eq!(rest, os(&["--", "--runtime", "--runner=wine"]));
+        }
+        let CliAction::Cargo(CargoArgs { runner, rest, .. }) = parse_cli(os(&[
+            "nextest",
+            "run",
+            "--target=wasm32-wasip1",
+            "--runner",
+            "custom",
+        ]))
+        .unwrap() else {
+            panic!()
+        };
+        assert!(runner.is_none());
+        assert_eq!(rest, os(&["run", "--runner", "custom"]));
+
+        for extra in [
+            &["--runner"][..],
+            &["--runner=wine"],
+            &["--runner=unknown"],
+            &["--runtime=root"],
+            &["--runner=wasmtime", "--runtime=root"],
+            &["--runner=wasmtime", "--target=wasm32-wasip2"],
+            &["--runner=wasmtime", "--runner=wasmtime"],
+        ] {
+            let mut args = os(&["run", "--target=wasm32-wasip1"]);
+            args.extend(os(extra));
+            assert!(parse_cli(args).is_err(), "{extra:?}");
+        }
     }
 
     #[test]
@@ -1834,7 +1948,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             action,
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 subcommand: "test".into(),
                 targets: vec![Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap()],
                 rest: os(&[
@@ -1849,7 +1963,8 @@ mod tests {
                 native_prefix: Some("deps".into()),
                 manifest_path: None,
                 user_message_format: None,
-            }
+                runner: None,
+            })
         );
     }
 
@@ -1864,7 +1979,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             spaced,
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 subcommand: "build".into(),
                 targets: vec![
                     Target::parse("aarch64-apple-darwin").unwrap(),
@@ -1875,7 +1990,8 @@ mod tests {
                 native_prefix: None,
                 manifest_path: None,
                 user_message_format: Some("json".into()),
-            }
+                runner: None,
+            })
         );
 
         let eq_short = parse_cli(os(&[
@@ -1885,11 +2001,11 @@ mod tests {
         ]))
         .unwrap();
         match eq_short {
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 rest,
                 user_message_format,
                 ..
-            } => {
+            }) => {
                 assert_eq!(rest, os(&["--message-format=short"]));
                 assert_eq!(user_message_format.as_deref(), Some("short"));
             }
@@ -1903,11 +2019,11 @@ mod tests {
         ]))
         .unwrap();
         match eq_json {
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 rest,
                 user_message_format,
                 ..
-            } => {
+            }) => {
                 assert_eq!(
                     rest,
                     os(&["--message-format=json-diagnostic-rendered-ansi"])
@@ -2137,7 +2253,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             cargo_action,
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 subcommand: "build".into(),
                 targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                 rest: vec![
@@ -2149,7 +2265,8 @@ mod tests {
                 native_prefix: None,
                 manifest_path: Some(PathBuf::from(raw_path)),
                 user_message_format: None,
-            }
+                runner: None,
+            })
         );
     }
 

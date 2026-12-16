@@ -117,6 +117,7 @@ dependencies = [
  "implib",
  "object",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

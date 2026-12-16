@@ -159,7 +159,7 @@ impl Audit {
     /// Returns the requirements that exceed it.
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
         let Libc::Glibc(pin) = target.libc else {
-            bail!("audit --target takes a *-linux-gnu[.<glibc version>] target, not `{target}`");
+            bail!("ELF audit requires a *-linux-gnu[.<glibc version>] target, not `{target}`");
         };
         let want = target_arch(target.arch());
         if self.arch != want || self.little_endian != (want != "s390x") {

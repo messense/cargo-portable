@@ -68,6 +68,33 @@ Rustup installs targets per toolchain. If the project pins Rust in
 `rust-toolchain.toml`, run `rustup target add` in the project directory,
 using the target triple without any version suffix.
 
+### Running cross-compiled programs and tests
+
+`run` and `test` use Cargo's normal execution behavior by default. To run a
+single target through an emulator, install it on `PATH` and pass `--runner`
+before `--`. Cargo passes everything after `--` to the program or test harness.
+
+```sh
+cargo portable run --target aarch64-unknown-linux-gnu.2.17 \
+  --runner qemu --runtime /usr/aarch64-linux-gnu -- 'two words'
+cargo portable test --target armv7-unknown-linux-musleabihf --runner qemu -- --nocapture
+cargo portable run --target x86_64-pc-windows-gnu --runner wine
+cargo portable test --target wasm32-wasip1 --runner wasmtime
+```
+
+For Linux, `qemu` selects the QEMU user-mode executable for the target, such
+as `qemu-aarch64`. Static musl needs no runtime. For glibc or dynamic musl,
+pass a root containing the target loader and shared libraries. For example,
+on Debian, install `qemu-user`, `libc6-arm64-cross` and `libgcc-s1-arm64-cross`
+for the first command. `--runtime` sets `QEMU_LD_PREFIX` (like `qemu -L`).
+The glibc version suffix controls linking only. **The generated sysroot
+contains link stubs and cannot run programs.**
+
+Use `wine` for Windows targets supported by your Wine installation and
+`wasmtime` for WASI. An existing Cargo runner in `.cargo/config.toml`,
+`CARGO_TARGET_<TRIPLE>_RUNNER` or `--config` takes precedence, including
+over `--runtime`. Use Cargo's runner setting for custom commands or flags.
+
 ### Discover targets and check prerequisites
 
 ```sh
@@ -171,6 +198,33 @@ fields. Parsed ELF files also include:
 | `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and target checked, each a string or `null` if absent |
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and individual search path entries, empty if absent |
 | `requirements` | Array of version needs, for example `{"library":"libc.so.6","name":"GLIBC_2.34","symbols":["__libc_start_main"]}`. Imported symbols are sorted and may be empty. |
+
+### Auditing Windows executables and DLLs
+
+`cargo portable audit` reads PE32 and PE32+ images on any host. It never
+runs the file, loads DLLs or searches for them on disk.
+
+```sh
+cargo portable audit app.exe plugin.dll
+cargo portable audit --json --target x86_64-pc-windows-msvc app.exe plugin.dll
+```
+
+A Windows target (`gnu`, `gnullvm` or `msvc`) checks the PE format, machine
+architecture and bitness. The declared subsystem version is a header value,
+not a verified minimum Windows version. Runtime names identify direct DLL
+dependencies, not the compiler that built the image. Delay-loaded DLLs may
+only be needed when a particular function runs. Static libraries, transitive
+dependencies and DLLs opened dynamically with `LoadLibrary` aren't listed.
+
+Parsed PE files use the same `file`, `ok`, `errors` and nullable `target`
+fields as ELF reports. `--deny-absolute-rpath` has no effect on PE.
+
+| Fields | Meaning |
+| --- | --- |
+| `format`, `kind`, `machine`, `arch`, `bits`, `endian` | `"pe"`, `"exe"` or `"dll"`, numeric COFF machine code, architecture, 32 or 64, `"little"` |
+| `subsystem`, `subsystem_version` | Subsystem and declared major.minor string, for example `"console"` and `"6.0"` |
+| `imports`, `delay_imports` | DLL names in each import table's order, empty arrays if absent |
+| `runtimes` | Recognized imports from both tables, for example `{"family":"MSVC","library":"VCRUNTIME140.dll"}`. Families include UCRT (including `api-ms-win-crt-*`), MSVCRT, MSVC and MinGW. |
 
 ### Use with plain Cargo, CI, and maturin
 

@@ -114,6 +114,120 @@ fn build_hello(spec: &str, target_dir: &Path, extra_env: &[(&str, &str)]) -> Pat
     bin
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn cargo_runner_executes_run_and_test_and_respects_overrides() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("runner");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), r#"
+fn main() {
+    assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), ["two words", "--runner", "--runtime", ""]);
+    std::process::exit(37);
+}
+#[test] fn selected() {}
+#[test] fn other() { panic!() }
+"#).unwrap();
+
+    // Execute natively through a stand-in so CI needs neither QEMU nor binfmt.
+    let shim = dir.join("qemu-x86_64");
+    fs::write(
+        &shim,
+        "#!/bin/sh\ntest \"$QEMU_LD_PREFIX\" = / || exit 9\necho via-qemu\nexec \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(dir.to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let command = |cmd: &str| {
+        let mut c = Command::new(cargo_portable_bin());
+        c.current_dir(dir)
+            .env("PATH", &path)
+            .env_remove("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER")
+            .args([
+                cmd,
+                "--target=x86_64-unknown-linux-gnu.2.17",
+                "--runner",
+                "qemu",
+            ]);
+        c
+    };
+    let missing = command("run").output().unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--runtime"));
+    let invalid = command("run").arg("--runtime=src").output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("ld-linux-x86-64.so.2"));
+
+    let run = command("run")
+        .args([
+            "--runtime=/",
+            "--",
+            "two words",
+            "--runner",
+            "--runtime",
+            "",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(37), "{run:?}");
+    assert_eq!(run.stdout, b"via-qemu\n");
+    let test = command("test")
+        .args(["--runtime", "/", "--", "--exact", "selected"])
+        .output()
+        .unwrap();
+    assert!(test.status.success(), "{test:?}");
+    let stdout = String::from_utf8_lossy(&test.stdout);
+    assert!(
+        stdout.contains("via-qemu") && stdout.contains("1 passed"),
+        "{stdout}"
+    );
+
+    let env = command("r")
+        .env(
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
+            "echo from-env",
+        )
+        .output()
+        .unwrap();
+    assert!(
+        env.status.success() && env.stdout.starts_with(b"from-env "),
+        "{env:?}"
+    );
+    let inline = command("t")
+        .args([
+            "--config",
+            "target.x86_64-unknown-linux-gnu.runner=['echo','inline']",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        inline.status.success() && inline.stdout.starts_with(b"inline "),
+        "{inline:?}"
+    );
+    fs::create_dir(dir.join(".cargo")).unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[target.'cfg(unix)']\nrunner = ['echo', 'configured']\n",
+    )
+    .unwrap();
+    let file = command("run").output().unwrap();
+    assert!(
+        file.status.success() && file.stdout.starts_with(b"configured "),
+        "{file:?}"
+    );
+}
+
 fn audit(target: &str, file: &Path) -> (bool, String, String) {
     let out = Command::new(cargo_portable_bin())
         .args(["portable", "audit", "--target", target])
@@ -557,6 +671,149 @@ fn nested_workspace_cross_build_uses_target_headers_and_prefixed_compiler() {
     let bytes = fs::read(dir.join("probe.o")).unwrap();
     let elf = ElfFile64::<Endianness>::parse(&*bytes).unwrap();
     assert_eq!(elf.architecture(), Architecture::Aarch64);
+}
+
+#[test]
+fn audit_pe_executables() {
+    for (triple, arch, runtime) in [
+        ("i686-pc-windows-gnu", "x86 (32-bit PE exe", "MSVCRT"),
+        ("x86_64-pc-windows-gnu", "x86_64 (64-bit PE exe", "MSVCRT"),
+        (
+            "aarch64-pc-windows-gnullvm",
+            "aarch64 (64-bit PE exe",
+            "UCRT",
+        ),
+    ] {
+        if !target_installed(triple) {
+            eprintln!("skipping {triple}: rustup target is not installed");
+            continue;
+        }
+        let dir = TempDir::new("audit-pe");
+        let exe = build_hello(triple, dir.path(), &[]);
+        let (ok, out, err) = audit(triple, &exe);
+        assert!(ok, "{out}{err}");
+        assert!(
+            out.contains(arch) && out.contains("console (declared version"),
+            "{out}"
+        );
+        assert!(
+            out.contains(runtime) && out.to_ascii_lowercase().contains("kernel32.dll"),
+            "{out}"
+        );
+        assert!(!audit("x86_64-unknown-linux-gnu", &exe).0);
+    }
+}
+
+#[test]
+fn audit_pe_delay_load_and_json_errors() {
+    use serde_json::{Value, json};
+
+    let triple = "x86_64-pc-windows-msvc";
+    let Ok(clang) = cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap())
+    else {
+        eprintln!("skipping PE DLL: no clang or zig compiler available");
+        return;
+    };
+    let dir = TempDir::new("audit-dll");
+    let run = |cmd: &mut Command| {
+        let out = cmd.current_dir(dir.path()).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{cmd:?}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    // Link a real delay directory without requiring the Windows SDK or running the DLL.
+    let tc = cargo_portable::Toolchain::detect().unwrap();
+    for (lib, symbol) in [
+        ("libwinpthread-1", "pthread_self"),
+        ("VCRUNTIME140_1", "__CxxFrameHandler4"),
+    ] {
+        fs::write(
+            dir.path().join("imports.def"),
+            format!("LIBRARY {lib}.dll\nEXPORTS\n{symbol}\n"),
+        )
+        .unwrap();
+        run(tc.lld("link").args([
+            "/lib",
+            "/machine:x64",
+            "/def:imports.def",
+            &format!("/out:{lib}.lib"),
+        ]));
+    }
+    fs::write(
+        dir.path().join("plugin.c"),
+        r#"
+        __declspec(dllimport) void pthread_self(void);
+        __declspec(dllimport) void __CxxFrameHandler4(void);
+        void __delayLoadHelper2(void) {}
+        __declspec(dllexport) void probe(void) { pthread_self(); __CxxFrameHandler4(); }
+    "#,
+    )
+    .unwrap();
+    run(clang
+        .command()
+        .args(["-target", triple, "-c", "plugin.c", "-o", "plugin.obj"]));
+    run(tc.lld("link").args([
+        "/dll",
+        "/noentry",
+        "/nodefaultlib",
+        "/subsystem:windows,6.3",
+        "/delayload:VCRUNTIME140_1.dll",
+        "plugin.obj",
+        "libwinpthread-1.lib",
+        "VCRUNTIME140_1.lib",
+        "/out:plugin.dll",
+    ]));
+    let dll = dir.path().join("plugin.dll");
+    assert!(audit("x86_64-pc-windows-gnu", &dll).0);
+    assert!(!audit("aarch64-pc-windows-msvc", &dll).0);
+    // Corrupt only the delay descriptor's DLL name RVA.
+    let mut bytes = fs::read(&dll).unwrap();
+    let pe = PeFile64::parse(&*bytes).unwrap();
+    let (offset, _) = pe
+        .data_directory(object::pe::IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT)
+        .unwrap()
+        .file_range(&pe.section_table())
+        .unwrap();
+    bytes[offset as usize + 4..offset as usize + 8].fill(0xff);
+    fs::write(dir.path().join("bad.dll"), bytes).unwrap();
+    fs::write(dir.path().join("bad.exe"), b"MZ").unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(dir.path())
+        .args([
+            "portable",
+            "audit",
+            "--json",
+            "--target",
+            triple,
+            "bad.exe",
+            "bad.dll",
+            "plugin.obj",
+            "plugin.dll",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let reports: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports.len(), 4);
+    for (report, path) in reports.iter().zip(["bad.exe", "bad.dll", "plugin.obj"]) {
+        assert_eq!(report["file"], path);
+        assert_eq!(report["ok"], false);
+        assert_eq!(report.as_object().unwrap().len(), 3);
+        assert!(!report["errors"].as_array().unwrap().is_empty());
+    }
+    assert_eq!(
+        reports[3],
+        json!({
+            "file":"plugin.dll", "target":triple, "ok":true, "errors":[],
+            "format":"pe", "kind":"dll", "arch":"x86_64", "machine":0x8664, "bits":64, "endian":"little",
+            "subsystem":"Windows GUI", "subsystem_version":"6.3",
+            "imports":["libwinpthread-1.dll"], "delay_imports":["VCRUNTIME140_1.dll"],
+            "runtimes":[{"family":"MinGW", "library":"libwinpthread-1.dll"}, {"family":"MSVC", "library":"VCRUNTIME140_1.dll"}]
+        })
+    );
 }
 
 #[test]
