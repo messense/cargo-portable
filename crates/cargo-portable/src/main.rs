@@ -371,9 +371,7 @@ fn real_main() -> Result<ExitCode> {
             #[cfg(not(unix))]
             {
                 let status = cmd.status().context("failed to run embedded clang")?;
-                Ok(ExitCode::from(
-                    status.code().unwrap_or(1).clamp(0, 255) as u8
-                ))
+                Ok(cargo_portable::child_exit_code(status.code()))
             }
         }
         CliAction::UsageError => {
@@ -447,9 +445,7 @@ fn real_main() -> Result<ExitCode> {
                 .args(args)
                 .status()
                 .context("failed to run cargo")?;
-            Ok(ExitCode::from(
-                status.code().unwrap_or(1).clamp(0, 255) as u8
-            ))
+            Ok(cargo_portable::child_exit_code(status.code()))
         }
         CliAction::Cargo(args) => run_cargo(args),
     }
@@ -1825,9 +1821,7 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     if status.success() && build.audit {
         artifacts.audit(&targets, merge)?;
     }
-    Ok(ExitCode::from(
-        status.code().unwrap_or(1).clamp(0, 255) as u8
-    ))
+    Ok(cargo_portable::child_exit_code(status.code()))
 }
 
 /// The leading words of an installed subcommand's arguments, such as `run`

@@ -101,10 +101,7 @@ pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
     let ext = if cfg!(windows) { "zip" } else { "tar.xz" };
     let url = format!("{RELEASES}/download/v{target}/{ARTIFACT}.{ext}");
     if dry_run {
-        agent
-            .head(&url)
-            .call()
-            .context("release archive not available")?;
+        check_release(&agent, &url)?;
         println!("Would update cargo-portable from {current} to {target}");
         return Ok(());
     }
@@ -112,6 +109,15 @@ pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
     let bytes = download::fetch_checked(&url)?;
     install(&exe, &path, &mut receipt, &target, &bytes)?;
     println!("Updated cargo-portable from {current} to {target}");
+    Ok(())
+}
+
+fn check_release(agent: &ureq::Agent, url: &str) -> Result<()> {
+    // GitHub's signed release downloads can reject HEAD requests.
+    agent
+        .get(format!("{url}.sha256"))
+        .call()
+        .context("release checksum not available")?;
     Ok(())
 }
 
@@ -202,6 +208,31 @@ fn extract(bytes: &[u8], dest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dry_run_gets_only_the_checksum() -> Result<()> {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/archive.zip", listener.local_addr()?);
+        let server = std::thread::spawn(move || -> std::io::Result<String> {
+            let (mut stream, _) = listener.accept()?;
+            let mut lines = BufReader::new(&stream).lines();
+            let request = lines.next().unwrap()?;
+            for line in lines {
+                if line?.is_empty() {
+                    break;
+                }
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")?;
+            Ok(request)
+        });
+        let agent = ureq::Agent::config_builder().proxy(None).build().into();
+        check_release(&agent, &url)?;
+        assert_eq!(server.join().unwrap()?, "GET /archive.zip.sha256 HTTP/1.1");
+        Ok(())
+    }
 
     #[test]
     fn failed_update_preserves_previous_executable() -> Result<()> {
