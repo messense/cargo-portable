@@ -755,6 +755,7 @@ fn cached_env_wrappers_are_isolated_by_sdkroot() {
         let mut cmd = Command::new(cargo_portable_bin());
         cmd.args(["portable", "env", "--shell", "sh", "--target", triple])
             .current_dir(&cwd)
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path().join("cache"))
             .env_remove("CARGO_TARGET_DIR");
         match sdkroot {
             Some(sdk) => cmd.env("SDKROOT", sdk),
@@ -780,29 +781,14 @@ fn cached_env_wrappers_are_isolated_by_sdkroot() {
     let a = env_linker(Some(&sdk_a));
     let b = env_linker(Some(&sdk_b));
     let unset = env_linker(None);
-    let roots: Vec<PathBuf> = [&a, &b, &unset]
-        .iter()
-        .map(|l| l.parent().unwrap().parent().unwrap().to_path_buf())
-        .collect();
-    let checks = std::panic::catch_unwind(|| {
-        assert_ne!(a, b);
-        assert_ne!(a, unset);
-        assert_ne!(b, unset);
-        let sdk_line = |sdk: &Path| format!("sdkroot={}\n", sdk.display());
-        assert!(config(&a).contains(&sdk_line(&sdk_a)), "{}", config(&a));
-        assert!(config(&b).contains(&sdk_line(&sdk_b)), "{}", config(&b));
-        assert!(!config(&unset).contains("sdkroot="), "{}", config(&unset));
-        // Running the first shell's setup again reuses its wrappers.
-        assert_eq!(env_linker(Some(&sdk_a)), a);
-    });
-    // The keys include this test's temporary SDK paths, so nothing else uses
-    // these directories.
-    for root in roots.iter().take(2) {
-        let _ = fs::remove_dir_all(root);
-    }
-    if let Err(e) = checks {
-        std::panic::resume_unwind(e);
-    }
+    assert_ne!(a, b);
+    assert_ne!(a, unset);
+    assert_ne!(b, unset);
+    let sdk_line = |sdk: &Path| format!("sdkroot={}\n", sdk.display());
+    assert!(config(&a).contains(&sdk_line(&sdk_a)), "{}", config(&a));
+    assert!(config(&b).contains(&sdk_line(&sdk_b)), "{}", config(&b));
+    assert!(!config(&unset).contains("sdkroot="), "{}", config(&unset));
+    assert_eq!(env_linker(Some(&sdk_a)), a);
     assert!(
         fs::read_dir(&cwd).unwrap().next().is_none(),
         "env wrote to the current directory"
