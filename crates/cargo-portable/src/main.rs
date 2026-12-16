@@ -21,15 +21,15 @@ usage:
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [clang/gcc args]
-  cargo portable audit [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
+  cargo portable audit [--target <target>] <file>...
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
          wasm32-wasip1, wasm32-wasip2,
-         <arch>-apple-darwin, {x86_64,i686}-pc-windows-gnu,
+         <arch>-apple-darwin[.<version>], {x86_64,i686}-pc-windows-gnu,
          {x86_64,aarch64}-pc-windows-gnullvm,
          {x86_64,aarch64,i686}-pc-windows-msvc (after fetch-msvc-sdk),
-         universal2-apple-darwin (builds both macOS targets; `build` merges
+         universal2-apple-darwin[.<version>] (builds both macOS targets; `build` merges
          them into target/universal2-apple-darwin)
 ";
 
@@ -106,12 +106,15 @@ universal2-apple-darwin is not supported here.
 ";
 
 const AUDIT_USAGE: &str = "\
-Report an ELF binary's architecture, interpreter, direct dependencies, and
-the minimum glibc its symbol version requirements imply
+Report ELF architecture, interpreter, dependencies and minimum glibc, or
+Mach-O architecture, minimum macOS, dylibs and rpaths per slice.
 
 usage:
-  cargo portable audit [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
+  cargo portable audit [--target <target>] <file>...
 
+For *-apple-darwin[.<version>], require the requested slice (both for
+universal2) and check its deployment minimum against any explicit version.
+For *-linux-gnu[.<version>],
 --target fails, listing the offending symbols, when a file needs a newer
 glibc than the target's version (2.17 on most targets without a suffix) or
 is built for another architecture. The files are only read, so any host can
@@ -395,8 +398,8 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             continue;
         };
         let t = Target::parse(&spec)?;
-        if t.glibc().is_none() {
-            bail!("audit --target takes a *-linux-gnu[.<glibc version>] target, not `{spec}`");
+        if t.glibc().is_none() && t.libc != cargo_portable::Libc::Darwin {
+            bail!("audit --target takes a *-linux-gnu or *-apple-darwin target, not `{spec}`");
         }
         target = Some(t);
     }
@@ -933,6 +936,19 @@ fn run_audit(target: Option<Target>, files: Vec<PathBuf>) -> Result<ExitCode> {
     for file in &files {
         let bytes =
             std::fs::read(file).with_context(|| format!("failed to read {}", file.display()))?;
+        if cargo_portable::macho::Audit::recognizes(&bytes) {
+            let audit = cargo_portable::macho::Audit::parse(&bytes)
+                .with_context(|| format!("failed to audit {}", file.display()))?;
+            print!("{}:\n{audit}", file.display());
+            let errors = audit.errors(target.as_ref(), false);
+            if !errors.is_empty() {
+                bail!("{}: {}", file.display(), errors.join("; "));
+            }
+            if let Some(target) = &target {
+                println!("  target:       {target}: ok");
+            }
+            continue;
+        }
         let audit = cargo_portable::audit::Audit::parse(&bytes)
             .with_context(|| format!("failed to audit {}", file.display()))?;
         print!("{}:\n{audit}", file.display());
