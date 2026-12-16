@@ -68,6 +68,30 @@ Rustup installs targets per toolchain. If the project pins Rust in
 `rust-toolchain.toml`, run `rustup target add` in the project directory,
 using the target triple without any version suffix.
 
+### Discover targets and check prerequisites
+
+```sh
+cargo portable targets
+cargo portable targets --json
+cargo portable doctor --target aarch64-unknown-linux-gnu.2.17
+```
+
+`targets` lists supported Rust-to-clang mappings even when the selected Rust
+toolchain lacks the standard library. **Installed** means Rust has the target
+library directory, not that all SDKs and native tools are ready. JSON returns
+an array of objects with `target`, `installed` (boolean, or `null` if rustc
+couldn't be queried) and `mappings`. Each mapping has `rust`, `clang` and
+`baseline` (a string or `null`). `universal2-apple-darwin` has two mappings
+and needs both Rust targets installed.
+
+`doctor` checks rustc, rust-lld, the Rust target, deployment baseline, SDKs
+and cache path. It exits nonzero for blockers and suggests fixes. Missing
+clang or incompatible libc++ support only matters for native dependencies.
+Neither command builds the project, prepares a sysroot, writes to the cache
+or fetches assets. The cache check inspects directory metadata without a
+write test. A later build can still need downloads, such as MinGW libraries
+or C headers.
+
 ### Pinning glibc and BSD versions
 
 Append a version suffix to `--target` to pin the minimum OS runtime version:
@@ -84,7 +108,7 @@ directory, so building `.2.17` after `.2.28` replaces the previous
 artifacts. Pass `--target-dir` to keep builds for multiple versions side by
 side.
 
-### Auditing glibc requirements
+### Auditing ELF deployment requirements
 
 `cargo portable audit` reads an ELF binary or shared library and reports its
 architecture, interpreter, direct dependencies (`DT_NEEDED`), and the minimum
@@ -118,6 +142,35 @@ Without a version suffix, `--target` checks against the oldest glibc Rust
 supports on that architecture, as builds do. Binaries linked with
 `-z pack-relative-relocs` require `GLIBC_ABI_DT_RELR`, which glibc 2.36
 introduced, and `audit` counts it as 2.36.
+
+`audit` also lists the `GLIBCXX_*`, `CXXABI_*` and `GCC_*` versions the
+file imports and the libraries that provide them. These do not count toward
+the glibc pin. It reports both `DT_RPATH` and `DT_RUNPATH` when present.
+Use `--deny-absolute-rpath` with or without `--target` to reject any
+colon-separated entry starting with `/`, such as `/home/build/lib`.
+Relative paths and `$ORIGIN/../lib` pass. `audit` never expands tokens or
+checks whether directories or libraries exist on the host.
+
+```sh
+cargo portable audit --json --deny-absolute-rpath \
+  --target x86_64-unknown-linux-gnu.2.28 app libplugin.so > audit.json
+```
+
+`--json` writes one array to stdout in input order, even for one file.
+The command exits 0 if every file passes and 1 otherwise. JSON mode keeps
+checking the remaining files after an error. Invalid arguments still
+produce a diagnostic on stderr instead of a JSON report.
+
+Each result has `file`, `ok` (boolean) and `errors` (an array of diagnostic
+strings, empty on success). Unreadable or unparseable files have only these
+fields. Parsed ELF files also include:
+
+| Fields | Meaning |
+| --- | --- |
+| `format`, `arch`, `bits`, `endian` | `"elf"`, architecture, 32 or 64, `"little"` or `"big"` |
+| `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and target checked, each a string or `null` if absent |
+| `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and individual search path entries, empty if absent |
+| `requirements` | Array of version needs, for example `{"library":"libc.so.6","name":"GLIBC_2.34","symbols":["__libc_start_main"]}`. Imported symbols are sorted and may be empty. |
 
 ### Use with plain Cargo, CI, and maturin
 

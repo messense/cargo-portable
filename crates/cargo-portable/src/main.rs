@@ -10,12 +10,16 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{Context, Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 
+mod discovery;
+
 const USAGE: &str = "\
 cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
 usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [cargo args]
   cargo portable <other cargo subcommand> [subcommand words] --target <target> [args]
+  cargo portable targets [--json]
+  cargo portable doctor --target <target>
   cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--cxx] [--offline]
@@ -23,7 +27,7 @@ usage:
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [clang/gcc args]
-  cargo portable audit [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
+  cargo portable audit [--json] [--deny-absolute-rpath] [--target <target>] <file>...
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
@@ -66,6 +70,21 @@ usage:
   cargo portable cache list     List managed entries
   cargo portable cache verify   Check cached contents without downloading
   cargo portable cache clean    Remove managed entries, including cached SDKs
+";
+
+const TARGETS_USAGE: &str = "List supported mappings and Rust standard library installation status
+
+usage:
+  cargo portable targets [--json]
+";
+
+const DOCTOR_USAGE: &str =
+    "Check build prerequisites without preparing a sysroot or downloading assets
+
+usage:
+  cargo portable doctor --target <target>
+
+Blockers return a nonzero exit status. Optional C/C++ tools do not.
 ";
 
 const SYSROOT_USAGE: &str = "\
@@ -127,12 +146,14 @@ universal2-apple-darwin is not supported here.
 ";
 
 const AUDIT_USAGE: &str = "\
-Report an ELF binary's architecture, interpreter, direct dependencies, and
-the minimum glibc its symbol version requirements imply
+Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
+glibc and GLIBCXX, CXXABI and GCC version requirements
 
 usage:
-  cargo portable audit [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
+  cargo portable audit [--json] [--deny-absolute-rpath] [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
 
+--json writes one array of per-file reports to stdout, even on check failures.
+--deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
 --target fails, listing the offending symbols, when a file needs a newer
 glibc than the target's version (2.17 on most targets without a suffix) or
 is built for another architecture. The files are only read, so any host can
@@ -172,11 +193,19 @@ enum CliAction {
         cxx: bool,
     },
     Cache(CacheCommand),
+    Targets {
+        json: bool,
+    },
+    Doctor {
+        targets: Vec<Target>,
+    },
     Sysroot {
         targets: Vec<Target>,
     },
     Audit {
         target: Option<Target>,
+        json: bool,
+        deny_absolute_rpath: bool,
         files: Vec<PathBuf>,
     },
     FetchMacosSdk {
@@ -269,10 +298,17 @@ fn real_main() -> Result<ExitCode> {
             println!("cargo-portable {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
+        CliAction::Targets { json } => discovery::list(json),
+        CliAction::Doctor { targets } => discovery::doctor(&targets),
         CliAction::Sysroot { targets } => run_sysroot(targets),
         CliAction::Prepare { targets, cxx } => run_prepare(targets, cxx),
         CliAction::Cache(command) => run_cache(command),
-        CliAction::Audit { target, files } => run_audit(target, files),
+        CliAction::Audit {
+            target,
+            json,
+            deny_absolute_rpath,
+            files,
+        } => run_audit(target, json, deny_absolute_rpath, files),
         CliAction::FetchMacosSdk {
             version,
             catalog_url,
@@ -352,7 +388,6 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "-h" | "--help" => Ok(CliAction::Help(USAGE)),
         "help" => parse_help(args),
         "-V" | "--version" => Ok(CliAction::Version),
-        "sysroot" | "prepare" => parse_sysroot(&cmd, args),
         "cache" => match args.as_slice() {
             [op] if op == "-h" || op == "--help" => Ok(CliAction::Help(CACHE_USAGE)),
             [op] if op == "dir" => Ok(CliAction::Cache(CacheCommand::Dir)),
@@ -361,6 +396,13 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
             [op] if op == "clean" => Ok(CliAction::Cache(CacheCommand::Clean)),
             _ => bail!("expected one cache command\n\n{CACHE_USAGE}"),
         },
+        "targets" => match args.as_slice() {
+            [] => Ok(CliAction::Targets { json: false }),
+            [a] if a == "--json" => Ok(CliAction::Targets { json: true }),
+            [a] if a == "--help" || a == "-h" => Ok(CliAction::Help(TARGETS_USAGE)),
+            _ => bail!("unexpected arguments for `targets`\n\n{TARGETS_USAGE}"),
+        },
+        "sysroot" | "doctor" | "prepare" => parse_target_args(&cmd, args),
         "audit" => parse_audit(args),
         "fetch-macos-sdk" => parse_fetch_macos_sdk(args),
         "fetch-msvc-sdk" => parse_fetch_msvc_sdk(args),
@@ -395,6 +437,8 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
     match topic.as_str() {
         "env" => Ok(CliAction::Help(ENV_USAGE)),
+        "targets" => Ok(CliAction::Help(TARGETS_USAGE)),
+        "doctor" => Ok(CliAction::Help(DOCTOR_USAGE)),
         "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
         "prepare" => Ok(CliAction::Help(PREPARE_USAGE)),
         "cache" => Ok(CliAction::Help(CACHE_USAGE)),
@@ -410,12 +454,11 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
     }
 }
 
-fn parse_sysroot(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
-    let prepare = cmd == "prepare";
-    let usage = if prepare {
-        PREPARE_USAGE
-    } else {
-        SYSROOT_USAGE
+fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
+    let usage = match cmd {
+        "doctor" => DOCTOR_USAGE,
+        "prepare" => PREPARE_USAGE,
+        _ => SYSROOT_USAGE,
     };
     let mut cxx = false;
     let mut specs = Vec::new();
@@ -423,7 +466,7 @@ fn parse_sysroot(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(usage));
-        } else if prepare && a == "--cxx" {
+        } else if cmd == "prepare" && a == "--cxx" {
             cxx = true;
         } else if a == "--target" {
             let v = it.next().context("--target needs a value")?;
@@ -440,7 +483,7 @@ fn parse_sysroot(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
     if specs.is_empty() {
         bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
     }
-    Ok(if prepare {
+    if cmd == "prepare" {
         // Cargo can only build a triple once, but a cache can hold
         // multiple libc versions of the same triple.
         let mut targets = Vec::new();
@@ -451,20 +494,34 @@ fn parse_sysroot(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
                 }
             }
         }
-        CliAction::Prepare { targets, cxx }
+        return Ok(CliAction::Prepare { targets, cxx });
+    }
+    if cmd == "doctor" && specs.len() != 1 {
+        bail!("pass exactly one --target to doctor");
+    }
+    let (targets, _) = expand_targets(&specs)?;
+    if cmd == "doctor" {
+        Ok(CliAction::Doctor { targets })
     } else {
-        let (targets, _) = expand_targets(&specs)?;
-        CliAction::Sysroot { targets }
-    })
+        Ok(CliAction::Sysroot { targets })
+    }
 }
 
 fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
     let mut target = None;
+    let mut json = false;
+    let mut deny_absolute_rpath = false;
     let mut files = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let spec = if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(AUDIT_USAGE));
+        } else if a == "--json" {
+            json = true;
+            continue;
+        } else if a == "--deny-absolute-rpath" {
+            deny_absolute_rpath = true;
+            continue;
         } else if a == "--target" {
             os_to_utf8(&it.next().context("--target needs a value")?, "--target")?
         } else if let Some(v) = strip_os_prefix(&a, "--target=") {
@@ -487,7 +544,12 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
     if files.is_empty() {
         bail!("pass a file to audit\n\n{AUDIT_USAGE}");
     }
-    Ok(CliAction::Audit { target, files })
+    Ok(CliAction::Audit {
+        target,
+        json,
+        deny_absolute_rpath,
+        files,
+    })
 }
 
 fn parse_fetch_macos_sdk(args: Vec<OsString>) -> Result<CliAction> {
@@ -1070,39 +1132,93 @@ fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn run_audit(target: Option<Target>, files: Vec<PathBuf>) -> Result<ExitCode> {
+fn run_audit(
+    target: Option<Target>,
+    json: bool,
+    deny_absolute_rpath: bool,
+    files: Vec<PathBuf>,
+) -> Result<ExitCode> {
+    use serde_json::json;
+
+    let mut reports = Vec::new();
     let mut failed = Vec::new();
     for file in &files {
-        let bytes =
-            std::fs::read(file).with_context(|| format!("failed to read {}", file.display()))?;
-        let audit = cargo_portable::audit::Audit::parse(&bytes)
-            .with_context(|| format!("failed to audit {}", file.display()))?;
-        print!("{}:\n{audit}", file.display());
-        let Some(target) = &target else { continue };
-        let exceeding = audit
-            .check(target)
-            .with_context(|| file.display().to_string())?;
-        if exceeding.is_empty() {
-            println!("  target:       {target}: ok");
-            continue;
+        let path = file.display().to_string();
+        let result = std::fs::read(file)
+            .with_context(|| format!("failed to read {path}"))
+            .and_then(|bytes| {
+                cargo_portable::audit::Audit::parse(&bytes)
+                    .with_context(|| format!("failed to audit {path}"))
+            });
+        let audit = match result {
+            Ok(audit) => audit,
+            Err(e) if json => {
+                reports.push(json!({"file": path, "ok": false, "errors": [format!("{e:#}")]}));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        if !json {
+            print!("{path}:\n{audit}");
         }
-        let (need, pin) = (exceeding.last().unwrap().glibc, target.glibc().unwrap());
-        println!("  target:       {target}: needs glibc {need}, newer than {pin}, for");
-        for req in exceeding {
-            for line in req.to_string().lines() {
-                println!("    {line}");
+        let mut errors = Vec::new();
+        if deny_absolute_rpath {
+            for (tag, paths) in audit.search_paths() {
+                for entry in paths.iter().filter(|p| p.starts_with('/')) {
+                    errors.push(format!("absolute {tag} entry: {entry}"));
+                }
             }
         }
-        failed.push(file.display().to_string());
+        if let Some(target) = &target {
+            match audit.check(target) {
+                Err(e) if json => errors.push(e.to_string()),
+                Err(e) => return Err(e.context(path)),
+                Ok(exceeding) => {
+                    if !json {
+                        print_glibc_check(target, &exceeding);
+                    }
+                    if !exceeding.is_empty() {
+                        errors.push(format!("needs a newer glibc than {target}"));
+                    }
+                }
+            }
+        }
+        if json {
+            let mut report = audit.json();
+            report["file"] = json!(path);
+            report["target"] = json!(target.as_ref().map(ToString::to_string));
+            report["ok"] = json!(errors.is_empty());
+            report["errors"] = json!(errors);
+            reports.push(report);
+        } else if !errors.is_empty() {
+            failed.push(format!("{path} {}", errors.join("; ")));
+        }
+    }
+    if json {
+        let success = reports.iter().all(|report| report["ok"] == true);
+        println!("{}", serde_json::Value::Array(reports));
+        if !success {
+            return Ok(ExitCode::FAILURE);
+        }
     }
     if !failed.is_empty() {
-        bail!(
-            "{} needs a newer glibc than {}",
-            failed.join(", "),
-            target.unwrap()
-        );
+        bail!("{}", failed.join("\n"));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn print_glibc_check(target: &Target, exceeding: &[&cargo_portable::audit::GlibcRequirement]) {
+    let Some(last) = exceeding.last() else {
+        println!("  target:       {target}: ok");
+        return;
+    };
+    let (need, pin) = (last.glibc, target.glibc().unwrap());
+    println!("  target:       {target}: needs glibc {need}, newer than {pin}, for");
+    for req in exceeding {
+        for line in req.to_string().lines() {
+            println!("    {line}");
+        }
+    }
 }
 
 fn run_fetch_macos_sdk(
