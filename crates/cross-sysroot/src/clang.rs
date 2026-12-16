@@ -203,7 +203,10 @@ fn target_flags_for(
     let vfs_overlay = match target.libc {
         _ if cfg!(windows) => None,
         Libc::Mingw => windows_vfs_overlay(&libc)?,
-        Libc::Msvc => Some(msvc_vfs_overlay(&libc)?),
+        Libc::Msvc => {
+            let dirs = crate::msvc_sdk::INCLUDE_DIRS.map(|d| libc.join(d));
+            Some(msvc_vfs_overlay(&dirs)?)
+        }
         _ => None,
     };
     Ok(build_target_flags(
@@ -423,23 +426,18 @@ fn windows_vfs_overlay(pack: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(dir.join("vfs.json")))
 }
 
-/// A case-insensitive overlay over the MSVC SDK's include directories,
-/// whose headers include each other in every casing (`Windows.h` includes
-/// `winapifamily.h`, code includes `windows.h`).
-fn msvc_vfs_overlay(sdk: &Path) -> Result<PathBuf> {
+/// Clang and lld-link both need case-insensitive SDK lookups. Cache their
+/// overlays separately so linking doesn't require the headers.
+pub fn msvc_vfs_overlay(dirs: &[PathBuf]) -> Result<PathBuf> {
     let key = format!(
         "msvc/vfs-{}-{}",
         crate::VERSION,
-        cache::hash(sdk.as_os_str().as_encoded_bytes())
+        cache::hash(std::env::join_paths(dirs)?.as_encoded_bytes())
     );
-    let dirs: Vec<PathBuf> = crate::msvc_sdk::INCLUDE_DIRS
-        .iter()
-        .map(|d| sdk.join(d))
-        .collect();
     let dir = cache::entry(&key, |out| {
         Ok(std::fs::write(
             out.join("vfs.json"),
-            build_vfs_overlay(&dirs)?,
+            build_vfs_overlay(dirs)?,
         )?)
     })?;
     Ok(dir.join("vfs.json"))

@@ -228,13 +228,15 @@ SDK; builds use the versions fetched last. To use an SDK you already have,
 such as the output of `xwin splat` (or cargo-xwin's cache), set
 `CARGO_PORTABLE_MSVC_SDK` to its directory.
 
-C and C++ compile with clang against Microsoft's headers and C++ standard
-library, and everything links with `rust-lld` as `lld-link`, so no Visual
+For MSVC targets, cc-rs and CMake use a `clang-cl` wrapper that runs the
+configured clang in CL mode against Microsoft's headers and C++ standard
+library. Rust and CMake link with `rust-lld` as `lld-link`, so no Visual
 Studio, `cl.exe`, or `link.exe` is involved. C++ needs a clang the runtime's
 STL accepts. `fetch-msvc-sdk` defaults to Visual C++ 14.51, the newest
 that works with clang 20; 14.52 and later need clang 22, so pass
 `--crt-version 14.52` (or newer) only with clang 22. CMake
-builds (cmake-rs) use the Ninja generator, so `ninja` must be on `PATH`.
+builds (cmake-rs) use Ninja and may need `llvm-mt` and `llvm-rc` to embed
+manifests during compiler checks. Versioned names such as `llvm-mt-20` work.
 
 Some things still need tools or settings from you:
 
@@ -243,11 +245,7 @@ Some things still need tools or settings from you:
   select a specific resource compiler.
 - `.asm` files that cc-rs assembles need `CC_MASM_ASM_<target>` set to
   `llvm-ml` (for example `llvm-ml-20`), since there is no `ml64.exe`.
-- Use `-C target-feature=+crt-static` for the static runtime. cc-rs ignores
-  `Build::static_crt(true)` with clang's GNU-style driver.
-- `libz-ng-sys` 1.1.33 and earlier fail to link: zlib-ng names its library
-  `z-ng.lib` under clang's GNU-style driver, while `libz-ng-sys` asks for
-  `zlibstatic-ng` on every MSVC target.
+- Use `-C target-feature=+crt-static` for the static runtime.
 
 ## C and C++ dependencies
 

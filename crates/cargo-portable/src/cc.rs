@@ -226,6 +226,39 @@ fn link_args(args: Vec<String>) -> Vec<String> {
     out
 }
 
+/// Use Clang's native CL frontend for cc-rs and CMake. Pass our GNU-only
+/// SDK flags through /clang: without reinterpreting the caller's CL flags.
+pub fn run_clang_cl(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
+    let clang = config.clang()?;
+    let mut cmd = clang.command();
+    cmd.arg("--driver-mode=cl");
+    for flag in clang.target_flags(&config.target, None)? {
+        if flag.starts_with("--") {
+            cmd.arg(flag);
+        } else {
+            cmd.arg(format!("/clang:{flag}"));
+        }
+    }
+    // Keep the GNU driver's default C++ exception support. Explicit CL
+    // options from the build script take precedence over these defaults.
+    cmd.arg("/EHsc");
+    cmd.arg(if link::msvc_static_crt(&[]) {
+        "/MT"
+    } else {
+        "/MD"
+    });
+    for arg in args {
+        if let Some(flag) = arg.to_str()
+            && (flag.starts_with("-std=") || flag.starts_with("-march="))
+        {
+            cmd.arg(format!("/clang:{flag}"));
+        } else {
+            cmd.arg(arg);
+        }
+    }
+    exec(cmd)
+}
+
 pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
     let mut args = link::expand_response_files(args)?;
     if matches!(config.target.libc, Libc::Glibc(_) | Libc::Musl) {
