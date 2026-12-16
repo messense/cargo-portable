@@ -696,6 +696,26 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let args = &args[..];
     let mut user = Vec::new();
     let (shared, _) = gnu_common(args, &mut user);
+    // Cargo's cfg(target_env = "gnu") also matches MinGW. GNU ld warns
+    // about ELF-only options there, but LLD rejects -z outright.
+    let mut i = 0;
+    while i + 1 < user.len() {
+        if user[i] == "-z"
+            && matches!(
+                user[i + 1].as_str(),
+                "nodelete" | "now" | "relro" | "noexecstack"
+            )
+        {
+            eprintln!(
+                "cargo-portable: warning: ignoring ELF-only `-z {}` on {}",
+                user[i + 1],
+                env.target.triple
+            );
+            user.drain(i..i + 2);
+        } else {
+            i += 1;
+        }
+    }
     // MSYS2 names winpthreads libwinpthread; rust-mingw ships it as
     // libpthread. rust-mingw has no libatomic, which x86 needs only for
     // 16-byte atomics, so drop it as Linux links do.
@@ -1276,6 +1296,33 @@ mod tests {
         assert!(out.contains(&"-lSystem".into()));
         assert!(!out.contains(&"-l".into()));
         assert!(!out.contains(&"-fstack-protector".into()));
+    }
+
+    #[test]
+    fn only_mingw_ignores_known_elf_z_options() {
+        let args = s(&[
+            "-Wl,-z,nodelete,-z,now,--gc-sections",
+            "-Xlinker",
+            "-z",
+            "-Xlinker",
+            "relro",
+            "-Wl,-z,unknown",
+            "x.o",
+            "-Wl,-z",
+        ]);
+        for triple in [
+            "x86_64-pc-windows-gnu",
+            "aarch64-pc-windows-gnullvm",
+            "x86_64-unknown-linux-gnu",
+        ] {
+            let t = Target::parse(triple).unwrap();
+            let out = lld_args(&env_for(&t), &args).unwrap();
+            for opt in ["nodelete", "now", "relro"] {
+                assert_eq!(out.iter().any(|a| a == opt), t.libc != Libc::Mingw);
+            }
+            assert!(out.windows(4).any(|w| w == ["-z", "unknown", "x.o", "-z"]));
+            assert!(out.iter().any(|a| a == "--gc-sections"));
+        }
     }
 
     #[test]
