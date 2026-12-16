@@ -1574,7 +1574,19 @@ fn env_flag(val: Option<&OsStr>) -> bool {
         .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
-fn lockfile_may_have_bindgen(workspace: Option<&Path>) -> Result<bool> {
+fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> {
+    // Cargo can enable a dependency's optional build dependencies without
+    // ever adding them to the workspace lockfile. Keep the no-download fast
+    // path for plain Rust builds that don't select extra features.
+    if args.iter().take_while(|a| *a != "--").any(|a| {
+        let a = a.as_encoded_bytes();
+        a == b"--all-features"
+            || a == b"--features"
+            || a.starts_with(b"--features=")
+            || a.starts_with(b"-F")
+    }) {
+        return Ok(true);
+    }
     let Some(workspace) = workspace else {
         return Ok(true);
     };
@@ -1629,23 +1641,29 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         )?
     };
     let mut s = Setup::prepare_with_native_prefix(&tc, &targets, &root, native_prefix.as_deref())?;
+    // Even on the host triple, Linux C code uses the pack's libc headers.
+    let use_pack = |t: &Target| {
+        t.triple != tc.host
+            || matches!(
+                t.libc,
+                cross_sysroot::Libc::Glibc(_) | cross_sysroot::Libc::Musl
+            )
+    };
     match std::env::var_os("CARGO_PORTABLE_BINDGEN") {
         Some(v) => {
             if env_flag(Some(&v)) {
                 s.env.extend(s.bindgen_env()?);
             }
         }
-        // Without the target's headers, bindgen parses the host's
-        // /usr/include, so cross builds get them whenever bindgen may run.
-        // On the host triple, bindgen keeps its own header search paths.
-        None if targets.iter().any(|t| t.triple != tc.host)
-            && lockfile_may_have_bindgen(workspace.as_deref())? =>
-        {
-            let host_key = format!("BINDGEN_EXTRA_CLANG_ARGS_{}", tc.host.replace('-', "_"));
+        None if targets.iter().any(use_pack) && may_use_bindgen(workspace.as_deref(), &rest)? => {
+            let skip = targets
+                .iter()
+                .find(|t| !use_pack(t))
+                .map(|t| format!("BINDGEN_EXTRA_CLANG_ARGS_{}", t.triple.replace('-', "_")));
             match s.bindgen_env() {
                 Ok(vars) => s
                     .env
-                    .extend(vars.into_iter().filter(|(k, _)| *k != host_key)),
+                    .extend(vars.into_iter().filter(|(k, _)| Some(k) != skip.as_ref())),
                 Err(e) => {
                     eprintln!("cargo-portable: warning: skipping bindgen header flags: {e:#}")
                 }
@@ -2007,6 +2025,22 @@ mod tests {
 
     #[test]
     fn finds_cargo_projects_in_parent_directories() {
+    #[test]
+    fn features_can_enable_bindgen_outside_the_lockfile() {
+        let dir = std::env::temp_dir().join(format!("cargo-portable-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cargo.lock"), "version = 4\n").unwrap();
+        let check = |args: &[&str]| may_use_bindgen(Some(&dir), &os(args)).unwrap();
+        assert!(!check(&[]));
+        assert!(!check(&["--", "--features", "foo"]));
+        assert!(check(&["--features", "aws-lc-rs/bindgen"]));
+        assert!(check(&["--features=foo"]));
+        assert!(check(&["-F", "foo"]));
+        assert!(check(&["-Ffoo"]));
+        assert!(check(&["--all-features"]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
         let root =
             std::env::temp_dir().join(format!("cargo-portable-project-{}", std::process::id()));
         let nested = root.join("crate/src");

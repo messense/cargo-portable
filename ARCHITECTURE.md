@@ -68,9 +68,9 @@ per-compile wrapper overhead around 1.4 ms per call instead of spawning
 `CC_<t>`, `CXX_<t>`, `AR_<t>`, `RANLIB_<t>`, `CXXSTDLIB_<t>`, and optionally
 `CMAKE_TOOLCHAIN_FILE_<t>` with `--cmake` and `BINDGEN_EXTRA_CLANG_ARGS_<t>`
 with `--bindgen`), plus `PATH` for cross tools. Build commands export
-`BINDGEN_EXTRA_CLANG_ARGS_<t>` for cross targets when the
-workspace's `Cargo.lock` lists `bindgen` or does not exist yet (its header pack
-download would otherwise run on every pure Rust build); `CARGO_PORTABLE_BINDGEN`
+`BINDGEN_EXTRA_CLANG_ARGS_<t>` for cross targets and host glibc or musl
+when the workspace's `Cargo.lock` lists `bindgen`, is absent, or the command
+selects extra features. Other builds avoid the header pack download. `CARGO_PORTABLE_BINDGEN`
 forces it on (`1`) or off (`0`). Cross targets and glibc targets matching
 the host get target-scoped `PKG_CONFIG_LIBDIR` and `PKG_CONFIG_SYSROOT_DIR`
 so `pkg-config` cannot select host libraries outside the sysroot, and
@@ -405,9 +405,9 @@ changes never reuse stale cached sysroots.
 - `cdriver`: one-step `c++` compilation (including `#include <Windows.h>` on
   MinGW to exercise the case-insensitive VFS overlay) and CMake with
   `env --cmake` (including a `find_path(stdio.h)` check against host leaks).
-- `bindgen`: cross-target `bindgen` fixture driven by `env --bindgen`,
-  verifying target header paths, pointer width, and `<Windows.h>` under
-  `libclang`.
+- `bindgen`: automatic glibc flags and explicit `env --bindgen` elsewhere,
+  checking that C and Rust agree on a libc-dependent type size, pointer
+  width, and parsing `<Windows.h>` under `libclang` on Windows targets.
 - `sysdeps`: `libz-ng-sys` (CMake) and `tikv-jemalloc-sys` (autoconf).
 - `wasic`: C via `cc-rs`, one-step `cc`, and one-step `c++` (`wasicpp`) for
   `wasm32-wasip1` and `wasm32-wasip2`.

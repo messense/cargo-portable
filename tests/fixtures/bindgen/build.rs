@@ -12,6 +12,8 @@ fn main() {
     let bindings = bindgen::Builder::default()
         .header("wrapper.h")
         .allowlist_type("BindgenPair")
+        .allowlist_type("HeaderProbe")
+        .allowlist_function("header_probe_size")
         .allowlist_function("bindgen_sum")
         .allowlist_function("bindgen_ptr_size")
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))

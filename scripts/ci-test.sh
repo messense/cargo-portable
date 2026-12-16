@@ -201,14 +201,18 @@ has_libclang() {
     esac
 }
 
-# build_bindgen <target> <PATH> <out dir>: bindgen fixture driven by `env --bindgen`.
+# Exercise automatic header selection on glibc and explicit exports elsewhere.
 build_bindgen() {
     local triple=${1%%.*} ext=""
     [[ $1 == *windows* ]] && ext=.exe
     if (
         cd "$fixtures/bindgen"
-        eval "$(PATH=$2 cargo portable env --bindgen --target "$1")"
-        PATH=$2 cargo build -q --release --target "$triple"
+        if [[ $1 == *-linux-gnu* ]]; then
+            PATH=$2 cargo portable build -q --release --target "$1"
+        else
+            eval "$(PATH=$2 cargo portable env --bindgen --target "$1")"
+            PATH=$2 cargo build -q --release --target "$triple"
+        fi
     ); then
         cp "${CARGO_TARGET_DIR:-$fixtures/bindgen/target}/$triple/release/bindgen$ext" "$3/bindgen--$1$ext"
         pass "build bindgen $1"

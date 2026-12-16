@@ -329,8 +329,10 @@ Pass `--cmake` to also export `CMAKE_TOOLCHAIN_FILE_<target>` for crates
 that use `cmake-rs`, keeping CMake's `find_path` and `find_library` from
 picking up host headers or libraries. Pass `--bindgen` to also export
 `BINDGEN_EXTRA_CLANG_ARGS_<target>` with the target and header pack flags
-for `bindgen`. `cargo portable` build commands set it themselves for cross
-targets when the workspace's `Cargo.lock` lists `bindgen` or doesn't exist yet.
+for `bindgen`. Build commands set it automatically for cross targets and
+for glibc or musl on the host triple when `Cargo.lock` lists `bindgen`, the
+lockfile is missing, or you pass `--features`, `-F`, or `--all-features`.
+These flags can enable bindgen without adding it to the lockfile.
 
 For Autotools projects that run `configure --host=$TARGET`, cross builds
 and `cargo portable env` (except MSVC and WASI) prepend tools such as
@@ -686,7 +688,7 @@ SDKROOT="$(cargo portable fetch-macos-sdk --version 15.2)" \
 | --- | --- |
 | `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang` |
 | `SDKROOT` | macOS SDK to use for Darwin targets instead of the generated SDK |
-| `CARGO_PORTABLE_BINDGEN` | `cargo portable` commands export `BINDGEN_EXTRA_CLANG_ARGS_<target>` for cross targets when `Cargo.lock` lists `bindgen`; set to `1` to always export it (host triple included) or `0` to never |
+| `CARGO_PORTABLE_BINDGEN` | Override automatic header selection for bindgen in build commands: `1` always exports `BINDGEN_EXTRA_CLANG_ARGS_<target>` (host included), `0` never exports it |
 | `CARGO_PORTABLE_CACHE_DIR` | Override the cache directory (defaults to the platform cache dir) |
 | `CARGO_PORTABLE_DATA` | Directory holding header pack `.tar.xz` parts or unpacked parts, instead of downloading |
 | `CARGO_PORTABLE_DATA_URL` | One or more comma-separated base URLs tried in order for downloading header pack parts. Pinned SHA-256 verification still applies, and a mismatch falls back to the next mirror |
