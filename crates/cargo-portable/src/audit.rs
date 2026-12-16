@@ -1,5 +1,5 @@
 //! `cargo portable audit`: read an ELF binary's architecture, interpreter,
-//! direct dependencies, and the glibc versions its symbols require, without
+//! direct dependencies, search paths and symbol versions, without
 //! loading it or looking at the host's libraries.
 
 use std::collections::BTreeMap;
@@ -7,6 +7,7 @@ use std::fmt;
 
 use anyhow::{Context, Result, bail};
 use goblin::elf::{Elf, header};
+use serde_json::{Value, json};
 
 use crate::{GlibcVersion, Libc, Target};
 
@@ -20,8 +21,20 @@ pub struct Audit {
     pub interpreter: Option<String>,
     /// `DT_NEEDED` entries in order.
     pub needed: Vec<String>,
+    /// Colon-separated search paths split into entries, in loader order.
+    pub rpath: Vec<String>,
+    pub runpath: Vec<String>,
     /// Every `GLIBC_*` version the file requires, oldest first.
     pub glibc: Vec<GlibcRequirement>,
+    /// GLIBCXX, CXXABI and GCC requirements, independent of the glibc pin.
+    pub runtime: Vec<RuntimeRequirement>,
+}
+
+#[derive(Debug)]
+pub struct RuntimeRequirement {
+    pub library: String,
+    pub name: String,
+    pub symbols: Vec<String>,
 }
 
 /// A `GLIBC_*` entry in `.gnu.version_r` and the symbols bound to it.
@@ -45,20 +58,24 @@ impl Audit {
         let elf = Elf::parse(bytes).context("failed to parse ELF")?;
         let str_at = |offset| elf.dynstrtab.get_at(offset).unwrap_or("").to_string();
 
-        // Version index (`vna_other`) -> requirement, for glibc versions only.
+        // Join version needs to imported symbols by version index (vna_other).
         let mut by_index = BTreeMap::new();
         if let Some(verneed) = &elf.verneed {
             for need in verneed.iter() {
                 for aux in need.iter() {
                     let name = str_at(aux.vna_name);
-                    if let Some(glibc) = glibc_version(&name) {
-                        let req = GlibcRequirement {
+                    let glibc = glibc_version(&name);
+                    if glibc.is_some()
+                        || name.starts_with("GLIBCXX_")
+                        || name.starts_with("CXXABI_")
+                        || name.starts_with("GCC_")
+                    {
+                        let req = RuntimeRequirement {
                             library: str_at(need.vn_file),
                             name,
-                            glibc,
                             symbols: Vec::new(),
                         };
-                        by_index.insert(aux.vna_other & 0x7fff, req);
+                        by_index.insert(aux.vna_other & 0x7fff, (glibc, req));
                     }
                 }
             }
@@ -69,17 +86,36 @@ impl Audit {
                     continue; // defined here, not imported
                 }
                 let Some(v) = versym.get_at(i) else { continue };
-                if let Some(req) = by_index.get_mut(&v.version()) {
+                if let Some((_, req)) = by_index.get_mut(&v.version()) {
                     req.symbols.push(str_at(sym.st_name));
                 }
             }
         }
-        let mut glibc: Vec<_> = by_index.into_values().collect();
-        for req in &mut glibc {
+        let mut glibc = Vec::new();
+        let mut runtime = Vec::new();
+        for (version, mut req) in by_index.into_values() {
             req.symbols.sort();
             req.symbols.dedup();
+            if let Some(version) = version {
+                glibc.push(GlibcRequirement {
+                    library: req.library,
+                    name: req.name,
+                    glibc: version,
+                    symbols: req.symbols,
+                });
+            } else {
+                runtime.push(req);
+            }
         }
         glibc.sort_by(|a, b| (a.glibc, &a.name).cmp(&(b.glibc, &b.name)));
+        runtime.sort_by(|a, b| (&a.name, &a.library).cmp(&(&b.name, &b.library)));
+
+        let paths = |tags: &[&str]| {
+            tags.iter()
+                .flat_map(|s| s.split(':'))
+                .map(str::to_owned)
+                .collect()
+        };
 
         Ok(Self {
             arch: elf_arch(elf.header.e_machine, elf.is_64),
@@ -87,8 +123,30 @@ impl Audit {
             little_endian: elf.little_endian,
             interpreter: elf.interpreter.map(str::to_string),
             needed: elf.libraries.iter().map(|s| s.to_string()).collect(),
+            rpath: paths(&elf.rpaths),
+            runpath: paths(&elf.runpaths),
             glibc,
+            runtime,
         })
+    }
+
+    pub fn json(&self) -> Value {
+        let requirements: Vec<_> = self.glibc.iter().map(|r| (&r.library, &r.name, &r.symbols))
+            .chain(self.runtime.iter().map(|r| (&r.library, &r.name, &r.symbols)))
+            .map(|(library, name, symbols)| json!({"library": library, "name": name, "symbols": symbols}))
+            .collect();
+        json!({
+            "format": "elf", "arch": self.arch, "bits": if self.is_64 {64} else {32},
+            "endian": if self.little_endian {"little"} else {"big"},
+            "interpreter": self.interpreter, "needed": self.needed,
+            "rpath": self.rpath, "runpath": self.runpath,
+            "min_glibc": self.min_glibc().map(|r| r.glibc.to_string()),
+            "requirements": requirements,
+        })
+    }
+
+    pub fn search_paths(&self) -> [(&'static str, &[String]); 2] {
+        [("RPATH", &self.rpath), ("RUNPATH", &self.runpath)]
     }
 
     /// The oldest glibc that has every version the file requires.
@@ -137,6 +195,14 @@ impl fmt::Display for Audit {
             self.needed.join(", ")
         };
         writeln!(f, "  needed:       {needed}")?;
+        for (tag, paths) in self.search_paths() {
+            if !paths.is_empty() {
+                writeln!(f, "  {tag}: {}", paths.join(":"))?;
+            }
+        }
+        for req in &self.runtime {
+            writeln!(f, "  requires:     {} from {}", req.name, req.library)?;
+        }
         match self.min_glibc() {
             Some(r) => writeln!(
                 f,
