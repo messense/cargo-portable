@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.6.0
+
+- Add `cargo portable targets [--json]` to list supported Rust-to-clang
+  mappings, deployment baselines, and installed Rust targets, and
+  `cargo portable doctor --target <spec> [--project] [--native-prefix <dir>]
+  [--json]` to check toolchain, SDK, cache, and advisory project native
+  dependencies without preparing a sysroot or downloading assets.
+- Add `cargo portable prepare --target <spec>... [--cxx] [--offline]` to warm
+  sysroots, `rust-mingw`, C headers, and optional `libc++`/`libc++abi` caches,
+  and `cargo portable cache <dir|list|verify|clean>` to inspect, verify
+  SHA-256 fingerprints, and clean managed cache entries. Honor Cargo's
+  `--offline` and `--frozen` flags and `CARGO_NET_OFFLINE`.
+- Add `--audit` to Cargo build commands to check produced executables, shared
+  libraries, and merged `universal2` binaries after Cargo succeeds, and
+  `--isolated` to keep outputs for different target version pins separate under
+  `target/cargo-portable/isolated/`.
+- Expand `cargo portable audit` with `--json` output, `--deny-absolute-rpath`,
+  ELF `GLIBCXX_*`/`CXXABI_*`/`GCC_*` symbol version and `RPATH`/`RUNPATH`
+  reporting, `--recursive --sysroot <root>` transitive ELF dependency checking
+  via `lddtree`, Mach-O slice and deployment version auditing, and Windows
+  PE32/PE32+ import and runtime auditing.
+- Support `.major.minor[.patch]` deployment target suffixes on
+  `*-apple-darwin` and `universal2-apple-darwin`. Export `kIOMainPortDefault`
+  in the generated macOS IOKit stub, provide an `xcrun libtool -static`
+  fallback via `llvm-libtool-darwin` on Linux, and diagnose missing `SDKROOT`
+  paths or `sys/syscall.h` failures with actionable hints.
+- Add `--native-prefix <dir>` to Cargo build commands, `cargo portable env`,
+  `cargo portable doctor --project`, and `cargo portable cc`/`c++` to overlay
+  target headers, libraries, CMake search paths, `bindgen` include paths, and
+  `pkg-config` directories without replacing the generated sysroot.
+- Add `--runner <qemu|wine|wasmtime>` and `--runtime <root>` to
+  `cargo portable run` and `cargo portable test` while letting existing Cargo
+  runner configuration take precedence.
+- Support Clang 16 to 19 and Apple Clang 15 to 16 alongside newer Clang
+  releases by selecting a matching `libc++` 18 or `libc++` 22 pack, invalidate
+  native wrapper directories when the compiler or driver changes, and isolate
+  CMake build outputs across toolchains.
+- Export `BINDGEN_EXTRA_CLANG_ARGS_<target>` for host glibc and musl targets
+  and feature-selected dependencies, keep `pkg-config` off host defaults when
+  partial search overrides are set, and use the target linker when compiling
+  C/C++ source read from stdin.
+- Link standalone `wasm32-wasip2` commands as components, diagnose unsupported
+  `aarch64-pc-windows-gnu` targets with a hint to use `gnullvm` or `msvc`, warn
+  and ignore known ELF-only `-z` linker options on MinGW, fall back to hard
+  links and copies when Unix filesystems reject wrapper symlinks, and pass
+  targetless Cargo subcommands through while stripping version suffixes from
+  `cargo portable metadata --filter-platform`.
+- Rewrite `README.md` into a concise landing page, add a user guide under
+  `docs/` covering `messense/setup-cargo-portable` for GitHub Actions and
+  `napi-rs` cross-builds, and add a weekly application compatibility workflow
+  for pinned crates.io packages.
+
 ## 0.5.1
 
 - Run `cargo portable install` and `cargo portable env` outside a Cargo project
