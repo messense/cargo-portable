@@ -218,6 +218,9 @@ jobs:
       - run: '"${CLANG:-clang}" --version'
         if: ${{ !matrix.zig }}
       - run: cargo build --release --locked
+      - name: Check native dependency search paths
+        if: matrix.host == 'linux-1'
+        run: scripts/check-native-prefix.sh
       - name: Test offline builds with libc++ 18
         if: matrix.host == 'linux-1'
         env:
