@@ -195,8 +195,9 @@ Zig's `freebsd.abilists` and `netbsd.abilists` to generate versioned
 `__atomic_*` helpers grouped into `libc.so`), `Scrt1.o`, `crtbeginS.o`,
 and (on NetBSD) `crtendS.o` for `.eh_frame` registration. C compiles receive
 `-fPIE` because clang defaults to non-PIC on BSD while binaries link PIE.
-FreeBSD's `-lkvm`, `-lmemstat`, `-lprocstat`, `-ldevstat`, and `-latomic`
-are dropped. OpenBSD is rejected because rustup ships no standard library
+FreeBSD supplements Zig's lists with `libgeom`, `libkvm`, `libmemstat`,
+`libprocstat`, and `libdevstat` from the FreeBSD public APIs. The linker
+drops `-latomic`. OpenBSD is rejected because rustup ships no standard library
 for it and its unwinder links `libc++abi`.
 
 ### macOS
@@ -206,6 +207,12 @@ a minimal SDK from Zig's `libSystem.tbd` (with aliases for `libc`, `libm`,
 `libpthread`, `libiconv`, `libdl`, and `libresolv`) and `SDKSettings.json`.
 `arm64e.x1-*` entries are stripped from `targets:` lists so `rust-lld` in
 Rust 1.99 and older can parse Xcode 27 `.tbd` files.
+
+`scripts/update-core-foundation.py` generates `CoreFoundation.tbd` from
+the foreign declarations in a checksum-pinned `core-foundation-sys` crate,
+without reading an Apple SDK. The generated SDK installs it under
+`System/Library/Frameworks/CoreFoundation.framework` so normal `-framework`
+lookup works. An explicit `SDKROOT` replaces the generated SDK entirely.
 
 On macOS hosts, `SDKROOT` is left unset in the Cargo environment so host
 build scripts compile with Xcode's SDK; any user-set `SDKROOT` is captured

@@ -12,6 +12,8 @@ use anyhow::{Context, Result, bail};
 use crate::target::{Bsd, Target};
 use crate::toolchain::{Toolchain, run};
 
+mod freebsd;
+
 /// zig's `lib/libc/{freebsd,netbsd,openbsd}/abilists` (zig 0.17.1), vendored.
 static FREEBSD_ABILISTS: &[u8] = include_bytes!("../data/freebsd.abilists");
 static NETBSD_ABILISTS: &[u8] = include_bytes!("../data/netbsd.abilists");
@@ -383,11 +385,20 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     }
 
     let mut jobs: Vec<Box<dyn FnOnce() -> Result<()> + Send + '_>> = vec![];
-    for (li, l) in libs(os).iter().enumerate() {
+    let extra = if os == Bsd::FreeBsd {
+        freebsd::EXTRA
+    } else {
+        &[]
+    };
+    for (li, l) in libs(os).iter().chain(extra).enumerate() {
         if os_major < l.added_in {
             continue;
         }
-        let syms = abi.symbols(os, li, ti, tv)?;
+        let syms = if li < libs(os).len() {
+            abi.symbols(os, li, ti, tv)?
+        } else {
+            freebsd::symbols(l.name, &abi, tv)
+        };
         let asm = stub_asm(&abi, &syms, l.name == "c", os, ptr64);
         let sover = if os == Bsd::FreeBsd && l.name == "util" && os_major >= 15 {
             10

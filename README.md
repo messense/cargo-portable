@@ -197,7 +197,7 @@ a note. mold and wild cannot link LLVM bitcode, so cross-language LTO
 | `{x86_64,aarch64,armv7,i686,powerpc64le,s390x}-unknown-linux-gnu[eabihf][.<glibc>]`, `armv5te-unknown-linux-gnueabi[.<glibc>]` | glibc 2.17 to 2.44 |
 | `riscv64gc-unknown-linux-gnu[.<glibc>]`, `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.29 / 2.36 to 2.44 |
 | `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | Static linking via rustup's self-contained musl; shared libraries and `-crt-static` binaries link dynamically |
-| `{x86_64,aarch64}-apple-darwin` | `libSystem` only on any host; set `SDKROOT` for frameworks |
+| `{x86_64,aarch64}-apple-darwin` | `libSystem` and a [CoreFoundation subset](#macos-frameworks); set `SDKROOT` for other frameworks |
 | `universal2-apple-darwin` | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/` |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | Import libraries downloaded once from `static.rust-lang.org`; `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool` |
 | `{x86_64,aarch64,i686}-pc-windows-msvc` | Needs Microsoft's Visual C++ runtime and Windows SDK, which `cargo portable fetch-msvc-sdk` downloads from Microsoft (see [Windows MSVC](#windows-msvc)) |
@@ -278,11 +278,15 @@ a real macOS SDK in `SDKROOT`.
 
 ## macOS frameworks
 
-Darwin targets link against a generated `libSystem`-only SDK by default,
-even on macOS hosts, so builds do not depend on the installed Xcode version.
-To link Apple frameworks (such as `Security` or `CoreFoundation`) or compile
-C code that includes framework headers, set `SDKROOT` to a macOS SDK when
-running `cargo portable`:
+Darwin targets use a generated SDK by default, even on macOS hosts. It links
+`libSystem` and the CoreFoundation functions and globals declared by
+[`core-foundation-sys` 0.8.7](https://docs.rs/core-foundation-sys/0.8.7/).
+For example, `iana-time-zone` works without Xcode. The stub is for linking
+only: macOS provides the implementation at runtime.
+
+For other CoreFoundation symbols, other frameworks such as `Security` or
+`Foundation`, or C code that includes framework headers, set `SDKROOT` to
+a full macOS SDK:
 
 ```sh
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
@@ -310,7 +314,7 @@ SDKROOT="$(cargo portable fetch-macos-sdk --version 15.2)" \
 | Variable | Effect |
 | --- | --- |
 | `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang` |
-| `SDKROOT` | macOS SDK to use for Darwin targets instead of the generated `libSystem` SDK |
+| `SDKROOT` | macOS SDK to use for Darwin targets instead of the generated SDK |
 | `CARGO_PORTABLE_BINDGEN` | `cargo portable` commands export `BINDGEN_EXTRA_CLANG_ARGS_<target>` for cross targets when `Cargo.lock` lists `bindgen`; set to `1` to always export it (host triple included) or `0` to never |
 | `CARGO_PORTABLE_CACHE_DIR` | Override the cache directory (defaults to the platform cache dir) |
 | `CARGO_PORTABLE_DATA` | Directory holding header pack `.tar.xz` parts or unpacked parts, instead of downloading |
