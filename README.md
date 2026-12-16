@@ -55,6 +55,12 @@ you install such as `cargo nextest`, run with the same environment, and
 cargo portable nextest run --target x86_64-unknown-linux-gnu.2.17
 ```
 
+Without an explicit `--target`, Cargo subcommands pass through to Cargo
+without preparing wrappers or a sysroot. Cargo's own target configuration
+still applies. For `cargo portable metadata --filter-platform`, the wrapper
+strips supported glibc and BSD version suffixes before Cargo queries rustc.
+Arguments after `--` go through unchanged.
+
 To pick a toolchain, put it before `portable`, as in
 `cargo +nightly portable build`.
 
