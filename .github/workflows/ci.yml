@@ -272,6 +272,10 @@ jobs:
       CENTOS7_ROOT: ${{ github.workspace }}/.cache/centos7
     steps:
       - uses: actions/checkout@v7
+      - uses: bytecodealliance/actions/wasmtime/setup@7ee36389ead2e51422087f820a7e17e39811b05f
+        if: runner.os == 'Linux'
+        with:
+          version: '48.0.11'
       - name: Install qemu
         if: runner.os == 'Linux'
         run: |

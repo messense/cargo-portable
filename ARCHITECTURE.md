@@ -340,7 +340,8 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
   `libc++` and `libc++abi` once with `-fno-exceptions` (single-threaded on
   `wasm32-wasip1` and `wasm32-wasip2`, POSIX threads enabled on
   `wasm32-wasip1-threads`) and prepends `-L <libcxx_dir>`.
-- Standalone `cc` and `c++` links invoke `rust-lld -flavor wasm` with rustup's
+- Standalone `cc` and `c++` links use the same component linker for WASIp2
+  commands and `rust-lld -flavor wasm` otherwise. They use rustup's
   `self-contained/crt1-command.o` and `libc.a` (plus `--import-memory`,
   `--export-memory`, `--shared-memory`, and `--max-memory=1073741824` on
   `wasm32-wasip1-threads`).
@@ -414,7 +415,7 @@ changes never reuse stale cached sysroots.
   width, and parsing `<Windows.h>` under `libclang` on Windows targets.
 - `sysdeps`: `libz-ng-sys` (CMake) and `tikv-jemalloc-sys` (autoconf).
 - `wasic`: C via `cc-rs`, one-step `cc`, and one-step `c++` (`wasicpp`) for
-  `wasm32-wasip1` and `wasm32-wasip2`.
+  `wasm32-wasip1` and `wasm32-wasip2`, run under Wasmtime in Linux CI.
 - `crates/cargo-portable/tests/binary_format.rs`: host-independent
   integration tests inspecting built ELF (`PT_INTERP`, `DT_VERNEED`, SHA-1
   `NT_GNU_BUILD_ID`), PE (`TimeDateStamp == 0`, `<Windows.h>` VFS overlay),
