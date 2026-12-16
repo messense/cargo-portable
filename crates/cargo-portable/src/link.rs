@@ -384,7 +384,7 @@ fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
     (shared, is_static)
 }
 
-fn is_relocatable(user: &[String]) -> bool {
+pub(crate) fn is_relocatable(user: &[String]) -> bool {
     user.iter().any(|a| a == "-r" || a == "--relocatable")
 }
 

@@ -418,21 +418,15 @@ fn requests_libcxx(args: &[String]) -> bool {
     false
 }
 
-/// Build the `rust-lld` (or `wasm-component-ld` for `wasm32-wasip2`) command
-/// for `wasm-ld`, inserting `-L <libcxx_dir>` when C++ is linked while keeping
-/// the caller's `@rsp` files intact.
-fn build_wasm_ld_command(config: &Config, args: &[OsString], libcxx_dir: Option<&Path>) -> Command {
-    let has_flavor = args.len() >= 2 && args[0] == "-flavor" && args[1] == "wasm";
-    let rest = if has_flavor { &args[2..] } else { args };
+/// WASIp2 commands need a component, not a core module with unresolved WASI imports.
+fn component_linker(config: &Config) -> Option<Command> {
     let wcld_name = if cfg!(windows) {
         "wasm-component-ld.exe"
     } else {
         "wasm-component-ld"
     };
     let wcld = config.rust_lld.with_file_name(wcld_name);
-    let use_component_ld = config.target.triple == "wasm32-wasip2" && wcld.is_file();
-
-    let mut cmd = if use_component_ld {
+    (config.target.triple == "wasm32-wasip2" && wcld.is_file()).then(|| {
         let mut c = cross_sysroot::toolchain::lld_command(&wcld);
         if let Some(gcc_ld) = config
             .rust_lld
@@ -448,6 +442,15 @@ fn build_wasm_ld_command(config: &Config, args: &[OsString], libcxx_dir: Option<
                 c.env("PATH", joined);
             }
         }
+        c
+    })
+}
+
+/// Insert `-L <libcxx_dir>` when C++ is linked while keeping `@rsp` files intact.
+fn build_wasm_ld_command(config: &Config, args: &[OsString], libcxx_dir: Option<&Path>) -> Command {
+    let has_flavor = args.len() >= 2 && args[0] == "-flavor" && args[1] == "wasm";
+    let rest = if has_flavor { &args[2..] } else { args };
+    let mut cmd = if let Some(mut c) = component_linker(config) {
         if has_flavor {
             c.args(["-flavor", "wasm"]);
         }
@@ -554,7 +557,12 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
             // `-flavor` and MinGW's `-m` must stay on the command line,
             // where lld looks for them.
             let head = if mingw { 4 } else { 2 };
-            let cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
+            let cmd = if config.target.libc == Libc::Wasi && !link::is_relocatable(&lld_args) {
+                component_linker(config)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| cross_sysroot::toolchain::lld_command(&config.rust_lld));
             (cmd, lld_args, head)
         }
         link::Linker::Mold(program) => (Command::new(program), lld_args[2..].to_vec(), 0),
