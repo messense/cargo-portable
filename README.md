@@ -293,8 +293,11 @@ download only the selected libc++ sources (about 1 MB). `libc++` and
 Build scripts and proc macros continue to build for the host with the host's
 own toolchain, and your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply
 as usual. For cross targets and all glibc targets, `cargo-portable` keeps
-`pkg-config` from picking up host libraries unless you configure its search
-paths yourself. Even when the Rust target matches the host, a glibc build
+the Rust `pkg-config` crate from searching the host's default directories
+by setting a target-specific `PKG_CONFIG_LIBDIR` to an empty value unless
+you set it yourself. `PKG_CONFIG_PATH` still adds directories to search.
+Build scripts that invoke `pkg-config` directly must configure its search
+paths themselves. Even when the Rust target matches the host, a glibc build
 uses a pinned sysroot that may lack headers for the host's libraries. When
 `pkg-config` then finds no library, its error ends with a note naming the
 variables to set.

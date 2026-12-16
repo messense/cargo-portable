@@ -459,18 +459,19 @@ fn pkg_config_env_for_target(
     let lower = target.triple.replace('-', "_");
     // Respect all four spellings that pkg-config-rs checks for each setting.
     let kind = if native { "HOST" } else { "TARGET" };
-    for key in [
-        "PKG_CONFIG_LIBDIR",
-        "PKG_CONFIG_PATH",
-        "PKG_CONFIG_SYSROOT_DIR",
-    ] {
-        if is_env_set(&format!("{key}_{}", target.triple))
+    let configured = |key: &str| {
+        is_env_set(&format!("{key}_{}", target.triple))
             || is_env_set(&format!("{key}_{lower}"))
             || is_env_set(&format!("{kind}_{key}"))
             || is_env_set(key)
-        {
-            return Vec::new();
-        }
+    };
+    if configured("PKG_CONFIG_LIBDIR") {
+        return Vec::new();
+    }
+    // Only LIBDIR replaces pkg-config's default host search directories.
+    let libdir = (format!("PKG_CONFIG_LIBDIR_{lower}"), String::new());
+    if configured("PKG_CONFIG_PATH") || configured("PKG_CONFIG_SYSROOT_DIR") {
+        return vec![libdir];
     }
     let root = sysroot.unwrap_or(wrapper_dir);
     let mut env = vec![
@@ -478,15 +479,11 @@ fn pkg_config_env_for_target(
             format!("PKG_CONFIG_SYSROOT_DIR_{lower}"),
             root.display().to_string(),
         ),
-        (format!("PKG_CONFIG_LIBDIR_{lower}"), String::new()),
+        libdir,
     ];
     // Our pkg-config explains a library it cannot find, unless the user
     // chose another pkg-config.
-    if !(is_env_set(&format!("PKG_CONFIG_{}", target.triple))
-        || is_env_set(&format!("PKG_CONFIG_{lower}"))
-        || is_env_set(&format!("{kind}_PKG_CONFIG"))
-        || is_env_set("PKG_CONFIG"))
-    {
+    if !configured("PKG_CONFIG") {
         env.push((
             format!("PKG_CONFIG_{lower}"),
             wrapper_dir
@@ -936,16 +933,21 @@ mod tests {
                 ]
             );
         }
-        for key in [
-            "HOST_PKG_CONFIG_PATH",
-            "PKG_CONFIG_LIBDIR_x86_64-unknown-linux-gnu",
-        ] {
-            assert!(
-                pkg_config_env_for_target(host, &host_target, Some(sysroot), wrapper_dir, |k| k
-                    == key)
-                .is_empty()
-            );
-        }
+        assert_eq!(
+            pkg_config_env_for_target(host, &host_target, Some(sysroot), wrapper_dir, |k| {
+                k == "HOST_PKG_CONFIG_PATH"
+            }),
+            vec![(
+                "PKG_CONFIG_LIBDIR_x86_64_unknown_linux_gnu".into(),
+                String::new()
+            )]
+        );
+        assert!(
+            pkg_config_env_for_target(host, &host_target, Some(sysroot), wrapper_dir, |k| {
+                k == "PKG_CONFIG_LIBDIR_x86_64-unknown-linux-gnu"
+            })
+            .is_empty()
+        );
         let mac = Target::parse("aarch64-apple-darwin").unwrap();
         assert!(
             pkg_config_env_for_target(&mac.triple, &mac, Some(sysroot), wrapper_dir, |_| false)
@@ -990,18 +992,31 @@ mod tests {
             ]
         );
 
-        // Any target-specific or global pkg-config setting suppresses the guard.
+        // PATH adds to the default directories and SYSROOT_DIR only rewrites paths.
         for key in [
-            "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu",
             "PKG_CONFIG_PATH_aarch64_unknown_linux_gnu",
             "PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu",
-            "PKG_CONFIG_LIBDIR",
             "PKG_CONFIG_PATH",
             "PKG_CONFIG_SYSROOT_DIR",
         ] {
+            assert_eq!(
+                pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, |k| k == key),
+                vec![(
+                    "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
+                    String::new()
+                )],
+                "{key}"
+            );
+        }
+        for key in [
+            "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu",
+            "TARGET_PKG_CONFIG_LIBDIR",
+            "PKG_CONFIG_LIBDIR",
+        ] {
             assert!(
-                pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, |k| k == key)
-                    .is_empty(),
+                pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, |k| k == key
+                    || k == "PKG_CONFIG_PATH")
+                .is_empty(),
                 "expected {key} to suppress pkg-config guard"
             );
         }
