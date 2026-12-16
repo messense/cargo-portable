@@ -517,6 +517,31 @@ fn windows_mingw_vfs_overlay_and_zero_timestamp() {
 }
 
 #[test]
+fn missing_macos_framework_suggests_sdkroot() {
+    let triple = "aarch64-apple-darwin";
+    if !target_installed(triple) {
+        return;
+    }
+    let dir = TempDir::new("missing-framework");
+    let out = Command::new(cargo_portable_bin())
+        .args(["portable", "build", "--target", triple, "--manifest-path"])
+        .arg(hello_manifest())
+        .env("CARGO_TARGET_DIR", dir.path())
+        .env_remove("SDKROOT")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env("RUSTFLAGS", "-lframework=Foundation")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("framework not found"), "{stderr}");
+    assert!(
+        stderr.contains("SDKROOT") && stderr.contains("cargo portable fetch-macos-sdk"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn macos_macho_architecture_and_build_version() {
     let cases = [
         ("aarch64-apple-darwin", Architecture::Aarch64, (11, 0, 0)),
