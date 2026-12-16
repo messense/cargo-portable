@@ -18,17 +18,17 @@ const USAGE: &str = "\
 cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
 usage:
-  cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [cargo args]
+  cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [--native-prefix <dir>] [cargo args]
   cargo portable <other cargo subcommand> [subcommand words] --target <target> [args]
   cargo portable targets [--json]
   cargo portable doctor --target <target>
-  cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--cxx] [--offline]
   cargo portable cache <dir|list|verify|clean>
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
-  cargo portable <cc|c++> --target <target> [clang/gcc args]
+  cargo portable <cc|c++> --target <target> [--native-prefix <dir>] [clang/gcc args]
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
 
 run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
@@ -49,7 +49,10 @@ const ENV_USAGE: &str = "\
 Print environment variables to cross compile with plain cargo
 
 usage:
-  cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
+
+--native-prefix adds a dependency installation for one target, including
+its headers, libraries and pkg-config files, without replacing the sysroot
 
 --cmake also sets CMAKE_TOOLCHAIN_FILE_<target> to a CMake toolchain file
 for the `cmake` crate, which stops CMake from finding the host's headers
@@ -139,8 +142,8 @@ const CC_USAGE: &str = "\
 Compile and link C or C++ for a target, as Cargo builds do
 
 usage:
-  cargo portable cc --target <target> [clang/gcc args]
-  cargo portable c++ --target <target> [clang/gcc args]
+  cargo portable cc --target <target> [--native-prefix <dir>] [clang/gcc args]
+  cargo portable c++ --target <target> [--native-prefix <dir>] [clang/gcc args]
 
 Runs the same driver as the `cc` and `c++` wrappers that `cargo portable`
 gives Cargo, with the same sysroot, headers, and rust-lld link, for example:
@@ -235,6 +238,7 @@ enum CliAction {
     },
     Env {
         targets: Vec<Target>,
+        native_prefix: Option<PathBuf>,
         shell: Shell,
         cmake: bool,
         bindgen: bool,
@@ -246,18 +250,23 @@ enum CliAction {
     },
     Cc {
         target: Target,
+        native_prefix: Option<PathBuf>,
         args: Vec<OsString>,
         cxx: bool,
     },
-    Cargo {
-        subcommand: String,
-        targets: Vec<Target>,
-        rest: Vec<OsString>,
-        universal: bool,
-        manifest_path: Option<PathBuf>,
-        user_message_format: Option<String>,
-        runner: Option<runner::Runner>,
-    },
+    Cargo(CargoArgs),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CargoArgs {
+    subcommand: String,
+    targets: Vec<Target>,
+    native_prefix: Option<PathBuf>,
+    rest: Vec<OsString>,
+    universal: bool,
+    manifest_path: Option<PathBuf>,
+    user_message_format: Option<String>,
+    runner: Option<runner::Runner>,
 }
 
 fn main() -> ExitCode {
@@ -338,14 +347,24 @@ fn real_main() -> Result<ExitCode> {
         } => run_fetch_msvc_sdk(arches, crt_version, sdk_version, accept_license, list),
         CliAction::Env {
             targets,
+            native_prefix,
             shell,
             cmake,
             bindgen,
             manifest_path,
-        } => print_env(targets, shell, cmake, bindgen, manifest_path),
-        CliAction::Cc { target, args, cxx } => {
-            cargo_portable::run_cc(&Toolchain::detect()?, &target, args, cxx)
-        }
+        } => print_env(targets, native_prefix, shell, cmake, bindgen, manifest_path),
+        CliAction::Cc {
+            target,
+            native_prefix,
+            args,
+            cxx,
+        } => cargo_portable::run_cc_with_native_prefix(
+            &Toolchain::detect()?,
+            &target,
+            args,
+            cxx,
+            native_prefix.as_deref(),
+        ),
         CliAction::CargoPassthrough { subcommand, args } => {
             let status = Command::new(cargo())
                 .arg(subcommand)
@@ -356,23 +375,7 @@ fn real_main() -> Result<ExitCode> {
                 status.code().unwrap_or(1).clamp(0, 255) as u8
             ))
         }
-        CliAction::Cargo {
-            subcommand,
-            targets,
-            rest,
-            universal,
-            manifest_path,
-            user_message_format,
-            runner,
-        } => run_cargo(
-            &subcommand,
-            targets,
-            rest,
-            universal,
-            manifest_path,
-            user_message_format,
-            runner,
-        ),
+        CliAction::Cargo(args) => run_cargo(args),
     }
 }
 
@@ -699,8 +702,30 @@ fn parse_fetch_msvc_sdk(args: Vec<OsString>) -> Result<CliAction> {
     })
 }
 
+fn native_prefix_arg(
+    a: &OsStr,
+    it: &mut impl Iterator<Item = OsString>,
+    prefix: &mut Option<PathBuf>,
+) -> Result<bool> {
+    let value = if a == "--native-prefix" {
+        it.next().context("--native-prefix needs a directory")?
+    } else if let Some(value) = strip_os_prefix(a, "--native-prefix=") {
+        value.to_owned()
+    } else {
+        return Ok(false);
+    };
+    if value.is_empty() || value.as_encoded_bytes().starts_with(b"--") {
+        bail!("--native-prefix needs a directory");
+    }
+    if prefix.replace(value.into()).is_some() {
+        bail!("pass --native-prefix only once");
+    }
+    Ok(true)
+}
+
 fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     let mut specs = Vec::new();
+    let mut native_prefix = None;
     let mut shell = Shell::Sh;
     let mut cmake = false;
     let mut bindgen = false;
@@ -709,6 +734,8 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(ENV_USAGE));
+        } else if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
+            continue;
         } else if a == "--target" {
             let v = it.next().context("--target needs a value")?;
             specs.push(os_to_utf8(&v, "--target")?);
@@ -741,6 +768,7 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     let (targets, _) = expand_targets(&specs)?;
     Ok(CliAction::Env {
         targets,
+        native_prefix,
         shell,
         cmake,
         bindgen,
@@ -748,7 +776,7 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     })
 }
 
-/// `cargo portable cc|c++`: take `--target` out and pass every other
+/// `cargo portable cc|c++`: take our options out and pass every other
 /// argument to the driver unchanged. A lone `-h`/`--help` prints our usage;
 /// with other arguments it reaches clang as usual.
 fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
@@ -756,10 +784,13 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
         return Ok(CliAction::Help(CC_USAGE));
     }
     let mut specs = Vec::new();
+    let mut native_prefix = None;
     let mut rest = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
-        if a == "--target" {
+        if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
+            continue;
+        } else if a == "--target" {
             let v = it.next().context("--target needs a value")?;
             specs.push(os_to_utf8(&v, "--target")?);
         } else if let Some(v) = strip_os_prefix(&a, "--target=") {
@@ -781,6 +812,7 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
     };
     Ok(CliAction::Cc {
         target,
+        native_prefix,
         args: rest,
         cxx,
     })
@@ -802,6 +834,7 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
     let mut rest = Vec::new();
     let mut manifest_path = None;
     let mut user_message_format = None;
+    let mut native_prefix = None;
     let execution = matches!(subcommand, "run" | "r" | "test" | "t");
     let mut runner = None;
     let mut runtime = None;
@@ -811,6 +844,8 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
             rest.push(a);
             rest.extend(it);
             break;
+        } else if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
+            continue;
         } else if let Some(v) = option_value(&a, "--target", &mut it)? {
             specs.push(os_to_utf8(&v, "--target")?);
         } else if a == "--manifest-path" {
@@ -850,15 +885,16 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
         None if runtime.is_some() => bail!("--runtime requires --runner qemu"),
         None => None,
     };
-    Ok(CliAction::Cargo {
+    Ok(CliAction::Cargo(CargoArgs {
         subcommand: subcommand.to_string(),
         targets,
+        native_prefix,
         rest,
         universal,
         manifest_path,
         user_message_format,
         runner,
-    })
+    }))
 }
 
 fn option_value(
@@ -1456,15 +1492,18 @@ fn lockfile_may_have_bindgen(workspace: Option<&Path>) -> Result<bool> {
     Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
 }
 
-fn run_cargo(
-    cmd: &str,
-    targets: Vec<Target>,
-    rest: Vec<OsString>,
-    universal: bool,
-    manifest_path: Option<PathBuf>,
-    user_message_format: Option<String>,
-    runner: Option<runner::Runner>,
-) -> Result<ExitCode> {
+fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
+    let CargoArgs {
+        subcommand,
+        targets,
+        native_prefix,
+        rest,
+        universal,
+        manifest_path,
+        user_message_format,
+        runner,
+    } = args;
+    let cmd = subcommand.as_str();
     // To merge universal2 output we read cargo's artifact messages, which
     // need a JSON message format. The user's own format, if JSON, is echoed.
     let merge = universal && matches!(cmd, "build" | "b");
@@ -1486,7 +1525,7 @@ fn run_cargo(
     } else {
         cargo_dirs(&tc, &targets, manifest_path.as_deref(), false)?
     };
-    let mut s = Setup::prepare(&tc, &targets, &root)?;
+    let mut s = Setup::prepare_with_native_prefix(&tc, &targets, &root, native_prefix.as_deref())?;
     match std::env::var_os("CARGO_PORTABLE_BINDGEN") {
         Some(v) => {
             if env_flag(Some(&v)) {
@@ -1619,6 +1658,7 @@ fn host_linker_in_rustflags(
 
 fn print_env(
     targets: Vec<Target>,
+    native_prefix: Option<PathBuf>,
     shell: Shell,
     cmake: bool,
     bindgen: bool,
@@ -1626,7 +1666,7 @@ fn print_env(
 ) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
     let (root, _) = cargo_dirs(&tc, &targets, manifest_path.as_deref(), true)?;
-    let s = Setup::prepare(&tc, &targets, &root)?;
+    let s = Setup::prepare_with_native_prefix(&tc, &targets, &root, native_prefix.as_deref())?;
     let mut vars = s.env_vars();
     if env_flag(std::env::var_os("CARGO_NET_OFFLINE").as_deref()) {
         vars.push(("CARGO_NET_OFFLINE".into(), "true".into()));
@@ -1902,15 +1942,16 @@ mod tests {
         .unwrap();
         assert_eq!(
             action,
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 subcommand: "nextest".into(),
                 targets: vec![Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap()],
                 rest: os(&["run", "--release"]),
                 universal: false,
+                native_prefix: None,
                 manifest_path: None,
                 user_message_format: None,
                 runner: None,
-            }
+            })
         );
         assert!(parse_cli(os(&["portable", "nextest", "run"])).is_err());
         assert_eq!(
@@ -1928,7 +1969,7 @@ mod tests {
     #[test]
     fn parse_cli_limits_runners_to_run_and_test() {
         for cmd in ["run", "r", "test", "t"] {
-            let CliAction::Cargo { runner, rest, .. } = parse_cli(os(&[
+            let CliAction::Cargo(CargoArgs { runner, rest, .. }) = parse_cli(os(&[
                 cmd,
                 "--target=aarch64-unknown-linux-gnu",
                 "--runtime=real root",
@@ -1943,7 +1984,7 @@ mod tests {
             assert!(runner.is_some());
             assert_eq!(rest, os(&["--", "--runtime", "--runner=wine"]));
         }
-        let CliAction::Cargo { runner, rest, .. } = parse_cli(os(&[
+        let CliAction::Cargo(CargoArgs { runner, rest, .. }) = parse_cli(os(&[
             "nextest",
             "run",
             "--target=wasm32-wasip1",
@@ -1979,23 +2020,33 @@ mod tests {
             "--release",
             "--target",
             "aarch64-unknown-linux-gnu.2.28",
+            "--native-prefix=deps",
             "--",
             "--target",
             "x",
+            "--native-prefix",
             "--help",
         ]))
         .unwrap();
         assert_eq!(
             action,
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 subcommand: "test".into(),
                 targets: vec![Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap()],
-                rest: os(&["--release", "--", "--target", "x", "--help"]),
+                rest: os(&[
+                    "--release",
+                    "--",
+                    "--target",
+                    "x",
+                    "--native-prefix",
+                    "--help"
+                ]),
                 universal: false,
+                native_prefix: Some("deps".into()),
                 manifest_path: None,
                 user_message_format: None,
                 runner: None,
-            }
+            })
         );
     }
 
@@ -2010,7 +2061,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             spaced,
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 subcommand: "build".into(),
                 targets: vec![
                     Target::parse("aarch64-apple-darwin").unwrap(),
@@ -2018,10 +2069,11 @@ mod tests {
                 ],
                 rest: os(&["--message-format", "json"]),
                 universal: true,
+                native_prefix: None,
                 manifest_path: None,
                 user_message_format: Some("json".into()),
                 runner: None,
-            }
+            })
         );
 
         let eq_short = parse_cli(os(&[
@@ -2031,11 +2083,11 @@ mod tests {
         ]))
         .unwrap();
         match eq_short {
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 rest,
                 user_message_format,
                 ..
-            } => {
+            }) => {
                 assert_eq!(rest, os(&["--message-format=short"]));
                 assert_eq!(user_message_format.as_deref(), Some("short"));
             }
@@ -2049,11 +2101,11 @@ mod tests {
         ]))
         .unwrap();
         match eq_json {
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 rest,
                 user_message_format,
                 ..
-            } => {
+            }) => {
                 assert_eq!(
                     rest,
                     os(&["--message-format=json-diagnostic-rendered-ansi"])
@@ -2139,6 +2191,7 @@ mod tests {
                     shell: expected,
                     cmake: true,
                     bindgen: false,
+                    native_prefix: None,
                     manifest_path: Some(PathBuf::from("/tmp/Cargo.toml")),
                 }
             );
@@ -2158,6 +2211,7 @@ mod tests {
                 shell: Shell::Sh,
                 cmake: false,
                 bindgen: true,
+                native_prefix: None,
                 manifest_path: None,
             }
         );
@@ -2176,6 +2230,7 @@ mod tests {
                 shell: Shell::Sh,
                 cmake: true,
                 bindgen: true,
+                native_prefix: None,
                 manifest_path: None,
             }
         );
@@ -2264,6 +2319,7 @@ mod tests {
                 shell: Shell::Sh,
                 cmake: false,
                 bindgen: false,
+                native_prefix: None,
                 manifest_path: Some(PathBuf::from(&raw_path)),
             }
         );
@@ -2279,7 +2335,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             cargo_action,
-            CliAction::Cargo {
+            CliAction::Cargo(CargoArgs {
                 subcommand: "build".into(),
                 targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                 rest: vec![
@@ -2288,10 +2344,11 @@ mod tests {
                     raw_extra
                 ],
                 universal: false,
+                native_prefix: None,
                 manifest_path: Some(PathBuf::from(raw_path)),
                 user_message_format: None,
                 runner: None,
-            }
+            })
         );
     }
 
@@ -2310,6 +2367,7 @@ mod tests {
             .unwrap(),
             CliAction::Cc {
                 target: Target::parse("x86_64-pc-windows-gnullvm").unwrap(),
+                native_prefix: None,
                 args: os(&["hello.cpp", "-o", "hello.exe", "-O2"]),
                 cxx: true,
             }
@@ -2325,6 +2383,7 @@ mod tests {
             .unwrap(),
             CliAction::Cc {
                 target: Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap(),
+                native_prefix: None,
                 args: os(&["-c", "x.c"]),
                 cxx: false,
             }
