@@ -103,7 +103,7 @@ impl Clang {
     pub fn compile_command(&self, target: &Target, cxx: bool) -> Result<Command> {
         // MSVC targets use Microsoft's C++ standard library, from the SDK.
         let libcxx = if cxx && target.libc != Libc::Msvc {
-            Some(data::part(self.libcxx_pack(target)?.name())?)
+            Some(data::part_for(target, self.libcxx_pack(target)?.name())?)
         } else {
             None
         };
@@ -196,7 +196,7 @@ fn target_flags_for(
 ) -> Result<Vec<String>> {
     let libc = match target.libc {
         Libc::Msvc => crate::msvc_sdk::locate(target)?,
-        _ => data::part(target.pack_part())?,
+        _ => data::part_for(target, target.pack_part())?,
     };
     let libc = if libc.is_absolute() {
         libc

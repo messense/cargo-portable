@@ -218,15 +218,14 @@ jobs:
       - run: '"${CLANG:-clang}" --version'
         if: ${{ !matrix.zig }}
       - run: cargo build --release --locked
-      - name: Build and run the C++ fixture with libc++ 18
+      - name: Test offline builds with libc++ 18
         if: matrix.host == 'linux-1'
         env:
           CLANG: /usr/bin/clang-16
         run: |
           sudo apt-get install -y -qq --no-install-recommends clang-16
-          target/release/cargo-portable portable build --locked --target x86_64-unknown-linux-gnu.2.17 \
-            --manifest-path tests/fixtures/cpptest/Cargo.toml --target-dir target/clang16
-          target/clang16/x86_64-unknown-linux-gnu/debug/cpptest | grep -Fx 'from C++: map=2 caught=1 thread_tls=3 rt=1'
+          cargo fetch --locked --manifest-path tests/fixtures/cpptest/Cargo.toml
+          scripts/check-offline.sh
       - name: Cross-link MSVC executables with resources without the Microsoft SDK
         if: matrix.host == 'linux-1'
         run: |

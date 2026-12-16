@@ -154,6 +154,46 @@ commands such as `gcc` still build for the host.
 Use `cargo portable sysroot --target <target>` to prepare and print the
 cached sysroot path for a target.
 
+### Preparing for offline builds
+
+Install the Rust targets and fetch your project's Cargo dependencies separately.
+Then warm cargo-portable's cache with the same target specs, Rust toolchain and
+compiler you will use offline:
+
+```sh
+rustup target add aarch64-unknown-linux-gnu x86_64-unknown-linux-musl
+cargo fetch --locked
+cargo portable prepare --target aarch64-unknown-linux-gnu.2.17 \
+    --target x86_64-unknown-linux-musl --cxx
+cargo portable build --offline --target aarch64-unknown-linux-gnu.2.17
+```
+
+`prepare` needs no Cargo project. It prepares each sysroot (including
+rust-mingw where needed) and C headers. `--cxx` also builds the matching
+libc++ and libc++abi with clang or Zig. MSVC uses Microsoft's STL instead:
+run `cargo portable fetch-msvc-sdk --arch <arch>` and accept the license
+separately, or set `CARGO_PORTABLE_MSVC_SDK`. For macOS, `prepare` uses the
+built-in stubs. If you need a full SDK, set `SDKROOT` to one before building.
+
+Cargo's `--offline` and `--frozen` disable cargo-portable downloads during
+setup and in compiler and linker wrappers. Set `CARGO_NET_OFFLINE=true` for
+standalone commands or wrappers from `cargo portable env`. Local generation
+still works, so pure Rust builds that need no downloads can start with an
+empty cache. To prepare without network access, use `prepare --offline` with
+local inputs. Pinned tarballs in `CARGO_PORTABLE_DATA` populate the same
+cache as downloads. Keep that variable set for custom or unpacked packs.
+
+`cargo portable cache dir` prints the cache root. `cache list` lists managed
+entries and `cache verify` checks their SHA-256 fingerprints against the
+contents recorded when created, without contacting a server. Mutable wrapper
+directories only have an ownership check. Verification detects local changes;
+it does not authenticate the cache. Only reuse caches from trusted sources.
+
+Run `cargo portable cache clean` **between builds** to remove managed entries,
+including fetched SDKs. It leaves lock files, unmarked entries from older
+versions, unrelated directories, project outputs, Cargo and rustup alone.
+Use `CARGO_PORTABLE_CACHE_DIR` to isolate a cache or restore it in CI.
+
 ### musl shared libraries and musllinux wheels
 
 musl targets link statically by default, and rustc builds no `cdylib` for

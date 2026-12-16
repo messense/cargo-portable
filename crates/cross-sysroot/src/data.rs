@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-use crate::{cache, download};
+use crate::{Target, cache, download};
 
 /// The zig release the pack is built from.
 pub const ZIG_VERSION: &str = "0.17.1";
@@ -65,6 +65,13 @@ pub fn asset(part: &str) -> String {
     format!("cross-sysroot-data-{PACK_VERSION}-{part}.tar.xz")
 }
 
+pub(crate) fn part_for(target: &Target, name: &str) -> Result<PathBuf> {
+    part(name).with_context(|| {
+        let cxx = if name.starts_with("libcxx") { " --cxx" } else { "" };
+        format!("cannot load `{name}` for {target}; run `cargo portable prepare --target {target}{cxx}` online")
+    })
+}
+
 /// Return the unpacked directory of one part of the pack. The tarball is
 /// downloaded from `$CARGO_PORTABLE_DATA_URL` (one or more comma-separated
 /// base URLs tried in order) instead of [`BASE_URL`] when that is set.
@@ -94,14 +101,23 @@ pub fn part(name: &str) -> Result<PathBuf> {
             )
         })?;
         let hash = hex_sha256(&data);
-        return cache::entry(&format!("data/{name}-{}", &hash[..16]), |out| {
-            unpack(&data, name, out)
-        });
+        let key = if hash == pinned {
+            resolve_download_plan(None, None, name, pinned).cache_key
+        } else {
+            format!("data/{name}-{}", &hash[..16])
+        };
+        return cache::entry(&key, |out| unpack(&data, name, out));
     }
     let data_url = std::env::var("CARGO_PORTABLE_DATA_URL").ok();
     let unverified = std::env::var("CARGO_PORTABLE_DATA_UNVERIFIED").ok();
     let plan = resolve_download_plan(data_url.as_deref(), unverified.as_deref(), name, pinned);
     cache::entry(&plan.cache_key, |out| {
+        if download::offline() {
+            bail!(
+                "missing {} offline; set CARGO_PORTABLE_DATA to a directory holding that file",
+                asset(name)
+            );
+        }
         let (_url, data) =
             download::fetch_any_verified(&plan.urls, plan.expected_sha256.as_deref()).with_context(
                 || {

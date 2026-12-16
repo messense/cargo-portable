@@ -218,7 +218,7 @@ fn drop_tbd_targets(tbd: &str, prefix: &str) -> String {
 /// Unlike a DLL import library, libdxguid.a contains data. Instantiate the
 /// DirectX GUIDs from the same mingw-w64 headers used to compile the caller.
 pub fn mingw_dxguid(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
-    let headers = data::part("windows")?;
+    let headers = data::part_for(target, "windows")?;
     let key = format!(
         "mingw/dxguid/{}-{VERSION}-{}-{}",
         target.spec(),
@@ -273,7 +273,7 @@ pub fn mingw_import_lib(rust_lld: &Path, target: &Target, name: &str) -> Result<
         "i686" | "i586" => ("i686", "x86"),
         _ => return Ok(None),
     };
-    let def = data::part("windows")?
+    let def = data::part_for(target, "windows")?
         .join("mingw")
         .join(arch)
         .join(format!("{}.def", name.to_ascii_lowercase()));
