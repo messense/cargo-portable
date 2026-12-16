@@ -195,8 +195,9 @@ Zig's `freebsd.abilists` and `netbsd.abilists` to generate versioned
 `__atomic_*` helpers grouped into `libc.so`), `Scrt1.o`, `crtbeginS.o`,
 and (on NetBSD) `crtendS.o` for `.eh_frame` registration. C compiles receive
 `-fPIE` because clang defaults to non-PIC on BSD while binaries link PIE.
-FreeBSD's `-lkvm`, `-lmemstat`, `-lprocstat`, `-ldevstat`, and `-latomic`
-are dropped. OpenBSD is rejected because rustup ships no standard library
+FreeBSD supplements Zig's lists with `libgeom`, `libkvm`, `libmemstat`,
+`libprocstat`, and `libdevstat` from the FreeBSD public APIs. The linker
+drops `-latomic`. OpenBSD is rejected because rustup ships no standard library
 for it and its unwinder links `libc++abi`.
 
 ### macOS

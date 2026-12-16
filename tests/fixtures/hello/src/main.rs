@@ -1,7 +1,42 @@
 use std::io::Write;
+
+#[cfg(target_os = "freebsd")]
+fn freebsd_system_libs() {
+    use std::ffi::c_void;
+
+    #[link(name = "geom")]
+    #[link(name = "kvm")]
+    #[link(name = "memstat")]
+    #[link(name = "devstat")]
+    #[link(name = "procstat")]
+    unsafe extern "C" {
+        fn geom_stats_open() -> i32;
+        fn kvm_close(kd: *mut c_void) -> i32;
+        fn memstat_mtl_alloc() -> *mut c_void;
+        fn memstat_mtl_free(list: *mut c_void);
+        fn devstat_getversion(kd: *mut c_void) -> i32;
+        fn procstat_open_sysctl() -> *mut c_void;
+        fn procstat_close(ps: *mut c_void);
+    }
+
+    // Force runtime resolution without requiring access to disks or kernel memory.
+    std::hint::black_box((geom_stats_open as *const (), kvm_close as *const ()));
+    unsafe {
+        assert!(devstat_getversion(std::ptr::null_mut()) > 0);
+        let list = memstat_mtl_alloc();
+        assert!(!list.is_null());
+        memstat_mtl_free(list);
+        let ps = procstat_open_sysctl();
+        assert!(!ps.is_null());
+        procstat_close(ps);
+    }
+}
+
 fn main() {
     let h = std::thread::spawn(|| std::env::args().count());
     let n = h.join().unwrap();
+    #[cfg(target_os = "freebsd")]
+    freebsd_system_libs();
     let m: std::collections::HashMap<u32, String> = (0..3).map(|i| (i, i.to_string())).collect();
     std::fs::write(std::env::temp_dir().join("zl-test"), b"ok").unwrap();
     let t = std::time::SystemTime::now();
