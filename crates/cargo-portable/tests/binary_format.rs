@@ -1167,6 +1167,30 @@ fn windows_mingw_vfs_overlay_and_zero_timestamp() {
 }
 
 #[test]
+fn invalid_sdkroot_names_the_missing_directory() {
+    let triple = "aarch64-apple-darwin";
+    if !target_installed(triple)
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap()).is_err()
+    {
+        return;
+    }
+    let dir = TempDir::new("missing-sdkroot");
+    let out = Command::new(cargo_portable_bin())
+        .args(["portable", "cc", "--target", triple, "-c", "probe.c"])
+        .env("SDKROOT", dir.path().join("absent.sdk"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("SDKROOT")
+            && stderr.contains("absent.sdk")
+            && stderr.contains("fetch-macos-sdk"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn missing_macos_framework_suggests_sdkroot() {
     let triple = "aarch64-apple-darwin";
     if !target_installed(triple) {
