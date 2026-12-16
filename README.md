@@ -48,6 +48,12 @@ cargo portable build --release --target universal2-apple-darwin
 Supported Cargo subcommands are `build`, `check`, `clippy`, `test`, `run`,
 `rustc`, `doc`, `install`, and `bench`.
 
+`install` works from any directory, as `cargo install` does:
+
+```sh
+cargo portable install --target x86_64-unknown-linux-musl ripgrep
+```
+
 Rustup installs targets per toolchain. If the project pins Rust in
 `rust-toolchain.toml`, run `rustup target add` in the project directory,
 using the target triple without any version suffix.

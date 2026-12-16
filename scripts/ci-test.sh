@@ -304,6 +304,24 @@ check_host_fresh() {
     done
 }
 
+# check_install <target> <PATH>: `cargo portable install` from a directory
+# outside any Cargo project, as users run it from a plain shell. The
+# installed binary must exist and nothing may be written to that directory.
+check_install() {
+    local work ext=""
+    [[ $1 == *windows* ]] && ext=.exe
+    work=$(mktemp -d)
+    mkdir "$work/cwd"
+    if (cd "$work/cwd" && PATH=$2 cargo portable install -q --locked --path "$fixtures/hello" \
+        --target "$1" --root "$work/root" --target-dir "$work/target") &&
+        [[ -f $work/root/bin/hello$ext && -z $(ls -A "$work/cwd") ]]; then
+        pass "install hello $1"
+    else
+        fail "install hello $1" "install outside a project failed"
+    fi
+    rm -rf "$work"
+}
+
 # check_mingw_crt <target>...: the crt2.o (executables) and dllcrt2.o (DLLs)
 # each windows-gnu(llvm) link starts with, picked as link.rs's mingw() does:
 # the prepared sysroot's copy, which replaces rust-std's where it is unusable
@@ -438,6 +456,11 @@ build() {
             [[ $t == universal2-* || $t == *-netbsd* ]] || build_rustlib "$t" "$clang_path" "$out"
         done
         check_host_fresh "$clang_path"
+        for t in "${HELLO_TARGETS[@]}"; do
+            [[ $t == universal2-* ]] && continue
+            check_install "$t" "$nocc"
+            break
+        done
     fi
     build_c_all "$clang_path" "$out" "${c_targets[@]}"
     if [[ -z ${CI_C_TARGETS:-} ]]; then

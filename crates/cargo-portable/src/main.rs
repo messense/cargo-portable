@@ -688,12 +688,72 @@ fn wrapper_root(target: &Path) -> Result<PathBuf> {
     Ok(target.join("cargo-portable"))
 }
 
-/// Ask Cargo which workspace owns the lockfile. A nested workspace may
-/// have no lockfile yet, or a member may have a stale one of its own.
-fn cargo_dirs(manifest: Option<&Path>, standalone: bool) -> Result<(PathBuf, Option<PathBuf>)> {
-    // `env` and `install` can run outside a project with an explicit target dir.
-    if standalone && let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
-        return Ok((std::path::absolute(d)?, None));
+/// Wrappers for builds outside any project: `cargo install` builds in a
+/// temporary directory, and `env` may run from a plain shell. One directory
+/// per toolchain and cargo-portable version, so concurrent builds with
+/// another toolchain do not rewrite each other's wrapper config.
+fn cache_wrapper_root(tc: &Toolchain) -> Result<PathBuf> {
+    let mut id = tc.sysroot.as_os_str().as_encoded_bytes().to_vec();
+    id.push(0);
+    id.extend_from_slice(env!("CARGO_PKG_VERSION").as_bytes());
+    let key = cross_sysroot::cache::hash(&id);
+    Ok(cross_sysroot::cache::root()?.join("wrappers").join(key))
+}
+
+/// The value of a cargo flag such as `--target-dir`, in either form, before
+/// any `--`.
+fn cargo_flag_value<'a>(args: &'a [OsString], flag: &str) -> Option<&'a OsStr> {
+    let mut it = args.iter().take_while(|a| *a != "--");
+    let eq = format!("{flag}=");
+    while let Some(a) = it.next() {
+        if a == flag {
+            return it.next().map(OsString::as_os_str);
+        }
+        if let Some(v) = strip_os_prefix(a, &eq) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// True when `dir` or a parent holds a `Cargo.toml`, as `cargo metadata`
+/// needs.
+fn in_cargo_project(dir: &Path) -> bool {
+    dir.ancestors().any(|d| d.join("Cargo.toml").is_file())
+}
+
+/// The wrapper directory for a `cargo install`. Cargo builds the installed
+/// crate in `--target-dir`, `CARGO_TARGET_DIR`, the `--path` crate's
+/// workspace or a temporary directory, never in the current project, so
+/// its target directory is no place for the wrappers.
+fn install_wrapper_root(tc: &Toolchain, rest: &[OsString]) -> Result<PathBuf> {
+    let dir = cargo_flag_value(rest, "--target-dir")
+        .map(OsStr::to_os_string)
+        .or_else(|| std::env::var_os("CARGO_TARGET_DIR"));
+    match dir {
+        Some(d) => wrapper_root(&std::path::absolute(d)?),
+        None => cache_wrapper_root(tc),
+    }
+}
+
+/// The wrapper directory and the workspace root, which `cargo metadata`
+/// reports for the project in the current directory or at `manifest`.
+/// A workspace may set its own target directory, so ask Cargo for it. A
+/// nested workspace may have no lockfile yet, or a member may have a stale
+/// one of its own. `env` also runs outside a project, with
+/// `CARGO_TARGET_DIR` or else the wrappers in the cache directory.
+fn cargo_dirs(
+    tc: &Toolchain,
+    manifest: Option<&Path>,
+    standalone: bool,
+) -> Result<(PathBuf, Option<PathBuf>)> {
+    if standalone {
+        if let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
+            return Ok((wrapper_root(&std::path::absolute(d)?)?, None));
+        }
+        if manifest.is_none() && !in_cargo_project(&std::env::current_dir()?) {
+            return Ok((cache_wrapper_root(tc)?, None));
+        }
     }
     let mut cmd = Command::new(cargo());
     cmd.args(["metadata", "--no-deps", "--format-version", "1"]);
@@ -713,7 +773,10 @@ fn cargo_dirs(manifest: Option<&Path>, standalone: bool) -> Result<(PathBuf, Opt
             .map(PathBuf::from)
             .with_context(|| format!("`cargo metadata` printed no {key}"))
     };
-    Ok((dir("target_directory")?, Some(dir("workspace_root")?)))
+    Ok((
+        wrapper_root(&dir("target_directory")?)?,
+        Some(dir("workspace_root")?),
+    ))
 }
 
 /// Read a top-level string field from cargo's JSON without a JSON parser.
@@ -960,8 +1023,11 @@ fn run_cargo(
     }
 
     let tc = Toolchain::detect()?;
-    let (target, workspace) = cargo_dirs(manifest_path.as_deref(), cmd == "install")?;
-    let root = wrapper_root(&target)?;
+    let (root, workspace) = if cmd == "install" {
+        (install_wrapper_root(&tc, &rest)?, None)
+    } else {
+        cargo_dirs(&tc, manifest_path.as_deref(), false)?
+    };
     let mut s = Setup::prepare(&tc, &targets, &root)?;
     match std::env::var_os("CARGO_PORTABLE_BINDGEN") {
         Some(v) => {
@@ -1086,8 +1152,7 @@ fn print_env(
     manifest_path: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
-    let (target, _) = cargo_dirs(manifest_path.as_deref(), true)?;
-    let root = wrapper_root(&target)?;
+    let (root, _) = cargo_dirs(&tc, manifest_path.as_deref(), true)?;
     let s = Setup::prepare(&tc, &targets, &root)?;
     let mut vars = s.env_vars();
     if cmake {
@@ -1234,6 +1299,38 @@ mod tests {
             json_string_array(line, "filenames"),
             ["/t/a b/lib\"x\".a", "/t/libx.rlib"]
         );
+    }
+
+    #[test]
+    fn finds_cargo_flag_values_before_double_dash() {
+        let args = os(&["--locked", "--target-dir", "/t", "--", "--target-dir=x"]);
+        assert_eq!(
+            cargo_flag_value(&args, "--target-dir"),
+            Some(OsStr::new("/t"))
+        );
+        let args = os(&["--target-dir=/t", "--root", "r"]);
+        assert_eq!(
+            cargo_flag_value(&args, "--target-dir"),
+            Some(OsStr::new("/t"))
+        );
+        let args = os(&["--", "--target-dir", "/t"]);
+        assert_eq!(cargo_flag_value(&args, "--target-dir"), None);
+        assert_eq!(
+            cargo_flag_value(&os(&["--target-dir"]), "--target-dir"),
+            None
+        );
+    }
+
+    #[test]
+    fn finds_cargo_projects_in_parent_directories() {
+        let root =
+            std::env::temp_dir().join(format!("cargo-portable-project-{}", std::process::id()));
+        let nested = root.join("crate/src");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("crate/Cargo.toml"), "").unwrap();
+        assert!(in_cargo_project(&nested));
+        assert!(in_cargo_project(&root.join("crate")));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
