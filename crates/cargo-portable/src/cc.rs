@@ -383,6 +383,14 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 /// SDK's frameworks and its own headers (such as `libDER`, which
 /// `Security.h` includes) come after the header pack's.
 fn compile_command(config: &Config, clang: &Clang, cxx: bool) -> Result<Command> {
+    if let Some(sdk) = &config.sdkroot
+        && !sdk.is_dir()
+    {
+        anyhow::bail!(
+            "SDKROOT={} is not a directory. {MACOS_SDK_HINT}",
+            sdk.display()
+        );
+    }
     let mut cmd = clang.compile_command(&config.target, cxx)?;
     if let Some(prefix) = &config.native_prefix {
         cmd.arg("-isystem").arg(prefix.join("include"));

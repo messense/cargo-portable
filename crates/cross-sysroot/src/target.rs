@@ -668,6 +668,11 @@ impl Target {
             }
             Libc::Musl
         } else if triple.ends_with("-pc-windows-gnu") || triple.ends_with("-pc-windows-gnullvm") {
+            if triple == "aarch64-pc-windows-gnu" {
+                bail!(
+                    "`{triple}` is not a Rust target; use `aarch64-pc-windows-gnullvm` or `aarch64-pc-windows-msvc`"
+                );
+            }
             Libc::Mingw
         } else if triple.ends_with("-pc-windows-msvc") {
             Libc::Msvc
@@ -851,6 +856,11 @@ mod tests {
         assert_eq!(msvc.libc, Libc::Msvc);
         assert_eq!(msvc.clang_triple(), "aarch64-pc-windows-msvc");
         assert!(Target::parse("x86_64-pc-windows-msvc.10").is_err());
+        let err = Target::parse("aarch64-pc-windows-gnu")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("aarch64-pc-windows-gnullvm"));
+        assert!(err.contains("aarch64-pc-windows-msvc"));
         let t = Target::parse("x86_64-unknown-freebsd").unwrap();
         assert_eq!(t.bsd_version(), Some((14, 0)));
         assert_eq!(t.clang_triple(), "x86_64-unknown-freebsd14.0");
