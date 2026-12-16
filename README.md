@@ -68,6 +68,30 @@ Rustup installs targets per toolchain. If the project pins Rust in
 `rust-toolchain.toml`, run `rustup target add` in the project directory,
 using the target triple without any version suffix.
 
+### Discover targets and check prerequisites
+
+```sh
+cargo portable targets
+cargo portable targets --json
+cargo portable doctor --target aarch64-unknown-linux-gnu.2.17
+```
+
+`targets` lists supported Rust-to-clang mappings even when the selected Rust
+toolchain lacks the standard library. **Installed** means Rust has the target
+library directory, not that all SDKs and native tools are ready. JSON returns
+an array of objects with `target`, `installed` (boolean, or `null` if rustc
+couldn't be queried) and `mappings`. Each mapping has `rust`, `clang` and
+`baseline` (a string or `null`). `universal2-apple-darwin` has two mappings
+and needs both Rust targets installed.
+
+`doctor` checks rustc, rust-lld, the Rust target, deployment baseline, SDKs
+and cache path. It exits nonzero for blockers and suggests fixes. Missing
+clang or incompatible libc++ support only matters for native dependencies.
+Neither command builds the project, prepares a sysroot, writes to the cache
+or fetches assets. The cache check inspects directory metadata without a
+write test. A later build can still need downloads, such as MinGW libraries
+or C headers.
+
 ### Pinning glibc and BSD versions
 
 Append a version suffix to `--target` to pin the minimum OS runtime version:
