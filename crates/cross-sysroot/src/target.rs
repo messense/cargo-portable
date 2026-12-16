@@ -585,8 +585,40 @@ pub struct Target {
 }
 
 impl Target {
+    /// Concrete mappings, independent of the installed Rust toolchain. The
+    /// parser also accepts experimental triples by family suffix.
+    pub fn supported_triples() -> impl Iterator<Item = &'static str> {
+        GNU_ARCHES
+            .iter()
+            .flat_map(|a| a.rust.iter().copied())
+            .chain([
+                "x86_64-unknown-linux-musl",
+                "aarch64-unknown-linux-musl",
+                "i686-unknown-linux-musl",
+                "powerpc64le-unknown-linux-musl",
+                "arm-unknown-linux-musleabihf",
+                "armv7-unknown-linux-musleabihf",
+                "aarch64-apple-darwin",
+                "x86_64-apple-darwin",
+                "x86_64-pc-windows-gnu",
+                "i686-pc-windows-gnu",
+                "x86_64-pc-windows-gnullvm",
+                "aarch64-pc-windows-gnullvm",
+                "x86_64-pc-windows-msvc",
+                "aarch64-pc-windows-msvc",
+                "i686-pc-windows-msvc",
+                "x86_64-unknown-freebsd",
+                "aarch64-unknown-freebsd",
+                "i686-unknown-freebsd",
+                "x86_64-unknown-netbsd",
+                "wasm32-wasip1",
+                "wasm32-wasip2",
+                "wasm32-wasip1-threads",
+            ])
+    }
+
     /// Parse `<triple>[.<version>]`. Without a suffix, glibc targets use
-    /// the oldest version Rust supports on that architecture (2.17).
+    /// the oldest version Rust supports on that architecture.
     pub fn parse(spec: &str) -> Result<Self> {
         let (triple, version) = match spec.split_once('.') {
             Some((t, v)) => (t, Some(v)),
