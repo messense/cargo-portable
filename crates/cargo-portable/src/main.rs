@@ -696,12 +696,119 @@ fn wrapper_root(target: &Path) -> Result<PathBuf> {
     Ok(target.join("cargo-portable"))
 }
 
-/// Ask Cargo which workspace owns the lockfile. A nested workspace may
-/// have no lockfile yet, or a member may have a stale one of its own.
-fn cargo_dirs(manifest: Option<&Path>, standalone: bool) -> Result<(PathBuf, Option<PathBuf>)> {
-    // `env` and `install` can run outside a project with an explicit target dir.
-    if standalone && let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
-        return Ok((std::path::absolute(d)?, None));
+/// Wrappers for builds outside any project: `cargo install` builds in a
+/// temporary directory, and `env` may run from a plain shell. The wrapper
+/// config records the toolchain, `SDKROOT` and the clang it runs, so each
+/// combination gets its own directory: a later run with another SDK or
+/// compiler would otherwise rewrite the config an earlier shell still uses.
+fn cache_wrapper_root(tc: &Toolchain, targets: &[Target]) -> Result<PathBuf> {
+    let clang = targets
+        .first()
+        .and_then(|t| cross_sysroot::clang::find(t).ok());
+    let clang = clang.as_ref().map(|c| {
+        (
+            c.exe.as_path(),
+            c.version().unwrap_or_default(),
+            c.zig_builtins.as_deref(),
+        )
+    });
+    let sdkroot = std::env::var_os("SDKROOT");
+    let key = wrapper_cache_key(&tc.sysroot, sdkroot.as_deref(), clang);
+    Ok(cross_sysroot::cache::root()?.join("wrappers").join(key))
+}
+
+/// A hash of everything a cached wrapper's config depends on: the Rust
+/// sysroot, cargo-portable's version, `SDKROOT` (set or not) and the
+/// clang executable, its version and, for zig, its builtin headers.
+fn wrapper_cache_key(
+    rust_sysroot: &Path,
+    sdkroot: Option<&OsStr>,
+    clang: Option<(&Path, String, Option<&Path>)>,
+) -> String {
+    let mut id = Vec::new();
+    let mut part = |tag: &str, value: Option<&[u8]>| {
+        id.extend_from_slice(tag.as_bytes());
+        // Distinguish an unset value from an empty one.
+        if let Some(v) = value {
+            id.push(b'=');
+            id.extend_from_slice(v);
+        }
+        id.push(0);
+    };
+    part(
+        "rust_sysroot",
+        Some(rust_sysroot.as_os_str().as_encoded_bytes()),
+    );
+    part("version", Some(env!("CARGO_PKG_VERSION").as_bytes()));
+    part("sdkroot", sdkroot.map(OsStr::as_encoded_bytes));
+    let (exe, version, zig) = match &clang {
+        Some((exe, version, zig)) => (Some(*exe), Some(version.as_str()), *zig),
+        None => (None, None, None),
+    };
+    part("clang", exe.map(|p| p.as_os_str().as_encoded_bytes()));
+    part("clang_version", version.map(str::as_bytes));
+    part(
+        "clang_zig_builtins",
+        zig.map(|p| p.as_os_str().as_encoded_bytes()),
+    );
+    cross_sysroot::cache::hash(&id)
+}
+
+/// The value of a cargo flag such as `--target-dir`, in either form, before
+/// any `--`.
+fn cargo_flag_value<'a>(args: &'a [OsString], flag: &str) -> Option<&'a OsStr> {
+    let mut it = args.iter().take_while(|a| *a != "--");
+    let eq = format!("{flag}=");
+    while let Some(a) = it.next() {
+        if a == flag {
+            return it.next().map(OsString::as_os_str);
+        }
+        if let Some(v) = strip_os_prefix(a, &eq) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// True when `dir` or a parent holds a `Cargo.toml`, as `cargo metadata`
+/// needs.
+fn in_cargo_project(dir: &Path) -> bool {
+    dir.ancestors().any(|d| d.join("Cargo.toml").is_file())
+}
+
+/// The wrapper directory for a `cargo install`. Cargo builds the installed
+/// crate in `--target-dir`, `CARGO_TARGET_DIR`, the `--path` crate's
+/// workspace or a temporary directory, never in the current project, so
+/// its target directory is no place for the wrappers.
+fn install_wrapper_root(tc: &Toolchain, targets: &[Target], rest: &[OsString]) -> Result<PathBuf> {
+    let dir = cargo_flag_value(rest, "--target-dir")
+        .map(OsStr::to_os_string)
+        .or_else(|| std::env::var_os("CARGO_TARGET_DIR"));
+    match dir {
+        Some(d) => wrapper_root(&std::path::absolute(d)?),
+        None => cache_wrapper_root(tc, targets),
+    }
+}
+
+/// The wrapper directory and the workspace root, which `cargo metadata`
+/// reports for the project in the current directory or at `manifest`.
+/// A workspace may set its own target directory, so ask Cargo for it. A
+/// nested workspace may have no lockfile yet, or a member may have a stale
+/// one of its own. `env` also runs outside a project, with
+/// `CARGO_TARGET_DIR` or else the wrappers in the cache directory.
+fn cargo_dirs(
+    tc: &Toolchain,
+    targets: &[Target],
+    manifest: Option<&Path>,
+    standalone: bool,
+) -> Result<(PathBuf, Option<PathBuf>)> {
+    if standalone {
+        if let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
+            return Ok((wrapper_root(&std::path::absolute(d)?)?, None));
+        }
+        if manifest.is_none() && !in_cargo_project(&std::env::current_dir()?) {
+            return Ok((cache_wrapper_root(tc, targets)?, None));
+        }
     }
     let mut cmd = Command::new(cargo());
     cmd.args(["metadata", "--no-deps", "--format-version", "1"]);
@@ -721,7 +828,10 @@ fn cargo_dirs(manifest: Option<&Path>, standalone: bool) -> Result<(PathBuf, Opt
             .map(PathBuf::from)
             .with_context(|| format!("`cargo metadata` printed no {key}"))
     };
-    Ok((dir("target_directory")?, Some(dir("workspace_root")?)))
+    Ok((
+        wrapper_root(&dir("target_directory")?)?,
+        Some(dir("workspace_root")?),
+    ))
 }
 
 /// Read a top-level string field from cargo's JSON without a JSON parser.
@@ -968,8 +1078,11 @@ fn run_cargo(
     }
 
     let tc = Toolchain::detect()?;
-    let (target, workspace) = cargo_dirs(manifest_path.as_deref(), cmd == "install")?;
-    let root = wrapper_root(&target)?;
+    let (root, workspace) = if cmd == "install" {
+        (install_wrapper_root(&tc, &targets, &rest)?, None)
+    } else {
+        cargo_dirs(&tc, &targets, manifest_path.as_deref(), false)?
+    };
     let mut s = Setup::prepare(&tc, &targets, &root)?;
     match std::env::var_os("CARGO_PORTABLE_BINDGEN") {
         Some(v) => {
@@ -1110,8 +1223,7 @@ fn print_env(
     manifest_path: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
-    let (target, _) = cargo_dirs(manifest_path.as_deref(), true)?;
-    let root = wrapper_root(&target)?;
+    let (root, _) = cargo_dirs(&tc, &targets, manifest_path.as_deref(), true)?;
     let s = Setup::prepare(&tc, &targets, &root)?;
     let mut vars = s.env_vars();
     if cmake {
@@ -1258,6 +1370,84 @@ mod tests {
             json_string_array(line, "filenames"),
             ["/t/a b/lib\"x\".a", "/t/libx.rlib"]
         );
+    }
+
+    #[test]
+    fn finds_cargo_flag_values_before_double_dash() {
+        let args = os(&["--locked", "--target-dir", "/t", "--", "--target-dir=x"]);
+        assert_eq!(
+            cargo_flag_value(&args, "--target-dir"),
+            Some(OsStr::new("/t"))
+        );
+        let args = os(&["--target-dir=/t", "--root", "r"]);
+        assert_eq!(
+            cargo_flag_value(&args, "--target-dir"),
+            Some(OsStr::new("/t"))
+        );
+        let args = os(&["--", "--target-dir", "/t"]);
+        assert_eq!(cargo_flag_value(&args, "--target-dir"), None);
+        assert_eq!(
+            cargo_flag_value(&os(&["--target-dir"]), "--target-dir"),
+            None
+        );
+    }
+
+    #[test]
+    fn wrapper_cache_key_separates_sdks_and_compilers() {
+        let rust = Path::new("/rust");
+        let clang = |exe: &'static str, version: &str| {
+            Some((Path::new(exe), version.to_string(), None::<&Path>))
+        };
+        let key = |sdk: Option<&str>, c| wrapper_cache_key(rust, sdk.map(OsStr::new), c);
+        let base = key(
+            Some("/sdk/A"),
+            clang("/usr/bin/clang", "clang version 20.1.0"),
+        );
+        assert_eq!(
+            base,
+            key(
+                Some("/sdk/A"),
+                clang("/usr/bin/clang", "clang version 20.1.0")
+            )
+        );
+        let others = [
+            key(
+                Some("/sdk/B"),
+                clang("/usr/bin/clang", "clang version 20.1.0"),
+            ),
+            key(None, clang("/usr/bin/clang", "clang version 20.1.0")),
+            key(Some(""), clang("/usr/bin/clang", "clang version 20.1.0")),
+            key(
+                Some("/sdk/A"),
+                clang("/opt/clang/bin/clang", "clang version 20.1.0"),
+            ),
+            key(
+                Some("/sdk/A"),
+                clang("/usr/bin/clang", "clang version 21.1.0"),
+            ),
+            key(Some("/sdk/A"), None),
+            wrapper_cache_key(
+                Path::new("/other-rust"),
+                Some(OsStr::new("/sdk/A")),
+                clang("/usr/bin/clang", "clang version 20.1.0"),
+            ),
+        ];
+        for (i, other) in others.iter().enumerate() {
+            assert_ne!(&base, other, "case {i}");
+        }
+        assert_ne!(others[1], others[2], "unset and empty SDKROOT");
+    }
+
+    #[test]
+    fn finds_cargo_projects_in_parent_directories() {
+        let root =
+            std::env::temp_dir().join(format!("cargo-portable-project-{}", std::process::id()));
+        let nested = root.join("crate/src");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("crate/Cargo.toml"), "").unwrap();
+        assert!(in_cargo_project(&nested));
+        assert!(in_cargo_project(&root.join("crate")));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

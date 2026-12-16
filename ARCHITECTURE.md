@@ -43,6 +43,13 @@ For each target, `Setup::prepare` writes a wrapper directory under
   path, zig builtins path, and version line.
 - A `toolchain.cmake` file for `env --cmake`.
 
+`cargo portable install` builds outside the current project, so its
+wrappers go under `--target-dir` or `CARGO_TARGET_DIR` when set, and
+otherwise under `<cache>/wrappers/<key>/`, keyed by the Rust sysroot,
+`cargo-portable` version, `SDKROOT`, compiler path and version, and Zig
+builtin headers path. `cargo portable env` uses the same cache directory
+when run outside a Cargo project.
+
 `cargo portable cc` and `cargo portable c++` skip the wrapper directory.
 `run_cc` in [`crates/cargo-portable/src/lib.rs`](crates/cargo-portable/src/lib.rs)
 prepares the same sysroot, resolves clang the same way, builds the same

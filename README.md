@@ -57,6 +57,12 @@ cargo portable nextest run --target x86_64-unknown-linux-gnu.2.17
 To pick a toolchain, put it before `portable`, as in
 `cargo +nightly portable build`.
 
+`install` works from any directory, as `cargo install` does:
+
+```sh
+cargo portable install --target x86_64-unknown-linux-musl ripgrep
+```
+
 Rustup installs targets per toolchain. If the project pins Rust in
 `rust-toolchain.toml`, run `rustup target add` in the project directory,
 using the target triple without any version suffix.
