@@ -87,8 +87,15 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
         }
         Libc::Darwin => {
             let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
-            let key = format!("darwin/sdk-{VERSION}-{}", cache::hash(tbd.as_bytes()));
-            Some(cache::entry(&key, |out| build_darwin_sdk(&tbd, out))?)
+            let settings = darwin_sdk_settings(SDK_SETTINGS)?;
+            let key = format!(
+                "darwin/sdk-{VERSION}-{}-{}",
+                cache::hash(tbd.as_bytes()),
+                cache::hash(&settings)
+            );
+            Some(cache::entry(&key, |out| {
+                build_darwin_sdk(&tbd, &settings, out)
+            })?)
         }
         Libc::Mingw => {
             let key = format!("mingw/{}-{}-{VERSION}", target.triple, tc.release);
@@ -116,9 +123,24 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     })
 }
 
+/// Clang requires MaximumDeploymentTarget even when Zig only ships Version.
+fn darwin_sdk_settings(data: &[u8]) -> Result<Vec<u8>> {
+    let mut settings: serde_json::Value = serde_json::from_slice(data)?;
+    if settings.get("MaximumDeploymentTarget").is_none() {
+        let version = settings["Version"]
+            .as_str()
+            .context("missing SDK version")?;
+        let mut parts = version.split('.');
+        let major = parts.next().unwrap();
+        let minor = parts.next().unwrap_or("0");
+        settings["MaximumDeploymentTarget"] = format!("{major}.{minor}.99").into();
+    }
+    Ok(serde_json::to_vec(&settings)?)
+}
+
 /// A minimal macOS SDK: `libSystem.tbd` (from zig) with the aliases rustc
 /// and C code link against. Frameworks need a real SDK via `SDKROOT`.
-fn build_darwin_sdk(tbd: &str, out: &Path) -> Result<()> {
+fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path) -> Result<()> {
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
     fs::write(lib.join("libSystem.tbd"), tbd)?;
@@ -132,7 +154,7 @@ fn build_darwin_sdk(tbd: &str, out: &Path) -> Result<()> {
     ] {
         fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
-    fs::write(out.join("SDKSettings.json"), SDK_SETTINGS)?;
+    fs::write(out.join("SDKSettings.json"), settings)?;
     Ok(())
 }
 
@@ -518,6 +540,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn darwin_settings_fill_only_missing_maximum() {
+        let settings = darwin_sdk_settings(br#"{"Version":"27.1.2"}"#).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&settings).unwrap(),
+            serde_json::json!({"Version":"27.1.2", "MaximumDeploymentTarget":"27.1.99"})
+        );
+        let upstream = br#"{"Version":"27.1","MaximumDeploymentTarget":"27.9","Other":true}"#;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&darwin_sdk_settings(upstream).unwrap())
+                .unwrap(),
+            serde_json::from_slice::<serde_json::Value>(upstream).unwrap()
+        );
     }
 
     #[test]
