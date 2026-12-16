@@ -323,13 +323,13 @@ SDKROOT="$(cargo portable fetch-macos-sdk --version 15.2)" \
 
 ## Compared with other tools
 
-| | cargo-portable | [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) | [cross](https://github.com/cross-rs/cross) |
-| --- | --- | --- | --- |
-| Needs | rustup; clang for C/C++ | zig | Docker or Podman |
-| Linker | `rust-lld` | zig's `lld` | Each target's `gcc` |
-| glibc version | Any from 2.17, per build | Any from 2.17, per build | The image's |
-| C/C++ | `clang` + header pack; `libc++` | `zig cc`; `libc++` | `gcc`; `libstdc++` |
-| Targets | glibc, musl, macOS, windows-gnu/gnullvm/msvc, FreeBSD, NetBSD, WASI (C/C++) | glibc, musl, macOS, windows-gnu | Most Rust targets, with `cross test` under qemu |
+| | cargo-portable | [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) | [cargo-xwin](https://github.com/rust-cross/cargo-xwin) | [cross](https://github.com/cross-rs/cross) |
+| --- | --- | --- | --- | --- |
+| Needs | rustup; clang for C/C++ | zig | LLVM (`lld-link`, `clang-cl`) | Docker or Podman |
+| Linker | `rust-lld` | zig's `lld` | `lld-link` | Each target's `gcc` |
+| glibc version | Any from 2.17, per build | Any from 2.17, per build | — | The image's |
+| C/C++ | `clang` + header pack; `libc++` (MSVC STL on msvc) | `zig cc`; `libc++` | `clang-cl` + MSVC SDK; MSVC STL | `gcc`; `libstdc++` |
+| Targets | glibc, musl, macOS, windows-gnu/gnullvm/msvc, FreeBSD, NetBSD, WASI (C/C++) | glibc, musl, macOS, windows-gnu | windows-msvc | Most Rust targets, with `cross test` under qemu |
 
 ## How it works
 
