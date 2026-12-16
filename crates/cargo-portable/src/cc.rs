@@ -631,18 +631,17 @@ fn is_static_glibc_error(stderr: &str) -> bool {
     })
 }
 
-/// The framework whose header a compile could not find, such as `Cocoa`
-/// for `fatal error: 'Cocoa/Cocoa.h' file not found`.
-fn missing_framework_header(stderr: &str) -> Option<&str> {
+/// Recognize framework headers and known gaps in the bundled system headers.
+/// Missing project headers like config.h do not call for a different SDK.
+fn missing_sdk_header(stderr: &str) -> Option<&str> {
     stderr.lines().find_map(|line| {
         // Clang inserts color resets between the severity and the quote.
         let message = line.split_once("fatal error: ")?.1;
         let header = message.split_once('\'')?.1;
         let (header, _) = header.split_once("' file not found")?;
-        let (framework, _) = header.split_once('/')?;
-        framework
-            .starts_with(|c: char| c.is_ascii_uppercase())
-            .then_some(framework)
+        let (dir, _) = header.split_once('/')?;
+        (header == "sys/syscall.h" || dir.starts_with(|c: char| c.is_ascii_uppercase()))
+            .then_some(header)
     })
 }
 
@@ -669,8 +668,7 @@ fn run_capturing_stderr(mut cmd: Command) -> Result<(std::process::ExitStatus, V
 const MACOS_SDK_HINT: &str = "Set SDKROOT to a full macOS SDK and retry. \
      To download one, run `cargo portable fetch-macos-sdk` and use the path it prints.";
 
-/// Run a C or C++ compile. With the generated macOS SDK, which has no
-/// framework headers, explain how to get them when one is missing.
+/// With the generated macOS SDK, explain how to get missing SDK headers.
 fn exec_compile(mut cmd: Command, config: &Config) -> Result<ExitCode> {
     if config.target.libc != Libc::Darwin || config.sdkroot.is_some() {
         return exec(cmd);
@@ -681,10 +679,10 @@ fn exec_compile(mut cmd: Command, config: &Config) -> Result<ExitCode> {
     }
     let (status, stderr) = run_capturing_stderr(cmd)?;
     if !status.success()
-        && let Some(framework) = missing_framework_header(&String::from_utf8_lossy(&stderr))
+        && let Some(header) = missing_sdk_header(&String::from_utf8_lossy(&stderr))
     {
         eprintln!(
-            "cargo-portable: note: the default macOS SDK has no headers for the {framework} framework. \
+            "cargo-portable: note: the default macOS SDK does not include {header}. \
              {MACOS_SDK_HINT}"
         );
     }
@@ -970,29 +968,29 @@ mod tests {
     }
 
     #[test]
-    fn finds_missing_framework_headers() {
+    fn finds_missing_sdk_headers() {
         assert_eq!(
-            missing_framework_header(
+            missing_sdk_header(
                 "\x1b[0;1;31mfatal error: \x1b[0m\x1b[1m'Cocoa/Cocoa.h' file not found\x1b[0m"
             ),
-            Some("Cocoa")
+            Some("Cocoa/Cocoa.h")
         );
         assert_eq!(
-            missing_framework_header(
+            missing_sdk_header(
                 "src/notify.m:1:9: fatal error: 'Cocoa/Cocoa.h' file not found\n    1 | #import <Cocoa/Cocoa.h>"
             ),
-            Some("Cocoa")
+            Some("Cocoa/Cocoa.h")
         );
         assert_eq!(
-            missing_framework_header("x.c:2:10: fatal error: 'CoreText/CoreText.h' file not found"),
-            Some("CoreText")
+            missing_sdk_header("x.c:2:10: fatal error: 'CoreText/CoreText.h' file not found"),
+            Some("CoreText/CoreText.h")
         );
         assert_eq!(
-            missing_framework_header("x.c:2:10: fatal error: 'sys/syscall.h' file not found"),
-            None
+            missing_sdk_header("x.c:2:10: fatal error: 'sys/syscall.h' file not found"),
+            Some("sys/syscall.h")
         );
         assert_eq!(
-            missing_framework_header("x.c:2:10: fatal error: 'config.h' file not found"),
+            missing_sdk_header("x.c:2:10: fatal error: 'config.h' file not found"),
             None
         );
     }
