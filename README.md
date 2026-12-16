@@ -6,9 +6,9 @@
 
 Cross-compile Rust projects to Linux (any glibc version or musl), macOS,
 Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure
-Rust builds need nothing besides `rustup`; crates with C or C++ dependencies
-also use a stock `clang` (or `zig`). No Docker, gcc, or cross-compiler
-sysroot is required.
+Rust builds need nothing besides `rustup`. C dependencies need a stock clang;
+[C++ dependencies](#c-and-c-dependencies) need clang 20+, Apple clang 17+,
+or zig 0.15+. No Docker, gcc, or cross-compiler sysroot is required.
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
@@ -47,6 +47,10 @@ cargo portable build --release --target universal2-apple-darwin
 
 Supported Cargo subcommands are `build`, `check`, `clippy`, `test`, `run`,
 `rustc`, `doc`, `install`, and `bench`.
+
+Rustup installs targets per toolchain. If the project pins Rust in
+`rust-toolchain.toml`, run `rustup target add` in the project directory,
+using the target triple without any version suffix.
 
 ### Pinning glibc and BSD versions
 
@@ -275,6 +279,19 @@ uses a pinned sysroot that may lack headers for the host's libraries.
 Note that zig's macOS C headers are a subset of Xcode's SDK, so C crates
 that need extra macOS headers (such as `sys/syscall.h` for jemalloc) require
 a real macOS SDK in `SDKROOT`.
+
+### Missing target libraries
+
+- If `openssl-sys` cannot find OpenSSL, provide a target build of OpenSSL or
+  enable the project's vendored feature (for example, `--features vendor-openssl`
+  for `typst-cli`). Installing the host's development package won't supply
+  libraries for a different architecture.
+- For PyO3, specify the target Python version with `PYO3_CROSS_PYTHON_VERSION`
+  or enable a compatible stable ABI feature such as `abi3-py39`. For Linux
+  extension modules, use the project's maturin configuration. Direct Cargo
+  builds may need the same features (for example, `--features pyo3/extension-module`
+  for `nh3`) to avoid linking `libpython`. Embedding Python still requires
+  the target Python library.
 
 ## macOS frameworks
 

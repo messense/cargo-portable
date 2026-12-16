@@ -33,6 +33,15 @@ fn freebsd_system_libs() {
 }
 
 fn main() {
+    // JITs such as Wasmtime register DWARF unwind tables with libgcc_s.
+    #[cfg(all(target_os = "linux", target_env = "gnu", not(target_arch = "arm")))]
+    {
+        unsafe extern "C" {
+            fn __register_frame(begin: *const u8);
+            fn __deregister_frame(begin: *const u8);
+        }
+        std::hint::black_box((__register_frame as *const (), __deregister_frame as *const ()));
+    }
     #[cfg(target_os = "macos")]
     macos_frameworks();
     let h = std::thread::spawn(|| std::env::args().count());

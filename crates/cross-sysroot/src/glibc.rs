@@ -313,14 +313,37 @@ fn build_gcc_s(
     work: &Path,
     out: &Path,
 ) -> Result<()> {
+    // GCC kept the historical glibc versions of the DWARF registration API
+    // on most Linux targets. ARM EHABI has no DWARF frame registry.
+    let mut symbols = arch.gcc_s.to_vec();
+    let frame_version = match arch.abilists {
+        "arm-linux-gnueabi" | "arm-linux-gnueabihf" => None,
+        "x86_64-linux-gnu" => Some("GCC_3.0"),
+        "s390x-linux-gnu" => Some("GLIBC_2.2"),
+        _ => Some("GLIBC_2.0"),
+    };
+    if let Some(v) = frame_version {
+        symbols.extend([
+            ("__register_frame", v),
+            ("__register_frame_info", v),
+            ("__register_frame_info_bases", "GCC_3.0"),
+            ("__register_frame_info_table", v),
+            ("__register_frame_info_table_bases", "GCC_3.0"),
+            ("__register_frame_table", v),
+            ("__deregister_frame", v),
+            ("__deregister_frame_info", v),
+            ("__deregister_frame_info_bases", "GCC_3.0"),
+        ]);
+    }
     let mut s = String::from(".text\n");
-    for (n, v) in arch.gcc_s {
+    let mut versions = BTreeSet::new();
+    for (n, v) in symbols {
+        versions.insert(v);
         let _ = writeln!(
             s,
             ".globl {n}_s\n.type {n}_s, %function\n.symver {n}_s, {n}@@{v}, remove\n{n}_s: .long 0"
         );
     }
-    let versions: BTreeSet<_> = arch.gcc_s.iter().map(|x| x.1).collect();
     let map: String = versions.iter().map(|v| format!("{v} {{ }};\n")).collect();
     fs::write(work.join("gcc_s.map"), map)?;
     let obj = tc.assemble(&target.triple, &s, work, "gcc_s")?;
