@@ -737,3 +737,70 @@ fn linux_glibc_links_with_mold_and_wild() {
         assert!(String::from_utf8_lossy(&run.stdout).starts_with("hello "));
     }
 }
+
+/// `env` outside a project keeps wrappers in the cache directory. A second
+/// run with another `SDKROOT` must get its own wrappers and leave the first
+/// shell's config alone.
+#[test]
+fn cached_env_wrappers_are_isolated_by_sdkroot() {
+    let triple = "aarch64-apple-darwin";
+    let tmp = TempDir::new("sdkroot-cache");
+    let cwd = tmp.path().join("shell");
+    fs::create_dir_all(&cwd).unwrap();
+    let env_linker = |sdkroot: Option<&Path>| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.args(["portable", "env", "--shell", "sh", "--target", triple])
+            .current_dir(&cwd)
+            .env_remove("CARGO_TARGET_DIR");
+        match sdkroot {
+            Some(sdk) => cmd.env("SDKROOT", sdk),
+            None => cmd.env_remove("SDKROOT"),
+        };
+        let out = cmd.output().expect("spawn cargo-portable env");
+        assert!(
+            out.status.success(),
+            "cargo-portable env --target {triple} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).expect("env UTF-8");
+        let linker = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="))
+            .map(unquote_sh_value)
+            .unwrap_or_else(|| panic!("linker missing from env output:\n{stdout}"));
+        PathBuf::from(linker)
+    };
+    let config = |linker: &Path| fs::read_to_string(linker.with_file_name("config")).unwrap();
+
+    let (sdk_a, sdk_b) = (tmp.path().join("sdk-A"), tmp.path().join("sdk-B"));
+    let a = env_linker(Some(&sdk_a));
+    let b = env_linker(Some(&sdk_b));
+    let unset = env_linker(None);
+    let roots: Vec<PathBuf> = [&a, &b, &unset]
+        .iter()
+        .map(|l| l.parent().unwrap().parent().unwrap().to_path_buf())
+        .collect();
+    let checks = std::panic::catch_unwind(|| {
+        assert_ne!(a, b);
+        assert_ne!(a, unset);
+        assert_ne!(b, unset);
+        let sdk_line = |sdk: &Path| format!("sdkroot={}\n", sdk.display());
+        assert!(config(&a).contains(&sdk_line(&sdk_a)), "{}", config(&a));
+        assert!(config(&b).contains(&sdk_line(&sdk_b)), "{}", config(&b));
+        assert!(!config(&unset).contains("sdkroot="), "{}", config(&unset));
+        // Running the first shell's setup again reuses its wrappers.
+        assert_eq!(env_linker(Some(&sdk_a)), a);
+    });
+    // The keys include this test's temporary SDK paths, so nothing else uses
+    // these directories.
+    for root in roots.iter().take(2) {
+        let _ = fs::remove_dir_all(root);
+    }
+    if let Err(e) = checks {
+        std::panic::resume_unwind(e);
+    }
+    assert!(
+        fs::read_dir(&cwd).unwrap().next().is_none(),
+        "env wrote to the current directory"
+    );
+}
