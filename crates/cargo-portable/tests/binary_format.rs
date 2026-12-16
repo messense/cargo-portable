@@ -550,8 +550,10 @@ fn audit_recursive_elf() {
     assert!(String::from_utf8_lossy(&run(pin, false).stderr).contains("recent@GLIBC_2.34"));
     assert!(run(newer, false).status.success());
 
-    // RUNPATH finds the bridge but cannot find its child. Neither the
-    // working directory nor LD_LIBRARY_PATH may supply the missing leaf.
+    // RUNPATH finds the bridge but cannot find its child. The audit ignores
+    // both host search paths and the staged loader configuration.
+    fs::create_dir_all(root.join("etc")).unwrap();
+    fs::write(root.join("etc/ld.so.conf"), "/private\n").unwrap();
     link("--enable-new-dtags");
     let out = run(newer, true);
     assert!(!out.status.success());
@@ -576,7 +578,13 @@ fn audit_recursive_elf() {
         fs::remove_file(&alias).unwrap();
     }
     symlink("/private/libleaf.so", &alias).unwrap();
-    assert!(run(newer, true).status.success());
+    let out = run(newer, true);
+    assert!(out.status.success());
+    let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        reports[0]["dependencies"][1]["path"],
+        "/usr/lib/aarch64-linux-gnu/libleaf.so"
+    );
     let mut bytes = fs::read(root.join("private/libleaf.so")).unwrap();
     bytes[18..20].copy_from_slice(&elf::EM_X86_64.to_le_bytes());
     fs::write(root.join("private/libleaf.so"), bytes).unwrap();
