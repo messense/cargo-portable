@@ -201,29 +201,45 @@ pub fn create_dlltool(dir: &Path, target: &Target, exe: &Path) -> Result<()> {
     link_exe(exe, &link).with_context(|| format!("failed to create {}", link.display()))
 }
 
-#[cfg(unix)]
-fn link_exe(exe: &Path, link: &Path) -> Result<()> {
+pub(crate) fn link_exe(exe: &Path, link: &Path) -> Result<()> {
+    #[cfg(unix)]
     if fs::read_link(link).ok().as_deref() == Some(exe) {
         return Ok(());
     }
     let tmp = link.with_extension(format!("tmp{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
-    std::os::unix::fs::symlink(exe, &tmp)?;
-    fs::rename(&tmp, link)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn link_exe(exe: &Path, link: &Path) -> Result<()> {
+    #[cfg(unix)]
+    match std::os::unix::fs::symlink(exe, &tmp) {
+        Ok(()) => return Ok(fs::rename(&tmp, link)?),
+        // Some shared filesystems reject symlinks even in writable directories.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
+            ) => {}
+        Err(e) => return Err(e.into()),
+    }
     // argv[0] keeps the link's name for hard links and copies alike. An
     // upgrade can keep the size, so compare the contents.
-    let (old, new) = (fs::metadata(link), fs::metadata(exe)?);
-    if old.is_ok_and(|m| m.len() == new.len()) && fs::read(link)? == fs::read(exe)? {
-        return Ok(());
+    let (old, new) = (fs::symlink_metadata(link), fs::metadata(exe)?);
+    if let Ok(old) = old
+        && old.is_file()
+        && old.len() == new.len()
+    {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if old.dev() == new.dev() && old.ino() == new.ino() {
+                return Ok(());
+            }
+        }
+        if fs::read(link)? == fs::read(exe)? {
+            return Ok(());
+        }
     }
-    let _ = fs::remove_file(link);
-    if fs::hard_link(exe, link).is_err() {
-        fs::copy(exe, link)?;
+    if fs::hard_link(exe, &tmp).is_err() {
+        fs::copy(exe, &tmp)?;
     }
+    fs::rename(&tmp, link)?;
     Ok(())
 }

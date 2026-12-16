@@ -23,9 +23,10 @@ For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<tar
 or its `libcxx18/` subdirectory. The distinct paths make `cc-rs` rebuild C++
 objects when the compiler switches packs. Each directory contains:
 
-- Symlinks (Unix) or hard links/copies (Windows) to the `cargo-portable`
+- Links to the `cargo-portable`
   executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `wasm-ld`, `lld-link`,
-  and `pkg-config`.
+  and `pkg-config`. Unix prefers symlinks. On filesystems that reject them,
+  and on Windows, setup tries hard links and then copies.
 - For cross targets except MSVC and WASI, a `bin/` subdirectory containing
   `<triple>-gcc`, `-cc`, `-g++`, `-c++`, `-ar` and `-ranlib` for Autoconf.
   Prepending this subdirectory to `PATH` makes target-prefixed tools use
