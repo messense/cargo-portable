@@ -21,7 +21,7 @@ const SOURCE_EXTS: &[&str] = &[
 /// handles all of it.
 fn is_compile_only(args: &[String]) -> bool {
     // `-v` with inputs, as in CMake's ABI check, still links.
-    let inputs = args.iter().any(|a| !a.starts_with('-'));
+    let inputs = args.iter().any(|a| a == "-" || !a.starts_with('-'));
     args.iter().any(|a| {
         matches!(
             a.as_str(),
@@ -33,7 +33,6 @@ fn is_compile_only(args: &[String]) -> bool {
                 | "--version"
                 | "-dumpmachine"
                 | "-dumpversion"
-                | "-"
         ) || (!inputs && matches!(a.as_str(), "-v" | "-###"))
             || a.starts_with("-print-")
             || a.starts_with("--print-")
@@ -96,11 +95,12 @@ fn sources(args: &[String]) -> Vec<usize> {
         let a = &args[i];
         if takes_value(a) {
             i += 1;
-        } else if !a.starts_with('-')
-            && std::path::Path::new(a)
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| SOURCE_EXTS.contains(&e))
+        } else if a == "-"
+            || (!a.starts_with('-')
+                && Path::new(a)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| SOURCE_EXTS.contains(&e)))
         {
             out.push(i);
         }
@@ -714,6 +714,18 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn stdin_uses_the_target_linker_unless_compile_only() {
+        let args = s(&["-x", "c", "-", "-lz", "-o", "app"]);
+        assert!(!is_compile_only(&args));
+        assert_eq!(sources(&args), [2]);
+        assert_eq!(onestep_compile_args(&args, &[2]), s(&["-x", "c"]));
+        assert!(!is_compile_only(&s(&["-xc", "-", "-v"])));
+        assert!(is_compile_only(&s(&["-x", "c", "-", "-E"])));
+        assert!(is_compile_only(&s(&["-x", "c", "-", "-c"])));
+        assert!(sources(&s(&["main.o", "-o", "-"])).is_empty());
     }
 
     #[test]
