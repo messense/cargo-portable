@@ -60,14 +60,18 @@ fn macos_frameworks() {
     use std::ffi::c_void;
 
     #[link(name = "AppKit", kind = "framework")]
+    #[link(name = "AudioToolbox", kind = "framework")]
+    #[link(name = "CoreAudio", kind = "framework")]
     #[link(name = "CoreGraphics", kind = "framework")]
     #[link(name = "CoreFoundation", kind = "framework")]
     #[link(name = "CoreServices", kind = "framework")]
+    #[link(name = "CoreText", kind = "framework")]
     #[link(name = "Foundation", kind = "framework")]
     #[link(name = "IOKit", kind = "framework")]
     #[link(name = "OpenDirectory", kind = "framework")]
     #[link(name = "Security", kind = "framework")]
     #[link(name = "SystemConfiguration", kind = "framework")]
+    #[link(name = "UniformTypeIdentifiers", kind = "framework")]
     #[link(name = "objc")]
     unsafe extern "C" {
         static NSAppKitVersionNumber: f64;
@@ -84,6 +88,11 @@ fn macos_frameworks() {
         static kODRecordTypeUsers: *const c_void;
         fn SecCertificateGetTypeID() -> usize;
         fn SCDynamicStoreGetTypeID() -> usize;
+        fn CTFontGetTypeID() -> usize;
+        fn CGShieldingWindowLevel() -> i32;
+        static UTTypeData: *const c_void;
+        fn AudioObjectGetPropertyData();
+        fn AudioComponentFindNext();
     }
 
     unsafe {
@@ -98,5 +107,13 @@ fn macos_frameworks() {
         assert_eq!(kIOMasterPortDefault, 0);
         assert!(!kODRecordTypeUsers.is_null());
         assert_ne!(SecCertificateGetTypeID(), SCDynamicStoreGetTypeID());
+        assert_ne!(CTFontGetTypeID(), 0);
+        assert!(CGShieldingWindowLevel() > 0);
+        assert!(!UTTypeData.is_null());
+        // Calling these needs audio hardware; linking them is the test.
+        std::hint::black_box((
+            AudioObjectGetPropertyData as *const (),
+            AudioComponentFindNext as *const (),
+        ));
     }
 }

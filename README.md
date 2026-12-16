@@ -297,9 +297,11 @@ a real macOS SDK in `SDKROOT`.
 
 Darwin targets use a generated SDK by default, even on macOS hosts. In
 addition to `libSystem`, it includes link stubs for selected APIs in
-AppKit, CoreFoundation, CoreGraphics, CoreServices (FSEvents), Foundation, IOKit, OpenDirectory,
-Security, SystemConfiguration, `libobjc` and `libiconv`. This lets crates
-such as `ctrlc`, `notify` and `rustls-native-certs` link without Xcode.
+AppKit, AudioToolbox, CoreAudio, CoreFoundation, CoreGraphics, CoreServices
+(FSEvents), CoreText, Foundation, IOKit, OpenDirectory, Security,
+SystemConfiguration, UniformTypeIdentifiers, `libobjc` and `libiconv`. This
+lets crates such as `ctrlc`, `notify`, `rustls-native-certs`, `cpal`,
+`font-kit` and `rfd` link without Xcode.
 macOS provides the implementations at runtime.
 
 For missing symbols, other frameworks such as Metal, or code that includes

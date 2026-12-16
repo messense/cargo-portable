@@ -1,0 +1,27 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ _UTTypeApplication,
+               _UTTypeAudio,
+               _UTTypeContent,
+               _UTTypeData,
+               _UTTypeDirectory,
+               _UTTypeExecutable,
+               _UTTypeFileURL,
+               _UTTypeFolder,
+               _UTTypeImage,
+               _UTTypeItem,
+               _UTTypeJPEG,
+               _UTTypeJSON,
+               _UTTypeMovie,
+               _UTTypePDF,
+               _UTTypePNG,
+               _UTTypePlainText,
+               _UTTypeText,
+               _UTTypeURL,
+               _UTTypeUTF8PlainText ]
+    objc-classes: [ UTType ]
+...

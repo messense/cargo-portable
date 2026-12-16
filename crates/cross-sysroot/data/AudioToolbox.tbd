@@ -1,0 +1,19 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: '/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox'
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ _AudioComponentCopyName,
+               _AudioComponentFindNext,
+               _AudioComponentGetDescription,
+               _AudioComponentInstanceDispose,
+               _AudioComponentInstanceNew,
+               _AudioOutputUnitStart,
+               _AudioOutputUnitStop,
+               _AudioUnitGetProperty,
+               _AudioUnitInitialize,
+               _AudioUnitRender,
+               _AudioUnitSetProperty,
+               _AudioUnitUninitialize ]
+...
