@@ -1,0 +1,132 @@
+# Auditing binaries
+
+`cargo portable audit` inspects ELF, Mach-O, and Windows PE files without executing them or loading host libraries. Because it only parses the binary headers and symbol tables, it works on any host OS for any target architecture.
+
+You can also pass `--audit` to `cargo portable build` to audit every executable and shared library Cargo produces. See [Auditing during builds](building.md#auditing-during-builds).
+
+## Auditing ELF binaries and shared libraries
+
+Run `cargo portable audit` on an ELF executable or shared library to inspect its architecture, interpreter, direct `DT_NEEDED` dependencies, `DT_RPATH` and `DT_RUNPATH` entries, and minimum glibc version:
+
+```console
+$ cargo portable audit target/aarch64-unknown-linux-gnu/release/hello
+target/aarch64-unknown-linux-gnu/release/hello:
+  architecture: aarch64 (ELF64, little-endian)
+  interpreter:  /lib/ld-linux-aarch64.so.1
+  needed:       libgcc_s.so.1, libc.so.6
+  min glibc:    2.34 (GLIBC_2.34 from libc.so.6)
+```
+
+In CI, pass `--target` with a glibc version suffix to fail when a binary exceeds the target glibc version or has the wrong architecture. The output lists each imported symbol above the pin:
+
+```console
+$ cargo portable audit --target aarch64-unknown-linux-gnu.2.28 target/aarch64-unknown-linux-gnu/release/hello
+...
+  target:       aarch64-unknown-linux-gnu.2.28: needs glibc 2.34, newer than 2.28, for
+    gettid@GLIBC_2.30 (libc.so.6)
+    __libc_start_main@GLIBC_2.34 (libc.so.6)
+    ...
+cargo-portable: error: target/aarch64-unknown-linux-gnu/release/hello needs a newer glibc than aarch64-unknown-linux-gnu.2.28
+```
+
+Without a version suffix, `--target` checks against the oldest glibc Rust supports on that architecture, matching builds. Binaries linked with `-z pack-relative-relocs` require `GLIBC_ABI_DT_RELR`, which glibc 2.36 introduced, and `audit` counts that requirement as glibc 2.36.
+
+`audit` also lists imported `GLIBCXX_*`, `CXXABI_*`, and `GCC_*` symbol versions and the libraries that provide them. Those versions do not count toward the glibc pin.
+
+### Rejecting absolute RPATH entries
+
+Use `--deny-absolute-rpath`, with or without `--target`, to fail on any colon-separated `DT_RPATH` or `DT_RUNPATH` entry starting with `/` (such as `/home/build/lib`). Relative paths and `$ORIGIN/../lib` pass. By default, `audit` never expands path tokens or checks whether directories exist on the host.
+
+### Checking deployed libraries recursively
+
+Audit an application together with all of its transitive shared libraries inside a staged target root:
+
+```sh
+cargo portable audit --recursive --sysroot ./rootfs \
+  --target aarch64-unknown-linux-gnu.2.17 ./rootfs/bin/app
+```
+
+Stage a target filesystem containing the real runtime libraries. The generated `cargo-portable` sysroot holds link stubs and is not a runtime filesystem.
+
+`--recursive` requires both `--sysroot` and a Linux GNU `--target`. It traverses `DT_NEEDED` breadth-first, validates each library once against the same architecture, glibc pin, and optional `--deny-absolute-rpath` policy, and reports failures with their dependency chain (for example, `app -> libplugin.so -> libcodec.so: not found in sysroot`). The ELF interpreter is reported but is not traversed as a `DT_NEEDED` dependency.
+
+Path resolution inside `--sysroot` follows these rules:
+
+- Target absolute paths, including symlink targets, resolve relative to `--sysroot`.
+- `$ORIGIN` and `${ORIGIN}` resolve to the directory of the object declaring the path. An input outside `--sysroot` has no target origin.
+- `RUNPATH` replaces `RPATH` for that object's direct dependencies. Only `RPATH` propagates to descendants.
+- After `RPATH` and `RUNPATH`, the search checks `/lib/<multiarch>` and `/usr/lib/<multiarch>` (for example `aarch64-linux-gnu`), then `/lib64` and `/usr/lib64` on 64-bit targets, then `/lib` and `/usr/lib`.
+- A dependency name containing `/` resolves directly as a target path.
+- Empty and working-directory-relative search entries are ignored.
+- `audit` never executes files or consults host libraries, environment search paths, loader caches, or `ld.so.conf`.
+
+## Auditing Mach-O binaries
+
+`cargo portable audit` parses single-architecture and universal Mach-O files, reporting each slice's architecture, minimum macOS deployment version, linked dylibs, and `LC_RPATH` entries:
+
+```sh
+cargo portable audit --target universal2-apple-darwin.12.0 target/universal2-apple-darwin/release/hello
+```
+
+A Darwin `--target` verifies that the requested architecture slice is present (both `x86_64` and `aarch64` for `universal2`). When the target includes a version suffix, the check fails if a requested slice lacks a recorded macOS minimum or requires a newer version. This check verifies the deployment version recorded by the linker, not runtime API availability.
+
+`--deny-absolute-rpath` checks every slice's `LC_RPATH` entries.
+
+## Auditing Windows PE executables and DLLs
+
+`cargo portable audit` reads PE32 and PE32+ images on any host without loading DLLs or searching disk:
+
+```sh
+cargo portable audit app.exe plugin.dll
+cargo portable audit --json --target x86_64-pc-windows-msvc app.exe plugin.dll
+```
+
+Passing a Windows target (`gnu`, `gnullvm`, or `msvc`) validates PE format, machine architecture, and bitness. `--deny-absolute-rpath` has no effect on PE files.
+
+Keep these PE inspection limits in mind:
+
+- The declared subsystem version is a header value, not a verified minimum Windows release.
+- Runtime names identify direct DLL dependencies, not which compiler built the image.
+- Delay-loaded DLLs may only be required when specific functions execute.
+- Static libraries, transitive DLL dependencies, and libraries loaded dynamically through `LoadLibrary` are not listed.
+
+## Machine-readable JSON output
+
+Pass `--json` to write a JSON array of per-file results to stdout in input order, even when auditing a single file:
+
+```sh
+cargo portable audit --json --deny-absolute-rpath \
+  --target x86_64-unknown-linux-gnu.2.28 app libplugin.so > audit.json
+```
+
+`audit` exits `0` if every file passes and `1` if any check fails. In JSON mode, `audit` continues inspecting remaining files after a file fails. Invalid CLI arguments still print a diagnostic to stderr instead of JSON.
+
+Every entry includes `file`, `ok` (boolean), and `errors` (array of strings, empty on success). Unreadable or unparseable files contain only those three fields. Parsed files add format-specific fields:
+
+### ELF fields
+
+| Fields | Meaning |
+| --- | --- |
+| `format`, `arch`, `bits`, `endian` | `"elf"`, architecture, `32` or `64`, `"little"` or `"big"` |
+| `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and checked target; each is a string or `null` |
+| `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent |
+| `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.34","symbols":["__libc_start_main"]}`; imported symbols are sorted and may be empty |
+| `dependencies` | Added with `--recursive`; each entry has the first `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above when parsed |
+
+In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal. A glibc 2.17 executable fails a 2.17 check if one of its libraries imports a `GLIBC_2.34` symbol.
+
+### Mach-O fields
+
+| Fields | Meaning |
+| --- | --- |
+| `format`, `target` | `"macho"` and the requested target string (or `null`) |
+| `slices` | Array of objects, each containing `arch`, `min_macos`, `dylibs`, and `rpaths` |
+
+### PE fields
+
+| Fields | Meaning |
+| --- | --- |
+| `format`, `kind`, `machine`, `arch`, `bits`, `endian` | `"pe"`, `"exe"` or `"dll"`, numeric COFF machine code, architecture, `32` or `64`, `"little"` |
+| `subsystem`, `subsystem_version` | Subsystem name and declared `major.minor` string (for example `"console"` and `"6.0"`) |
+| `imports`, `delay_imports` | DLL names in import table order, empty arrays when absent |
+| `runtimes` | Recognized imports from both tables, such as `{"family":"MSVC","library":"VCRUNTIME140.dll"}`; families include `UCRT` (including `api-ms-win-crt-*`), `MSVCRT`, `MSVC`, and `MinGW` |

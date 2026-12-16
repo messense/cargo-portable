@@ -1,0 +1,70 @@
+# Installation
+
+Install `cargo-portable` with a standalone installer, `cargo-binstall`, Cargo from source, or the official GitHub Action.
+
+## Standalone installers
+
+Prebuilt binaries for Linux, macOS, and Windows are attached to each [GitHub release](https://github.com/messense/cargo-portable/releases).
+
+On Linux and macOS, run the shell installer:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/messense/cargo-portable/releases/latest/download/cargo-portable-installer.sh | sh
+```
+
+On Windows, run the PowerShell installer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/messense/cargo-portable/releases/latest/download/cargo-portable-installer.ps1 | iex"
+```
+
+Windows MSI installers are also attached to each GitHub release.
+
+## With cargo-binstall
+
+Install a prebuilt binary through [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall):
+
+```sh
+cargo binstall cargo-portable
+```
+
+## From source
+
+Build and install from crates.io:
+
+```sh
+cargo install cargo-portable
+```
+
+## In GitHub Actions
+
+Use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) to verify and install a release, add Rust targets, configure Clang, and cache sysroots:
+
+```yaml
+- uses: dtolnay/rust-toolchain@stable
+- uses: messense/setup-cargo-portable@main
+  with:
+    targets: aarch64-unknown-linux-gnu.2.17
+    prepare: 'true'
+    cache: 'true'
+```
+
+See the [GitHub Actions guide](../guides/integration/github-actions.md) for full workflow examples, SHA-256 pinning, and action inputs.
+
+## Prerequisites
+
+- **Pure Rust builds** require only `rustup` and the Rust standard library for each target (`rustup target add <triple>`).
+- **C dependencies** require a stock `clang` binary or `zig` (`zig clang`).
+- **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
+- **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
+
+## Verify the installation
+
+Check that Cargo discovers the subcommand and list supported targets:
+
+```sh
+cargo portable --version
+cargo portable targets
+```
+
+Continue to [First steps](first-steps.md) to run your first cross-build.

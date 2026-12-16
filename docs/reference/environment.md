@@ -1,0 +1,29 @@
+# Environment variables
+
+`cargo-portable` reads these environment variables to configure compilers, SDKs, caches, mirrors, offline mode, and diagnostics.
+
+## `cargo-portable` variables
+
+| Variable | Effect |
+| --- | --- |
+| `CARGO_PORTABLE_BINDGEN` | Override automatic header selection for `bindgen` in build commands: `1` always exports `BINDGEN_EXTRA_CLANG_ARGS_<target>` (including host targets), `0` never exports it. |
+| `CARGO_PORTABLE_CACHE_DIR` | Override the cache directory (defaults to the platform cache directory). |
+| `CARGO_PORTABLE_DATA` | Directory containing header pack `.tar.xz` parts or unpacked part directories, used instead of downloading. |
+| `CARGO_PORTABLE_DATA_URL` | One or more comma-separated base URLs tried in order when downloading header pack parts. Pinned SHA-256 verification still runs, and a mismatch falls back to the next mirror. |
+| `CARGO_PORTABLE_DATA_UNVERIFIED` | Set to `1` to disable SHA-256 verification when hosting a custom header pack through `CARGO_PORTABLE_DATA_URL`. |
+| `CARGO_PORTABLE_MSVC_SDK` | Path to a Visual C++ runtime and Windows SDK in `xwin splat` layout for `*-pc-windows-msvc`, used instead of the SDK downloaded by `fetch-msvc-sdk`. |
+| `CARGO_PORTABLE_RUST_MINGW` | Path to a local `rust-mingw-*.tar.xz` tarball instead of downloading from `static.rust-lang.org`. |
+| `CARGO_PORTABLE_VERBOSE` | When non-empty, print every `rust-lld` command line to stderr. |
+
+## Standard toolchain and Cargo variables
+
+| Variable | Effect |
+| --- | --- |
+| `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang`. Highest priority during compiler discovery. |
+| `SDKROOT` | Path to a full macOS SDK to use for Darwin targets instead of the generated stub SDK. |
+| `MACOSX_DEPLOYMENT_TARGET` | Default macOS deployment target when no version suffix is appended to a Darwin `--target`. An explicit target suffix overrides this variable. |
+| `CARGO_NET_OFFLINE` | Set to `true` or `1` to disable `cargo-portable` network downloads in standalone commands and `cargo portable env` wrappers. |
+| `CARGO_TARGET_DIR` | Overrides the default `target/` directory used for wrappers and `--isolated` build outputs (unless `--target-dir` is passed). |
+| `PKG_CONFIG_PATH`, `PKG_CONFIG_LIBDIR`, `PKG_CONFIG_SYSROOT_DIR` | Control `pkg-config` search paths. Target-scoped variants such as `PKG_CONFIG_PATH_aarch64_unknown_linux_gnu` avoid sharing paths between host and target builds. |
+| `CC_MASM_ASM_<target>` | Assembler executable (such as `llvm-ml-20`) for `.asm` files compiled by `cc-rs` on `*-pc-windows-msvc` targets. |
+| `CMAKE_RC_COMPILER`, `RC` | Resource compiler executable (such as `llvm-rc`) for `.rc` files in CMake builds targeting `*-pc-windows-msvc`. |
