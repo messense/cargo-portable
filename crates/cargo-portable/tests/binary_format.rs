@@ -693,6 +693,65 @@ fn audit_elf_runtime_versions_and_search_paths() {
 }
 
 #[test]
+fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
+    let triple = "x86_64-unknown-linux-gnu";
+    if !target_installed(triple) {
+        return;
+    }
+    let dir = TempDir::new("isolated");
+    let build = |pin: &str, success: bool| {
+        let spec = format!("{triple}.{pin}");
+        let out = Command::new(cargo_portable_bin())
+            .args(["build", "--audit", "--isolated", "--target", &spec])
+            .args(["--message-format=json", "--manifest-path"])
+            .arg(hello_manifest())
+            .arg("--target-dir")
+            .arg(dir.path())
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.success(), success, "{stderr}");
+        let messages: Vec<serde_json::Value> = String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(messages.last().unwrap()["success"], true);
+        let artifact = messages
+            .iter()
+            .find(|m| m["reason"] == "compiler-artifact")
+            .unwrap();
+        let path = PathBuf::from(artifact["executable"].as_str().unwrap());
+        assert!(path.starts_with(dir.path()));
+        assert!(
+            stderr.contains(&spec) && stderr.contains("hello"),
+            "{stderr}"
+        );
+        if !success {
+            assert_eq!(artifact["fresh"], true);
+            assert!(
+                stderr.contains("needs glibc 2.34, newer than 2.17"),
+                "{stderr}"
+            );
+            assert!(stderr.contains("@GLIBC_2.34"), "{stderr}");
+        }
+        path
+    };
+    let old = build("2.17", true);
+    let original = fs::read(&old).unwrap();
+    let new = build("2.34", true);
+    assert_ne!(old, new);
+    assert_eq!(fs::read(&old).unwrap(), original);
+    fs::write(old.with_file_name("unrelated.so"), b"not an ELF").unwrap();
+    assert_eq!(build("2.17", true), old);
+    // Simulate a stale binary in Cargo's cache without changing its fingerprint.
+    fs::copy(new, &old).unwrap();
+    build("2.17", false);
+}
+
+#[test]
 fn audit_fails_binaries_newer_than_the_glibc_pin() {
     let mut aarch64_bin = None;
     for triple in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {

@@ -157,10 +157,31 @@ Append a version suffix to `--target` to pin the minimum OS runtime version:
 - **FreeBSD and NetBSD**: `--target x86_64-unknown-freebsd.15` or
   `--target x86_64-unknown-netbsd.10.1` pins the minimum OS release.
 
-Every glibc version of a target builds into the same `target/<triple>/`
-directory, so building `.2.17` after `.2.28` replaces the previous
-artifacts. Pass `--target-dir` to keep builds for multiple versions side by
-side.
+By default Cargo puts every version of a target in `target/<triple>/`, so
+building `.2.17` after `.2.28` replaces the previous artifacts. Use
+`--isolated` to keep them side by side and `--audit` to check what you ship.
+The flags work independently:
+
+```sh
+cargo portable build --isolated --audit --target x86_64-unknown-linux-gnu.2.17
+cargo portable build --isolated --audit --target x86_64-unknown-linux-gnu.2.34
+```
+
+`--isolated` puts the first build under
+`target/cargo-portable/isolated/x86_64-unknown-linux-gnu.2.17/x86_64-unknown-linux-gnu/debug/`.
+`--target-dir` or Cargo's configured target directory replaces the initial
+`target/`. Multiple targets share one directory keyed by the sorted set of
+deployment targets. Run separate commands for different pins of one triple.
+
+After Cargo succeeds, `--audit` checks the executables and shared libraries
+Cargo reported, including cached outputs and merged universal2 images. It
+skips host build scripts, proc macros and static archives. The checks match
+`cargo portable audit --target`: architecture and glibc requirements on
+Linux GNU, slices and explicit deployment pins on macOS, and format and
+architecture on Windows. Unsupported targets, no linked outputs, or failed
+checks give a nonzero exit status. Diagnostics go to stderr. With
+`--message-format=json`, stdout remains Cargo's JSON stream, so use the
+command's exit status for CI even when Cargo reports `build-finished` success.
 
 ### Auditing ELF deployment requirements
 
