@@ -671,6 +671,38 @@ glibc/BSD stub libraries and minimal startup objects on demand and caching
 them per target. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design,
 platform details, header pack layout, and testing setup.
 
+## Application compatibility
+
+The [application workflow](.github/workflows/app-compatibility.yml) runs on
+Mondays at 04:23 UTC and on manual dispatch, separately from PR CI. Its job
+summary shows each build, target audit and smoke test. Download the
+`app-compatibility` artifact for Markdown, JSON and individual command logs.
+
+To reproduce on x86-64 Ubuntu 24.04 with stable Rust:
+
+```sh
+sudo apt-get install clang-20 qemu-user libc6-arm64-cross libgcc-s1-arm64-cross
+rustup target add aarch64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-apple-darwin
+cargo build --locked --release -p cargo-portable
+CLANG=/usr/bin/clang-20 python3 scripts/check-apps.py
+cat target/app-compatibility/report.md
+```
+
+The [case list](scripts/check-apps.py) pins crates.io versions and defines the
+expected results. `cargo portable install --locked --debug` uses each published
+lockfile and a fresh install root. Linux runs check a numbered ripgrep match,
+a known BLAKE3 digest or a newly created SQLite database. The GNU audit checks
+the 2.17 link baseline; QEMU uses the installed AArch64 glibc. The musl tests
+run natively without a target audit. macOS gets a build and audit only.
+
+Default SQLx needs target OpenSSL. Only its known missing-OpenSSL diagnostic
+is expected; a successful default run counts as an improvement. The separate
+SQLite-only build must pass and does not test TLS, MySQL or PostgreSQL.
+Unexpected failures mark the affected rows as regressions and fail the job
+after all cases finish. Check the logs for network or toolchain failures
+before attributing a regression to cargo-portable. Review the pins, smoke
+checks and expectations together when updating the case list.
+
 ## License
 
 MIT. Vendored ABI data files keep their upstream licenses (see
