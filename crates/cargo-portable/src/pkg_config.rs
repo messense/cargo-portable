@@ -12,10 +12,44 @@ use anyhow::{Context, Result};
 
 use crate::wrapper::Config;
 
+pub fn libdir(prefix: &Path) -> Result<String> {
+    let paths = ["lib/pkgconfig", "lib64/pkgconfig", "share/pkgconfig"].map(|dir| prefix.join(dir));
+    Ok(std::env::join_paths(paths)
+        .context("invalid --native-prefix for pkg-config")?
+        .to_string_lossy()
+        .into_owned())
+}
+
 pub fn run(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    let code = match find_real() {
+    // CMake invokes the wrapper directly, without pkg-config-rs to
+    // translate the target-specific variables.
+    let native = std::env::var("HOST").is_ok_and(|h| h == config.target.triple);
+    let setting = |key| {
+        crate::target_env_keys(key, &config.target, native)
+            .iter()
+            .find_map(std::env::var_os)
+    };
+    let custom = config
+        .native_prefix
+        .as_ref()
+        .and_then(|_| setting("PKG_CONFIG"));
+    let code = match find_real(custom) {
         Some(exe) => {
-            let status = Command::new(&exe)
+            let mut cmd = Command::new(&exe);
+            if let Some(prefix) = &config.native_prefix {
+                for key in [
+                    "PKG_CONFIG_LIBDIR",
+                    "PKG_CONFIG_PATH",
+                    "PKG_CONFIG_SYSROOT_DIR",
+                ] {
+                    if let Some(value) = setting(key) {
+                        cmd.env(key, value);
+                    } else if key == "PKG_CONFIG_LIBDIR" {
+                        cmd.env(key, libdir(prefix)?);
+                    }
+                }
+            }
+            let status = cmd
                 .args(&args)
                 .status()
                 .with_context(|| format!("failed to run {}", exe.display()))?;
@@ -71,12 +105,16 @@ fn note(triple: &str, args: &[OsString]) -> Option<String> {
     ))
 }
 
-/// The first `pkg-config` or `pkgconf` on `PATH` that is not this
-/// executable.
-fn find_real() -> Option<PathBuf> {
+/// Use an explicit tool or search PATH, skipping our own wrapper.
+fn find_real(custom: Option<OsString>) -> Option<PathBuf> {
     let me = std::env::current_exe()
         .ok()
         .and_then(|p| p.canonicalize().ok());
+    if let Some(exe) = custom.map(PathBuf::from)
+        && !is_same_file(&exe, me.as_deref())
+    {
+        return Some(exe);
+    }
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path).find_map(|dir| {
         ["pkg-config", "pkgconf"].iter().find_map(|name| {

@@ -232,6 +232,9 @@ pub fn run_clang_cl(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     let clang = config.clang()?;
     let mut cmd = clang.command();
     cmd.arg("--driver-mode=cl");
+    if let Some(prefix) = &config.native_prefix {
+        cmd.arg("/external:I").arg(prefix.join("include"));
+    }
     for flag in clang.target_flags(&config.target, None)? {
         if flag.starts_with("--") {
             cmd.arg(flag);
@@ -270,6 +273,12 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
         cmd.args(without_target(&args));
         return exec_compile(cmd, config);
     }
+    // Keep explicit -L options ahead of the prefix on every driver link.
+    args.extend(
+        config
+            .native_lib_dirs()
+            .map(|p| format!("-L{}", p.display())),
+    );
     let srcs = sources(&args);
     if srcs.is_empty() {
         return link(config, &link_args(args), cxx);
@@ -345,6 +354,11 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     let mut cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
     cmd.args(["-flavor", "link"])
         .args(rest)
+        .args(
+            config
+                .native_lib_dirs()
+                .map(|p| format!("/libpath:{}", p.display())),
+        )
         // LNK4099: Microsoft's static runtime names PDBs it does not ship.
         .args(["/Brepro", "/ignore:4099"])
         .args(link::msvc_libpaths(&env)?);
@@ -364,6 +378,9 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 /// `Security.h` includes) come after the header pack's.
 fn compile_command(config: &Config, clang: &Clang, cxx: bool) -> Result<Command> {
     let mut cmd = clang.compile_command(&config.target, cxx)?;
+    if let Some(prefix) = &config.native_prefix {
+        cmd.arg("-isystem").arg(prefix.join("include"));
+    }
     if let Some(sdk) = &config.sdkroot {
         cmd.arg("-iframework")
             .arg(sdk.join("System/Library/Frameworks"))
@@ -431,6 +448,9 @@ fn build_wasm_ld_command(config: &Config, args: &[OsString], libcxx_dir: Option<
         cmd.arg("-L").arg(dir);
     }
     cmd.args(rest);
+    for dir in config.native_lib_dirs() {
+        cmd.arg("-L").arg(dir);
+    }
     cmd
 }
 
@@ -820,6 +840,7 @@ mod tests {
         let make_cfg = |spec: &str| Config {
             target: cross_sysroot::Target::parse(spec).unwrap(),
             sysroot: None,
+            native_prefix: None,
             sdkroot: None,
             rust_sysroot: dir.clone(),
             rust_lld: rust_lld.clone(),

@@ -126,7 +126,7 @@ environment variables for plain `cargo` or tools that invoke `cargo`
 themselves:
 
 ```sh
-cargo portable env --target <target> [--shell sh|fish|powershell] [--cmake] [--bindgen]
+cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen]
 ```
 
 For example, building a `manylinux2014` (`glibc 2.17`) wheel for `aarch64`
@@ -305,6 +305,38 @@ variables to set.
 Note that zig's macOS C headers are a subset of Xcode's SDK, so C crates
 that need extra macOS headers (such as `sys/syscall.h` for jemalloc) require
 a real macOS SDK in `SDKROOT`.
+
+### Use installed target libraries
+
+If a dependency needs ICU or Fontconfig, install it and its dependencies
+for the target architecture and libc under one prefix. For example, with
+`/opt/deps/aarch64/include/fontconfig/fontconfig.h` and
+`/opt/deps/aarch64/lib/libfontconfig.a`:
+
+```sh
+cargo portable build --target aarch64-unknown-linux-gnu.2.17 --native-prefix /opt/deps/aarch64
+
+# Or use plain Cargo in a subshell:
+(
+  eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17 --native-prefix /opt/deps/aarch64 --bindgen)"
+  cargo build --target aarch64-unknown-linux-gnu
+)
+```
+
+Use one prefix and one target per invocation. The prefix adds `include`,
+`lib` and `lib64` to the target wrappers and CMake searches. It leaves the
+generated sysroot, glibc version and host tools alone. The prefix enables
+the CMake toolchain file automatically. Bindgen uses the same `include`
+directory when enabled as described above.
+
+The target's `pkg-config` searches `lib/pkgconfig`, `lib64/pkgconfig` and
+`share/pkgconfig` instead of host defaults. Use `.pc` files installed with
+the actual prefix or relative to `${pcfiledir}`: cargo-portable does not
+prepend the generated sysroot to their paths. Explicit `PKG_CONFIG_PATH`
+entries still take priority, and `PKG_CONFIG_LIBDIR` replaces this search.
+Prefer target-specific overrides such as `PKG_CONFIG_PATH_aarch64_unknown_linux_gnu`
+so host and target builds don't share paths. You must still ship any shared
+libraries the target needs at runtime.
 
 ### Missing target libraries
 
