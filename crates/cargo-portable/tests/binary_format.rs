@@ -308,6 +308,93 @@ fn linux_glibc_headers_interp_verneed_and_build_id() {
     }
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn audit_elf_runtime_versions_and_search_paths() {
+    use serde_json::{Value, json};
+
+    if Command::new("g++").arg("--version").output().is_err() {
+        eprintln!("skipping ELF runtime audit: g++ is not installed");
+        return;
+    }
+    let dir = TempDir::new("audit-runtime");
+    let src = dir.path().join("throw.cpp");
+    fs::write(
+        &src,
+        "#include <stdexcept>\nint main() { throw std::runtime_error(\"test\"); }",
+    )
+    .unwrap();
+    let build = |name: &str, dtags: &str, paths: &str| {
+        let bin = dir.path().join(name);
+        assert!(
+            Command::new("g++")
+                .arg(&src)
+                .arg(format!("-Wl,--{dtags}-new-dtags,-rpath,{paths}"))
+                .arg("-o")
+                .arg(&bin)
+                .status()
+                .unwrap()
+                .success()
+        );
+        bin
+    };
+    let old = build("old", "disable", "$ORIGIN/lib:/build/lib");
+    let new = build("new", "enable", "relative::/opt/lib");
+    let clean = build("clean", "enable", "$ORIGIN/../lib:relative");
+    let run = |args: &[&str], files: &[&Path]| {
+        Command::new(cargo_portable_bin())
+            .args(["portable", "audit"])
+            .args(args)
+            .args(files)
+            .output()
+            .unwrap()
+    };
+    let out = run(&[], &[&old]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    for name in ["GLIBCXX_", "CXXABI_", "GCC_", "$ORIGIN/lib:/build/lib"] {
+        assert!(text.contains(name), "{text}");
+    }
+    let flags = ["--json", "--deny-absolute-rpath"];
+    assert!(run(&flags, &[&clean]).status.success());
+    let out = run(&flags, &[&old, &src, &new, &clean]);
+    assert_eq!(out.status.code(), Some(1));
+    let reports: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports.len(), 4);
+    assert_eq!(reports[0]["rpath"], json!(["$ORIGIN/lib", "/build/lib"]));
+    assert_eq!(reports[0]["runpath"], json!([]));
+    assert_eq!(
+        reports[0]["errors"],
+        json!(["absolute RPATH entry: /build/lib"])
+    );
+    assert_eq!(reports[1]["file"], json!(src));
+    assert_eq!(reports[1]["ok"], false);
+    assert_eq!(reports[2]["runpath"], json!(["relative", "", "/opt/lib"]));
+    assert_eq!(
+        reports[2]["errors"],
+        json!(["absolute RUNPATH entry: /opt/lib"])
+    );
+    let report = &reports[3];
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["format"], "elf");
+    assert_eq!(report["errors"], json!([]));
+    let requirements = report["requirements"].as_array().unwrap();
+    for (prefix, library) in [
+        ("GLIBCXX_", "libstdc++.so.6"),
+        ("CXXABI_", "libstdc++.so.6"),
+        ("GCC_", "libgcc_s.so.1"),
+    ] {
+        assert!(
+            requirements
+                .iter()
+                .any(|r| r["name"].as_str().unwrap().starts_with(prefix)
+                    && r["library"] == library
+                    && !r["symbols"].as_array().unwrap().is_empty()),
+            "{report}"
+        );
+    }
+}
+
 #[test]
 fn audit_fails_binaries_newer_than_the_glibc_pin() {
     let mut aarch64_bin = None;
@@ -346,6 +433,35 @@ fn audit_fails_binaries_newer_than_the_glibc_pin() {
             "lists symbols within the pin:\n{stdout}"
         );
         assert!(stderr.contains("needs a newer glibc than"), "{stderr}");
+
+        let out = Command::new(cargo_portable_bin())
+            .args([
+                "portable",
+                "audit",
+                "--json",
+                &format!("--target={triple}.2.28"),
+            ])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let reports: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reports[0]["min_glibc"], "2.34");
+        assert_eq!(reports[0]["ok"], false);
+        assert!(
+            reports[0]["requirements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| {
+                    r["name"] == "GLIBC_2.34"
+                        && r["symbols"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|s| s == "__libc_start_main")
+                })
+        );
 
         match aarch64_bin.take() {
             None => aarch64_bin = Some((bin, dir)),
@@ -684,6 +800,20 @@ fn macos_universal_deployment_pin_overrides_environment() {
     assert!(!audit("x86_64-apple-darwin", &thin).0);
     assert!(!audit(spec, &thin).0);
     assert!(!audit("aarch64-unknown-linux-gnu", &thin).0);
+    let out = Command::new(cargo_portable_bin())
+        .args(["portable", "audit", "--json", "--target", spec])
+        .arg(&thin)
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports[0]["ok"], false);
+    assert_eq!(reports[1]["ok"], true);
+    assert_eq!(reports[1]["format"], "macho");
+    assert_eq!(reports[1]["target"], spec);
+    assert_eq!(reports[1]["slices"].as_array().unwrap().len(), 2);
+    assert_eq!(reports[1]["slices"][0]["min_macos"], "12.0");
 }
 
 #[test]
