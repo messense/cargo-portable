@@ -1435,7 +1435,14 @@ fn run_audit(
                 let mut report = json.then(|| audit.json());
                 if let Some(resolver) = &resolver {
                     let mut dependencies = Vec::new();
-                    for dep in resolver.walk(file, &audit, deny_absolute_rpath) {
+                    let resolved = match resolver.walk(file, deny_absolute_rpath) {
+                        Ok(deps) => deps,
+                        Err(e) => {
+                            errors.push(format!("{e:#}"));
+                            Vec::new()
+                        }
+                    };
+                    for dep in resolved {
                         let chain = dep.chain.join(" -> ");
                         let diagnostics = dep.errors.iter().map(|e| format!("{chain}: {e}"));
                         if json {
