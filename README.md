@@ -339,6 +339,32 @@ including fetched SDKs. It leaves lock files, unmarked entries from older
 versions, unrelated directories, project outputs, Cargo and rustup alone.
 Use `CARGO_PORTABLE_CACHE_DIR` to isolate a cache or restore it in CI.
 
+### Node.js addons with napi-rs
+
+Set the glibc version in `cargo portable env` and give `napi build` the
+plain Rust triple. The napi CLI runs `cargo metadata` directly, so setting
+`CARGO=cargo-portable` alone won't handle a version suffix there.
+
+```sh
+rustup target add aarch64-unknown-linux-gnu
+eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
+napi build --platform --release --target aarch64-unknown-linux-gnu
+```
+
+For musl, disable static CRT linking so rustc can emit the addon's `cdylib`:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+eval "$(cargo portable env --target x86_64-unknown-linux-musl)"
+RUSTFLAGS="-C target-feature=-crt-static" \
+  napi build --platform --release --target x86_64-unknown-linux-musl
+```
+
+For `windows-gnu`, napi-rs may also require `LIBNODE_PATH` pointing to a
+directory containing `libnode.dll` and a matching `libnode.dll.a` import
+library. Scope ELF linker flags such as `-Wl,-z,nodelete` to Linux in your
+Cargo config: `cfg(target_env = "gnu")` matches MinGW too.
+
 ### musl shared libraries and musllinux wheels
 
 musl targets link statically by default, and rustc builds no `cdylib` for
