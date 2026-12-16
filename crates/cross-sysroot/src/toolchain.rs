@@ -22,14 +22,31 @@ pub struct Toolchain {
 impl Toolchain {
     /// Use `$RUSTC`, or `rustc` from `PATH`.
     pub fn detect() -> Result<Self> {
-        let rustc = std::env::var_os("RUSTC")
+        Self::with_rustc(Self::compiler())
+    }
+
+    fn compiler() -> PathBuf {
+        std::env::var_os("RUSTC")
             .map(PathBuf::from)
-            .unwrap_or_else(|| "rustc".into());
-        Self::with_rustc(rustc)
+            .unwrap_or_else(|| "rustc".into())
+    }
+
+    /// Inspect the selected compiler without asking rustup to install it.
+    pub fn detect_read_only() -> Result<Self> {
+        let rustc = Self::compiler();
+        Self::probe(rustc, |path| {
+            let mut cmd = Command::new(path);
+            cmd.env("RUSTUP_AUTO_INSTALL", "0");
+            cmd
+        })
     }
 
     pub fn with_rustc(rustc: PathBuf) -> Result<Self> {
-        let vv = output(Command::new(&rustc).arg("-vV"))
+        Self::probe(rustc, |path| Command::new(path))
+    }
+
+    fn probe(rustc: PathBuf, command: impl Fn(&Path) -> Command) -> Result<Self> {
+        let vv = output(command(&rustc).arg("-vV"))
             .with_context(|| format!("failed to run `{}`; is Rust installed?", rustc.display()))?;
         let field = |k: &str| {
             vv.lines()
@@ -39,7 +56,7 @@ impl Toolchain {
         let host = field("host:").context("`rustc -vV` printed no host")?;
         let release = field("release:").context("`rustc -vV` printed no release")?;
         let commit_date = field("commit-date:").filter(|d| d != "unknown");
-        let sysroot = PathBuf::from(output(Command::new(&rustc).arg("--print=sysroot"))?.trim());
+        let sysroot = PathBuf::from(output(command(&rustc).arg("--print=sysroot"))?.trim());
         Ok(Self {
             rustc,
             sysroot,
