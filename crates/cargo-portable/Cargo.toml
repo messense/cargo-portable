@@ -17,6 +17,9 @@ path-guid = "54D2EF83-F300-4D6B-9A66-1431D24720D8"
 license = false
 eula = false
 
+[features]
+embedded-clang = ["cross-sysroot/embedded-clang"]
+
 [dependencies]
 anyhow.workspace = true
 cargo-config2 = "0.1.49"

@@ -25,7 +25,7 @@ impl Toolchain {
         Self::with_rustc(Self::compiler())
     }
 
-    fn compiler() -> PathBuf {
+    pub(crate) fn compiler() -> PathBuf {
         std::env::var_os("RUSTC")
             .map(PathBuf::from)
             .unwrap_or_else(|| "rustc".into())

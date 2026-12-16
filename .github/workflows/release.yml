@@ -40,7 +40,12 @@ permissions:
 # will be marked as a prerelease.
 on:
   pull_request:
+  workflow_dispatch:
   push:
+    # Populate default-branch caches for PRs and tags. Path filters don't
+    # apply to tags, so ordinary releases still run on every version tag.
+    branches: [main]
+    paths: [scripts/build-clang.sh, .github/workflows/release.yml]
     tags:
       - '**[0-9]+.[0-9]+.[0-9]+*'
       - '!data-*'
@@ -51,9 +56,9 @@ jobs:
     runs-on: "ubuntu-22.04"
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
-      tag: ${{ !github.event.pull_request && github.ref_name || '' }}
-      tag-flag: ${{ !github.event.pull_request && format('--tag={0}', github.ref_name) || '' }}
-      publishing: ${{ !github.event.pull_request }}
+      tag: ${{ steps.plan.outputs.tag }}
+      tag-flag: ${{ steps.plan.outputs.tag && format('--tag={0}', steps.plan.outputs.tag) || '' }}
+      publishing: ${{ steps.plan.outputs.tag != '' }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -71,14 +76,15 @@ jobs:
         with:
           name: cargo-dist-cache
           path: ~/.cargo/bin/dist
-      # sure would be cool if github gave us proper conditionals...
-      # so here's a doubly-nested ternary-via-truthiness to try to provide the best possible
-      # functionality based on whether this is a pull_request, and whether it's from a fork.
-      # (PRs run on the *source* but secrets are usually on the *target* -- that's *good*
-      # but also really annoying to build CI around when it needs secrets to work right.)
       - id: plan
+        shell: bash
         run: |
-          dist ${{ (!github.event.pull_request && format('host --steps=create --tag={0}', github.ref_name)) || 'plan' }} --output-format=json > plan-dist-manifest.json
+          if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF_TYPE == tag ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            dist host --steps=create --tag="$GITHUB_REF_NAME" --output-format=json > plan-dist-manifest.json
+          else
+            dist plan --output-format=json > plan-dist-manifest.json
+          fi
           echo "dist ran successfully"
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
@@ -144,11 +150,57 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
+      - uses: actions/cache/restore@v6
+        id: clang
+        with:
+          path: .cache/clang.tar.xz
+          key: clang-${{ matrix.targets[0] }}-${{ hashFiles('scripts/build-clang.sh') }}
+      - name: Package without Clang on a cold PR cache
+        if: github.event_name == 'pull_request' && steps.clang.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          echo '::notice::No matching Clang cache. Packaging the default features for this PR.'
+          sed -i.bak '/^features = \["embedded-clang"\]$/d' dist-workspace.toml
+      - name: Prepare embedded Clang
+        if: github.event_name != 'pull_request' && steps.clang.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.targets[0] }}
+        run: |
+          mkdir -p .cache
+          cd .cache
+          if [[ $TARGET == *-linux-musl ]]; then
+            docker run --rm -v "$PWD:/work" -w /work -v "$PWD/../scripts:/scripts:ro" alpine:3.23 \
+              sh -ec 'apk add bash build-base cmake curl linux-headers ninja python3 tar xz; bash /scripts/build-clang.sh "$1"' sh "$TARGET"
+          else
+            if [[ $RUNNER_OS == Linux ]]; then
+              sudo apt-get update
+              sudo apt-get install -y ninja-build clang lld patchelf
+              export CC=clang CXX=clang++
+            fi
+            bash ../scripts/build-clang.sh "$TARGET"
+          fi
       - name: Build artifacts
+        env:
+          CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/.cache/clang.tar.xz
         run: |
           # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
+      - name: Smoke test embedded Clang
+        if: matrix.targets[0] != 'aarch64-pc-windows-msvc' && (github.event_name != 'pull_request' || steps.clang.outputs.cache-hit == 'true')
+        shell: bash
+        run: |
+          # Keep testing against LLVM 23.1 even after stable moves on.
+          if [[ ${{ matrix.targets[0] }} == *-linux-gnu || ${{ matrix.targets[0] }} == *-apple-darwin ]]; then
+            export RUSTC="$(rustup run --install 1.100.1 rustc --print sysroot)/bin/rustc"
+          fi
+          echo '#include <stddef.h>' | target/${{ matrix.targets[0] }}/dist/cargo-portable clang --target=aarch64-linux-musl -ffreestanding -x c -c - -o probe.o
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && steps.clang.outputs.cache-hit != 'true'
+        with:
+          path: .cache/clang.tar.xz
+          key: ${{ steps.clang.outputs.cache-primary-key }}
       - id: cargo-dist
         name: Post-build
         # We force bash here just because github makes it really hard to get values up

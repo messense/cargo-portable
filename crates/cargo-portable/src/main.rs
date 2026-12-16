@@ -31,6 +31,7 @@ usage:
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [--native-prefix <dir>] [clang/gcc args]
+  cargo portable clang [clang args] (with the embedded-clang feature)
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
 
 Without --target, Cargo subcommands run without cross-compilation setup.
@@ -213,6 +214,8 @@ enum CliAction {
         cxx: bool,
     },
     Cache(CacheCommand),
+    #[cfg(feature = "embedded-clang")]
+    Clang(Vec<OsString>),
     Targets {
         json: bool,
     },
@@ -324,6 +327,23 @@ fn real_main() -> Result<ExitCode> {
         }
     }
     match parse_cli(args)? {
+        #[cfg(feature = "embedded-clang")]
+        CliAction::Clang(args) => {
+            let mut cmd = Command::new(cross_sysroot::clang::embedded()?);
+            cmd.args(args);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                Err(cmd.exec()).context("failed to run embedded clang")
+            }
+            #[cfg(not(unix))]
+            {
+                let status = cmd.status().context("failed to run embedded clang")?;
+                Ok(ExitCode::from(
+                    status.code().unwrap_or(1).clamp(0, 255) as u8
+                ))
+            }
+        }
         CliAction::UsageError => {
             eprint!("{USAGE}");
             Ok(ExitCode::FAILURE)
@@ -440,6 +460,10 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
             [op] if op == "clean" => Ok(CliAction::Cache(CacheCommand::Clean)),
             _ => bail!("expected one cache command\n\n{CACHE_USAGE}"),
         },
+        #[cfg(feature = "embedded-clang")]
+        "clang" => Ok(CliAction::Clang(args)),
+        #[cfg(not(feature = "embedded-clang"))]
+        "clang" => bail!("this binary was built without the `embedded-clang` feature"),
         "targets" => match args.as_slice() {
             [] => Ok(CliAction::Targets { json: false }),
             [a] if a == "--json" => Ok(CliAction::Targets { json: true }),
@@ -480,6 +504,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         .into_string()
         .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
     match topic.as_str() {
+        "clang" => parse_cli(vec!["clang".into(), "--help".into()]),
         "env" => Ok(CliAction::Help(ENV_USAGE)),
         "targets" => Ok(CliAction::Help(TARGETS_USAGE)),
         "doctor" => Ok(CliAction::Help(DOCTOR_USAGE)),

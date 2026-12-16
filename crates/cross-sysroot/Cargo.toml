@@ -12,6 +12,9 @@ keywords = ["cross-compile", "sysroot", "glibc", "libcxx", "rust-lld"]
 categories = ["development-tools::build-utils"]
 include = ["build.rs", "src/**/*", "data/**/*", "README.md"]
 
+[features]
+embedded-clang = []
+
 [dependencies]
 anyhow.workspace = true
 ar_archive_writer = "0.5"

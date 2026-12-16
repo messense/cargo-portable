@@ -46,6 +46,53 @@ fn cargo_portable_bin() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cargo-portable"))
 }
 
+#[cfg(feature = "embedded-clang")]
+#[test]
+fn embedded_clang_compiles_without_a_system_compiler() {
+    let tmp = TempDir::new("embedded-clang");
+    let mut cmd = Command::new(cargo_portable_bin());
+    #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+    cmd.env(
+        "RUSTC",
+        cargo_portable::Toolchain::detect()
+            .unwrap()
+            .sysroot
+            .join("bin/rustc"),
+    );
+    cmd.current_dir(tmp.path())
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .env("CLANG", "missing-clang")
+        .env("PATH", "")
+        .args([
+            "clang",
+            "--target=aarch64-linux-musl",
+            "-ffreestanding",
+            "-c",
+            "probe.c",
+        ]);
+    fs::write(
+        tmp.path().join("probe.c"),
+        "#include <stddef.h>\nsize_t n;\n",
+    )
+    .unwrap();
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = fs::read(tmp.path().join("probe.o")).unwrap();
+    let obj = ElfFile64::<LittleEndian>::parse(&*bytes).unwrap();
+    assert_eq!(obj.architecture(), Architecture::Aarch64);
+    assert!(
+        !cmd.arg("-invalid-option")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

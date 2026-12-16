@@ -54,7 +54,7 @@ See the [GitHub Actions guide](../guides/integration/github-actions.md) for full
 ## Prerequisites
 
 - **Pure Rust builds** require only `rustup` and the Rust standard library for each target (`rustup target add <triple>`).
-- **C dependencies** require a stock `clang` binary or `zig` (`zig clang`).
+- **C dependencies** can use [Clang bundled with GitHub releases](../guides/c-and-cpp.md), a stock `clang` binary, or `zig` (`zig clang`).
 - **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
 - **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
 

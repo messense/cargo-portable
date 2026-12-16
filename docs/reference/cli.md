@@ -20,6 +20,14 @@ Short aliases `b` (`build`), `c` (`check`), `t` (`test`), and `r` (`run`) are su
 | `--runner <qemu\|wine\|wasmtime>` | `run`, `test` | Run a single target through the named emulator on `PATH`. Existing Cargo runners take precedence. |
 | `--runtime <root>` | `run`, `test` | Target root directory containing loader and shared libraries for QEMU (`QEMU_LD_PREFIX`). |
 
+## `cargo portable clang`
+
+Run [bundled Clang](../guides/c-and-cpp.md#bundled-clang) directly, without compiler discovery, sysroot setup, or linker configuration. Requires the `embedded-clang` feature, enabled in GitHub releases.
+
+```sh
+cargo portable clang [clang args]
+```
+
 ## `cargo portable targets`
 
 List supported Rust-to-clang target mappings and whether the active Rust toolchain has each target's standard library installed.

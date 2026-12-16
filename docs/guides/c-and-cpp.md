@@ -1,16 +1,31 @@
 # C and C++ dependencies
 
-Crates that compile C or C++ through `cc-rs`, `cmake`, or Autotools use a stock `clang` or `zig` executable together with cached target header packs and `libc++`.
+Crates that compile C or C++ through `cc-rs`, `cmake`, or Autotools use bundled Clang, system Clang, or Zig together with cached target header packs and `libc++`.
+
+## Bundled Clang
+
+GitHub releases unpack Clang and its built-in headers into the `cargo-portable` cache on first use. The **host** determines which compiler ships:
+
+- GNU/Linux and macOS use Clang 23 with the selected `rustc` toolchain's shared LLVM 23.1 library. Check `rustc -vV` for the LLVM version. If the library is missing or incompatible, builds fall back to system Clang or Zig.
+- Windows MSVC and musl Linux use standalone Clang 22 with LLVM linked in.
+
+Set `CLANG` to override the compiler for builds. `cargo portable clang` always runs the bundled driver directly, without fallback and without the sysroot or linker setup that `cargo portable cc` and `c++` provide:
+
+```sh
+cargo-portable clang --version
+cargo portable clang --target=aarch64-linux-musl -ffreestanding -c example.c
+```
 
 ## Compiler discovery
 
 `cargo-portable` checks these sources in order to find a C and C++ compiler:
 
 1. `$CLANG` (a `clang` executable, or a `zig` executable run as `zig clang`).
-2. The newest `clang-NN` on `PATH`.
-3. `clang` on `PATH`.
-4. `zig` on `PATH`.
-5. The `ziglang` Python package (`pip install ziglang`).
+2. The bundled compiler, when enabled and compatible.
+3. The newest `clang-NN` on `PATH`.
+4. `clang` on `PATH`.
+5. `zig` on `PATH`.
+6. The `ziglang` Python package (`pip install ziglang`).
 
 Any stock `clang` works for C. For C++, `cargo-portable` selects `libc++` 18 for Clang 16 to 19 or Apple Clang 15 to 16, and `libc++` 22 for Clang 20 or newer or Apple Clang 17 or newer. Zig uses its bundled Clang version. If a dependency needs newer C++ library features such as `std::atomic_ref` or `std::flat_map`, point `CLANG` to a newer compiler. [Windows MSVC targets](windows-msvc.md) use Microsoft's STL instead of `libc++`.
 
@@ -64,6 +79,14 @@ cargo portable cc --target aarch64-apple-darwin -c util.c -o util.o
 ```
 
 Every argument other than `--target` and optional `--native-prefix` goes directly to the driver, which accepts standard gcc and clang flags (`-c`, `-I`, `-D`, `-L`, `-l`, `-Wl,...`). `universal2-apple-darwin` is not supported here. For build systems that need a compiler executable path, such as CMake or `./configure`, use the `CC_<target>` and `CXX_<target>` wrappers from `cargo portable env`.
+
+## Embedding Clang from source
+
+Source builds omit Clang by default. To embed a native compiler from a checkout, run [`scripts/build-clang.sh`](../../scripts/build-clang.sh) in an empty directory with the host triple as its argument. Unix builds need CMake, Ninja, Python and a C++ compiler. Use rustup on shared LLVM hosts, Clang, LLD and patchelf on GNU/Linux, a native musl environment for musl, and Git Bash with 7-Zip on Windows.
+
+Set `CARGO_PORTABLE_CLANG_ARCHIVE` to the absolute path of the resulting `clang.tar.xz` and build with `cargo build --release --features embedded-clang`. The archive must contain `bin/clang` (`bin/clang.exe` on Windows) and `lib/clang/<major>/include`.
+
+The Release workflow caches `clang.tar.xz` by host triple and build script hash. Changes to the script or workflow on `main` warm the cache. Run the workflow manually on `main` to refill it after eviction. PRs use cached compilers when available and package without Clang on a miss. Release tags always include Clang, building it on a miss.
 
 ## Troubleshooting missing target libraries
 
