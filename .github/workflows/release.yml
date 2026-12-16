@@ -159,8 +159,8 @@ jobs:
         if: github.event_name == 'pull_request' && steps.clang.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          echo '::notice::No matching Clang cache. Packaging the default features for this PR.'
-          sed -i.bak '/^features = \["embedded-clang"\]$/d' dist-workspace.toml
+          echo '::notice::No matching Clang cache. Packaging without Clang for this PR.'
+          sed -i.bak '/^features = /s/"embedded-clang", //' dist-workspace.toml
       - name: Prepare embedded Clang
         if: github.event_name != 'pull_request' && steps.clang.outputs.cache-hit != 'true'
         shell: bash

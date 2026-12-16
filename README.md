@@ -39,6 +39,8 @@ cargo binstall cargo-portable
 cargo install cargo-portable
 ```
 
+If you used the shell or PowerShell installer, run [`cargo portable self update`](docs/getting-started/installation.md#updating-cargo-portable) to update.
+
 For GitHub Actions, use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable):
 
 ```yaml

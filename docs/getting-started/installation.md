@@ -20,6 +20,20 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/messense/cargo-por
 
 Windows MSI installers are also attached to each GitHub release.
 
+## Updating cargo-portable
+
+If you used the shell or PowerShell installer above, run:
+
+```sh
+cargo portable self update --dry-run  # Check for a newer stable release
+cargo portable self update            # Install it
+cargo portable self update --version 0.5.1  # Select a release, including a downgrade
+```
+
+`cargo-portable self update` works without Cargo. It checks the install receipt for the running executable and reuses the install directory and PATH settings.
+
+For a manually unpacked archive, an MSI, or a package manager install, update using the original installation method. Source builds omit the `self-update` feature by default. `cargo portable update` still runs `cargo update` for your project dependencies.
+
 ## With cargo-binstall
 
 Install a prebuilt binary through [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall):

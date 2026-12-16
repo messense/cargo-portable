@@ -46,6 +46,41 @@ fn cargo_portable_bin() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cargo-portable"))
 }
 
+#[cfg(feature = "self-update")]
+#[test]
+fn self_update_requires_an_official_receipt_for_this_copy() {
+    let dir = TempDir::new("update");
+    let receipt = dir.path().join("cargo-portable-receipt.json");
+    let check = |args: &[&str], message: &str| {
+        let out = Command::new(cargo_portable_bin())
+            .args(["portable", "self", "update", "--dry-run"])
+            .args(args)
+            .env_remove("CARGO_NET_OFFLINE")
+            .env_remove("AXOUPDATER_CONFIG_WORKING_DIR")
+            .env("AXOUPDATER_CONFIG_PATH", dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(message),
+            "{out:?}"
+        );
+    };
+    check(&["--offline"], "offline mode");
+    check(&["--version=data-0.1.0"], "expected a release version");
+    check(&[], "use your package manager");
+    let mut data = serde_json::json!({
+        "install_prefix": dir.path(), "binaries": ["cargo-portable"], "version": "0.5.0",
+        "source": {"release_type":"github", "owner":"other", "name":"cargo-portable", "app_name":"cargo-portable"},
+        "provider": {"source":"cargo-dist", "version":"0.34.0"}
+    });
+    fs::write(&receipt, data.to_string()).unwrap();
+    check(&[], "not from messense/cargo-portable");
+    data["source"]["owner"] = "messense".into();
+    fs::write(&receipt, data.to_string()).unwrap();
+    check(&["--version", "v0.5.1"], "install receipt is for");
+}
+
 #[cfg(feature = "embedded-clang")]
 #[test]
 fn embedded_clang_compiles_without_a_system_compiler() {
