@@ -568,15 +568,8 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
         }
         Libc::Bsd(os, ..) => {
-            // Libraries rustc's libc crate names that zig has no lists for
-            // (FreeBSD's libkvm and friends), plus -latomic whose __atomic_*
-            // helpers libc.so supplies via libc_nonshared.a.
-            user.retain(|a| {
-                !matches!(
-                    a.as_str(),
-                    "-lkvm" | "-lmemstat" | "-lprocstat" | "-ldevstat" | "-latomic"
-                )
-            });
+            // libc.so supplies __atomic_* via libc_nonshared.a.
+            user.retain(|a| a != "-latomic");
             if let Some(sr) = env.sysroot {
                 if !shared {
                     if start {
@@ -1393,7 +1386,7 @@ mod tests {
         let out = lld_args(&env_for(&fbsd), &s(&["x.o", "-lkvm", "-o", "out"])).unwrap();
         assert!(out.contains(&"--dynamic-linker=/libexec/ld-elf.so.1".into()));
         assert!(out.contains(&"/sr/Scrt1.o".into()) && out.contains(&"-lc".into()));
-        assert!(!out.contains(&"-lkvm".into()));
+        assert!(out.contains(&"-lkvm".into()));
 
         let nbsd = Target::parse("x86_64-unknown-netbsd.10.1").unwrap();
         let sr = std::env::temp_dir().join(format!("cp-nbsd-link-{}", std::process::id()));
