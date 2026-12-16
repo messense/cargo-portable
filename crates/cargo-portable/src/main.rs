@@ -37,10 +37,10 @@ run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
          wasm32-wasip1, wasm32-wasip2,
-         <arch>-apple-darwin, {x86_64,i686}-pc-windows-gnu,
+         <arch>-apple-darwin[.<version>], {x86_64,i686}-pc-windows-gnu,
          {x86_64,aarch64}-pc-windows-gnullvm,
          {x86_64,aarch64,i686}-pc-windows-msvc (after fetch-msvc-sdk),
-         universal2-apple-darwin (builds both macOS targets; `build` merges
+         universal2-apple-darwin[.<version>] (builds both macOS targets; `build` merges
          them into target/universal2-apple-darwin)
 ";
 
@@ -152,19 +152,21 @@ universal2-apple-darwin is not supported here.
 
 const AUDIT_USAGE: &str = "\
 Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
-glibc and GLIBCXX, CXXABI and GCC version requirements, or PE architecture,
-subsystem, declared subsystem version, DLL imports and runtime libraries.
+glibc and GLIBCXX, CXXABI and GCC version requirements; Mach-O architecture,
+minimum macOS, dylibs and rpaths per slice; or PE architecture, subsystem,
+declared subsystem version, DLL imports and runtime libraries.
 
 usage:
   cargo portable audit [--json] [--deny-absolute-rpath] [--target <target>] <file>...
 
 --json writes one array of per-file reports to stdout, even on check failures.
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
---target checks format and architecture for Windows (gnu, gnullvm, msvc)
-and Linux GNU targets. For Linux GNU it also lists symbols requiring a newer
-glibc than the target's version (2.17 on most targets without a suffix).
-The files are only read. PE imports do not establish a compiler or minimum
-Windows version.
+For *-apple-darwin[.<version>], require the requested slice (both for
+universal2) and check its deployment minimum against any explicit version.
+For Linux GNU, check architecture and list symbols requiring newer glibc
+than the target's version (2.17 on most targets without a suffix).
+For Windows, check format and architecture. PE imports do not establish
+a compiler or minimum Windows version. Files are only read, never executed.
 ";
 
 const CARGO_COMMANDS: &[&str] = &[
@@ -546,13 +548,12 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             continue;
         };
         let t = Target::parse(&spec)?;
-        if t.glibc().is_none()
-            && !matches!(
-                t.libc,
-                cargo_portable::Libc::Mingw | cargo_portable::Libc::Msvc
-            )
-        {
-            bail!("audit --target takes a Linux GNU or Windows target, not `{spec}`");
+        use cargo_portable::Libc;
+        if !matches!(
+            t.libc,
+            Libc::Glibc(_) | Libc::Darwin | Libc::Mingw | Libc::Msvc
+        ) {
+            bail!("audit --target takes a Linux GNU, macOS or Windows target, not `{spec}`");
         }
         target = Some(t);
     }
@@ -1185,12 +1186,12 @@ fn run_audit(
     deny_absolute_rpath: bool,
     files: Vec<PathBuf>,
 ) -> Result<ExitCode> {
-    use cargo_portable::{audit, pe};
     use serde_json::json;
 
-    enum Image {
-        Elf(audit::Audit),
-        Pe(pe::Audit),
+    enum Binary {
+        Elf(cargo_portable::audit::Audit),
+        MachO(cargo_portable::macho::Audit),
+        Pe(cargo_portable::pe::Audit),
     }
 
     let mut reports = Vec::new();
@@ -1200,12 +1201,14 @@ fn run_audit(
         let result = std::fs::read(file)
             .with_context(|| format!("failed to read {path}"))
             .and_then(|bytes| {
-                if pe::Audit::recognizes(&bytes) {
-                    pe::Audit::parse(&bytes).map(Image::Pe)
+                if cargo_portable::macho::Audit::recognizes(&bytes) {
+                    cargo_portable::macho::Audit::parse(&bytes).map(Binary::MachO)
+                } else if cargo_portable::pe::Audit::recognizes(&bytes) {
+                    cargo_portable::pe::Audit::parse(&bytes).map(Binary::Pe)
                 } else if bytes.starts_with(b"\x7fELF") {
-                    audit::Audit::parse(&bytes).map(Image::Elf)
+                    cargo_portable::audit::Audit::parse(&bytes).map(Binary::Elf)
                 } else {
-                    bail!("failed to audit {path}: expected ELF or PE image");
+                    bail!("failed to audit {path}: expected ELF, Mach-O or PE image");
                 }
                 .with_context(|| format!("failed to audit {path}"))
             });
@@ -1217,12 +1220,12 @@ fn run_audit(
             }
             Err(e) => return Err(e),
         };
-        let mut errors = Vec::new();
-        let report = match audit {
-            Image::Pe(audit) => {
+        let (report, errors) = match audit {
+            Binary::Pe(audit) => {
                 if !json {
                     print!("{path}:\n{audit}");
                 }
+                let mut errors = Vec::new();
                 if let Some(target) = &target {
                     match audit.check(target) {
                         Err(e) => errors.push(e.to_string()),
@@ -1230,12 +1233,25 @@ fn run_audit(
                         Ok(()) => {}
                     }
                 }
-                json.then(|| audit.json())
+                (json.then(|| audit.json()), errors)
             }
-            Image::Elf(audit) => {
+            Binary::MachO(audit) => {
+                let errors = audit.errors(target.as_ref(), deny_absolute_rpath);
+                if !json {
+                    print!("{path}:\n{audit}");
+                    if let Some(target) = &target
+                        && errors.is_empty()
+                    {
+                        println!("  target:       {target}: ok");
+                    }
+                }
+                (json.then(|| audit.json()), errors)
+            }
+            Binary::Elf(audit) => {
                 if !json {
                     print!("{path}:\n{audit}");
                 }
+                let mut errors = Vec::new();
                 if deny_absolute_rpath {
                     for (tag, paths) in audit.search_paths() {
                         for entry in paths.iter().filter(|p| p.starts_with('/')) {
@@ -1257,7 +1273,7 @@ fn run_audit(
                         }
                     }
                 }
-                json.then(|| audit.json())
+                (json.then(|| audit.json()), errors)
             }
         };
         if let Some(mut report) = report {

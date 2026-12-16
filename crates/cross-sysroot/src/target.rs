@@ -1,4 +1,4 @@
-//! The target model: a Rust target triple, an optional glibc version suffix,
+//! The target model: a Rust target triple, an optional version suffix,
 //! and the per-architecture facts the sysroot generator needs.
 
 use std::fmt;
@@ -530,13 +530,58 @@ pub(crate) const GNU_ARCHES: &[GnuArch] = &[
     },
 ];
 
-/// A target as given to `--target`: a Rust triple, plus a glibc version
-/// suffix for `*-linux-gnu*` targets (`aarch64-unknown-linux-gnu.2.17`).
+/// A macOS deployment version, with the same field widths as Mach-O.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MacosVersion(pub u16, pub u8, pub u8);
+
+impl MacosVersion {
+    fn floor(arch: &str) -> Self {
+        match arch {
+            "aarch64" | "universal2" => Self(11, 0, 0),
+            _ => Self(10, 12, 0),
+        }
+    }
+}
+
+impl fmt::Display for MacosVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.0, self.1)?;
+        if self.2 != 0 {
+            write!(f, ".{}", self.2)?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for MacosVersion {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        let bad = || format!("invalid macOS version `{s}`, expected major.minor[.patch]");
+        let mut parts = s.split('.');
+        let (Some(major), Some(minor)) = (parts.next(), parts.next()) else {
+            bail!(bad());
+        };
+        let patch = parts.next().unwrap_or("0");
+        if parts.next().is_some() || !s.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+            bail!(bad());
+        }
+        Ok(Self(
+            major.parse().with_context(bad)?,
+            minor.parse().with_context(bad)?,
+            patch.parse().with_context(bad)?,
+        ))
+    }
+}
+
+/// A target as given to `--target`: a Rust triple with an optional version.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Target {
-    /// The Rust target triple, without the glibc suffix.
+    /// The Rust target triple, without the version suffix.
     pub triple: String,
     pub libc: Libc,
+    /// Explicit deployment pin only. Unsuffixed builds inherit the environment.
+    pub macos_version: Option<MacosVersion>,
 }
 
 impl Target {
@@ -572,13 +617,14 @@ impl Target {
             ])
     }
 
-    /// Parse `<triple>[.<glibc version>]`. Without a suffix, glibc targets use
-    /// the oldest version Rust supports on that architecture (2.17).
+    /// Parse `<triple>[.<version>]`. Without a suffix, glibc targets use
+    /// the oldest version Rust supports on that architecture.
     pub fn parse(spec: &str) -> Result<Self> {
         let (triple, version) = match spec.split_once('.') {
             Some((t, v)) => (t, Some(v)),
             None => (spec, None),
         };
+        let mut macos_version = None;
         let libc = if let Some(os) = Bsd::from_triple(triple) {
             let (major, minor) = match version {
                 Some(v) => {
@@ -601,8 +647,17 @@ impl Target {
                 None => arch.min_glibc,
             };
             Libc::Glibc(v)
+        } else if triple.ends_with("-apple-darwin") {
+            macos_version = version.map(str::parse).transpose()?;
+            let floor = MacosVersion::floor(triple.split('-').next().unwrap());
+            if macos_version.is_some_and(|v| v < floor) {
+                bail!("`{spec}`: {triple} requires macOS {floor} or newer");
+            }
+            Libc::Darwin
         } else if version.is_some() {
-            bail!("`{spec}`: only *-linux-gnu and BSD targets take a version suffix");
+            bail!(
+                "`{spec}`: only *-linux-gnu, *-apple-darwin and BSD targets take a version suffix"
+            );
         } else if triple.contains("-linux-musl") {
             // rustc links riscv64 and loongarch64 musl dynamically, against
             // a libgcc_s that rustup's self-contained musl lacks.
@@ -612,8 +667,6 @@ impl Target {
                 );
             }
             Libc::Musl
-        } else if triple.ends_with("-apple-darwin") {
-            Libc::Darwin
         } else if triple.ends_with("-pc-windows-gnu") || triple.ends_with("-pc-windows-gnullvm") {
             Libc::Mingw
         } else if triple.ends_with("-pc-windows-msvc") {
@@ -628,6 +681,7 @@ impl Target {
         Ok(Self {
             triple: triple.to_string(),
             libc,
+            macos_version,
         })
     }
 
@@ -668,20 +722,20 @@ impl Target {
         }
     }
 
-    /// `MACOSX_DEPLOYMENT_TARGET`, or rustc's default for the arch.
+    /// The explicit pin, `MACOSX_DEPLOYMENT_TARGET`, or rustc's arch default.
     pub fn macos_deployment_target(&self) -> String {
-        std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| {
-            if self.arch() == "aarch64" {
-                "11.0"
-            } else {
-                "10.12"
-            }
-            .to_string()
-        })
+        if let Some(v) = self.macos_version {
+            return v.to_string();
+        }
+        std::env::var("MACOSX_DEPLOYMENT_TARGET")
+            .unwrap_or_else(|_| MacosVersion::floor(self.arch()).to_string())
     }
 
     /// The spec string without defaults filled in, used for directory names.
     pub fn spec(&self) -> String {
+        if let Some(v) = self.macos_version {
+            return format!("{}.{v}", self.triple);
+        }
         match self.libc {
             Libc::Glibc(v) => format!("{}.{v}", self.triple),
             Libc::Bsd(_, major, 0) => format!("{}.{major}", self.triple),
@@ -764,6 +818,18 @@ fn gnu_arch(triple: &str) -> Result<&'static GnuArch> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_deployment_suffix() {
+        let t = Target::parse("aarch64-apple-darwin.13.0.1").unwrap();
+        assert_eq!(t.triple, "aarch64-apple-darwin");
+        assert_eq!(t.clang_triple(), "arm64-apple-macosx13.0.1");
+        assert_eq!(Target::parse(&t.spec()).unwrap(), t);
+        assert!(Target::parse("x86_64-apple-darwin.10.12").is_ok());
+        for bad in ["", "13", "13.", "13.a", "13.256", "13.1.2.3", "10.15"] {
+            assert!(Target::parse(&format!("aarch64-apple-darwin.{bad}")).is_err());
+        }
+    }
 
     #[test]
     fn parses_specs() {

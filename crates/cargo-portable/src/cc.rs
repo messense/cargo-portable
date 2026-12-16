@@ -261,6 +261,12 @@ pub fn run_clang_cl(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 
 pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
     let mut args = link::expand_response_files(args)?;
+    if config.target.macos_version.is_some() {
+        // cc-rs and CMake may supply a minimum of their own to both drivers.
+        args.retain(|a| {
+            !a.starts_with("-mmacosx-version-min=") && !a.starts_with("-mmacos-version-min=")
+        });
+    }
     if matches!(config.target.libc, Libc::Glibc(_) | Libc::Musl) {
         defer_host_headers(&mut args);
     }

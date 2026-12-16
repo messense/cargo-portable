@@ -7,6 +7,7 @@ pub mod audit;
 mod cc;
 mod dlltool;
 mod link;
+pub mod macho;
 pub mod pe;
 mod pkg_config;
 pub mod wrapper;
@@ -189,21 +190,36 @@ pub fn expand_targets<S: AsRef<str>>(specs: &[S]) -> Result<(Vec<Target>, bool)>
     let mut universal = false;
     let mut targets: Vec<Target> = Vec::new();
     for spec in specs {
-        let spec = spec.as_ref();
-        let expanded: &[&str] = if spec == UNIVERSAL2 {
+        let target = Target::parse(spec.as_ref())?;
+        if target.triple == UNIVERSAL2 {
             universal = true;
-            &["aarch64-apple-darwin", "x86_64-apple-darwin"]
-        } else {
-            &[spec]
-        };
-        for &s in expanded {
-            let t = Target::parse(s)?;
-            if !targets.iter().any(|x| x.triple == t.triple) {
-                targets.push(t);
+            for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+                targets.push(Target {
+                    triple: triple.into(),
+                    ..target.clone()
+                });
             }
+        } else {
+            targets.push(target);
         }
     }
+    check_macos_versions(&targets)?;
+    let mut seen = std::collections::HashSet::new();
+    targets.retain(|t| seen.insert(t.triple.clone()));
     Ok((targets, universal))
+}
+
+// rustc reads one MACOSX_DEPLOYMENT_TARGET for the entire Cargo invocation.
+fn check_macos_versions(targets: &[Target]) -> Result<()> {
+    let mut darwin = targets.iter().filter(|t| t.libc == Libc::Darwin);
+    if let Some(first) = darwin.next()
+        && let Some(other) = darwin.find(|t| t.macos_version != first.macos_version)
+    {
+        anyhow::bail!(
+            "conflicting macOS deployment targets `{first}` and `{other}`; use the same suffix or run separately"
+        );
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -244,6 +260,10 @@ impl Setup {
         exe: &Path,
     ) -> Result<Self> {
         let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
+        check_macos_versions(targets)?;
+        if let Some(version) = targets.iter().find_map(|t| t.macos_version) {
+            env.push(("MACOSX_DEPLOYMENT_TARGET".into(), version.to_string()));
+        }
         let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
         // Resolve clang once, so the wrappers need not search for it on each
         // compile. Pure Rust builds need none.
@@ -639,6 +659,9 @@ endif()
     if target.libc == Libc::Darwin {
         // Otherwise CMake on macOS asks xcrun for Xcode's SDK.
         text.push_str(&format!("set(CMAKE_OSX_SYSROOT \"{root}\")\n"));
+        if let Some(version) = target.macos_version {
+            text.push_str(&format!("set(CMAKE_OSX_DEPLOYMENT_TARGET \"{version}\")\n"));
+        }
     }
     if std::fs::read_to_string(path).ok().as_deref() != Some(&text) {
         std::fs::write(path, text)?;
@@ -702,6 +725,17 @@ mod tests {
         let triples: Vec<_> = targets.iter().map(|t| t.triple.as_str()).collect();
         assert_eq!(triples, ["aarch64-apple-darwin", "x86_64-apple-darwin"]);
         assert!(universal);
+    }
+
+    #[test]
+    fn darwin_targets_share_one_deployment_pin() {
+        let spec = "universal2-apple-darwin.12.0";
+        let (targets, universal) = expand_targets(&[spec]).unwrap();
+        assert!(universal);
+        assert_eq!(targets[0].spec(), "aarch64-apple-darwin.12.0");
+        assert_eq!(targets[1].spec(), "x86_64-apple-darwin.12.0");
+        assert!(expand_targets(&[spec, "x86_64-apple-darwin.13.0"]).is_err());
+        assert!(expand_targets(&["x86_64-apple-darwin", spec]).is_err());
     }
 
     #[test]

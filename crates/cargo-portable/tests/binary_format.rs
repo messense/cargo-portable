@@ -1012,6 +1012,13 @@ fn macos_macho_architecture_and_build_version() {
             minos >= min_expected,
             "{triple}: Mach-O minos {minos:?} < expected minimum {min_expected:?}"
         );
+        let (ok, stdout, stderr) = audit(triple, &bin);
+        assert!(
+            ok && stdout.contains("libSystem.B.dylib"),
+            "{stdout}{stderr}"
+        );
+        #[cfg(target_os = "linux")]
+        assert!(stdout.contains("@loader_path/test"), "{stdout}");
     }
 
     if checked == 0 {
@@ -1019,6 +1026,89 @@ fn macos_macho_architecture_and_build_version() {
             "skipping macos_macho_architecture_and_build_version: no Darwin targets installed"
         );
     }
+}
+
+#[test]
+fn macos_universal_deployment_pin_overrides_environment() {
+    if !target_installed("aarch64-apple-darwin") || !target_installed("x86_64-apple-darwin") {
+        eprintln!("skipping universal2: needs both Darwin targets");
+        return;
+    }
+    let dir = TempDir::new("universal2");
+    let spec = "universal2-apple-darwin.12.0";
+    let bin = build_hello(
+        spec,
+        dir.path(),
+        &[
+            ("MACOSX_DEPLOYMENT_TARGET", "15.1"),
+            (
+                "RUSTFLAGS",
+                "-C link-arg=-Wl,-platform_version,macos,14.0,15.0",
+            ),
+        ],
+    );
+    let (ok, stdout, stderr) = audit(spec, &bin);
+    assert!(ok, "{stdout}{stderr}");
+    assert_eq!(stdout.matches("min macOS:    12.0").count(), 2, "{stdout}");
+    assert!(!audit("universal2-apple-darwin.11.9", &bin).0);
+    assert!(audit("aarch64-apple-darwin.12.0", &bin).0);
+    let thin = dir.path().join("aarch64-apple-darwin/debug/hello");
+    assert!(audit("aarch64-apple-darwin.12.0", &thin).0);
+    assert!(!audit("x86_64-apple-darwin", &thin).0);
+    assert!(!audit(spec, &thin).0);
+    assert!(!audit("aarch64-unknown-linux-gnu", &thin).0);
+    let out = Command::new(cargo_portable_bin())
+        .args(["portable", "audit", "--json", "--target", spec])
+        .arg(&thin)
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports[0]["ok"], false);
+    assert_eq!(reports[1]["ok"], true);
+    assert_eq!(reports[1]["format"], "macho");
+    assert_eq!(reports[1]["target"], spec);
+    assert_eq!(reports[1]["slices"].as_array().unwrap().len(), 2);
+    assert_eq!(reports[1]["slices"][0]["min_macos"], "12.0");
+}
+
+#[test]
+fn macos_native_driver_uses_the_pinned_deployment_target() {
+    let spec = "aarch64-apple-darwin.13.0";
+    let target = cross_sysroot::Target::parse(spec).unwrap();
+    if !target_installed(&target.triple) || cross_sysroot::clang::find(&target).is_err() {
+        eprintln!("skipping {spec}: needs clang and the Darwin target");
+        return;
+    }
+    let dir = TempDir::new("macos-cc");
+    let src = dir.path().join("main.c");
+    let bin = dir.path().join("main");
+    fs::write(&src, "#if __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ != 130000\n#error wrong deployment target\n#endif\nint main(void) { return 0; }\n").unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .env("MACOSX_DEPLOYMENT_TARGET", "15.0")
+        .args([
+            "portable",
+            "cc",
+            "--target",
+            spec,
+            "-mmacosx-version-min=14.0",
+        ])
+        .arg(src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (ok, stdout, stderr) = audit(spec, &bin);
+    assert!(
+        ok && stdout.contains("min macOS:    13.0"),
+        "{stdout}{stderr}"
+    );
 }
 
 /// `cargo portable c++` builds and links a C++ program that throws and
