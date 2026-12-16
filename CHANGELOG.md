@@ -1,14 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
+- Extend the generated macOS SDK with link stubs for AppKit, CoreFoundation,
+  CoreGraphics, CoreServices (FSEvents), Foundation, IOKit, OpenDirectory,
+  Security, SystemConfiguration, `libobjc`, and `libiconv` so crates such as
+  `iana-time-zone`, `ctrlc`, `notify`, and `rustls-native-certs` link without
+  Xcode or `SDKROOT`.
+- Populate `MaximumDeploymentTarget` and `CanonicalName` in the generated
+  macOS `SDKSettings.json` so Clang 20 and Clang 22 accept the SDK, and print
+  an `SDKROOT` hint when a link fails on a missing framework or symbol.
+- Add FreeBSD system library stubs (`libgeom`, `libkvm`, `libmemstat`,
+  `libdevstat`, and `libprocstat`) so crates such as `sysinfo` link on
+  FreeBSD targets.
+- Export versioned `libgcc_s` DWARF frame registration symbols
+  (`__register_frame*` and `__deregister_frame*`) on GNU Linux targets for
+  JITs such as Wasmtime and Zellij.
+- Compile sysroot helper objects with `--edition=2021` so projects pinned to
+  older toolchains such as Rust 1.84 can generate sysroots, and print the
+  active `rustc` version and sysroot path when a target's standard library is
+  missing.
+- Guard `pkg-config` from host libraries on all glibc targets, including when
+  the target matches the host triple, unless explicit `PKG_CONFIG_*` search
+  paths are set.
+- Prepend target-prefixed cross tools to `PATH` (and emit prepended and
+  appended entries in order in `cargo portable env`) so pre-installed cross
+  compilers do not shadow `cargo-portable`'s pinned sysroot wrappers.
 - Resolve native unwinder references against Rust's bundled libunwind on
   static musl targets, including when a dependency ships its own `libunwind.a`.
 - Use clang's CL frontend for MSVC dependencies so `libffi-sys` selects
   Clang assembly on x64 and `libz-ng-sys` finds its static library.
-- Support case-insensitive MSVC SDK library names and Debug builds of
-  CMake projects that predate CMP0091.
-- Let CMake find dependencies built for the same Cargo target via cmake-rs.
+- Support case-insensitive MSVC SDK library names and Debug builds of CMake
+  projects that predate CMP0091.
+- Let CMake find dependencies built for the same Cargo target via `cmake-rs`.
 
 ## 0.4.1
 
