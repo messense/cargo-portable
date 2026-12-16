@@ -8,6 +8,7 @@ mod cc;
 mod dlltool;
 mod link;
 pub mod macho;
+pub mod pe;
 mod pkg_config;
 pub mod wrapper;
 
