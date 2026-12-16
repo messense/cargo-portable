@@ -8,7 +8,7 @@ pub mod bsd;
 pub mod cache;
 pub mod clang;
 pub mod data;
-mod download;
+pub mod download;
 pub mod glibc;
 pub mod libcxx;
 pub mod macos_sdk;

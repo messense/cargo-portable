@@ -30,7 +30,7 @@ cargo portable self update            # Install it
 cargo portable self update --version 0.5.1  # Select a release, including a downgrade
 ```
 
-`cargo-portable self update` works without Cargo. It checks the install receipt for the running executable and reuses the install directory and PATH settings.
+`cargo-portable self update` works without Cargo. It checks the install receipt against the running executable's path and version, verifies the release archive's SHA-256 checksum, and runs the new binary with `--version` before replacing the old one. It leaves `PATH` unchanged. A receipt cannot distinguish a same-version replacement at the same path.
 
 For a manually unpacked archive, an MSI, or a package manager install, update using the original installation method. Source builds omit the `self-update` feature by default. `cargo portable update` still runs `cargo update` for your project dependencies.
 

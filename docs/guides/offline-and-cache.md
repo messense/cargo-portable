@@ -34,7 +34,7 @@ To warm a cache without network access from pre-downloaded assets, run `cargo po
 
 ## Managing the cache
 
-`cargo-portable` stores sysroots, downloaded header packs, compiled `libc++` libraries, and fetched SDKs in a single cache directory (the platform cache directory by default, or `CARGO_PORTABLE_CACHE_DIR`).
+`cargo-portable` stores sysroots, unpacked Clang, downloaded header packs, compiled `libc++` libraries, and fetched SDKs in a single cache directory (the platform cache directory by default, or `CARGO_PORTABLE_CACHE_DIR`).
 
 ```sh
 cargo portable cache dir      # print the cache root directory

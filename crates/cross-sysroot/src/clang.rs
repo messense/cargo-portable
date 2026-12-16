@@ -293,11 +293,6 @@ pub fn embedded() -> Result<PathBuf> {
         #[cfg(unix)]
         if let Some((path, name)) = llvm {
             std::os::unix::fs::symlink(path, out.join("lib").join(name))?;
-            crate::toolchain::output(
-                Command::new(out.join(&exe))
-                    .env("LD_BIND_NOW", "1")
-                    .arg("--version"),
-            )?;
         }
         Ok(())
     })?;
@@ -329,8 +324,14 @@ pub fn find(target: &Target) -> Result<Clang> {
         return Clang::new(path);
     }
     #[cfg(feature = "embedded-clang")]
-    if let Ok(exe) = embedded() {
-        return Clang::new(exe);
+    if let Ok(exe) = embedded()
+        // Even a warm entry can lose its driver or its compatible libLLVM.
+        && let Ok(version) = crate::toolchain::output(
+            Command::new(&exe).env("LD_BIND_NOW", "1").arg("--version"),
+        )
+        && let Some(line) = version.lines().next()
+    {
+        return Ok(Clang::from_parts(exe, None, Some(line.to_owned())));
     }
     find_system(target)
 }

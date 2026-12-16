@@ -19,12 +19,14 @@ eula = false
 
 [features]
 embedded-clang = ["cross-sysroot/embedded-clang"]
-self-update = ["dep:axoupdater", "dep:tokio"]
+self-update = ["dep:dirs", "dep:semver", "dep:tempfile", "dep:ureq", "dep:tar", "dep:lzma-rust2", "dep:zip", "dep:self-replace"]
 
 [dependencies]
 anyhow.workspace = true
-axoupdater = { version = "0.10.3", optional = true }
-tokio = { version = "1", features = ["rt"], optional = true }
+dirs = { version = "7", optional = true }
+semver = { version = "1", optional = true }
+tempfile = { version = "3", optional = true }
+ureq = { version = "3", default-features = false, optional = true }
 cargo-config2 = "0.1.49"
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 cross-sysroot.workspace = true
@@ -35,6 +37,14 @@ implib = { version = "0.7", default-features = false }
 ar_archive_writer = "0.5"
 object = { version = "0.39", default-features = false, features = ["read_core", "archive", "macho", "pe", "std"] }
 serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+tar = { version = "0.4", default-features = false, optional = true }
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+zip = { version = "6", default-features = false, features = ["deflate-flate2"], optional = true }
+self-replace = { version = "1.5", optional = true }
 
 [dev-dependencies]
 object = { version = "0.39", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "pe", "std"] }
