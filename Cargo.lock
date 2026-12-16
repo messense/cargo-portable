@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-portable"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "ar_archive_writer",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "cross-sysroot"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "ar_archive_writer",

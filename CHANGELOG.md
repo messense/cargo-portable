@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.1
+
+- Run `cargo portable install` and `cargo portable env` outside a Cargo project
+  without `Cargo.toml` or `CARGO_TARGET_DIR`. Wrappers go in `--target-dir` or
+  `CARGO_TARGET_DIR` when set, and otherwise in a toolchain-keyed cache
+  directory under `<cache>/wrappers/<key>/` instead of an unrelated project's
+  `target/`.
+- Pass extra and third-party Cargo subcommands such as `cargo portable nextest
+  run` and `cargo portable tree` through with the cross environment, and place
+  `--target` after the subcommand's leading words. Forward `cargo portable help
+  <subcommand>` to Cargo, and print a hint when `+toolchain` follows
+  `portable`.
+- Extend the generated macOS SDK with link stubs for CoreText, CoreAudio,
+  AudioToolbox, and UniformTypeIdentifiers, plus expanded CoreGraphics symbols
+  and `CGShieldingWindowLevel` in AppKit, so crates such as `cpal`, `font-kit`,
+  and `rfd` link without Xcode or `SDKROOT`.
+- Print `cargo-portable: note:` hints alongside the original tool output when a
+  glibc build links with `+crt-static`, when a guarded `pkg-config` probe fails
+  to find a library, or when a compile under the generated macOS SDK fails on a
+  missing framework header such as `Cocoa/Cocoa.h`.
+
 ## 0.5.0
 
 - Extend the generated macOS SDK with link stubs for AppKit, CoreFoundation,
