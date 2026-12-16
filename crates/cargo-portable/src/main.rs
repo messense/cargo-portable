@@ -18,8 +18,8 @@ const USAGE: &str = "\
 cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
 
 usage:
-  cargo portable <build|check|clippy|test|run|rustc|doc|install> --target <target> [--native-prefix <dir>] [cargo args]
-  cargo portable <other cargo subcommand> [subcommand words] --target <target> [args]
+  cargo portable <build|check|clippy|test|run|rustc|doc|install> [--target <target> [--native-prefix <dir>]] [cargo args]
+  cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
   cargo portable targets [--json]
   cargo portable doctor --target <target>
   cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
@@ -30,6 +30,8 @@ usage:
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [--native-prefix <dir>] [clang/gcc args]
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
+
+Without --target, Cargo subcommands run without cross-compilation setup.
 
 run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
   QEMU needs a real --runtime for glibc, not the generated link stubs.
@@ -818,12 +820,34 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
     })
 }
 
-fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
-    if args
-        .iter()
-        .take_while(|a| *a != "--")
-        .any(|a| a == "-h" || a == "--help")
-    {
+/// Cargo queries rustc for cfg values using the unversioned triple. Leave
+/// custom targets and invalid specifications to Cargo.
+fn normalize_metadata_filters(args: &mut [OsString]) {
+    let mut flags = args.iter_mut().take_while(|a| *a != "--");
+    while let Some(arg) = flags.next() {
+        let (value, prefix) = if arg == "--filter-platform" {
+            let Some(value) = flags.next() else { break };
+            (value, "")
+        } else {
+            (arg, "--filter-platform=")
+        };
+        if let Some(spec) = value.to_str().and_then(|s| s.strip_prefix(prefix))
+            && spec.contains('.')
+            && let Ok(target) = Target::parse(spec)
+        {
+            *value = format!("{prefix}{}", target.triple).into();
+        }
+    }
+}
+
+fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
+    let mut flags = args.iter().take_while(|a| *a != "--");
+    let help = flags.clone().any(|a| a == "-h" || a == "--help");
+    let targeted = flags.any(|a| a == "--target" || strip_os_prefix(a, "--target=").is_some());
+    if help || !targeted {
+        if !help && subcommand == "metadata" {
+            normalize_metadata_filters(&mut args);
+        }
         return Ok(CliAction::CargoPassthrough {
             subcommand: subcommand.to_string(),
             args,
@@ -876,9 +900,6 @@ fn parse_cargo(subcommand: &str, args: Vec<OsString>) -> Result<CliAction> {
             rest.push(a);
         }
     }
-    if specs.is_empty() {
-        bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
-    }
     let (targets, universal) = expand_targets(&specs)?;
     let runner = match runner {
         Some(name) => Some(runner::Runner::new(&name, &targets, runtime)?),
@@ -916,7 +937,10 @@ fn option_value(
 }
 
 fn cargo() -> OsString {
-    std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+    // A frontend may set CARGO to this very binary.
+    std::env::var_os("CARGO")
+        .filter(|exe| Path::new(exe).file_stem() != Some(OsStr::new("cargo-portable")))
+        .unwrap_or_else(|| "cargo".into())
 }
 
 const CACHEDIR_TAG: &str = "\
@@ -1953,7 +1977,13 @@ mod tests {
                 runner: None,
             })
         );
-        assert!(parse_cli(os(&["portable", "nextest", "run"])).is_err());
+        assert_eq!(
+            parse_cli(os(&["portable", "nextest", "run"])).unwrap(),
+            CliAction::CargoPassthrough {
+                subcommand: "nextest".into(),
+                args: os(&["run"])
+            }
+        );
         assert_eq!(
             parse_cli(os(&["portable", "help", "nextest"])).unwrap(),
             CliAction::CargoPassthrough {
@@ -2295,6 +2325,45 @@ mod tests {
                 args: os(&["--release", "-h"]),
             }
         );
+    }
+
+    #[test]
+    fn targetless_cargo_preserves_arguments_except_metadata_versions() {
+        for (cmd, args, expected) in [
+            (
+                "run",
+                vec!["--", "--target=custom"],
+                vec!["--", "--target=custom"],
+            ),
+            (
+                "metadata",
+                vec![
+                    "--filter-platform",
+                    "aarch64-unknown-linux-gnu.2.28",
+                    "--filter-platform=x86_64-unknown-freebsd.14",
+                    "--filter-platform=custom.json",
+                    "--",
+                    "--filter-platform=x86_64-unknown-linux-gnu.2.17",
+                ],
+                vec![
+                    "--filter-platform",
+                    "aarch64-unknown-linux-gnu",
+                    "--filter-platform=x86_64-unknown-freebsd",
+                    "--filter-platform=custom.json",
+                    "--",
+                    "--filter-platform=x86_64-unknown-linux-gnu.2.17",
+                ],
+            ),
+        ] {
+            assert_eq!(
+                parse_cargo(cmd, os(&args)).unwrap(),
+                CliAction::CargoPassthrough {
+                    subcommand: cmd.into(),
+                    args: os(&expected)
+                }
+            );
+        }
+        assert!(parse_cargo("build", os(&["--target"])).is_err());
     }
 
     #[cfg(unix)]
