@@ -36,12 +36,15 @@ pub const VERSION: &str = concat!(
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
 static DARWIN_STUBS: &[(&str, &[u8])] = &[
     ("AppKit", include_bytes!("../data/AppKit.tbd")),
+    ("AudioToolbox", include_bytes!("../data/AudioToolbox.tbd")),
+    ("CoreAudio", include_bytes!("../data/CoreAudio.tbd")),
     (
         "CoreFoundation",
         include_bytes!("../data/CoreFoundation.tbd"),
     ),
     ("CoreGraphics", include_bytes!("../data/CoreGraphics.tbd")),
     ("CoreServices", include_bytes!("../data/CoreServices.tbd")),
+    ("CoreText", include_bytes!("../data/CoreText.tbd")),
     ("Foundation", include_bytes!("../data/Foundation.tbd")),
     ("IOKit", include_bytes!("../data/IOKit.tbd")),
     ("OpenDirectory", include_bytes!("../data/OpenDirectory.tbd")),
@@ -49,6 +52,10 @@ static DARWIN_STUBS: &[(&str, &[u8])] = &[
     (
         "SystemConfiguration",
         include_bytes!("../data/SystemConfiguration.tbd"),
+    ),
+    (
+        "UniformTypeIdentifiers",
+        include_bytes!("../data/UniformTypeIdentifiers.tbd"),
     ),
     ("libiconv", include_bytes!("../data/libiconv.tbd")),
     ("libobjc", include_bytes!("../data/libobjc.tbd")),

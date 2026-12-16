@@ -5,11 +5,17 @@ CoreFoundation.tbd (core-foundation-sys 0.8.7)
 Copyright (c) 2012-2013 Mozilla Foundation
 Copyright 2013-2015 The Servo Project Developers
 
+CoreGraphics.tbd (core-graphics 0.25.0)
+Copyright (c) 2012-2013 Mozilla Foundation
+
 CoreServices.tbd (fsevent-sys 5.2.0)
 Copyright (c) 2015 Pierre Baillet
 
 IOKit.tbd (io-kit-sys 0.5.0)
 Copyright (c) 2017-2018 Junji Takakura
+
+CoreText.tbd (core-text 22.0.0)
+Copyright (c) 2012-2013 Mozilla Foundation
 
 Security.tbd (security-framework-sys 2.17.0)
 Copyright (c) 2015 Steven Fackler
@@ -17,9 +23,11 @@ Copyright (c) 2015 Steven Fackler
 SystemConfiguration.tbd (system-configuration-sys 0.6.0)
 Copyright (c) 2024 Mullvad VPN AB
 
-AppKit.tbd, CoreGraphics.tbd, Foundation.tbd, OpenDirectory.tbd, libiconv.tbd
-and libobjc.tbd use lists of imports maintained in that script, as do the
-additional CoreFoundation and IOKit symbols for sysinfo.
+AppKit.tbd, AudioToolbox.tbd, CoreAudio.tbd, Foundation.tbd, OpenDirectory.tbd,
+UniformTypeIdentifiers.tbd, libiconv.tbd and libobjc.tbd use lists of imports
+maintained in that script, as do the additional CoreFoundation, CoreGraphics
+and IOKit symbols that crates such as sysinfo, font-kit and rfd import
+directly.
 
 The following files come from zig 0.17.1's lib/ directory
 (https://ziglang.org/download/0.17.1/), unmodified:

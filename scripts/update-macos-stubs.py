@@ -28,7 +28,10 @@ def bindings(framework, crate, sha256):
                 continue
             source = archive.extractfile(member).read().decode()
             for block in re.findall(r'^(?:unsafe )?extern "C" \{\n(.*?)^\}', source, re.M | re.S):
-                symbols.update(re.findall(r"^    pub (?:fn|static) (\w+)", block, re.M))
+                # core-text leaves some of its declarations private. Elsewhere a
+                # private one can belong to another framework.
+                visibility = "(?:pub )?" if framework == "CoreText" else "pub "
+                symbols.update(re.findall(rf"^    {visibility}(?:fn|static) (\w+)", block, re.M))
             if framework == "Security":
                 # key.rs declares algorithm constants through the names! macro.
                 symbols.update(re.findall(r"=> (kSecKeyAlgorithm\w+)", source))
@@ -113,18 +116,34 @@ iokit.update(
 write_stub("IOKit", iokit)
 
 # Small hand-maintained subsets for libgit2, sysinfo and Objective-C clients.
+# AppKit re-exports CoreGraphics through ApplicationServices, so rfd links
+# CGShieldingWindowLevel with AppKit alone; listing it here binds it the same way.
 write_stub("libiconv", "iconv iconv_open iconv_close iconvctl iconvlist".split())
 write_stub(
     "AppKit",
     """
     NSApp NSApplicationMain NSBeep NSAppKitVersionNumber NSPasteboardTypeString
     NSPasteboardTypeFileURL NSPasteboardTypePNG NSPasteboardTypeHTML NSPasteboardTypeURL
-    NSApplicationDidFinishLaunchingNotification NSApplicationWillTerminateNotification""".split(),
+    NSApplicationDidFinishLaunchingNotification NSApplicationWillTerminateNotification
+    CGShieldingWindowLevel""".split(),
     classes="""NSApplication NSWindow NSView NSScreen NSColor NSImage NSFont NSMenu NSMenuItem
     NSEvent NSPasteboard NSWorkspace NSRunningApplication NSCursor NSAlert NSButton""".split(),
 )
 write_stub(
+    "CoreText",
+    bindings(
+        "CoreText",
+        "core-text-22.0.0",
+        "333dab512ce710ca2d08574c373d246dbeac8b22769e47da4c0e72730ce442b7",
+    ),
+)
+graphics = bindings(
     "CoreGraphics",
+    "core-graphics-0.25.0",
+    "064badf302c3194842cf2c5d61f56cc88e54a759313879cdf03abdd27d0c3b97",
+)
+# Imports of screen and input crates, core-graphics 0.23 (font-kit) and rfd.
+graphics.update(
     """
     CGMainDisplayID CGDisplayBounds CGDisplayPixelsWide CGDisplayPixelsHigh CGDisplayScreenSize
     CGGetActiveDisplayList CGGetOnlineDisplayList CGDisplayIsMain CGDisplayIsBuiltin
@@ -132,7 +151,37 @@ write_stub(
     CGColorSpaceCreateDeviceRGB CGColorSpaceCreateDeviceGray CGColorSpaceRelease
     CGImageGetWidth CGImageGetHeight CGImageRelease CGImageRetain CGImageGetDataProvider
     CGDataProviderCopyData CGDataProviderRelease CGColorSpaceCreateWithName kCGColorSpaceSRGB
-    CGRectZero CGPointZero CGSizeZero CGRectContainsPoint CGRectIntersectsRect""".split(),
+    CGRectZero CGPointZero CGSizeZero CGRectContainsPoint CGRectIntersectsRect
+    CGContextSetFontSmoothingStyle CGShieldingWindowLevel""".split()
+)
+write_stub("CoreGraphics", graphics)
+# cpal and coreaudio-rs, through objc2-core-audio and objc2-audio-toolbox.
+write_stub(
+    "CoreAudio",
+    """
+    AudioObjectGetPropertyData AudioObjectGetPropertyDataSize AudioObjectSetPropertyData
+    AudioObjectHasProperty AudioObjectIsPropertySettable AudioObjectAddPropertyListener
+    AudioObjectRemovePropertyListener AudioHardwareCreateAggregateDevice
+    AudioHardwareDestroyAggregateDevice AudioHardwareCreateProcessTap
+    AudioHardwareDestroyProcessTap""".split(),
+)
+write_stub(
+    "AudioToolbox",
+    """
+    AudioComponentFindNext AudioComponentInstanceNew AudioComponentInstanceDispose
+    AudioComponentCopyName AudioComponentGetDescription AudioUnitInitialize
+    AudioUnitUninitialize AudioUnitGetProperty AudioUnitSetProperty AudioUnitRender
+    AudioOutputUnitStart AudioOutputUnitStop""".split(),
+)
+# rfd's file dialogs, through objc2-uniform-type-identifiers.
+write_stub(
+    "UniformTypeIdentifiers",
+    """
+    UTTypeItem UTTypeContent UTTypeData UTTypeDirectory UTTypeFolder UTTypeText
+    UTTypePlainText UTTypeUTF8PlainText UTTypeURL UTTypeFileURL UTTypeJSON UTTypePDF
+    UTTypeImage UTTypePNG UTTypeJPEG UTTypeAudio UTTypeMovie UTTypeApplication
+    UTTypeExecutable""".split(),
+    classes=["UTType"],
 )
 write_stub(
     "OpenDirectory",

@@ -585,7 +585,7 @@ fn is_macos_sdk_error(stderr: &str) -> bool {
             // A framework stub can resolve even if it lacks a particular API.
             return [
                 "CF", "kCF", "Sec", "kSec", "SC", "kSC", "IO", "kIO", "FSEvent", "NS", "OBJC_",
-                "objc_", "OD", "kOD", "iconv", "CG", "kCG",
+                "objc_", "OD", "kOD", "iconv", "CG", "kCG", "CT", "kCT", "Audio", "kAudio", "UT",
             ]
             .iter()
             .any(|prefix| symbol.starts_with(prefix));
