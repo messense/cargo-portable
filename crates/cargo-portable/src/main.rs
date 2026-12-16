@@ -147,17 +147,19 @@ universal2-apple-darwin is not supported here.
 
 const AUDIT_USAGE: &str = "\
 Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
-glibc and GLIBCXX, CXXABI and GCC version requirements
+glibc and GLIBCXX, CXXABI and GCC version requirements, or PE architecture,
+subsystem, declared subsystem version, DLL imports and runtime libraries.
 
 usage:
-  cargo portable audit [--json] [--deny-absolute-rpath] [--target <arch>-unknown-linux-gnu[.<glibc version>]] <file>...
+  cargo portable audit [--json] [--deny-absolute-rpath] [--target <target>] <file>...
 
 --json writes one array of per-file reports to stdout, even on check failures.
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
---target fails, listing the offending symbols, when a file needs a newer
-glibc than the target's version (2.17 on most targets without a suffix) or
-is built for another architecture. The files are only read, so any host can
-audit binaries for any architecture.
+--target checks format and architecture for Windows (gnu, gnullvm, msvc)
+and Linux GNU targets. For Linux GNU it also lists symbols requiring a newer
+glibc than the target's version (2.17 on most targets without a suffix).
+The files are only read. PE imports do not establish a compiler or minimum
+Windows version.
 ";
 
 const CARGO_COMMANDS: &[&str] = &[
@@ -536,8 +538,13 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             continue;
         };
         let t = Target::parse(&spec)?;
-        if t.glibc().is_none() {
-            bail!("audit --target takes a *-linux-gnu[.<glibc version>] target, not `{spec}`");
+        if t.glibc().is_none()
+            && !matches!(
+                t.libc,
+                cargo_portable::Libc::Mingw | cargo_portable::Libc::Msvc
+            )
+        {
+            bail!("audit --target takes a Linux GNU or Windows target, not `{spec}`");
         }
         target = Some(t);
     }
@@ -1138,7 +1145,13 @@ fn run_audit(
     deny_absolute_rpath: bool,
     files: Vec<PathBuf>,
 ) -> Result<ExitCode> {
+    use cargo_portable::{audit, pe};
     use serde_json::json;
+
+    enum Image {
+        Elf(audit::Audit),
+        Pe(pe::Audit),
+    }
 
     let mut reports = Vec::new();
     let mut failed = Vec::new();
@@ -1147,8 +1160,14 @@ fn run_audit(
         let result = std::fs::read(file)
             .with_context(|| format!("failed to read {path}"))
             .and_then(|bytes| {
-                cargo_portable::audit::Audit::parse(&bytes)
-                    .with_context(|| format!("failed to audit {path}"))
+                if pe::Audit::recognizes(&bytes) {
+                    pe::Audit::parse(&bytes).map(Image::Pe)
+                } else if bytes.starts_with(b"\x7fELF") {
+                    audit::Audit::parse(&bytes).map(Image::Elf)
+                } else {
+                    bail!("failed to audit {path}: expected ELF or PE image");
+                }
+                .with_context(|| format!("failed to audit {path}"))
             });
         let audit = match result {
             Ok(audit) => audit,
@@ -1158,33 +1177,50 @@ fn run_audit(
             }
             Err(e) => return Err(e),
         };
-        if !json {
-            print!("{path}:\n{audit}");
-        }
         let mut errors = Vec::new();
-        if deny_absolute_rpath {
-            for (tag, paths) in audit.search_paths() {
-                for entry in paths.iter().filter(|p| p.starts_with('/')) {
-                    errors.push(format!("absolute {tag} entry: {entry}"));
+        let report = match audit {
+            Image::Pe(audit) => {
+                if !json {
+                    print!("{path}:\n{audit}");
                 }
-            }
-        }
-        if let Some(target) = &target {
-            match audit.check(target) {
-                Err(e) if json => errors.push(e.to_string()),
-                Err(e) => return Err(e.context(path)),
-                Ok(exceeding) => {
-                    if !json {
-                        print_glibc_check(target, &exceeding);
-                    }
-                    if !exceeding.is_empty() {
-                        errors.push(format!("needs a newer glibc than {target}"));
+                if let Some(target) = &target {
+                    match audit.check(target) {
+                        Err(e) => errors.push(e.to_string()),
+                        Ok(()) if !json => println!("  target:       {target}: ok"),
+                        Ok(()) => {}
                     }
                 }
+                json.then(|| audit.json())
             }
-        }
-        if json {
-            let mut report = audit.json();
+            Image::Elf(audit) => {
+                if !json {
+                    print!("{path}:\n{audit}");
+                }
+                if deny_absolute_rpath {
+                    for (tag, paths) in audit.search_paths() {
+                        for entry in paths.iter().filter(|p| p.starts_with('/')) {
+                            errors.push(format!("absolute {tag} entry: {entry}"));
+                        }
+                    }
+                }
+                if let Some(target) = &target {
+                    match audit.check(target) {
+                        Err(e) if json => errors.push(e.to_string()),
+                        Err(e) => return Err(e.context(path)),
+                        Ok(exceeding) => {
+                            if !json {
+                                print_glibc_check(target, &exceeding);
+                            }
+                            if !exceeding.is_empty() {
+                                errors.push(format!("needs a newer glibc than {target}"));
+                            }
+                        }
+                    }
+                }
+                json.then(|| audit.json())
+            }
+        };
+        if let Some(mut report) = report {
             report["file"] = json!(path);
             report["target"] = json!(target.as_ref().map(ToString::to_string));
             report["ok"] = json!(errors.is_empty());

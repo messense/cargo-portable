@@ -172,6 +172,33 @@ fields. Parsed ELF files also include:
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and individual search path entries, empty if absent |
 | `requirements` | Array of version needs, for example `{"library":"libc.so.6","name":"GLIBC_2.34","symbols":["__libc_start_main"]}`. Imported symbols are sorted and may be empty. |
 
+### Auditing Windows executables and DLLs
+
+`cargo portable audit` reads PE32 and PE32+ images on any host. It never
+runs the file, loads DLLs or searches for them on disk.
+
+```sh
+cargo portable audit app.exe plugin.dll
+cargo portable audit --json --target x86_64-pc-windows-msvc app.exe plugin.dll
+```
+
+A Windows target (`gnu`, `gnullvm` or `msvc`) checks the PE format, machine
+architecture and bitness. The declared subsystem version is a header value,
+not a verified minimum Windows version. Runtime names identify direct DLL
+dependencies, not the compiler that built the image. Delay-loaded DLLs may
+only be needed when a particular function runs. Static libraries, transitive
+dependencies and DLLs opened dynamically with `LoadLibrary` aren't listed.
+
+Parsed PE files use the same `file`, `ok`, `errors` and nullable `target`
+fields as ELF reports. `--deny-absolute-rpath` has no effect on PE.
+
+| Fields | Meaning |
+| --- | --- |
+| `format`, `kind`, `machine`, `arch`, `bits`, `endian` | `"pe"`, `"exe"` or `"dll"`, numeric COFF machine code, architecture, 32 or 64, `"little"` |
+| `subsystem`, `subsystem_version` | Subsystem and declared major.minor string, for example `"console"` and `"6.0"` |
+| `imports`, `delay_imports` | DLL names in each import table's order, empty arrays if absent |
+| `runtimes` | Recognized imports from both tables, for example `{"family":"MSVC","library":"VCRUNTIME140.dll"}`. Families include UCRT (including `api-ms-win-crt-*`), MSVCRT, MSVC and MinGW. |
+
 ### Use with plain Cargo, CI, and maturin
 
 `cargo portable env` prepares the sysroot and wrappers and prints the
