@@ -123,9 +123,13 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     })
 }
 
-/// Clang requires MaximumDeploymentTarget even when Zig only ships Version.
+/// Zig only ships Version. Clang 20 requires MaximumDeploymentTarget, and
+/// Clang 22 also needs a recognized SDK name to infer the supported targets.
 fn darwin_sdk_settings(data: &[u8]) -> Result<Vec<u8>> {
     let mut settings: serde_json::Value = serde_json::from_slice(data)?;
+    if settings.get("CanonicalName").is_none() {
+        settings["CanonicalName"] = "macosx".into();
+    }
     if settings.get("MaximumDeploymentTarget").is_none() {
         let version = settings["Version"]
             .as_str()
@@ -543,13 +547,13 @@ mod tests {
     }
 
     #[test]
-    fn darwin_settings_fill_only_missing_maximum() {
+    fn darwin_settings_fill_only_missing_fields() {
         let settings = darwin_sdk_settings(br#"{"Version":"27.1.2"}"#).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&settings).unwrap(),
-            serde_json::json!({"Version":"27.1.2", "MaximumDeploymentTarget":"27.1.99"})
+            serde_json::json!({"Version":"27.1.2", "MaximumDeploymentTarget":"27.1.99", "CanonicalName":"macosx"})
         );
-        let upstream = br#"{"Version":"27.1","MaximumDeploymentTarget":"27.9","Other":true}"#;
+        let upstream = br#"{"Version":"27.1","MaximumDeploymentTarget":"27.9","CanonicalName":"macosx27.1","Other":true}"#;
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&darwin_sdk_settings(upstream).unwrap())
                 .unwrap(),
