@@ -7,6 +7,7 @@ pub mod audit;
 mod cc;
 mod dlltool;
 mod link;
+pub mod pe;
 mod pkg_config;
 pub mod wrapper;
 
