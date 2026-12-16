@@ -269,9 +269,10 @@ once per target and cached.
 
 Build scripts and proc macros continue to build for the host with the host's
 own toolchain, and your `RUSTFLAGS` and `.cargo/config.toml` rustflags apply
-as usual. On cross targets, `cargo-portable` also guards `pkg-config` from
-picking up host libraries unless you set target `PKG_CONFIG_*` variables
-yourself.
+as usual. For cross targets and all glibc targets, `cargo-portable` keeps
+`pkg-config` from picking up host libraries unless you configure its search
+paths yourself. Even when the Rust target matches the host, a glibc build
+uses a pinned sysroot that may lack headers for the host's libraries.
 
 Note that zig's macOS C headers are a subset of Xcode's SDK, so C crates
 that need extra macOS headers (such as `sys/syscall.h` for jemalloc) require
