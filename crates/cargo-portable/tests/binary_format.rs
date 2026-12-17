@@ -126,6 +126,71 @@ fn broken_clang_override_fails_before_exporting_wrappers() {
 
 #[cfg(feature = "embedded-clang")]
 #[test]
+fn embedded_clang_waits_for_native_wrappers() {
+    if !target_installed("wasm32-wasip1") {
+        return;
+    }
+    let tmp = TempDir::new("lazy-clang");
+    let cache = tmp.path().join("cache");
+    let mut env = Command::new(cargo_portable_bin());
+    env.current_dir(tmp.path())
+        .env_remove("CLANG")
+        .env_remove("CARGO_TARGET_DIR")
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args(["env", "--shell=sh", "--target=wasm32-wasip1", "--offline"]);
+    let out = env.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let cc = PathBuf::from(unquote_sh_value(
+        stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("export CC_wasm32_wasip1="))
+            .unwrap(),
+    ));
+    assert!(!cache.join("clang").exists());
+
+    // Exported wrappers must not rediscover the compiler in the caller's shell.
+    fs::create_dir(tmp.path().join("parts")).unwrap();
+    fs::write(tmp.path().join("parts/wasi"), []).unwrap();
+    fs::write(
+        tmp.path().join("probe.c"),
+        "#include <stddef.h>\nsize_t n;\n",
+    )
+    .unwrap();
+    let compile = |i| {
+        Command::new(&cc)
+            .current_dir(tmp.path())
+            .env("CARGO_PORTABLE_DATA", tmp.path())
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path().join("other"))
+            .env("CLANG", "missing")
+            .env("RUSTC", "missing")
+            .env("PATH", "")
+            .args(["-c", "probe.c", "-o"])
+            .arg(format!("{i}.o"))
+            .spawn()
+            .unwrap()
+    };
+    let children: Vec<_> = (0..4).map(compile).collect();
+    for (i, mut child) in children.into_iter().enumerate() {
+        assert!(child.wait().unwrap().success());
+        assert!(
+            fs::read(tmp.path().join(format!("{i}.o")))
+                .unwrap()
+                .starts_with(b"\0asm")
+        );
+    }
+    let config = cargo_portable::wrapper::Config::read(cc.parent().unwrap()).unwrap();
+    let exe = config.clang.unwrap().0;
+    assert!(exe.is_file() && exe.starts_with(cache.join("clang")));
+    let marker = exe.with_file_name("reuse-marker");
+    fs::write(&marker, []).unwrap();
+    assert_eq!(env.output().unwrap().stdout, stdout.as_bytes());
+    assert!(compile(4).wait().unwrap().success());
+    assert!(marker.exists(), "warm wrapper replaced the cache entry");
+}
+
+#[cfg(feature = "embedded-clang")]
+#[test]
 fn embedded_clang_compiles_without_a_system_compiler() {
     let tmp = TempDir::new("embedded-clang");
     let mut cmd = Command::new(cargo_portable_bin());
@@ -626,7 +691,16 @@ fn linux_glibc_headers_interp_verneed_and_build_id() {
 
         // Default build: arch, PT_INTERP, max GLIBC verneed <= 2.17, SHA-1 build-id.
         let default_dir = TempDir::new(&format!("glibc-default-{triple}"));
-        let default_bin = build_hello(spec, default_dir.path(), &[]);
+        let cache = default_dir.path().join("cache");
+        let default_bin = build_hello(
+            spec,
+            default_dir.path(),
+            &[
+                ("CLANG", ""),
+                ("CARGO_PORTABLE_CACHE_DIR", cache.to_str().unwrap()),
+            ],
+        );
+        assert!(!cache.join("clang").exists(), "pure Rust unpacked Clang");
         let bytes = fs::read(&default_bin).expect("read default ELF binary");
         let elf = ElfFile64::<Endianness>::parse(&*bytes).expect("parse default ELF");
         assert_eq!(elf.architecture(), expected_arch, "{spec}: architecture");

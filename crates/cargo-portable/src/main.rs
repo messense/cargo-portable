@@ -1201,7 +1201,7 @@ fn wrapper_root(target: &Path) -> Result<PathBuf> {
 fn cache_wrapper_root(tc: &Toolchain, targets: &[Target]) -> Result<PathBuf> {
     let clang = targets
         .first()
-        .and_then(|t| cross_sysroot::clang::find(t).ok());
+        .map_or(Ok(None), |t| cross_sysroot::clang::for_setup(t, |_, _| {}))?;
     let clang = clang.as_ref().map(|c| {
         (
             c.exe.as_path(),

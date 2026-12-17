@@ -12,9 +12,8 @@ use cross_sysroot::{Sysroot, Target, Toolchain};
 
 use crate::Tool;
 
-/// What a wrapper needs to know, written next to the links. Everything is
-/// resolved when the wrappers are created, so a compile or link runs only
-/// clang or `rust-lld`.
+/// What a wrapper needs to know, written next to the links. Setup pins the
+/// compiler, but only a native compilation needs to unpack the bundle.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub target: Target,
@@ -31,6 +30,8 @@ pub struct Config {
     /// The clang found at setup: its path, zig's builtin header directory
     /// when it is zig, and its version line.
     pub clang: Option<(PathBuf, Option<PathBuf>, String)>,
+    #[cfg(feature = "embedded-clang")]
+    pub embedded: Option<cross_sysroot::clang::Embedded>,
 }
 
 impl Config {
@@ -45,6 +46,8 @@ impl Config {
                 .flatten(),
             rust_sysroot: tc.sysroot.clone(),
             rust_lld: tc.rust_lld(),
+            #[cfg(feature = "embedded-clang")]
+            embedded: clang.and_then(|c| c.embedded.clone()),
             clang: clang
                 .and_then(|c| Some((c.exe.clone(), c.zig_builtins.clone(), c.version().ok()?))),
         }
@@ -87,6 +90,13 @@ impl Config {
                 s.push_str(&format!("clang_zig_builtins={}\n", d.display()));
             }
         }
+        #[cfg(feature = "embedded-clang")]
+        if let Some(bundle) = &self.embedded {
+            s.push_str(&format!("clang_cache={}\n", bundle.root.display()));
+            if let Some(path) = &bundle.llvm {
+                s.push_str(&format!("clang_llvm={}\n", path.display()));
+            }
+        }
         s
     }
 
@@ -123,6 +133,11 @@ impl Config {
                 .context("config has no rust_sysroot; rerun cargo portable")?
                 .into(),
             rust_lld: get("rust_lld").context("config has no rust_lld")?.into(),
+            #[cfg(feature = "embedded-clang")]
+            embedded: get("clang_cache").map(|root| cross_sysroot::clang::Embedded {
+                root: root.into(),
+                llvm: get("clang_llvm").map(PathBuf::from),
+            }),
             clang,
         })
     }
@@ -130,6 +145,10 @@ impl Config {
     /// Keep the compiler identified by this wrapper's cache key. A build script
     /// can run in a different directory from the one that resolved `$CLANG`.
     pub fn clang(&self) -> Result<Clang> {
+        #[cfg(feature = "embedded-clang")]
+        if let Some(bundle) = &self.embedded {
+            return bundle.resolve(&self.target, crate::warn_fallback);
+        }
         match &self.clang {
             Some((exe, zig, version)) => Ok(Clang::from_parts(
                 exe.clone(),

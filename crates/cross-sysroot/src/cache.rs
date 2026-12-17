@@ -24,16 +24,16 @@ pub fn root() -> Result<PathBuf> {
 
 /// Return `root/<key>`, calling `build` to create it if it does not exist.
 pub fn entry(key: &str, build: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
-    checked_entry(key, |_| Ok(()), build)
+    checked_entry(&root()?, key, |_| Ok(()), build)
 }
 
 /// Recheck an incomplete entry under the publication lock before rebuilding it.
 pub(crate) fn checked_entry(
+    root: &Path,
     key: &str,
     check: impl Fn(&Path) -> Result<()>,
     build: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<PathBuf> {
-    let root = root()?;
     let dir = root.join(key);
     if dir.is_dir() && check(&dir).is_ok() {
         return Ok(dir);

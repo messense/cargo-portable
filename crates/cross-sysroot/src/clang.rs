@@ -13,6 +13,9 @@ use crate::{Libc, Target, cache, data, libcxx::Pack};
 /// A clang driver: a stock clang, or zig's bundled one run as `zig clang`.
 pub struct Clang {
     pub exe: PathBuf,
+    /// Only present for wrapper setup. Resolve before running the driver.
+    #[cfg(feature = "embedded-clang")]
+    pub embedded: Option<Embedded>,
     /// For zig, `<zig lib dir>/include`: clang's builtin headers
     /// (`stddef.h`, `stdarg.h`, the intrinsics), which `zig clang` cannot
     /// find on its own because zig has no clang resource directory.
@@ -43,6 +46,8 @@ impl Clang {
     ) -> Self {
         Self {
             exe,
+            #[cfg(feature = "embedded-clang")]
+            embedded: None,
             zig_builtins,
             version: version.map(OnceLock::from).unwrap_or_default(),
         }
@@ -243,7 +248,7 @@ fn target_flags_for(
 // link private to this driver: loader environment variables also affect child
 // tools such as rust-lld, which may need a different library.
 #[cfg(feature = "embedded-clang")]
-fn shared_llvm() -> Result<Option<(PathBuf, &'static str)>> {
+fn shared_llvm() -> Result<Option<PathBuf>> {
     use crate::toolchain::{Toolchain, output};
 
     if !cfg!(any(
@@ -277,7 +282,7 @@ fn shared_llvm() -> Result<Option<(PathBuf, &'static str)>> {
         let resolved = path
             .canonicalize()
             .with_context(|| format!("cannot resolve {}", path.display()))?;
-        return Ok(Some((resolved, name)));
+        return Ok(Some(resolved));
     }
     let path = std::fs::read_dir(&lib)?
         .filter_map(Result::ok)
@@ -288,7 +293,7 @@ fn shared_llvm() -> Result<Option<(PathBuf, &'static str)>> {
         })
         .with_context(|| format!("no Rust LLVM 23.1 library in {}", lib.display()))?
         .path();
-    Ok(Some((path.canonicalize()?, "libLLVM.so.23.1")))
+    Ok(Some(path.canonicalize()?))
 }
 
 /// Resource directory version of the bundled driver for this host.
@@ -342,15 +347,48 @@ fn check_archive() -> Result<()> {
 /// Extract the bundled driver and builtin headers once per archive and LLVM path.
 #[cfg(feature = "embedded-clang")]
 pub fn embedded() -> Result<PathBuf> {
-    let key = concat!("clang/", env!("CLANG_ARCHIVE_HASH"));
-    let llvm = shared_llvm()?;
-    let key = match &llvm {
-        Some((path, _)) => format!("{key}-{}", cache::hash(path.as_os_str().as_encoded_bytes())),
-        None => key.to_owned(),
+    Embedded::detect()?.extract()
+}
+
+/// Freeze the cache location and Rust LLVM at setup, even for wrappers
+/// exported into a different shell with no rustc on PATH.
+#[cfg(feature = "embedded-clang")]
+#[derive(Clone, Debug)]
+pub struct Embedded {
+    pub root: PathBuf,
+    pub llvm: Option<PathBuf>,
+}
+
+#[cfg(feature = "embedded-clang")]
+impl Embedded {
+    fn detect() -> Result<Self> {
+        Ok(Self {
+            root: cache::root()?,
+            llvm: shared_llvm()?,
+        })
+    }
+
+    fn key(&self) -> String {
+        let key = concat!("clang/", env!("CLANG_ARCHIVE_HASH"));
+        match &self.llvm {
+            Some(path) => format!("{key}-{}", cache::hash(path.as_os_str().as_encoded_bytes())),
+            None => key.to_owned(),
+        }
+    }
+
+    const EXE: &str = if cfg!(windows) {
+        "bin/clang.exe"
+    } else {
+        "bin/clang"
     };
-    let exe = format!("bin/clang{}", std::env::consts::EXE_SUFFIX);
-    let check = |dir: &Path| {
-        anyhow::ensure!(dir.join(&exe).is_file(), "missing {exe}");
+    const LLVM: &str = if cfg!(target_os = "macos") {
+        "lib/libLLVM.dylib"
+    } else {
+        "lib/libLLVM.so.23.1"
+    };
+
+    fn check(&self, dir: &Path) -> Result<()> {
+        anyhow::ensure!(dir.join(Self::EXE).is_file(), "missing {}", Self::EXE);
         let include = dir.join(format!("lib/clang/{EMBEDDED_MAJOR}/include"));
         for header in ["stddef.h", "stdarg.h"] {
             anyhow::ensure!(
@@ -358,23 +396,58 @@ pub fn embedded() -> Result<PathBuf> {
                 "missing Clang builtin {header}"
             );
         }
-        if let Some((path, name)) = &llvm {
+        if let Some(path) = &self.llvm {
             anyhow::ensure!(
-                std::fs::read_link(dir.join("lib").join(name))? == *path,
+                std::fs::read_link(dir.join(Self::LLVM))? == *path,
                 "wrong LLVM link"
             );
         }
         Ok(())
-    };
-    let dir = cache::checked_entry(&key, check, |out| {
-        archive().unpack(out)?;
-        #[cfg(unix)]
-        if let Some((path, name)) = &llvm {
-            std::os::unix::fs::symlink(path, out.join("lib").join(name))?;
-        }
-        Ok(())
-    })?;
-    Ok(std::path::absolute(dir)?.join(exe))
+    }
+
+    fn extract(&self) -> Result<PathBuf> {
+        let dir = cache::checked_entry(
+            &self.root,
+            &self.key(),
+            |dir| self.check(dir),
+            |out| {
+                archive().unpack(out)?;
+                #[cfg(unix)]
+                if let Some(path) = &self.llvm {
+                    std::os::unix::fs::symlink(path, out.join(Self::LLVM))?;
+                }
+                std::fs::write(out.join("version"), probe(&out.join(Self::EXE))?)?;
+                Ok(())
+            },
+        )?;
+        Ok(dir.join(Self::EXE))
+    }
+
+    /// Old entries predate the version file. Probe those in place.
+    pub fn resolve(
+        &self,
+        target: &Target,
+        on_fallback: impl FnOnce(&anyhow::Error, &Path),
+    ) -> Result<Clang> {
+        self.extract()
+            .and_then(|exe| {
+                let version = std::fs::read_to_string(self.root.join(self.key()).join("version"))
+                    .or_else(|_| probe(&exe))?;
+                Ok(Clang::from_parts(exe, None, Some(version)))
+            })
+            .or_else(|err| fallback(target, err, on_fallback))
+    }
+}
+
+#[cfg(feature = "embedded-clang")]
+fn probe(exe: &Path) -> Result<String> {
+    let version =
+        crate::toolchain::output(Command::new(exe).env("LD_BIND_NOW", "1").arg("--version"))?;
+    Ok(version
+        .lines()
+        .next()
+        .context("empty clang version")?
+        .to_owned())
 }
 
 fn configured(target: &Target) -> Result<Option<Clang>> {
@@ -421,39 +494,64 @@ pub fn find_read_only(
 
 /// Prefer `$CLANG`, then the embedded driver, then system clang or zig.
 pub fn find(target: &Target) -> Result<Clang> {
-    match configured(target)? {
-        Some(clang) => Ok(clang),
-        None => automatic(target, |_, _| {}),
+    if let Some(clang) = configured(target)? {
+        return Ok(clang);
     }
-}
-
-/// A missing compiler is fine for Rust-only builds, but an explicit override
-/// must work. Report fallback at setup, not in every compiler wrapper.
-pub fn for_setup(
-    target: &Target,
-    on_fallback: impl FnOnce(&anyhow::Error, &Path),
-) -> Result<Option<Clang>> {
-    Ok(configured(target)?.or_else(|| automatic(target, on_fallback).ok()))
-}
-
-fn automatic(target: &Target, _on_fallback: impl FnOnce(&anyhow::Error, &Path)) -> Result<Clang> {
     #[cfg(feature = "embedded-clang")]
     return embedded()
         .and_then(|exe| {
-            let version = crate::toolchain::output(
-                Command::new(&exe).env("LD_BIND_NOW", "1").arg("--version"),
-            )?;
-            let line = version.lines().next().context("empty clang version")?;
-            Ok(Clang::from_parts(exe, None, Some(line.to_owned())))
+            let version = probe(&exe)?;
+            Ok(Clang::from_parts(exe, None, Some(version)))
         })
-        .or_else(|err| {
-            let clang = find_system(target)
-                .with_context(|| format!("embedded clang unavailable: {err:#}"))?;
-            _on_fallback(&err, &clang.exe);
-            Ok(clang)
-        });
+        .or_else(|err| fallback(target, err, |_, _| {}));
     #[cfg(not(feature = "embedded-clang"))]
     find_system(target)
+}
+
+/// A missing compiler is fine for Rust-only builds, but an explicit override
+/// must work. Pin the bundle without unpacking it. Check an existing driver
+/// once here so a loader failure does not surprise every compiler wrapper.
+pub fn for_setup(
+    target: &Target,
+    _on_fallback: impl FnOnce(&anyhow::Error, &Path),
+) -> Result<Option<Clang>> {
+    if let Some(clang) = configured(target)? {
+        return Ok(Some(clang));
+    }
+    #[cfg(feature = "embedded-clang")]
+    let compiler = Embedded::detect()
+        .and_then(|bundle| {
+            let dir = bundle.root.join(bundle.key());
+            let exe = dir.join(Embedded::EXE);
+            if bundle.check(&dir).is_ok() {
+                probe(&exe)?;
+            }
+            // Stable across cold and warm builds. Bindgen only needs the major;
+            // libc++ gets the actual version from the extracted driver.
+            let mut clang = Clang::from_parts(
+                exe,
+                None,
+                Some(format!("clang version {EMBEDDED_MAJOR} (embedded)")),
+            );
+            clang.embedded = Some(bundle);
+            Ok(clang)
+        })
+        .or_else(|err| fallback(target, err, _on_fallback));
+    #[cfg(not(feature = "embedded-clang"))]
+    let compiler = find_system(target);
+    Ok(compiler.ok())
+}
+
+#[cfg(feature = "embedded-clang")]
+fn fallback(
+    target: &Target,
+    err: anyhow::Error,
+    warn: impl FnOnce(&anyhow::Error, &Path),
+) -> Result<Clang> {
+    let clang =
+        find_system(target).with_context(|| format!("embedded clang unavailable: {err:#}"))?;
+    warn(&err, &clang.exe);
+    Ok(clang)
 }
 
 fn find_system(target: &Target) -> Result<Clang> {

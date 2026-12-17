@@ -966,6 +966,8 @@ mod tests {
             rust_sysroot: dir.clone(),
             rust_lld: rust_lld.clone(),
             clang: None,
+            #[cfg(feature = "embedded-clang")]
+            embedded: None,
         };
         let os = |v: &[&str]| -> Vec<OsString> { v.iter().map(OsString::from).collect() };
         let args_of = |cmd: &Command| -> Vec<String> {

@@ -157,12 +157,14 @@ pub fn run_cc(tc: &Toolchain, target: &Target, args: Vec<OsString>, cxx: bool) -
 }
 
 fn setup_clang(target: &Target) -> Result<Option<cross_sysroot::clang::Clang>> {
-    cross_sysroot::clang::for_setup(target, |err, path| {
-        eprintln!(
-            "warning: embedded clang unavailable: {err:#}; falling back to {}",
-            path.display()
-        );
-    })
+    cross_sysroot::clang::for_setup(target, warn_fallback)
+}
+
+fn warn_fallback(err: &anyhow::Error, path: &Path) {
+    eprintln!(
+        "warning: embedded clang unavailable: {err:#}; falling back to {}",
+        path.display()
+    );
 }
 
 /// Like [`run_cc`], with an optional target dependency installation.

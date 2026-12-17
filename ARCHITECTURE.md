@@ -46,7 +46,12 @@ Each directory contains:
   `ar_archive_writer` writes the import library as `llvm-dlltool` does.
 - A `config` file storing the resolved target spec, sysroot path, user
   `SDKROOT` (if any), `rust_sysroot`, `rust_lld` path, and resolved `clang`
-  path, zig builtins path, and version line.
+  path, zig builtins path, and version line. For embedded Clang, setup pins
+  the archive-specific executable path, cache root and shared Rust LLVM path
+  without unpacking the driver. The first native wrapper extracts and probes
+  it under the cache lock, publishing its exact version alongside the driver.
+  The wrapper key uses the bundled major and archive identity so extraction
+  does not change Cargo's compiler path on the next build.
 - A `toolchain.cmake` file for `env --cmake`.
 
 `cargo portable install` builds outside the current project, so its
