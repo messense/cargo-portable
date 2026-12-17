@@ -3,6 +3,10 @@
 #include <string>
 #include <sstream>
 #include <thread>
+#ifdef EXPECT_CLANG
+static_assert(__clang_major__ == EXPECT_CLANG, "unexpected Clang version");
+static_assert(_MSVC_STL_UPDATE == 202604L, "expected the 14.51 STL");
+#endif
 static thread_local std::string tls = "tls";
 // compiler-rt helpers that cargo-portable supplies on glibc targets. sse2 is
 // only reported once __cpu_indicator_init has run as a constructor.

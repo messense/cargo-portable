@@ -20,6 +20,50 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Test the default STL headers, not the fetched CRT: the other headers,
+  # import libraries and runtime come from the licensed Windows runner.
+  msvc-stl:
+    runs-on: windows-2025-vs2026
+    permissions:
+      contents: read
+      attestations: read
+    strategy:
+      fail-fast: false
+      matrix:
+        clang: [20, 22]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: microsoft/STL
+          ref: edd1486e5fe753616b6fd3695da96f352b4092d2 # msvc-build-tools-14.51
+          sparse-checkout: stl/inc
+          path: .cache/STL
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Map the runner's VS 2026 toolset with the 14.51 STL
+        shell: pwsh
+        run: ./scripts/ci-msvc-sdk.ps1 -Toolset '14.5?' -Stl .cache/STL/stl/inc
+      - name: Build with system Clang discovery
+        if: matrix.clang == 20
+        run: cargo build --release --locked
+      - name: Build with the verified Windows release bundle
+        if: matrix.clang == 22
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/.cache/clang.tar.xz
+        run: |
+          bash scripts/download-clang.sh x86_64-pc-windows-msvc
+          cargo build --release --locked --features embedded-clang,self-update
+      - name: Compile and run the C++ fixture on Windows
+        env:
+          CXXFLAGS_x86_64_pc_windows_msvc: -DEXPECT_CLANG=${{ matrix.clang }}
+        run: |
+          export PATH="$PWD/target/release:$PATH"
+          cd tests/fixtures/cpptest
+          output=$(cargo portable run --locked --release --target x86_64-pc-windows-msvc)
+          echo "$output"
+          [[ $output == 'from C++: map=2 caught=1 thread_tls=3 rt=1' ]]
+
   beta-llvm:
     runs-on: ubuntu-24.04
     steps:
