@@ -682,6 +682,28 @@ fn linux_glibc_headers_interp_verneed_and_build_id() {
             Some("/custom/ld.so"),
             "{spec}: custom PT_INTERP"
         );
+        let (ok, _, stderr) = audit(spec, &custom_bin);
+        assert!(
+            !ok && stderr.contains("/custom/ld.so") && stderr.contains(expected_interp),
+            "{stderr}"
+        );
+
+        // A parser that blindly drops the last byte would accept this loader.
+        let endian = elf.endian();
+        let interp = elf
+            .elf_program_headers()
+            .iter()
+            .find(|ph| ph.p_type(endian) == elf::PT_INTERP)
+            .unwrap();
+        let end = (interp.p_offset(endian) + interp.p_filesz(endian)) as usize;
+        let mut malformed = bytes;
+        malformed[end - 1] = b'x';
+        fs::write(&custom_bin, malformed).unwrap();
+        let (ok, _, stderr) = audit(spec, &custom_bin);
+        assert!(
+            !ok && stderr.contains("invalid ELF interpreter"),
+            "{stderr}"
+        );
     }
 
     if checked == 0 {
@@ -773,11 +795,26 @@ fn audit_recursive_elf() {
     build("libbridge.so", "int old(void) { return 0; }", &["-shared"]);
     fs::copy(host.join("libbridge.so"), host.join("libleaf.so")).unwrap();
     let app = root.join("bin/app");
+    let interp = "--dynamic-linker=/lib/ld-linux-aarch64.so.1";
+    for flags in [vec![], vec!["-pie"]] {
+        build("root/bin/app", "int _start(void) { return 0; }", &flags);
+        assert!(audit(pin, &app).0, "static {flags:?}");
+        let mut dynamic = flags;
+        dynamic.push("libbridge.so");
+        build(
+            "root/bin/app",
+            "extern int old(void); int _start(void) { return old(); }",
+            &dynamic,
+        );
+        let (ok, _, stderr) = audit(pin, &app);
+        assert!(!ok && stderr.contains("interpreter is missing"), "{stderr}");
+    }
     let link = |tags: &str| {
         build(
             "root/bin/app",
             "extern int old(void); int _start(void) { return old(); }",
             &[
+                interp,
                 tags,
                 "-rpath",
                 "${ORIGIN}/../private",
@@ -870,7 +907,7 @@ fn audit_recursive_elf() {
     build(
         "root/bin/app",
         "extern int old(void); int _start(void) { return old(); }",
-        &[absolute.to_str().unwrap()],
+        &[interp, absolute.to_str().unwrap()],
     );
     let out = run(pin, true);
     assert!(!out.status.success());

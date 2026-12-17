@@ -30,6 +30,7 @@ To warm a cache without network access from pre-downloaded assets, run `cargo po
 
 - Set `CARGO_PORTABLE_DATA` to a directory containing the pinned header pack `.tar.xz` parts (or unpacked part directories). Pinned tarballs populate the same cache as online downloads. Keep `CARGO_PORTABLE_DATA` set when using custom or unpacked header packs.
 - Set `CARGO_PORTABLE_RUST_MINGW` to a local `rust-mingw-*.tar.xz` tarball for `windows-gnu` or `windows-gnullvm` targets.
+- For `i686-pc-windows-gnu`, use [rust-mingw 1.99.0](https://static.rust-lang.org/dist/rust-mingw-1.99.0-i686-pc-windows-gnu.tar.xz) and set `CARGO_PORTABLE_I686_RUST_STD` to the local [rust-std 1.99.0 archive](https://static.rust-lang.org/dist/rust-std-1.99.0-i686-pc-windows-gnu.tar.xz). It supplies the 32-bit `crt2.o` and `dllcrt2.o` missing from the MinGW archive. Keep your active Rust toolchain and install its i686 target as usual.
 - To serve header packs from an internal mirror, set `CARGO_PORTABLE_DATA_URL` to one or more comma-separated base URLs. Pinned SHA-256 verification still runs against each mirror, falling back to the next URL on mismatch. Set `CARGO_PORTABLE_DATA_UNVERIFIED=1` only when hosting a custom modified header pack.
 
 ## Managing the cache

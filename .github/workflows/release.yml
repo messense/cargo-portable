@@ -207,6 +207,11 @@ jobs:
             export RUSTC="$(rustup run --install 1.100.1 rustc --print sysroot)/bin/rustc"
           fi
           echo '#include <stddef.h>' | target/${{ matrix.targets[0] }}/dist/cargo-portable clang --target=aarch64-linux-musl -ffreestanding -x c -c - -o probe.o
+      - name: Run packaged Clang on stable and exercise older Rust fallback
+        if: matrix.targets[0] == 'x86_64-unknown-linux-gnu'
+        run: |
+          rustup toolchain install stable 1.96.0 --profile minimal
+          bash scripts/check-release-clang.sh target/distrib/cargo-portable-x86_64-unknown-linux-gnu.tar.xz
       - name: Test embedded compiler discovery and cache handling
         if: matrix.targets[0] == 'x86_64-unknown-linux-gnu'
         env:

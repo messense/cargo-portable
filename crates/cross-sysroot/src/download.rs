@@ -164,14 +164,21 @@ pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()>
 /// standard library are x86_64 objects; take them from 1.99's instead,
 /// which matches the rust-mingw used for this target.
 fn i686_crt_objects(triple: &str, out: &Path) -> Result<()> {
-    if offline() {
+    let data = if let Some(path) = std::env::var_os("CARGO_PORTABLE_I686_RUST_STD") {
+        fs::read(&path).with_context(|| format!("failed to read {}", Path::new(&path).display()))?
+    } else if offline() {
         bail!(
-            "missing rust-std 1.99.0 CRT objects offline; run `cargo portable prepare --target {triple}` online"
+            "missing CRT objects offline; set CARGO_PORTABLE_I686_RUST_STD to rust-std-1.99.0-{triple}.tar.xz or run `cargo portable prepare --target {triple}` online"
         );
+    } else {
+        fetch(&format!(
+            "https://static.rust-lang.org/dist/rust-std-1.99.0-{triple}.tar.xz"
+        ))?
+    };
+    let digest = crate::data::hex_sha256(&data);
+    if digest != "8c3f4dd0743b8f092651fac16d00a64c6f06ea9420355099e0f52954cc1a61c2" {
+        bail!("unexpected SHA-256 {digest} for rust-std-1.99.0-{triple}.tar.xz");
     }
-    let data = fetch_checked(&format!(
-        "https://static.rust-lang.org/dist/rust-std-1.99.0-{triple}.tar.xz"
-    ))?;
     let dir = Path::new(&format!(
         "rust-std-{triple}/lib/rustlib/{triple}/lib/self-contained"
     ))

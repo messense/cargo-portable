@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use anyhow::{Context, Result, bail};
-use goblin::elf::{Elf, header};
+use goblin::elf::{Elf, header, program_header::PT_INTERP};
 use serde_json::{Value, json};
 
 use crate::{GlibcVersion, Libc, Target};
@@ -19,6 +19,7 @@ pub struct Audit {
     pub is_64: bool,
     pub little_endian: bool,
     pub interpreter: Option<String>,
+    requires_interpreter: bool,
     /// `DT_NEEDED` entries in order.
     pub needed: Vec<String>,
     /// Colon-separated search paths split into entries, in loader order.
@@ -56,6 +57,24 @@ impl Audit {
             bail!("not an ELF file; audit reads Linux ELF binaries and shared libraries");
         }
         let elf = Elf::parse(bytes).context("failed to parse ELF")?;
+        let mut interpreter = None;
+        for ph in elf
+            .program_headers
+            .iter()
+            .filter(|ph| ph.p_type == PT_INTERP)
+        {
+            if interpreter.is_some() {
+                bail!("multiple ELF interpreter segments (PT_INTERP)");
+            }
+            let path = bytes.get(ph.file_range()).and_then(|data| {
+                let path = std::ffi::CStr::from_bytes_until_nul(data).ok()?;
+                path.to_str().ok().filter(|s| !s.is_empty())
+            });
+            interpreter = Some(
+                path.context("invalid ELF interpreter (PT_INTERP)")?
+                    .to_owned(),
+            );
+        }
         let str_at = |offset| elf.dynstrtab.get_at(offset).unwrap_or("").to_string();
 
         // Join version needs to imported symbols by version index (vna_other).
@@ -121,7 +140,10 @@ impl Audit {
             arch: elf_arch(elf.header.e_machine, elf.is_64),
             is_64: elf.is_64,
             little_endian: elf.little_endian,
-            interpreter: elf.interpreter.map(str::to_string),
+            interpreter,
+            // Goblin distinguishes PIE from shared objects using DF_1_PIE.
+            // Static PIE can have a dynamic section without needing a loader.
+            requires_interpreter: !elf.is_lib && !elf.libraries.is_empty(),
             needed: elf.libraries.iter().map(|s| s.to_string()).collect(),
             rpath: paths(&elf.rpaths),
             runpath: paths(&elf.runpaths),
@@ -154,14 +176,23 @@ impl Audit {
         self.glibc.last()
     }
 
-    /// Check the file against a `*-linux-gnu*` target: the architecture must
-    /// match and no glibc requirement may exceed the target's version.
+    /// Check the file against a `*-linux-gnu*` target: the architecture
+    /// and interpreter must match and no glibc requirement may exceed the pin.
     /// Returns the requirements that exceed it.
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
         let Libc::Glibc(pin) = target.libc else {
             bail!("ELF audit requires a *-linux-gnu[.<glibc version>] target, not `{target}`");
         };
         self.check_arch(target)?;
+        if self.requires_interpreter || self.interpreter.is_some() {
+            let expected = cross_sysroot::glibc::ldso(target)?;
+            if self.interpreter.as_deref() != Some(expected) {
+                bail!(
+                    "ELF interpreter is {}, expected {expected} for `{target}`",
+                    self.interpreter.as_deref().unwrap_or("missing")
+                );
+            }
+        }
         Ok(self.glibc.iter().filter(|r| r.glibc > pin).collect())
     }
 

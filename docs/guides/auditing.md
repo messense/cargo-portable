@@ -29,6 +29,8 @@ $ cargo portable audit --target aarch64-unknown-linux-gnu.2.28 target/aarch64-un
 cargo-portable: error: target/aarch64-unknown-linux-gnu/release/hello needs a newer glibc than aarch64-unknown-linux-gnu.2.28
 ```
 
+`--target` also checks `PT_INTERP` against the standard loader path for the target, such as `/lib64/ld-linux-x86-64.so.2` on x86-64. Executables and position-independent executables marked `DF_1_PIE` with `DT_NEEDED` dependencies must name a loader. Static binaries (including static PIE) and shared libraries can omit it. To inspect a custom loader path without enforcing the standard path, omit `--target`. A matching path alone does not prove the loader is installed or the program runs.
+
 Without a version suffix, `--target` checks against the oldest glibc Rust supports on that architecture, matching builds. Binaries linked with `-z pack-relative-relocs` require `GLIBC_ABI_DT_RELR`, which glibc 2.36 introduced, and `audit` counts that requirement as glibc 2.36.
 
 `audit` also lists imported `GLIBCXX_*`, `CXXABI_*`, and `GCC_*` symbol versions and the libraries that provide them. Those versions do not count toward the glibc pin.

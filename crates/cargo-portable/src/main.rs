@@ -196,8 +196,9 @@ Stage the input under that root to use its $ORIGIN search paths.
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
 For *-apple-darwin[.<version>], require the requested slice (both for
 universal2) and check its deployment minimum against any explicit version.
-For Linux GNU, check architecture and list symbols requiring newer glibc
-than the target's version (2.17 on most targets without a suffix).
+For Linux GNU, check architecture and the target's standard interpreter path,
+and list symbols requiring newer glibc than the target's version (2.17 on
+most targets without a suffix).
 For Windows, check format and architecture. PE imports do not establish
 a compiler or minimum Windows version. Files are only read, never executed.
 ";

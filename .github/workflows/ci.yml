@@ -259,6 +259,24 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends clang-16
           cargo fetch --locked --manifest-path tests/fixtures/cpptest/Cargo.toml
           scripts/check-offline.sh
+      - name: Prepare i686 Windows GNU offline from local Rust archives
+        if: matrix.host == 'linux-1'
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          export CARGO_PORTABLE_CACHE_DIR="$work/cache"
+          target=i686-pc-windows-gnu
+          for component in rust-mingw rust-std; do
+            file=$component-1.99.0-$target.tar.xz
+            curl -fsSL --retry 3 "https://static.rust-lang.org/dist/$file" -o "$work/$file"
+          done
+          echo "a6855eebcb2b8550a27d7cde8ea03f7447326f9fdd0b51905241663cf3f06fcf  $work/rust-mingw-1.99.0-$target.tar.xz" | sha256sum -c -
+          CARGO_PORTABLE_RUST_MINGW="$work/rust-mingw-1.99.0-$target.tar.xz" \
+          CARGO_PORTABLE_I686_RUST_STD="$work/rust-std-1.99.0-$target.tar.xz" \
+            target/release/cargo-portable prepare --offline --target "$target"
+          unset CARGO_PORTABLE_DATA
+          target/release/cargo-portable build --offline --locked --target "$target" \
+            --manifest-path tests/fixtures/hello/Cargo.toml --target-dir "$work/build"
       - name: Cross-link MSVC executables with resources without the Microsoft SDK
         if: matrix.host == 'linux-1'
         run: |

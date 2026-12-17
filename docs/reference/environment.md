@@ -12,6 +12,7 @@
 | `CARGO_PORTABLE_DATA_URL` | One or more comma-separated base URLs tried in order when downloading header pack parts. Pinned SHA-256 verification still runs, and a mismatch falls back to the next mirror. |
 | `CARGO_PORTABLE_DATA_UNVERIFIED` | Set to `1` to disable SHA-256 verification when hosting a custom header pack through `CARGO_PORTABLE_DATA_URL`. |
 | `CARGO_PORTABLE_GXX` | Select [libstdc++](../guides/c-and-cpp.md#using-gccs-libstdc-on-gnulinux) on GNU/Linux. Set to the target G++ executable that provides the headers and static archive. |
+| `CARGO_PORTABLE_I686_RUST_STD` | Path to `rust-std-1.99.0-i686-pc-windows-gnu.tar.xz` for the 32-bit Windows GNU startup objects. The pinned SHA-256 applies to both local and downloaded archives. |
 | `CARGO_PORTABLE_MSVC_SDK` | Path to a Visual C++ runtime and Windows SDK in `xwin splat` layout for `*-pc-windows-msvc`, used instead of the SDK downloaded by `fetch-msvc-sdk`. |
 | `CARGO_PORTABLE_RUST_MINGW` | Path to a local `rust-mingw-*.tar.xz` tarball instead of downloading from `static.rust-lang.org`. |
 | `CARGO_PORTABLE_VERBOSE` | When non-empty, print every `rust-lld` command line to stderr. |

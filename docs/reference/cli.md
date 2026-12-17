@@ -103,7 +103,7 @@ cargo portable prepare --target <spec> [--target <spec> ...] [--cxx] [--offline]
 | --- | --- |
 | `--target <spec>` | Target spec to prepare. Repeat for multiple targets. |
 | `--cxx` | Also download `libc++` sources and build `libc++` and `libc++abi` for each target. |
-| `--offline` | Prepare using local inputs only (`CARGO_PORTABLE_DATA`, `CARGO_PORTABLE_RUST_MINGW`) without network requests. |
+| `--offline` | Prepare using [local inputs](../guides/offline-and-cache.md#offline-and-frozen-builds) only (`CARGO_PORTABLE_DATA`, `CARGO_PORTABLE_RUST_MINGW`, `CARGO_PORTABLE_I686_RUST_STD`) without network requests. |
 
 ## `cargo portable cache`
 
@@ -130,7 +130,7 @@ cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <ro
 
 | Option | Description |
 | --- | --- |
-| `--target <spec>` | Validate architecture and glibc version (ELF), architecture slices and deployment minimum (Mach-O), or format and architecture (PE). |
+| `--target <spec>` | Validate architecture, interpreter and glibc version (ELF), architecture slices and deployment minimum (Mach-O), or format and architecture (PE). |
 | `--deny-absolute-rpath` | Fail if any ELF `DT_RPATH`/`DT_RUNPATH` or Mach-O `LC_RPATH` entry starts with `/`. No effect on PE. |
 | `--recursive` | Traverse ELF `DT_NEEDED` libraries breadth-first inside `--sysroot`. Requires `--sysroot` and a Linux GNU `--target`. |
 | `--sysroot <root>` | Staged target root filesystem containing real runtime libraries for `--recursive`. |
