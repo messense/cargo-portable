@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::{Libc, Target, cache, data, libcxx::Pack};
 
@@ -237,7 +237,6 @@ fn target_flags_for(
 #[cfg(feature = "embedded-clang")]
 fn shared_llvm() -> Result<Option<(PathBuf, &'static str)>> {
     use crate::toolchain::{Toolchain, output};
-    use anyhow::Context;
 
     if !cfg!(any(
         target_os = "macos",
@@ -287,11 +286,29 @@ pub fn embedded() -> Result<PathBuf> {
         None => key.to_owned(),
     };
     let exe = format!("bin/clang{}", std::env::consts::EXE_SUFFIX);
-    let dir = cache::entry(&key, |out| {
+    let check = |dir: &Path| {
+        anyhow::ensure!(dir.join(&exe).is_file(), "missing {exe}");
+        let major = if llvm.is_some() { 23 } else { 22 };
+        let include = dir.join(format!("lib/clang/{major}/include"));
+        for header in ["stddef.h", "stdarg.h"] {
+            anyhow::ensure!(
+                include.join(header).is_file(),
+                "missing Clang builtin {header}"
+            );
+        }
+        if let Some((path, name)) = &llvm {
+            anyhow::ensure!(
+                std::fs::read_link(dir.join("lib").join(name))? == *path,
+                "wrong LLVM link"
+            );
+        }
+        Ok(())
+    };
+    let dir = cache::checked_entry(&key, check, |out| {
         let bytes = include_bytes!(env!("CLANG_ARCHIVE"));
         tar::Archive::new(lzma_rust2::XzReader::new(&bytes[..], false)).unpack(out)?;
         #[cfg(unix)]
-        if let Some((path, name)) = llvm {
+        if let Some((path, name)) = &llvm {
             std::os::unix::fs::symlink(path, out.join("lib").join(name))?;
         }
         Ok(())
@@ -299,40 +316,56 @@ pub fn embedded() -> Result<PathBuf> {
     Ok(std::path::absolute(dir)?.join(exe))
 }
 
-fn configured() -> Option<PathBuf> {
-    std::env::var_os("CLANG")
-        .filter(|c| !c.is_empty())
-        .map(PathBuf::from)
+fn configured() -> Result<Option<Clang>> {
+    let Some(value) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) else {
+        return Ok(None);
+    };
+    let mut path = PathBuf::from(value);
+    if path.is_relative() && path.components().count() > 1 {
+        path = std::path::absolute(path)?;
+    }
+    let clang = Clang::new(path.clone()).with_context(|| format!("CLANG={}", path.display()))?;
+    clang
+        .version()
+        .with_context(|| format!("CLANG={}", path.display()))?;
+    Ok(Some(clang))
 }
 
 /// Inspect discovery without extracting the bundled driver. `None` means the
 /// bundle's prerequisites are present, but the driver hasn't been tested.
 pub fn find_read_only(target: &Target) -> Result<Option<Clang>> {
-    if let Some(path) = configured() {
-        return Clang::new(path).map(Some);
+    if let Some(clang) = configured()? {
+        return Ok(Some(clang));
     }
     #[cfg(feature = "embedded-clang")]
-    if shared_llvm().is_ok() {
-        return Ok(None);
+    match shared_llvm() {
+        Ok(_) => Ok(None),
+        Err(err) => find_system(target)
+            .map(Some)
+            .with_context(|| format!("embedded clang unavailable: {err:#}")),
     }
+    #[cfg(not(feature = "embedded-clang"))]
     find_system(target).map(Some)
 }
 
 /// Prefer `$CLANG`, then the embedded driver, then system clang or zig.
 pub fn find(target: &Target) -> Result<Clang> {
-    if let Some(path) = configured() {
-        return Clang::new(path);
+    if let Some(clang) = configured()? {
+        return Ok(clang);
     }
     #[cfg(feature = "embedded-clang")]
-    if let Ok(exe) = embedded()
-        // Even a warm entry can lose its driver or its compatible libLLVM.
-        && let Ok(version) = crate::toolchain::output(
-            Command::new(&exe).env("LD_BIND_NOW", "1").arg("--version"),
-        )
-        && let Some(line) = version.lines().next()
-    {
-        return Ok(Clang::from_parts(exe, None, Some(line.to_owned())));
-    }
+    return embedded()
+        .and_then(|exe| {
+            let version = crate::toolchain::output(
+                Command::new(&exe).env("LD_BIND_NOW", "1").arg("--version"),
+            )?;
+            let line = version.lines().next().context("empty clang version")?;
+            Ok(Clang::from_parts(exe, None, Some(line.to_owned())))
+        })
+        .or_else(|err| {
+            find_system(target).with_context(|| format!("embedded clang unavailable: {err:#}"))
+        });
+    #[cfg(not(feature = "embedded-clang"))]
     find_system(target)
 }
 

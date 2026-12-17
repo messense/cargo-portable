@@ -27,8 +27,11 @@ If you used the shell or PowerShell installer above, run:
 ```sh
 cargo portable self update --dry-run  # Check for a newer stable release
 cargo portable self update            # Install it
-cargo portable self update --version 0.5.1  # Select a release, including a downgrade
 ```
+
+Use `cargo portable self update --version <version>` to select a specific release, including a downgrade. Releases through 0.6.0 lack `self update`. To upgrade again from one of those versions, rerun the installer above.
+
+If an interrupted Windows update leaves `cargo-portable.exe` missing, rename `cargo-portable.previous.exe` in the same directory back to `cargo-portable.exe`. If the executable and receipt versions disagree, rerun the installer.
 
 `cargo-portable self update` works without Cargo. It checks the install receipt against the running executable's path and version, verifies the release archive's SHA-256 checksum, and runs the new binary with `--version` before replacing the old one. It leaves `PATH` unchanged. A receipt cannot distinguish a same-version replacement at the same path.
 

@@ -142,14 +142,6 @@ fn embedded_clang_compiles_without_a_system_compiler() {
     let bytes = fs::read(tmp.path().join("probe.o")).unwrap();
     let obj = ElfFile64::<LittleEndian>::parse(&*bytes).unwrap();
     assert_eq!(obj.architecture(), Architecture::Aarch64);
-    assert!(
-        !cmd.arg("-invalid-option")
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-
     let cache = |op: &str, success: bool| {
         let out = Command::new(cargo_portable_bin())
             .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
@@ -170,17 +162,43 @@ fn embedded_clang_compiles_without_a_system_compiler() {
     )
     .unwrap();
     cache("verify", false);
+    assert!(cmd.output().unwrap().status.success());
+    cache("verify", true);
+    let major = if cfg!(any(
+        target_os = "macos",
+        all(target_os = "linux", target_env = "gnu")
+    )) {
+        23
+    } else {
+        22
+    };
+    fs::remove_file(entry.join(format!("lib/clang/{major}/include/stdarg.h"))).unwrap();
+    assert!(cmd.output().unwrap().status.success());
+    cache("verify", true);
+    assert!(
+        !cmd.arg("-invalid-option")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 
     #[cfg(unix)]
     if target_installed("wasm32-wasip1") {
         use std::os::unix::fs::PermissionsExt;
+        // An intact but incompatible driver should still allow a system fallback.
+        fs::write(
+            entry.join("bin/clang"),
+            "#!/bin/sh\necho incompatible >&2\nexit 1\n",
+        )
+        .unwrap();
         let fallback = tmp.path().join("clang-20");
         fs::write(&fallback, "#!/bin/sh\necho 'clang version 20 (fallback)'\n").unwrap();
         fs::set_permissions(&fallback, fs::Permissions::from_mode(0o755)).unwrap();
         fs::create_dir(tmp.path().join("parts")).unwrap();
         fs::write(tmp.path().join("parts/wasi"), []).unwrap();
-        let out = Command::new(cargo_portable_bin())
-            .env_remove("CLANG")
+        let mut cc = Command::new(cargo_portable_bin());
+        cc.env_remove("CLANG")
             .env(
                 "RUSTC",
                 cargo_portable::Toolchain::detect()
@@ -191,11 +209,19 @@ fn embedded_clang_compiles_without_a_system_compiler() {
             .env("PATH", tmp.path())
             .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
             .env("CARGO_PORTABLE_DATA", tmp.path())
-            .args(["cc", "--target=wasm32-wasip1", "--version"])
-            .output()
-            .unwrap();
+            .args(["cc", "--target=wasm32-wasip1", "--version"]);
+        let out = cc.output().unwrap();
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("(fallback)"),
+            "{out:?}"
+        );
+        fs::remove_file(fallback).unwrap();
+        let out = cc.output().unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && error.contains("incompatible")
+                && error.contains("install clang"),
             "{out:?}"
         );
     }
@@ -1317,16 +1343,21 @@ fn windows_mingw_vfs_overlay_and_zero_timestamp() {
     // Mixed-case `<Windows.h>` exercises the case-insensitive VFS overlay on
     // case-sensitive Linux/macOS hosts (mingw-w64 ships lowercase `windows.h`).
     let src = tmp.path().join("probe.c");
+    let helper = tmp.path().join("helper.c");
     let exe = tmp.path().join("probe.exe");
+    fs::write(&helper, "int check(unsigned long n) { return n == 0; }\n").unwrap();
     fs::write(
         &src,
-        "#include <Windows.h>\n#include <dinput.h>\nint main(void) { return GUID_XAxis.Data1 == 0; }\n",
+        "#include <Windows.h>\n#include <dinput.h>\nint check(unsigned long);\nint main(void) { return check(GUID_XAxis.Data1); }\n",
     )
     .unwrap();
 
     let compile_out = Command::new(&cc_wrapper)
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
         .arg(&src)
         .arg("-ldxguid")
+        .arg(&helper)
         .arg("-o")
         .arg(&exe)
         .output()
@@ -1747,7 +1778,8 @@ fn project_wrappers_track_clang_upgrades_within_a_pack() {
         fs::set_permissions(&clang, fs::Permissions::from_mode(0o755)).unwrap();
         let out = Command::new(cargo_portable_bin())
             .args(["env", "--shell", "sh", "--target", triple])
-            .env("CLANG", &clang)
+            .current_dir(tmp.path())
+            .env("CLANG", "./clang")
             .env("CARGO_TARGET_DIR", tmp.path())
             .output()
             .unwrap();
@@ -1766,6 +1798,19 @@ fn project_wrappers_track_clang_upgrades_within_a_pack() {
     };
     let old = wrapper(20);
     assert_eq!(old, wrapper(20));
+    fs::create_dir(tmp.path().join("parts")).unwrap();
+    fs::write(tmp.path().join("parts/linux"), []).unwrap();
+    let out = Command::new(old.with_file_name("cc"))
+        .current_dir(old.parent().unwrap())
+        .env("CLANG", "./clang")
+        .env("CARGO_PORTABLE_DATA", tmp.path())
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("clang version 20"),
+        "{out:?}"
+    );
     assert_ne!(old, wrapper(21));
     assert!(
         fs::read_to_string(old.with_file_name("config"))

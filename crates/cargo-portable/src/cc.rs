@@ -304,15 +304,50 @@ pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> 
         let compile = onestep_compile_args(&args, &srcs);
         let mut objects = args.clone();
         for (n, &i) in srcs.iter().enumerate() {
-            let obj = tmp.join(format!("{n}.o")).display().to_string();
-            let mut cmd = compile_command(config, &clang, cxx)?;
-            cmd.args(msvc_runtime(config, &args));
-            cmd.args(&compile).args(["-c", &args[i], "-o", &obj]);
-            let code = exec_compile(cmd, config)?;
-            if code != ExitCode::SUCCESS {
-                return Ok(code);
+            objects[i] = tmp.join(format!("{n}.o")).display().to_string();
+        }
+        // Preserve linker order regardless of which translation unit finishes first.
+        let queue = std::sync::Mutex::new(srcs.iter());
+        let failure = std::sync::OnceLock::new();
+        let worker = || {
+            while failure.get().is_none() {
+                let Some(&i) = queue.lock().unwrap().next() else {
+                    break;
+                };
+                let result = compile_command(config, &clang, cxx).and_then(|mut cmd| {
+                    cmd.args(msvc_runtime(config, &args));
+                    cmd.args(&compile).args(["-c", &args[i], "-o", &objects[i]]);
+                    exec_compile(cmd, config)
+                });
+                if !matches!(result, Ok(code) if code == ExitCode::SUCCESS) {
+                    let _ = failure.set(result);
+                }
             }
-            objects[i] = obj;
+        };
+        // A parent jobserver already schedules its own compiler invocations.
+        // Explicit dependency outputs and stdin cannot be shared by workers.
+        if srcs.len() == 1
+            || std::env::var_os("CARGO_MAKEFLAGS").is_some()
+            || std::env::var_os("MAKEFLAGS").is_some()
+            || args.iter().any(|a| {
+                a == "-"
+                    || a.starts_with("-MF")
+                    || a.starts_with("-MJ")
+                    || a.starts_with("-save-temps")
+            })
+        {
+            worker();
+        } else {
+            let jobs = std::thread::available_parallelism().map_or(1, usize::from);
+            std::thread::scope(|scope| {
+                for _ in 1..jobs.min(srcs.len()) {
+                    scope.spawn(worker);
+                }
+                worker();
+            });
+        }
+        if let Some(result) = failure.into_inner() {
+            return result;
         }
         link(config, &link_args(objects), cxx)
     })();

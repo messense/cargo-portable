@@ -31,6 +31,8 @@ case "$1" in
         driver=bin/clang.exe
         ;;
     *-linux-musl|*-linux-gnu|*-apple-darwin)
+        jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
+        [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid parallel build level: $jobs" >&2; exit 1; }
         flags=(-G Ninja)
         if [[ $1 == *-linux-musl ]]; then
             fetch "$release/llvm-project-$version.src.tar.xz" llvm.tar.xz 922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888
@@ -66,21 +68,40 @@ case "$1" in
             -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_PARALLEL_LINK_JOBS=1 \
             "${flags[@]}"
         if [[ $1 == *-linux-musl ]]; then
-            ninja -C build -j4 clang
+            ninja -C build -j "$jobs" clang
         else
             # Use rustc's library as an input instead of rebuilding the entire
             # backend. clang also has an order-only dependency on LLVMCodeGen.
-            ln -s "$rustlib/$name"* build/lib/"$name"
-            sed -e "/^build lib\\/$name: /,/^$/d" -e '/^build .*|| /s/\(|| .*\)lib\/libLLVMCodeGen.a /\1/' \
+            libs=("$rustlib/$name"*)
+            if [[ ${#libs[@]} != 1 || ! -f ${libs[0]} ]]; then
+                echo "Expected one $name library in $rustlib" >&2
+                exit 1
+            fi
+            ln -s "${libs[0]}" "build/lib/$name"
+            grep -Fq "build lib/$name: " build/build.ninja || { echo "Missing Ninja rule for $name" >&2; exit 1; }
+            sed -E -e "/^build lib\\/$name: /,/^$/d" -e '/^build .*\|\| /s/(\|\| .*)lib\/libLLVMCodeGen\.a( |$)/\1/' \
                 build/build.ninja > build/frontend.ninja
-            ninja -C build -f frontend.ninja -j4 clang
+            ninja -C build -f frontend.ninja -t commands clang > build/clang-commands.txt
+            if grep -Fq "build lib/$name: " build/frontend.ninja || grep -Fq 'lib/libLLVMCodeGen.a' build/clang-commands.txt; then
+                echo 'Clang would rebuild the LLVM backend' >&2
+                exit 1
+            fi
+            # Removing the backend also drops the ordering edge from
+            # BackendUtil.cpp to the generated TargetLibraryInfo.inc.
+            ninja -C build -f frontend.ninja -j "$jobs" analysis_gen
+            test -s build/include/llvm/Analysis/TargetLibraryInfo.inc
+            ninja -C build -f frontend.ninja -j "$jobs" clang
         fi
         driver=bin/clang
         strip "build/bin/clang-$major"
         if [[ $1 == *-linux-gnu ]]; then
-            patchelf --replace-needed "$name-rust-1.100.1-stable" "$name" \
+            patchelf --replace-needed "${libs[0]##*/}" "$name" \
                 --force-rpath --set-rpath '$ORIGIN/../lib' build/bin/clang-23
+            patchelf --print-needed build/bin/clang-23 | grep -Fx "$name"
+            [[ $(patchelf --print-rpath build/bin/clang-23) == '$ORIGIN/../lib' ]]
         elif [[ $1 == *-apple-darwin ]]; then
+            otool -L build/bin/clang-23 | grep -F "@rpath/$name "
+            otool -l build/bin/clang-23 | grep -F 'path @loader_path/../lib '
             codesign --force --sign - build/bin/clang-23
         fi
         cp "$src/llvm/LICENSE.TXT" build/LICENSE-LLVM.txt

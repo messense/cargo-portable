@@ -112,15 +112,16 @@ impl Config {
         })
     }
 
-    /// The clang to compile with: `$CLANG` when it names another clang than
-    /// the one found at setup, else that one, else a fresh search.
+    /// Keep the compiler identified by this wrapper's cache key. A build script
+    /// can run in a different directory from the one that resolved `$CLANG`.
     pub fn clang(&self) -> Result<Clang> {
-        let env = std::env::var_os("CLANG").filter(|c| !c.is_empty());
         match &self.clang {
-            Some((exe, zig, version)) if env.is_none_or(|e| Path::new(&e) == exe) => Ok(
-                Clang::from_parts(exe.clone(), zig.clone(), Some(version.clone())),
-            ),
-            _ => cross_sysroot::clang::find(&self.target),
+            Some((exe, zig, version)) => Ok(Clang::from_parts(
+                exe.clone(),
+                zig.clone(),
+                Some(version.clone()),
+            )),
+            None => cross_sysroot::clang::find(&self.target),
         }
     }
 

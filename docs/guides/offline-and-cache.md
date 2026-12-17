@@ -45,6 +45,8 @@ cargo portable cache clean    # remove managed entries, including fetched SDKs
 
 ### Verification and security
 
+When selecting bundled Clang, `cargo-portable` checks for the driver, `stddef.h`, `stdarg.h`, and the shared LLVM link where needed. It re-extracts incomplete managed entries under a lock. For other damage, run `cargo portable cache verify` and clean the cache between builds.
+
 `cargo portable cache verify` checks each managed entry's SHA-256 fingerprint against the metadata recorded when it was created, without contacting a server. Mutable wrapper directories receive an ownership check only. Verification detects accidental local corruption. It does not authenticate untrusted caches. Only restore caches from trusted sources.
 
 ### Cleaning the cache

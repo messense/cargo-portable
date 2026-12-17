@@ -70,7 +70,7 @@ pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
         .as_deref()
         .map(|v| Version::parse(v.strip_prefix('v').unwrap_or(v)))
         .transpose()
-        .context("expected a release version such as 0.5.1")?;
+        .context("expected a release version in MAJOR.MINOR.PATCH form")?;
     let path = receipt_path()?;
     let file = File::open(&path).context(
         "self-update requires the GitHub release shell or PowerShell installer; otherwise use your package manager",
@@ -97,6 +97,11 @@ pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
     if target == current || (version.is_none() && target < current) {
         println!("cargo-portable {current} is already up to date");
         return Ok(());
+    }
+    if target < current && target <= Version::new(0, 6, 0) {
+        eprintln!(
+            "warning: {target} has no self update command; rerun the official installer to upgrade again"
+        );
     }
     let ext = if cfg!(windows) { "zip" } else { "tar.xz" };
     let url = format!("{RELEASES}/download/v{target}/{ARTIFACT}.{ext}");
@@ -143,6 +148,8 @@ fn install(
     receipt["version"] = target.to_string().into();
     let next = NamedTempFile::new_in(path.parent().unwrap())?;
     serde_json::to_writer(&next, receipt)?;
+    next.as_file().sync_all()?;
+    File::options().write(true).open(&candidate)?.sync_all()?;
     publish(exe, &candidate, stage, path, next)
 }
 
@@ -153,11 +160,23 @@ fn publish(
     path: &Path,
     next: NamedTempFile,
 ) -> Result<()> {
+    #[cfg(unix)]
     let backup = stage.path().join("previous.exe");
     #[cfg(unix)]
     fs::hard_link(exe, &backup)?;
     #[cfg(windows)]
-    fs::rename(exe, &backup)?;
+    let backup = {
+        // Windows must move the running image first. Keep it discoverable
+        // even if the updater is killed before it can install the new one.
+        let backup = exe.with_extension("previous.exe");
+        ensure!(
+            !backup.try_exists()?,
+            "previous update backup at {}; move it aside before retrying",
+            backup.display()
+        );
+        fs::rename(exe, &backup)?;
+        backup
+    };
     let install = || -> Result<()> {
         fs::rename(candidate, exe)?;
         next.persist(path)?;
@@ -165,6 +184,7 @@ fn publish(
     };
     if let Err(error) = install() {
         if let Err(restore) = fs::rename(&backup, exe) {
+            #[cfg(unix)]
             let _ = stage.keep();
             return Err(error.context(format!(
                 "restore failed ({restore}); backup at {}",
@@ -174,7 +194,13 @@ fn publish(
         return Err(error);
     }
     #[cfg(windows)]
-    self_replace::self_delete_at(&backup)?;
+    if let Err(err) = self_replace::self_delete_at(&backup) {
+        eprintln!(
+            "warning: update installed, but cleanup of {} failed: {err}",
+            backup.display()
+        );
+    }
+    drop(stage);
     Ok(())
 }
 
@@ -252,6 +278,27 @@ mod tests {
         let next = NamedTempFile::new_in(root.path())?;
         assert!(publish(&exe, &candidate, stage, &path, next).is_err());
         assert_eq!(fs::read_to_string(&exe)?, "original");
+        assert!(!exe.with_extension("previous.exe").exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preserves_interrupted_update_backup() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let exe = root.path().join("cargo-portable.exe");
+        let backup = root.path().join("cargo-portable.previous.exe");
+        fs::write(&exe, "current")?;
+        fs::write(&backup, "previous")?;
+        let stage = tempfile::tempdir_in(root.path())?;
+        let candidate = stage.path().join("new.exe");
+        fs::write(&candidate, "replacement")?;
+        let next = NamedTempFile::new_in(root.path())?;
+        let path = root.path().join("receipt");
+        assert!(publish(&exe, &candidate, stage, &path, next).is_err());
+        assert_eq!(fs::read_to_string(exe)?, "current");
+        assert_eq!(fs::read_to_string(backup)?, "previous");
+        assert!(!path.exists());
         Ok(())
     }
 }

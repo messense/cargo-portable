@@ -24,9 +24,18 @@ pub fn root() -> Result<PathBuf> {
 
 /// Return `root/<key>`, calling `build` to create it if it does not exist.
 pub fn entry(key: &str, build: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    checked_entry(key, |_| Ok(()), build)
+}
+
+/// Recheck an incomplete entry under the publication lock before rebuilding it.
+pub(crate) fn checked_entry(
+    key: &str,
+    check: impl Fn(&Path) -> Result<()>,
+    build: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
     let root = root()?;
     let dir = root.join(key);
-    if dir.is_dir() {
+    if dir.is_dir() && check(&dir).is_ok() {
         return Ok(dir);
     }
     fs::create_dir_all(dir.parent().unwrap())?;
@@ -35,13 +44,30 @@ pub fn entry(key: &str, build: impl FnOnce(&Path) -> Result<()>) -> Result<PathB
         .with_context(|| format!("failed to create {}", lock_path.display()))?;
     lock.lock()?;
     if dir.is_dir() {
-        return Ok(dir);
+        let Err(reason) = check(&dir) else {
+            return Ok(dir);
+        };
+        // The cache override may be shared. Never delete an unowned directory.
+        let receipt = dir.join(RECEIPT);
+        ensure!(
+            root.symlink_metadata()?.is_dir()
+                && dir.parent().unwrap().symlink_metadata()?.is_dir()
+                && dir.symlink_metadata()?.is_dir()
+                && receipt.symlink_metadata().is_ok_and(|m| m.is_file())
+                && fs::read_to_string(receipt)?
+                    .split_once('\n')
+                    .is_some_and(|(owner, _)| owner == key),
+            "cannot repair unowned cache entry {}: {reason}",
+            dir.display()
+        );
+        fs::remove_dir_all(&dir).with_context(|| format!("cannot repair {key}: {reason}"))?;
     }
     let tmp = sibling(&dir, &format!(".tmp{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp)?;
     let publish = || -> Result<()> {
         build(&tmp)?;
+        check(&tmp)?;
         // Cached wrapper sets grow as more targets are requested.
         let digest = if key.starts_with("wrappers/") {
             "mutable".to_string()

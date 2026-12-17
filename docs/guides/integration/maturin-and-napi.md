@@ -17,6 +17,8 @@ eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 cargo build --release --target aarch64-unknown-linux-gnu
 ```
 
+The wrappers keep the compiler selected at setup. After changing `CLANG`, switching Rust toolchains, or cleaning the cache, rerun `cargo portable env` in a fresh shell and evaluate its output before rebuilding. Changing `CLANG` alone does not invalidate Cargo's native build outputs.
+
 Supported shell formats are `sh` (default), `fish`, and `powershell` (`pwsh`).
 
 - Pass `--cmake` to export `CMAKE_TOOLCHAIN_FILE_<target>` for `cmake-rs`, preventing CMake's `find_path` and `find_library` from selecting host headers or libraries.

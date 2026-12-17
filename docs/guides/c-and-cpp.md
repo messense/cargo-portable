@@ -9,12 +9,14 @@ GitHub releases unpack Clang and its built-in headers into the `cargo-portable` 
 - GNU/Linux and macOS use Clang 23 with the selected `rustc` toolchain's shared LLVM 23.1 library. Check `rustc -vV` for the LLVM version. If the library is missing or incompatible, builds fall back to system Clang or Zig.
 - Windows MSVC and musl Linux use standalone Clang 22 with LLVM linked in.
 
-Set `CLANG` to override the compiler for builds. `cargo portable clang` always runs the bundled driver directly, without fallback and without the sysroot or linker setup that `cargo portable cc` and `c++` provide:
+Set `CLANG` to a single executable name or path to override the compiler for builds. Relative paths like `./tools/clang` resolve from the directory where you run `cargo portable`. `cargo portable clang` always runs the bundled driver directly, without fallback and without the sysroot or linker setup that `cargo portable cc` and `c++` provide:
 
 ```sh
 cargo-portable clang --version
 cargo portable clang --target=aarch64-linux-musl -ffreestanding -c example.c
 ```
+
+When `cargo portable cc` or `c++` compiles and links several sources in one command, it compiles independent files in parallel up to the available CPU count, then links in argument order. Under Cargo or Make, the parent build controls parallelism. Compile-only commands and `cargo portable clang` pass through to the compiler.
 
 ## Compiler discovery
 
@@ -86,7 +88,9 @@ Source builds omit Clang by default. To embed a native compiler from a checkout,
 
 Set `CARGO_PORTABLE_CLANG_ARCHIVE` to the absolute path of the resulting `clang.tar.xz` and build with `cargo build --release --features embedded-clang`. The archive must contain `bin/clang` (`bin/clang.exe` on Windows) and `lib/clang/<major>/include`.
 
-The Release workflow caches `clang.tar.xz` by host triple and build script hash. Changes to the script or workflow on `main` warm the cache. Run the workflow manually on `main` to refill it after eviction. PRs use cached compilers when available and package without Clang on a miss. Release tags always include Clang, building it on a miss.
+On Unix, Ninja compiles one translation unit per available CPU in parallel and runs one link at a time. Set `CMAKE_BUILD_PARALLEL_LEVEL` to a positive job count to override the compile limit.
+
+The Release workflow keys `clang.tar.xz` by host triple, runner label, and the contents of the build script, release workflow, and `dist-workspace.toml`. PRs changing these files build and check Clang on a cache miss. Other PRs can package without Clang on a miss. Only non-PR runs save compiler archives. Merging recipe changes warms the cache on `main`; run the workflow manually on `main` to refill it after eviction. Release tags always include Clang.
 
 ## Troubleshooting missing target libraries
 
