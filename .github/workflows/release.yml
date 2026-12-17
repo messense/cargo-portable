@@ -179,6 +179,17 @@ jobs:
             bash scripts/test-glibc-2.17.sh "target/$TARGET/dist/cargo-portable" --version
           fi
           echo "dist ran successfully"
+      - name: Check for exactly one embedded Clang archive
+        if: "!endsWith(matrix.targets[0], '-linux-musl')"
+        shell: python
+        run: |
+          from pathlib import Path
+          target = "${{ matrix.targets[0] }}"
+          exe = "cargo-portable.exe" if "windows" in target else "cargo-portable"
+          binary = Path("target", target, "dist", exe).read_bytes()
+          copies = binary.count(Path(".cache/clang.tar.xz").read_bytes())
+          if copies != 1:
+              raise SystemExit(f"Expected one embedded Clang archive, found {copies}")
       - name: Smoke test musl host with system Clang
         if: endsWith(matrix.targets[0], '-linux-musl')
         shell: bash

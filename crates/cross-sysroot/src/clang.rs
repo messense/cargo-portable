@@ -303,8 +303,9 @@ pub const EMBEDDED_MAJOR: u8 = if cfg!(any(
 
 #[cfg(feature = "embedded-clang")]
 fn archive() -> tar::Archive<impl std::io::Read> {
-    let bytes = include_bytes!(env!("CLANG_ARCHIVE"));
-    tar::Archive::new(lzma_rust2::XzReader::new(&bytes[..], false))
+    // Keep one payload even when validation and extraction inline this function.
+    static BYTES: &[u8] = include_bytes!(env!("CLANG_ARCHIVE"));
+    tar::Archive::new(lzma_rust2::XzReader::new(BYTES, false))
 }
 
 /// Read the payload once even when doctor checks several targets. Do not
