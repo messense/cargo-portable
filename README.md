@@ -5,7 +5,7 @@
 [![docs.rs](https://docs.rs/cargo-portable/badge.svg)](https://docs.rs/cargo-portable/)
 [![User Guide](https://img.shields.io/badge/user%20guide-netlify-00C7B7?logo=netlify)](https://cargo-portable.netlify.app/)
 
-Cross-compile Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, WASI, iOS, and Android without Docker, `gcc`, or preinstalled cross-compiler sysroots. Pure Rust builds for Linux, macOS (using built-in framework stubs), Windows GNU and gnullvm, FreeBSD, NetBSD, WASI, and iOS static libraries need only `rustup` targets. GitHub releases include Clang for [C and C++ dependencies](docs/guides/c-and-cpp.md) except on musl hosts, where you can use system Clang or Zig. [Windows MSVC](docs/guides/windows-msvc.md) uses Microsoft's Visual C++ runtime and Windows SDK, and [Android](docs/reference/targets.md#android-jni-libraries) uses a local Android NDK r28 or newer.
+Cross-compile Rust projects to Linux, macOS, Windows, FreeBSD, NetBSD, WASI, iOS, and Android without Docker, `gcc`, or preinstalled cross-compiler sysroots. Most pure Rust targets need only `rustup`. See [Prerequisites](docs/getting-started/installation.md#prerequisites) for C and C++, Windows MSVC, macOS SDK, and Android NDK requirements.
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
@@ -14,9 +14,9 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 
 ## Highlights
 
-- Cross-compile to Linux (glibc 2.17 to 2.44 and static or dynamic musl), macOS (`x86_64`, `aarch64`, and `universal2`), Windows (`gnu`, `gnullvm`, and `msvc`), FreeBSD, NetBSD, and WASI.
+- Cross-compile to Linux (glibc 2.17 to 2.44 and static or dynamic musl), [macOS](docs/guides/macos.md) (`x86_64`, `aarch64`, and `universal2` with built-in framework stubs), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md) with Microsoft's CRT and Windows SDK), FreeBSD, NetBSD, and WASI.
 - Pin minimum OS runtimes per build (`aarch64-unknown-linux-gnu.2.17`, `aarch64-apple-darwin.13.0`, `x86_64-unknown-freebsd.15`) and keep versioned outputs separate with `--isolated`.
-- Build [C and C++ crates](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled or system Clang, cached header packs, and `libc++` (or optional static GNU `libstdc++`).
+- Build [C and C++ crates](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using Clang bundled in GitHub releases (or external Clang or Zig on musl hosts and source builds), cached header packs, and `libc++` (or optional static GNU `libstdc++`).
 - [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, recursive sysroot dependencies, and RPATH policies.
 - Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/guides/integration/maturin-and-napi.md).
 - Run cross-builds in CI with the [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) GitHub Action.

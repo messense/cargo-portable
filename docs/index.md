@@ -1,6 +1,6 @@
 # cargo-portable documentation
 
-`cargo-portable` cross-compiles Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, WASI, iOS, and Android without Docker, `gcc`, or preinstalled cross-compiler sysroots. Pure Rust builds for Linux, macOS (using built-in framework stubs), Windows GNU and gnullvm, FreeBSD, NetBSD, WASI, and iOS static libraries need only `rustup` targets. GitHub releases include Clang for [C and C++ dependencies](guides/c-and-cpp.md) except on musl hosts, where you can use system Clang or Zig. [Windows MSVC](guides/windows-msvc.md) uses Microsoft's Visual C++ runtime and Windows SDK, and [Android](reference/targets.md#android-jni-libraries) uses a local Android NDK r28 or newer.
+`cargo-portable` cross-compiles Rust projects to Linux, macOS, Windows, FreeBSD, NetBSD, WASI, iOS, and Android without Docker, `gcc`, or preinstalled cross-compiler sysroots. Most pure Rust targets need only `rustup`. See [Prerequisites](getting-started/installation.md#prerequisites) for C and C++, Windows MSVC, macOS SDK, and Android NDK requirements.
 
 ## Getting started
 
