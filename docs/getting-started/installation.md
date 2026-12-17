@@ -42,7 +42,9 @@ Use `cargo portable self update --version <version>` to select a specific attest
 
 If an interrupted Windows update leaves `cargo-portable.exe` missing, rename `cargo-portable.previous.exe` in the same directory back to `cargo-portable.exe`. If the executable and receipt versions disagree, rerun the installer.
 
-`cargo-portable self update` works without Cargo. It checks the install receipt against the running executable's path and version. Before extraction, it checks the SHA-256 checksum and uses `gh attestation verify` to confirm that the project's release workflow built the archive from the requested tag on a GitHub-hosted runner. If verification fails or the release has no attestation, the update stops. The updater runs the verified binary with `--version` before replacing the old one. It leaves `PATH` unchanged. A receipt cannot distinguish a same-version replacement at the same path.
+`cargo-portable self update` works without Cargo. It checks the install receipt against the running executable's path and version. A receipt cannot distinguish a same-version replacement at the same path.
+
+Before extraction, the updater checks the published SHA-256 checksum and uses `gh attestation verify` to confirm that the project's release workflow attested the archive for the requested tag on a GitHub-hosted runner. The same signed entry must match both the archive name for your platform and the SHA-256 of the downloaded bytes. If verification fails or the release has no attestation, the update stops without running the candidate or changing the installation. Otherwise, the updater runs the verified binary with `--version` before replacing the old one. It leaves `PATH` unchanged.
 
 For a manually unpacked archive, an MSI, or a package manager install, update using the original installation method. Source builds omit the `self-update` feature by default. `cargo portable update` still runs `cargo update` for your project dependencies.
 

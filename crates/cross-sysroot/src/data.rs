@@ -197,7 +197,8 @@ fn unpack(data: &[u8], name: &str, out: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn hex_sha256(data: &[u8]) -> String {
+/// Return the lowercase SHA-256 digest used by release checksums and attestations.
+pub fn hex_sha256(data: &[u8]) -> String {
     Sha256::digest(data)
         .iter()
         .map(|b| format!("{b:02x}"))

@@ -1,7 +1,7 @@
 use std::env;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, ensure};
 use cross_sysroot::download;
@@ -11,7 +11,12 @@ use tempfile::NamedTempFile;
 use ureq::ResponseExt;
 
 const RELEASES: &str = "https://github.com/messense/cargo-portable/releases";
+#[cfg(unix)]
 const ARTIFACT: &str = concat!("cargo-portable-", env!("RELEASE_TARGET"));
+#[cfg(unix)]
+const ARCHIVE: &str = concat!("cargo-portable-", env!("RELEASE_TARGET"), ".tar.xz");
+#[cfg(windows)]
+const ARCHIVE: &str = concat!("cargo-portable-", env!("RELEASE_TARGET"), ".zip");
 
 fn receipt_path() -> Result<PathBuf> {
     // cargo-dist uses ~/.config even on macOS, not Application Support.
@@ -103,8 +108,7 @@ pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
             "warning: {target} has no self update command; rerun the official installer to upgrade again"
         );
     }
-    let ext = if cfg!(windows) { "zip" } else { "tar.xz" };
-    let url = format!("{RELEASES}/download/v{target}/{ARTIFACT}.{ext}");
+    let url = format!("{RELEASES}/download/v{target}/{ARCHIVE}");
     if dry_run {
         check_release(&agent, &url)?;
         println!(
@@ -114,8 +118,14 @@ pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
     }
 
     let bytes = download::fetch_checked(&url)?;
-    verify_attestation(&target, &bytes)?;
-    install(&exe, &path, &mut receipt, &target, &bytes)?;
+    install(
+        &exe,
+        &path,
+        &mut receipt,
+        &target,
+        &bytes,
+        Command::new("gh"),
+    )?;
     println!("Updated cargo-portable from {current} to {target}");
     Ok(())
 }
@@ -129,25 +139,40 @@ fn check_release(agent: &ureq::Agent, url: &str) -> Result<()> {
     Ok(())
 }
 
-fn verify_attestation(target: &Version, bytes: &[u8]) -> Result<()> {
+fn verify_attestation(target: &Version, bytes: &[u8], mut gh: Command) -> Result<()> {
     // gh needs a file. Extract only from the original in-memory bytes.
     let dir = tempfile::tempdir()?;
-    let archive = dir.path().join(ARTIFACT);
+    let archive = dir.path().join(ARCHIVE);
     fs::write(&archive, bytes)?;
-    let status = Command::new("gh")
+    let output = gh
         .args(["attestation", "verify"])
         .arg(archive)
         .args([
+            "--format", "json",
+            "--hostname", "github.com",
             "--repo", "messense/cargo-portable",
             "--signer-workflow", "messense/cargo-portable/.github/workflows/release.yml",
             "--source-ref", &format!("refs/tags/v{target}"),
             "--deny-self-hosted-runners",
         ])
-        .status()
+        .stderr(Stdio::inherit())
+        .output()
         .context("self update requires GitHub CLI (gh) for attestation verification; install gh and run `gh auth login`")?;
     ensure!(
-        status.success(),
+        output.status.success(),
         "could not verify the GitHub build attestation for v{target}; check `gh auth status` and use a recent GitHub CLI. Older releases may lack attestations"
+    );
+    // gh checks the digest, but a single statement covers multiple targets.
+    let results: Vec<Value> = serde_json::from_slice(&output.stdout)
+        .context("invalid GitHub attestation verification result")?;
+    let digest = cross_sysroot::data::hex_sha256(bytes);
+    let mut subjects = results
+        .iter()
+        .filter_map(|result| result["verificationResult"]["statement"]["subject"].as_array())
+        .flatten();
+    ensure!(
+        subjects.any(|subject| subject["name"] == ARCHIVE && subject["digest"]["sha256"] == digest),
+        "no verified attestation for {ARCHIVE} with SHA-256 {digest}"
     );
     Ok(())
 }
@@ -158,7 +183,9 @@ fn install(
     receipt: &mut Value,
     target: &Version,
     bytes: &[u8],
+    gh: Command,
 ) -> Result<()> {
+    verify_attestation(target, bytes, gh)?;
     // Stage on the destination filesystem so a failed download, extraction or
     // version check never moves the running executable, even on Windows.
     let stage = tempfile::tempdir_in(exe.parent().unwrap())?;
@@ -286,14 +313,71 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn only_a_verified_archive_can_run_version_or_replace_the_install() -> Result<()> {
+        use serde_json::json;
+
+        let root = tempfile::tempdir()?;
+        let exe = root.path().join("cargo-portable");
+        let path = root.path().join("receipt");
+        let marker = root.path().join("ran");
+        let mut receipt = json!({"version": "1.0.0"});
+        fs::write(&exe, "original")?;
+        fs::write(&path, receipt.to_string())?;
+        let dir = root.path().join(ARTIFACT);
+        fs::create_dir(&dir)?;
+        let script = r#"#!/bin/sh
+echo "$1" > "${0%/*}/../ran"
+echo cargo-portable 2.0.0
+"#;
+        fs::write(dir.join("cargo-portable"), script)?;
+        let tar = Command::new("tar")
+            .current_dir(root.path())
+            .args(["-cJf", "-", ARTIFACT])
+            .output()?;
+        assert!(tar.status.success());
+        let bytes = tar.stdout;
+        let target = Version::new(2, 0, 0);
+        let digest = cross_sysroot::data::hex_sha256(&bytes);
+        let verified = |subjects: Value| {
+            json!([{"verificationResult": {"statement": {"subject": subjects}}}]).to_string()
+        };
+        let valid = verified(json!([{"name": ARCHIVE, "digest": {"sha256": digest}}]));
+        let swapped = verified(json!([
+            {"name": ARCHIVE, "digest": {"sha256": "wrong"}},
+            {"name": "other.zip", "digest": {"sha256": digest}}
+        ]));
+        let gh = |output: &str, status: &str| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", r#"echo "$0"; exit "$1""#, output, status]);
+            cmd
+        };
+        for verifier in [
+            Command::new(root.path().join("missing")),
+            gh(&valid, "1"),
+            gh("invalid", "0"),
+            gh(&swapped, "0"),
+        ] {
+            assert!(install(&exe, &path, &mut receipt, &target, &bytes, verifier).is_err());
+            assert!(!marker.exists());
+            assert_eq!(fs::read_to_string(&exe)?, "original");
+            assert_eq!(fs::read_to_string(&path)?, r#"{"version":"1.0.0"}"#);
+        }
+        install(&exe, &path, &mut receipt, &target, &bytes, gh(&valid, "0"))?;
+        assert_eq!(fs::read_to_string(marker)?, "--version\n");
+        assert_eq!(fs::read_to_string(exe)?, script);
+        assert_eq!(fs::read_to_string(path)?, r#"{"version":"2.0.0"}"#);
+        Ok(())
+    }
+
     #[test]
     fn failed_update_preserves_previous_executable() -> Result<()> {
         let root = tempfile::tempdir()?;
         let exe = root.path().join("cargo-portable.exe");
         let path = root.path().join("receipt");
         fs::write(&exe, "original")?;
-        let mut receipt = serde_json::json!({"version": "1.0.0"});
-        assert!(install(&exe, &path, &mut receipt, &Version::new(2, 0, 0), &[]).is_err());
+        assert!(extract(&[], &root.path().join("candidate")).is_err());
         assert_eq!(fs::read_to_string(&exe)?, "original");
 
         // Force receipt publication to fail after the binary has been swapped.
