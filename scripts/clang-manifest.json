@@ -1,12 +1,12 @@
 {
-  "tag": "clang-1",
-  "source": "9b71a8093d02b5ebecadbc5aa53d051dedfb0da4",
+  "tag": "clang-2",
+  "source": "9e68b0c1fdba979e57eaad6599a4232fb7a423d5",
   "sha256": {
-    "clang-aarch64-apple-darwin.tar.xz": "42cccf839c10ab9d976c190e6171db9faf6eb24b41b62d1aa5ee18c32c0181b5",
-    "clang-aarch64-pc-windows-msvc.tar.xz": "93ca3f7ea26d5c2e5c9790e87a05639a127d54d2415747a2ea3d0e4a851e25d9",
-    "clang-aarch64-unknown-linux-gnu.tar.xz": "4816c083642d64f8bcb5ef78352f54a95ef933a343f9438e0c6ff8dac5dafcdf",
-    "clang-x86_64-apple-darwin.tar.xz": "4682c2aa0495d5284fcaf0500256adc08496c28c80815506c933f98b75c79a86",
-    "clang-x86_64-pc-windows-msvc.tar.xz": "3ab738e413aa0bd8a4867afef92c6fc3e262fa8bcd71414c3a6c8441530907d5",
-    "clang-x86_64-unknown-linux-gnu.tar.xz": "2ce608e29ee6dd21b7155d4315cef17a303d2e284ec3e95625425c788c2ba66e"
+    "clang-aarch64-apple-darwin.tar.xz": "003918ba454bae368a7c4e87b86c76db8a26d6e0a171bf8c9a831105e055db00",
+    "clang-aarch64-pc-windows-msvc.tar.xz": "1911c01128bd0c8dec3ec789bd425d1888045448f48f6159ad0f01a84db87c27",
+    "clang-aarch64-unknown-linux-gnu.tar.xz": "52f42bc2519971819754a0ba90dd39317bc4564e7354b724b0e4f0df2b5c7b80",
+    "clang-x86_64-apple-darwin.tar.xz": "e4e7ccbe3363467c078c6be8a294c4f150807f2458e41de641b574ae098911a0",
+    "clang-x86_64-pc-windows-msvc.tar.xz": "89183f17a24b6720f076b8c6d4dff2e642bfd03a0288561a7c0efb1964f3280d",
+    "clang-x86_64-unknown-linux-gnu.tar.xz": "d01ad1a422e5d10688e16a1359467ece1c1d2bfff3c7423cc2757ebc8c2ecf8f"
   }
 }
