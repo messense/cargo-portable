@@ -6,7 +6,7 @@ Crates that compile C or C++ through `cc-rs`, `cmake`, or Autotools use bundled 
 
 GitHub releases unpack Clang and its built-in headers into the `cargo-portable` cache on first use. The **host** determines which compiler ships:
 
-- GNU/Linux and macOS use Clang 23 with the selected `rustc` toolchain's shared LLVM 23.1 library. Check `rustc -vV` for the LLVM version. If the library is missing or incompatible, builds fall back to system Clang or Zig.
+- GNU/Linux and macOS use Clang 23 with the selected `rustc` toolchain's shared LLVM 23.1 library. Rustup's Rust 1.99 and 1.100 ship LLVM 23.1. Check `rustc -vV` for the LLVM version on other toolchains. If the library is missing or incompatible, builds fall back to system Clang or Zig.
 - Windows MSVC uses standalone Clang 22 with LLVM linked in.
 - The Linux musl host binary omits Clang. Install Clang or Zig for C and C++ dependencies. This does not affect targeting musl from other hosts.
 
@@ -117,7 +117,9 @@ On Unix, Ninja compiles one translation unit per available CPU in parallel and r
 
 ## Updating the release compilers
 
-For hosts that bundle Clang, the Release workflow downloads the archive pinned in [`scripts/clang-manifest.json`](https://github.com/messense/cargo-portable/blob/main/scripts/clang-manifest.json) for both pull requests and tags. It verifies the SHA-256 digest and GitHub build attestation before embedding the archive. Missing or unverified compilers fail packaging. End users need neither GitHub CLI nor a separate compiler download on these hosts.
+For hosts that bundle Clang, the Release workflow downloads the archive pinned in [`scripts/clang-manifest.json`](https://github.com/messense/cargo-portable/blob/main/scripts/clang-manifest.json) for both pull requests and tags. It verifies the SHA-256 digest and GitHub build attestation before embedding the archive. Missing or unverified compilers fail packaging. Using bundled Clang requires neither GitHub CLI nor a separate compiler download.
+
+The [Nightly workflow](https://github.com/messense/cargo-portable/blob/main/.github/workflows/nightly.yml) checks `rustc +beta -vV` daily. When beta changes LLVM major or minor version, update the Rust fork and toolchain pins in `scripts/build-clang.sh`, the shared library checks in `crates/cross-sysroot/src/clang.rs`, and the Clang, Release and Nightly workflows together. Test the new driver with beta on GNU/Linux and macOS. Plan the application release for the Rust stable transition: older toolchains will need system Clang or Zig once the bundle switches.
 
 To change the bundled compilers:
 

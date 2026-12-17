@@ -20,6 +20,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  beta-llvm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: dtolnay/rust-toolchain@beta
+      - name: Check beta against bundled Clang's shared LLVM requirement
+        run: |
+          version=$(rustc +beta -vV)
+          echo "$version"
+          if ! grep -q '^LLVM version: 23\.1\.' <<< "$version"; then
+            echo '::error::Rust beta no longer uses LLVM 23.1. Prepare a new Clang bundle and cargo-portable release. See docs/guides/c-and-cpp.md.'
+            exit 1
+          fi
+
   # C and C++ fixtures (cpptest, cdriver, sysdeps) on the Linux architectures
   # omitted from PR CI's C_TARGETS, run under qemu-user (and CentOS 7 ld.so
   # for ppc64le). Downloads the published header pack without CARGO_PORTABLE_DATA.
