@@ -79,10 +79,12 @@ See the [GitHub Actions guide](../guides/integration/github-actions.md) for full
 
 ## Prerequisites
 
-- **Pure Rust builds** require only `rustup` and the Rust standard library for each target (`rustup target add <triple>`).
+- **Pure Rust builds** for Linux, macOS (using built-in framework stubs), Windows GNU and gnullvm, FreeBSD, NetBSD, WASI, and iOS static libraries require only `rustup` and the Rust standard library for each target (`rustup target add <triple>`).
 - **C dependencies** can use [bundled Clang](../guides/c-and-cpp.md), a stock `clang` binary, or `zig` (`zig clang`). The musl host release requires external Clang or Zig for C and C++.
 - **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
 - **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
+- **Android targets** require a local Android NDK r28 or newer pointed to by `ANDROID_NDK_HOME`. See [Android JNI libraries](../reference/targets.md#android-jni-libraries).
+- **macOS frameworks outside the built-in stubs** require an Apple SDK pointed to by `SDKROOT` or downloaded with `cargo portable fetch-macos-sdk`. See the [macOS guide](../guides/macos.md).
 
 ## Verify the installation
 

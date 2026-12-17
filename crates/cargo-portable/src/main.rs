@@ -1,6 +1,6 @@
-//! `cargo portable`: cross compile with only the rustup toolchain (and a
-//! stock clang for C/C++). The same executable is the `cc`, `c++`, `ar` and
-//! `ranlib` driver, chosen by the name it is invoked as.
+//! `cargo portable`: cross-compile portable Rust binaries without Docker,
+//! `gcc`, or preinstalled cross-compiler sysroots. The same executable is the
+//! `cc`, `c++`, `ar`, and `ranlib` driver, chosen by the name it is invoked as.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
@@ -19,7 +19,7 @@ mod runner;
 mod self_update;
 
 const USAGE: &str = "\
-cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
+cargo-portable: cross-compile portable Rust binaries without Docker, gcc, or preinstalled cross-compiler sysroots
 
 usage:
   cargo portable build --target <target> [--audit] [--isolated] [cargo args]

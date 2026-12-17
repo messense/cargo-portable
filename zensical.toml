@@ -1,7 +1,7 @@
 [project]
 site_name = "cargo-portable"
 site_url = "https://cargo-portable.netlify.app/"
-site_description = "Cross-compile portable Rust binaries using only rustup."
+site_description = "Cross-compile portable Rust binaries without Docker, gcc, or preinstalled cross-compiler sysroots."
 site_author = "messense"
 repo_url = "https://github.com/messense/cargo-portable"
 repo_name = "messense/cargo-portable"

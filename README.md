@@ -5,7 +5,7 @@
 [![docs.rs](https://docs.rs/cargo-portable/badge.svg)](https://docs.rs/cargo-portable/)
 [![User Guide](https://img.shields.io/badge/user%20guide-netlify-00C7B7?logo=netlify)](https://cargo-portable.netlify.app/)
 
-Cross-compile Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure Rust builds need nothing besides `rustup`. GitHub releases include Clang for [C and C++ dependencies](docs/guides/c-and-cpp.md) except on musl hosts, where you can use system Clang or Zig. No Docker, `gcc`, or cross-compiler sysroot is required.
+Cross-compile Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, WASI, iOS, and Android without Docker, `gcc`, or preinstalled cross-compiler sysroots. Pure Rust builds for Linux, macOS (using built-in framework stubs), Windows GNU and gnullvm, FreeBSD, NetBSD, WASI, and iOS static libraries need only `rustup` targets. GitHub releases include Clang for [C and C++ dependencies](docs/guides/c-and-cpp.md) except on musl hosts, where you can use system Clang or Zig. [Windows MSVC](docs/guides/windows-msvc.md) uses Microsoft's Visual C++ runtime and Windows SDK, and [Android](docs/reference/targets.md#android-jni-libraries) uses a local Android NDK r28 or newer.
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu

@@ -1,6 +1,6 @@
 [package]
 name = "cargo-portable"
-description = "Cross compile Rust to any glibc version, musl, macOS, Windows (GNU/gnullvm), FreeBSD, NetBSD and WASI with only rustup (and clang for C/C++)"
+description = "Cross-compile portable Rust binaries without Docker, gcc, or preinstalled cross-compiler sysroots"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
