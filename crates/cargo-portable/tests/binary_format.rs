@@ -514,6 +514,60 @@ fn unquote_sh_value(raw: &str) -> String {
 }
 
 #[test]
+fn linux_musl_dynamic_defaults_and_static_override() {
+    use cargo_portable::{Target, audit::Audit};
+
+    let dir = TempDir::new("musl");
+    for (arch, loader, libc) in [
+        ("riscv64gc", "riscv64", "riscv64"),
+        ("loongarch64", "loongarch64", "loongarch64"),
+        ("powerpc64", "powerpc64", "ppc64"),
+    ] {
+        let triple = format!("{arch}-unknown-linux-musl");
+        if !target_installed(&triple) {
+            eprintln!("skipping {triple}: rustup target is not installed");
+            continue;
+        }
+        let target = Target::parse(&triple).unwrap();
+        let out = Command::new(cargo_portable_bin())
+            .args(["build", "--quiet", "--target", &triple, "--manifest-path"])
+            .arg(workspace_root().join("tests/fixtures/rustlib/Cargo.toml"))
+            .arg("--target-dir")
+            .arg(dir.path())
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{triple}: {out:?}");
+        let debug = dir.path().join(&triple).join("debug");
+        for name in ["rustlib", "librustlib.so"] {
+            let bytes = fs::read(debug.join(name)).unwrap();
+            let elf = Audit::parse(&bytes).unwrap();
+            elf.check_arch(&target).unwrap();
+            assert_eq!(elf.needed, [format!("libc.musl-{libc}.so.1")]);
+            assert_eq!(
+                elf.interpreter,
+                (name == "rustlib").then(|| format!("/lib/ld-musl-{loader}.so.1"))
+            );
+            if arch == "powerpc64" {
+                let header = goblin::elf::Elf::parse(&bytes).unwrap().header;
+                assert_eq!(header.e_flags & 3, 2, "expected ELFv2");
+                let le = Target::parse("powerpc64le-unknown-linux-musl").unwrap();
+                assert!(elf.check_arch(&le).is_err());
+            }
+        }
+        let exe = build_hello(
+            &triple,
+            dir.path(),
+            &[("RUSTFLAGS", "-Ctarget-feature=+crt-static")],
+        );
+        let elf = Audit::parse(&fs::read(exe).unwrap()).unwrap();
+        elf.check_arch(&target).unwrap();
+        assert!(elf.interpreter.is_none() && elf.needed.is_empty());
+    }
+}
+
+#[test]
 fn linux_glibc_headers_interp_verneed_and_build_id() {
     let cases = [
         (

@@ -604,6 +604,9 @@ impl Target {
                 "aarch64-unknown-linux-musl",
                 "i686-unknown-linux-musl",
                 "powerpc64le-unknown-linux-musl",
+                "powerpc64-unknown-linux-musl",
+                "riscv64gc-unknown-linux-musl",
+                "loongarch64-unknown-linux-musl",
                 "arm-unknown-linux-musleabihf",
                 "armv7-unknown-linux-musleabihf",
                 "aarch64-apple-darwin",
@@ -667,13 +670,6 @@ impl Target {
                 "`{spec}`: only *-linux-gnu, *-apple-darwin and BSD targets take a version suffix"
             );
         } else if triple.contains("-linux-musl") {
-            // rustc links riscv64 and loongarch64 musl dynamically, against
-            // a libgcc_s that rustup's self-contained musl lacks.
-            if triple.starts_with("riscv64") || triple.starts_with("loongarch64") {
-                bail!(
-                    "`{spec}` is not supported yet: rustc links it against libgcc_s, which rustup's musl does not ship"
-                );
-            }
             Libc::Musl
         } else if triple.ends_with("-pc-windows-gnu") || triple.ends_with("-pc-windows-gnullvm") {
             if triple == "aarch64-pc-windows-gnu" {
