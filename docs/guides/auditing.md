@@ -50,7 +50,9 @@ cargo portable audit --recursive --sysroot ./rootfs \
 
 Stage a target filesystem containing the real runtime libraries. The generated `cargo-portable` sysroot holds link stubs and is not a runtime filesystem.
 
-`--recursive` requires both `--sysroot` and a Linux GNU `--target`. It traverses `DT_NEEDED` breadth-first, validates each library once against the same architecture, glibc pin, and optional `--deny-absolute-rpath` policy, and reports failures with their dependency chain (for example, `app -> libplugin.so -> libcodec.so: not found in sysroot`). The ELF interpreter is reported but is not traversed as a `DT_NEEDED` dependency.
+`--recursive` requires both `--sysroot` and a Linux GNU `--target`. If the input names an interpreter, the audit follows symlinks at that exact path inside the root and checks the loader's ELF architecture, bitness, and byte order. A library with the same name elsewhere cannot substitute for it. A staged custom loader still fails the standard path check.
+
+The audit traverses `DT_NEEDED` breadth-first, validates each library once against the same architecture, glibc pin, and optional `--deny-absolute-rpath` policy, and reports failures with their dependency chain (for example, `app -> libplugin.so -> libcodec.so: not found in sysroot`). `PT_INTERP` alone does not add a library to this graph.
 
 Path resolution inside `--sysroot` follows these rules:
 

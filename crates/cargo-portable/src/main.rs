@@ -190,7 +190,8 @@ declared subsystem version, DLL imports and runtime libraries.
 usage:
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
 
---recursive follows DT_NEEDED inside --sysroot only. Requires a Linux GNU --target.
+--recursive checks PT_INTERP and follows DT_NEEDED inside --sysroot only.
+Requires a Linux GNU --target.
 Stage the input under that root to use its $ORIGIN search paths.
 --json writes one array of per-file reports to stdout, even on check failures.
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
@@ -1557,7 +1558,7 @@ fn run_audit(
                 }
                 if let Some(target) = &target {
                     match audit.check(target) {
-                        Err(e) if json => errors.push(e.to_string()),
+                        Err(e) if json || resolver.is_some() => errors.push(e.to_string()),
                         Err(e) => return Err(e.context(path)),
                         Ok(exceeding) => {
                             if !json && (resolver.is_none() || !exceeding.is_empty()) {
@@ -1571,6 +1572,11 @@ fn run_audit(
                 }
                 let mut report = json.then(|| audit.json());
                 if let Some(resolver) = &resolver {
+                    if let Some(interpreter) = &audit.interpreter
+                        && let Err(e) = resolver.check_interpreter(interpreter)
+                    {
+                        errors.push(format!("ELF interpreter {interpreter}: {e:#}"));
+                    }
                     let mut dependencies = Vec::new();
                     let resolved = match resolver.walk(file, deny_absolute_rpath) {
                         Ok(deps) => deps,

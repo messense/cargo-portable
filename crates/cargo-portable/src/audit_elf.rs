@@ -1,6 +1,6 @@
 //! Audit the DT_NEEDED graph resolved inside a staged target filesystem.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -68,6 +68,65 @@ impl<'a> Resolver<'a> {
             root.display()
         );
         Ok(Self { root, target })
+    }
+
+    // lddtree keys the interpreter by basename, so a DT_NEEDED library can
+    // hide it. The kernel opens exactly PT_INTERP, without a library search.
+    pub fn check_interpreter(&self, interpreter: &str) -> Result<()> {
+        ensure!(interpreter.starts_with('/'), "path must be absolute");
+        let mut pending: VecDeque<_> = interpreter.split('/').map(str::to_owned).collect();
+        let mut path = self.root.clone();
+        let mut links = 0;
+        while let Some(part) = pending.pop_front() {
+            match part.as_str() {
+                "" | "." => continue,
+                ".." => {
+                    ensure!(path != self.root, "path escapes sysroot");
+                    path.pop();
+                    continue;
+                }
+                _ if cfg!(windows) => {
+                    ensure!(!part.contains(['\\', ':']), "invalid path component")
+                }
+                _ => {}
+            }
+            path.push(part);
+            let meta = match fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    anyhow::bail!("not found in sysroot")
+                }
+                result => result?,
+            };
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+                ensure!(
+                    meta.is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+                    "unsupported reparse point"
+                );
+            }
+            if meta.is_symlink() {
+                links += 1;
+                ensure!(links <= 40, "too many symlinks in sysroot");
+                let link = fs::read_link(&path)?;
+                let target = link.to_str().context("invalid symlink target")?;
+                if target.starts_with('/') {
+                    path.clone_from(&self.root);
+                } else {
+                    path.pop();
+                }
+                for component in target.rsplit('/') {
+                    pending.push_front(component.to_owned());
+                }
+            } else if pending.is_empty() {
+                ensure!(meta.is_file(), "not a regular file in sysroot");
+                return Audit::parse(&fs::read(path)?)?.check_arch(self.target);
+            } else {
+                ensure!(meta.is_dir(), "not a directory in sysroot");
+            }
+        }
+        anyhow::bail!("not a regular file in sysroot")
     }
 
     pub fn walk(&self, file: &Path, deny_absolute: bool) -> Result<Vec<Dependency>> {

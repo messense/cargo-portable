@@ -732,12 +732,13 @@ fn audit_recursive_elf() {
     let root = host.join("root");
     fs::create_dir_all(root.join("bin")).unwrap();
     fs::create_dir_all(root.join("private")).unwrap();
-    let build = |output: &str, src: &str, args: &[&str]| {
+    let build_for = |arch: &str, output: &str, src: &str, args: &[&str]| {
         fs::write(host.join("input.c"), src).unwrap();
         assert!(
             cc.command()
                 .current_dir(host)
-                .args(["--target=aarch64-linux-gnu", "-fPIC", "-c", "input.c"])
+                .arg(format!("--target={arch}-linux-gnu"))
+                .args(["-fPIC", "-c", "input.c"])
                 .status()
                 .unwrap()
                 .success()
@@ -753,6 +754,7 @@ fn audit_recursive_elf() {
                 .success()
         );
     };
+    let build = |output: &str, src: &str, args: &[&str]| build_for("aarch64", output, src, args);
     fs::write(
         host.join("versions"),
         "GLIBC_2.17 { global: old*; }; GLIBC_2.34 { global: recent*; };",
@@ -796,19 +798,6 @@ fn audit_recursive_elf() {
     fs::copy(host.join("libbridge.so"), host.join("libleaf.so")).unwrap();
     let app = root.join("bin/app");
     let interp = "--dynamic-linker=/lib/ld-linux-aarch64.so.1";
-    for flags in [vec![], vec!["-pie"]] {
-        build("root/bin/app", "int _start(void) { return 0; }", &flags);
-        assert!(audit(pin, &app).0, "static {flags:?}");
-        let mut dynamic = flags;
-        dynamic.push("libbridge.so");
-        build(
-            "root/bin/app",
-            "extern int old(void); int _start(void) { return old(); }",
-            &dynamic,
-        );
-        let (ok, _, stderr) = audit(pin, &app);
-        assert!(!ok && stderr.contains("interpreter is missing"), "{stderr}");
-    }
     let link = |tags: &str| {
         build(
             "root/bin/app",
@@ -840,6 +829,107 @@ fn audit_recursive_elf() {
         }
         cmd.arg(&app).output().unwrap()
     };
+    let entry = "int _start(void) { return 0; }";
+    for flags in [vec![], vec!["-pie"]] {
+        build("root/bin/app", entry, &flags);
+        assert!(audit(pin, &app).0, "static {flags:?}");
+        assert!(run(pin, false).status.success(), "static {flags:?}");
+        let mut dynamic = flags;
+        dynamic.push("libbridge.so");
+        build(
+            "root/bin/app",
+            "extern int old(void); int _start(void) { return old(); }",
+            &dynamic,
+        );
+        let (ok, _, stderr) = audit(pin, &app);
+        assert!(!ok && stderr.contains("interpreter is missing"), "{stderr}");
+    }
+    build("root/bin/app", entry, &["-shared"]);
+    assert!(run(pin, false).status.success());
+
+    // A DT_NEEDED match in RUNPATH must not stand in for the exact PT_INTERP path.
+    let name = "ld-linux-aarch64.so.1";
+    build(
+        "root/private/ld-linux-aarch64.so.1",
+        leaf,
+        &["-shared", "-soname", name],
+    );
+    build(
+        "root/bin/app",
+        entry,
+        &[
+            interp,
+            "-rpath",
+            "$ORIGIN/../private",
+            "root/private/ld-linux-aarch64.so.1",
+        ],
+    );
+    let out = run(pin, true);
+    assert!(!out.status.success());
+    let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports[0]["dependencies"][0]["ok"], true);
+    assert!(
+        reports[0]["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("/lib/ld-linux-aarch64.so.1")
+    );
+
+    fs::create_dir_all(root.join("usr/loaders")).unwrap();
+    symlink("/usr/loaders", root.join("lib")).unwrap();
+    let loader = root.join("usr/loaders").join(name);
+    for dest in [
+        host.join("libbridge.so"),
+        "../../../libbridge.so".into(),
+        name.into(),
+    ] {
+        symlink(dest, &loader).unwrap();
+        let out = run(pin, false);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("/lib/ld-linux-aarch64.so.1"));
+        fs::remove_file(&loader).unwrap();
+    }
+    symlink("../../private/loader", &loader).unwrap();
+    let real = root.join("private/loader");
+    assert!(!run(pin, false).status.success());
+    fs::write(&real, "not ELF").unwrap();
+    assert!(!run(pin, false).status.success());
+    for (arch, expected) in [("x86_64", "x86_64"), ("i686", "ELF32")] {
+        build_for(arch, "root/private/loader", entry, &["-shared"]);
+        if arch == "i686" {
+            // Isolate the class mismatch from the machine check.
+            let mut bytes = fs::read(&real).unwrap();
+            bytes[18..20].copy_from_slice(&elf::EM_AARCH64.to_le_bytes());
+            fs::write(&real, bytes).unwrap();
+        }
+        let out = run(pin, false);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(expected));
+    }
+    build("root/private/loader", entry, &["-shared"]);
+    assert!(run(pin, false).status.success());
+
+    let custom = root.join("private/custom");
+    symlink("loader", &custom).unwrap();
+    build("root/bin/app", entry, &["--dynamic-linker=/private/custom"]);
+    let out = run(pin, true);
+    let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(!out.status.success());
+    assert_eq!(reports[0]["errors"].as_array().unwrap().len(), 1);
+    assert!(
+        reports[0]["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("expected /lib/")
+    );
+    fs::remove_file(custom).unwrap();
+    let out = run(pin, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("expected /lib/")
+            && stderr.contains("/private/custom: not found in sysroot")
+    );
+
     link("--disable-new-dtags");
     assert!(audit(pin, &app).0);
     let out = run(pin, true);
