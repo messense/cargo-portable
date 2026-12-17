@@ -277,7 +277,7 @@ fn target_arch(arch: &str) -> &str {
         "i586" | "i686" => "x86",
         "armv5te" | "armv7" | "thumbv7neon" => "arm",
         "powerpc64le" => "powerpc64",
-        "riscv64gc" => "riscv64",
+        "riscv64gc" | "riscv64a23" => "riscv64",
         other => other,
     }
 }

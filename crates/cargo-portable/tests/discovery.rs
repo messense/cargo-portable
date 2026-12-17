@@ -55,10 +55,14 @@ fn catalog_survives_missing_compiler() {
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     assert!(rows.iter().all(|r| r.get("installed").unwrap().is_null()));
     let row = |name: &str| rows.iter().find(|r| r["target"] == name).unwrap();
-    assert_eq!(
-        row("riscv64gc-unknown-linux-gnu")["mappings"][0]["clang"],
-        "riscv64-unknown-linux-gnu"
-    );
+    for (triple, baseline) in [
+        ("riscv64gc-unknown-linux-gnu", "glibc 2.29"),
+        ("riscv64a23-unknown-linux-gnu", "glibc 2.39"),
+    ] {
+        let mapping = &row(triple)["mappings"][0];
+        assert_eq!(mapping["clang"], "riscv64-unknown-linux-gnu");
+        assert_eq!(mapping["baseline"], baseline);
+    }
     assert_eq!(
         row("loongarch64-unknown-linux-gnu")["mappings"][0]["baseline"],
         "glibc 2.36"

@@ -43,7 +43,7 @@ cargo portable install --target x86_64-unknown-linux-musl ripgrep
 
 Append a version suffix to `--target` to set the minimum OS runtime version:
 
-- **Linux glibc**: `--target aarch64-unknown-linux-gnu.2.17` pins glibc 2.17 (`manylinux2014`). Without a suffix, glibc targets default to the oldest version Rust supports on that architecture (2.17 on most targets, 2.29 on `riscv64gc`, and 2.36 on `loongarch64`).
+- **Linux glibc**: `--target aarch64-unknown-linux-gnu.2.17` pins glibc 2.17 (`manylinux2014`). Without a suffix, glibc targets default to the oldest version Rust supports on that architecture (2.17 on most targets, 2.29 on `riscv64gc`, 2.36 on `loongarch64`, and 2.39 on `riscv64a23`).
 - **FreeBSD and NetBSD**: `--target x86_64-unknown-freebsd.15` or `--target x86_64-unknown-netbsd.10.1` pins the minimum OS release.
 - **macOS**: `--target aarch64-apple-darwin.13.0` or `--target universal2-apple-darwin.12.0` sets the deployment target. See the [macOS guide](macos.md) for defaults and rules.
 

@@ -780,8 +780,13 @@ fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<Stri
             sdk.join("usr/include").display().to_string(),
         ]);
     }
-    if target.arch() == "riscv64gc" {
-        f.push("-march=rv64gc".into());
+    if matches!(target.arch(), "riscv64gc" | "riscv64a23") {
+        let march = if target.arch() == "riscv64a23" {
+            "rva23u64"
+        } else {
+            "rv64gc"
+        };
+        f.push(format!("-march={march}"));
         f.push("-mabi=lp64d".into());
         if opts.codegen {
             f.push("-mllvm".into());
@@ -1033,18 +1038,23 @@ mod tests {
     }
 
     #[test]
-    fn riscv64gc_flags() {
+    fn riscv64_flags() {
         let pack = test_temp_dir("riscv64");
-        let rv = Target::parse("riscv64gc-unknown-linux-gnu.2.29").unwrap();
-        let compile = build_target_flags(&rv, &default_opts(&pack));
-        assert!(compile.windows(4).any(|w| {
-            w == [
-                "-march=rv64gc",
-                "-mabi=lp64d",
-                "-mllvm",
-                "-enable-machine-outliner=never",
-            ]
-        }));
+        for (spec, march) in [
+            ("riscv64gc-unknown-linux-gnu.2.29", "-march=rv64gc"),
+            ("riscv64a23-unknown-linux-gnu.2.39", "-march=rva23u64"),
+        ] {
+            let rv = Target::parse(spec).unwrap();
+            let compile = build_target_flags(&rv, &default_opts(&pack));
+            assert!(compile.windows(4).any(|w| {
+                w == [
+                    march,
+                    "-mabi=lp64d",
+                    "-mllvm",
+                    "-enable-machine-outliner=never",
+                ]
+            }));
+        }
 
         let x86 = Target::parse("x86_64-unknown-linux-gnu.2.28").unwrap();
         let x86_flags = build_target_flags(&x86, &default_opts(&pack));

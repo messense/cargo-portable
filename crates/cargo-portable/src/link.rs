@@ -642,7 +642,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     {
         out.push("--eh-frame-hdr".into());
     }
-    if env.target.arch() == "riscv64gc"
+    if matches!(env.target.arch(), "riscv64gc" | "riscv64a23")
         && !relocatable
         && !user.iter().any(|a| a.contains("target-abi"))
     {

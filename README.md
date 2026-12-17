@@ -87,7 +87,7 @@ Read the full user guide in [`docs/`](docs/index.md):
 
 | Target family | Notes |
 | --- | --- |
-| Linux glibc (`x86_64`, `aarch64`, `armv7`, `arm`, `thumbv7neon`, `armv5te`, `i686`, `i586`, `powerpc64le`, `s390x`, `riscv64gc`, `loongarch64`) | Pin any glibc version from 2.17 to 2.44 (2.29+ on `riscv64gc`, 2.36+ on `loongarch64`) |
+| Linux glibc (`x86_64`, `aarch64`, `armv7`, `arm`, `thumbv7neon`, `armv5te`, `i686`, `i586`, `powerpc64le`, `s390x`, `riscv64gc`, `riscv64a23`, `loongarch64`) | Pin any glibc version from 2.17 to 2.44 (2.29+ on `riscv64gc`, 2.36+ on `loongarch64`, 2.39+ on `riscv64a23`) |
 | Linux musl (`x86_64`, `aarch64`, `i686`, `powerpc64le`, `arm`, `armv7`) | Static by default; shared libraries and `-C target-feature=-crt-static` link dynamically |
 | macOS (`x86_64`, `aarch64`, `universal2`) | Deployment version suffix, built-in framework stubs; set `SDKROOT` or run `fetch-macos-sdk` for a full SDK |
 | Windows GNU / gnullvm (`x86_64`, `i686`, `aarch64`) | Cached MinGW import libraries and built-in `dlltool` for raw-dylib imports |
