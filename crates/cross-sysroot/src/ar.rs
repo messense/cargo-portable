@@ -30,6 +30,12 @@ impl Kind {
 
 /// Write an archive of `(member name, contents)` pairs.
 pub fn write(path: &Path, members: &[(String, Vec<u8>)], kind: Kind) -> Result<()> {
+    std::fs::write(path, encode(members, kind)?)
+        .with_context(|| format!("failed to write {}", path.display()))
+}
+
+/// Build an indexed archive, including for a slice of a universal library.
+pub fn encode(members: &[(String, Vec<u8>)], kind: Kind) -> Result<Vec<u8>> {
     let new: Vec<_> = members
         .iter()
         .map(|(name, data)| {
@@ -38,21 +44,23 @@ pub fn write(path: &Path, members: &[(String, Vec<u8>)], kind: Kind) -> Result<(
         .collect();
     let mut buf = Cursor::new(Vec::new());
     ar_archive_writer::write_archive_to_stream(&mut buf, &new, kind.writer_kind(), false, None)?;
-    std::fs::write(path, buf.into_inner())
-        .with_context(|| format!("failed to write {}", path.display()))
+    Ok(buf.into_inner())
 }
 
 /// Read the members of an existing archive.
 pub fn read(path: &Path) -> Result<Vec<(String, Vec<u8>)>> {
-    let data = std::fs::read(path)?;
-    let archive = ArchiveFile::parse(data.as_slice())
-        .with_context(|| format!("{} is not an archive", path.display()))?;
+    parse(&std::fs::read(path)?).with_context(|| format!("{} is not an archive", path.display()))
+}
+
+/// Read members from an archive or a universal file's archive slice.
+pub fn parse(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    let archive = ArchiveFile::parse(data)?;
     archive
         .members()
         .map(|m| {
             let m = m?;
             let name = String::from_utf8_lossy(m.name()).into_owned();
-            Ok((name, m.data(data.as_slice())?.to_vec()))
+            Ok((name, m.data(data)?.to_vec()))
         })
         .collect()
 }

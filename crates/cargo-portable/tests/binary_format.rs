@@ -1605,6 +1605,112 @@ pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn darwin_libtool_universal_archives_and_warnings() {
+    use object::read::macho::{FatArch, MachOFatFile32};
+
+    let dir = TempDir::new("libtool");
+    let root = dir.path();
+    let tool = root.join("libtool");
+    std::os::unix::fs::symlink(cargo_portable_bin(), &tool).unwrap();
+    let run = |out: &str, args: &[&str]| {
+        Command::new(&tool)
+            .current_dir(root)
+            .env("PATH", root)
+            .args(["-static", "-o", out])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    // Empty MH_OBJECT headers exercise the no-symbol policy without an SDK.
+    let mut fat = fat_macho::FatWriter::new();
+    for (name, cpu, subtype) in [
+        ("arm64", macho::CPU_TYPE_ARM64, macho::CPU_SUBTYPE_ARM64_ALL),
+        (
+            "arm64e",
+            macho::CPU_TYPE_ARM64,
+            macho::CPU_SUBTYPE_ARM64E | 0x80000000,
+        ),
+        (
+            "x86_64",
+            macho::CPU_TYPE_X86_64,
+            macho::CPU_SUBTYPE_X86_64_ALL,
+        ),
+        (
+            "x86_64h",
+            macho::CPU_TYPE_X86_64,
+            macho::CPU_SUBTYPE_X86_64_H,
+        ),
+    ] {
+        let bytes: Vec<_> = [
+            macho::MH_MAGIC_64,
+            cpu,
+            subtype,
+            macho::MH_OBJECT,
+            0,
+            0,
+            0,
+            0,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        fs::write(root.join(format!("{name}.o")), &bytes).unwrap();
+        fat.add(bytes).unwrap();
+    }
+    fat.write_to(&mut fs::File::create(root.join("fat.o")).unwrap())
+        .unwrap();
+    let out = run(
+        "universal.a",
+        &["-warnings_as_errors", "-no_warning_for_no_symbols", "fat.o"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty());
+    let bytes = fs::read(root.join("universal.a")).unwrap();
+    let file = MachOFatFile32::parse(bytes.as_slice()).unwrap();
+    assert_eq!(file.arches().len(), 4);
+    for (arch, name) in file
+        .arches()
+        .iter()
+        .zip(["x86_64", "x86_64h", "arm64", "arm64e"])
+    {
+        let members = cross_sysroot::ar::parse(arch.data(bytes.as_slice()).unwrap()).unwrap();
+        let expected = fs::read(root.join(format!("{name}.o"))).unwrap();
+        assert_eq!(members, [("fat.o".to_owned(), expected)]);
+        let out = run("thin.a", &["-arch_only", name, "universal.a"]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("has no symbols"));
+        assert_eq!(
+            cross_sysroot::ar::read(&root.join("thin.a")).unwrap(),
+            members
+        );
+    }
+    let out = run(
+        "dup.a",
+        &["-no_warning_for_no_symbols", "arm64.o", "arm64.o"],
+    );
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("specified multiple times"));
+    assert_eq!(
+        cross_sysroot::ar::read(&root.join("dup.a")).unwrap().len(),
+        2
+    );
+    fs::write(root.join("bad.list"), "arm64.o\n\nx86_64.o\n").unwrap();
+    for args in [
+        &["-warnings_as_errors", "arm64.o"][..],
+        &["-warnings_as_errors", "-no_warning_for_no_symbols", "dup.a"],
+        &["-arch_only", "arm64", "arm64e.o"],
+        &["-arch_only", "unknown", "arm64.o"],
+        &["-filelist", "bad.list"],
+        &["-lmissing-libtool-test"],
+    ] {
+        let out = run("bad.a", args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        assert!(!root.join("bad.a").exists());
+    }
+}
+
 #[test]
 fn macos_macho_architecture_and_build_version() {
     let cases = [
@@ -1660,6 +1766,42 @@ fn macos_macho_architecture_and_build_version() {
             );
             assert!(!combine(&["-o", "bad.a", "member.rs"]).status.success());
             assert!(!dir.path().join("bad.a").exists());
+            let wrappers = fs::read_dir(dir.path().join("cargo-portable").join(triple))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert!(!wrappers.join("bin/libtool").exists());
+            fs::create_dir(dir.path().join("objects")).unwrap();
+            fs::rename(
+                dir.path().join("two.o"),
+                dir.path().join("objects/two words.o"),
+            )
+            .unwrap();
+            fs::write(dir.path().join("cc.list"), "objects/two words.o\n").unwrap();
+            let out = Command::new(wrappers.join("libtool"))
+                .current_dir(dir.path())
+                .env("PATH", dir.path())
+                .args(["-static", "-D", "-o", "libtwo.a", "-filelist", "cc.list,"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            fs::write(dir.path().join("objects.list"), "two words.o\r\n").unwrap();
+            fs::write(dir.path().join("rsp"), "-D \"objects/two words.o\"").unwrap();
+            for args in [
+                &["-filelist", "objects.list,objects"][..],
+                &["-L.", "-ltwo"],
+                &["-L", "objects", "-l", "two words.o"],
+                &["@rsp"],
+            ] {
+                let out = combine(&[&["-o", "check.a"][..], args].concat());
+                assert!(out.status.success(), "{args:?}: {out:?}");
+                assert_eq!(
+                    fs::read(dir.path().join("check.a")).unwrap(),
+                    fs::read(dir.path().join("libtwo.a")).unwrap()
+                );
+            }
             // Stand in for a versioned LLVM install without requiring it in CI.
             fs::copy("/bin/echo", dir.path().join("llvm-libtool-darwin-19")).unwrap();
             let out = Command::new(&xcrun)
@@ -1676,13 +1818,7 @@ fn macos_macho_architecture_and_build_version() {
             let unsupported = Command::new(xcrun).arg("--show-sdk-path").output().unwrap();
             assert!(!unsupported.status.success());
 
-            let tool = fs::read_dir(dir.path().join("cargo-portable").join(triple))
-                .unwrap()
-                .next()
-                .unwrap()
-                .unwrap()
-                .path()
-                .join("bin/install_name_tool");
+            let tool = wrappers.join("bin/install_name_tool");
             let out = Command::new(tool)
                 .env_remove("LD_LIBRARY_PATH")
                 .args(["-add_rpath", "@loader_path/test"])

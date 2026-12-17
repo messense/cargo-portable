@@ -173,6 +173,11 @@ pub fn create_for_exe(dir: &Path, config: &Config, exe: &Path) -> Result<()> {
         let link = dir.join(tool.exe_name());
         link_exe(exe, &link).with_context(|| format!("failed to create {}", link.display()))?;
     }
+    // Explicit selection only: don't put an unprefixed libtool on PATH.
+    #[cfg(target_os = "linux")]
+    if config.target.libc == cross_sysroot::Libc::Darwin {
+        link_exe(exe, &dir.join("libtool"))?;
+    }
     write_if_changed(&dir.join("config"), config.serialize().as_bytes())
 }
 

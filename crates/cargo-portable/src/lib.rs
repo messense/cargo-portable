@@ -7,6 +7,8 @@ pub mod audit;
 mod cc;
 mod dlltool;
 mod libstdcxx;
+#[cfg(target_os = "linux")]
+mod libtool;
 mod link;
 pub mod macho;
 pub mod pe;
@@ -225,18 +227,16 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
             .to_owned())
     };
     #[cfg(target_os = "linux")]
-    if name == "xcrun" {
+    if matches!(name, "xcrun" | "libtool") {
         use std::os::unix::process::CommandExt;
-        if args.next().as_deref() != Some(OsStr::new("libtool"))
-            || args.next().as_deref() != Some(OsStr::new("-static"))
-        {
+        if name == "xcrun" && args.next().as_deref() != Some(OsStr::new("libtool")) {
             anyhow::bail!("only `xcrun libtool -static` is supported");
         }
         if let Some(tool) = cross_sysroot::toolchain::which_versioned("llvm-libtool-darwin") {
-            let err = Command::new(tool).arg("-static").args(args).exec();
+            let err = Command::new(tool).args(args).exec();
             return Err(err).context("failed to run llvm-libtool-darwin");
         }
-        return archive::libtool(args.collect()).map(Some);
+        return libtool::run(args.collect()).map(Some);
     }
     #[cfg(target_os = "linux")]
     if name == "install_name_tool" {

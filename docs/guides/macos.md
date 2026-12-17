@@ -82,4 +82,14 @@ Use `--catalog-url <url>` with `fetch-macos-sdk` to override Apple's Software Up
 
 ## Static library archiving on Linux hosts
 
-On Linux hosts, Darwin builds provide a fallback for `xcrun libtool -static -o output.a inputs...`. It combines Mach-O objects and static archives for one architecture without a system LLVM installation. An existing `xcrun` on `PATH` takes precedence, followed by `llvm-libtool-darwin` (or `llvm-libtool-darwin-NN`). Install the latter for multi-architecture inputs or additional libtool options. The fallback supports no other `xcrun` subcommands.
+On Linux, Darwin builds provide `xcrun libtool -static -o output.a inputs...` when no `xcrun` is on `PATH`. The wrapper prefers `llvm-libtool-darwin` (or `llvm-libtool-darwin-NN`). Without LLVM, the built-in librarian combines Mach-O objects and static archives, including universal inputs. It writes an indexed archive for one architecture or a universal library for several. Use `-arch_only arm64` to select one architecture.
+
+The built-in librarian accepts `-D` (deterministic by default), `@response` files, `-filelist file[,directory]` (one literal path per line), and `-L`/`-l` library searches. It warns about duplicate member names within an architecture and objects without symbols. Use `-no_warning_for_no_symbols` to suppress the latter or `-warnings_as_errors` to fail on warnings. Install `llvm-libtool-darwin` for LLVM bitcode (LTO) or other libtool options. The wrapper supports no other `xcrun` subcommands.
+
+For a build system that calls `libtool` directly, select the wrapper next to the target's `ar`. It stays off `PATH` so it does not shadow GNU libtool. For example, to select it for cc-rs:
+
+```sh
+eval "$(cargo portable env --target aarch64-apple-darwin)"
+export AR_aarch64_apple_darwin="${AR_aarch64_apple_darwin%/*}/libtool"
+cargo build --target aarch64-apple-darwin
+```

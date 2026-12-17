@@ -23,8 +23,9 @@
   PE32/PE32+ import and runtime auditing.
 - Support `.major.minor[.patch]` deployment target suffixes on
   `*-apple-darwin` and `universal2-apple-darwin`. Export `kIOMainPortDefault`
-  in the generated macOS IOKit stub, provide an `xcrun libtool -static`
-  fallback via `llvm-libtool-darwin` on Linux, and diagnose missing `SDKROOT`
+  in the generated macOS IOKit stub, provide `xcrun libtool -static` and a
+  target-local `libtool` on Linux with built-in support for universal archives,
+  file lists and architecture selection, and diagnose missing `SDKROOT`
   paths or `sys/syscall.h` failures with actionable hints.
 - Add `--native-prefix <dir>` to Cargo build commands, `cargo portable env`,
   `cargo portable doctor --project`, and `cargo portable cc`/`c++` to overlay
