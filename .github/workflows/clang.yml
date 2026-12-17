@@ -112,7 +112,7 @@ jobs:
                 echo '::error::Clang requires an unbundled runtime DLL'
                 exit 1
               fi
-              # The ARM64 installer is extracted on x64.
+              # Exercise the ARM64 archive on a native runner below.
               if [[ $machine == ARM64 ]]; then exit 0; fi ;;
           esac
           LD_BIND_NOW=1 ./bin/clang --version
@@ -128,8 +128,22 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  publish:
+  windows-arm64:
     needs: build
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: clang-aarch64-pc-windows-msvc
+      - name: Run the ARM64 driver and compile with its builtin headers
+        run: |
+          tar -xJf clang-aarch64-pc-windows-msvc.tar.xz
+          ./bin/clang.exe --version
+          echo '#include <stddef.h>' | ./bin/clang.exe --target=aarch64-linux-musl -ffreestanding -x c -c - -o probe.o
+          test -s probe.o
+
+  publish:
+    needs: [build, windows-arm64]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

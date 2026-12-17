@@ -312,8 +312,9 @@ pub fn run(mut config: Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCod
         Some(name) => anyhow::bail!("unsupported C++ standard library: {name}"),
     }
     let config = &config;
-    if config.target.macos_version.is_some() {
-        // cc-rs and CMake may supply a minimum of their own to both drivers.
+    if config.target.libc == Libc::Darwin {
+        // The target triple already includes the pin, environment or arch default.
+        // cc-rs can also pass its own, conflicting default (10.7 on Intel).
         args.retain(|a| {
             !a.starts_with("-mmacosx-version-min=") && !a.starts_with("-mmacos-version-min=")
         });

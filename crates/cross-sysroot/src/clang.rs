@@ -291,6 +291,53 @@ fn shared_llvm() -> Result<Option<(PathBuf, &'static str)>> {
     Ok(Some((path.canonicalize()?, "libLLVM.so.23.1")))
 }
 
+/// Resource directory version of the bundled driver for this host.
+pub const EMBEDDED_MAJOR: u8 = if cfg!(any(
+    target_os = "macos",
+    all(target_os = "linux", target_env = "gnu")
+)) {
+    23
+} else {
+    22
+};
+
+#[cfg(feature = "embedded-clang")]
+fn archive() -> tar::Archive<impl std::io::Read> {
+    let bytes = include_bytes!(env!("CLANG_ARCHIVE"));
+    tar::Archive::new(lzma_rust2::XzReader::new(&bytes[..], false))
+}
+
+/// Read the payload once even when doctor checks several targets. Do not
+/// unpack anything or execute a cached driver during read-only discovery.
+#[cfg(feature = "embedded-clang")]
+fn check_archive() -> Result<()> {
+    static CHECK: OnceLock<Result<(), String>> = OnceLock::new();
+    fn inspect() -> Result<()> {
+        let mut required = vec![
+            format!("bin/clang{}", std::env::consts::EXE_SUFFIX),
+            format!("lib/clang/{EMBEDDED_MAJOR}/include/stddef.h"),
+            format!("lib/clang/{EMBEDDED_MAJOR}/include/stdarg.h"),
+        ];
+        let mut tar = archive();
+        for file in tar.entries()? {
+            let file = file?;
+            if file.header().entry_type().is_file() && file.size() > 0 {
+                let path = file.path()?;
+                required.retain(|p| path != Path::new(p));
+            }
+        }
+        std::io::copy(&mut tar.into_inner(), &mut std::io::sink())?;
+        if let Some(missing) = required.first() {
+            bail!("missing or empty {missing}");
+        }
+        Ok(())
+    }
+    CHECK
+        .get_or_init(|| inspect().map_err(|e| e.to_string()))
+        .clone()
+        .map_err(anyhow::Error::msg)
+}
+
 /// Extract the bundled driver and builtin headers once per archive and LLVM path.
 #[cfg(feature = "embedded-clang")]
 pub fn embedded() -> Result<PathBuf> {
@@ -303,8 +350,7 @@ pub fn embedded() -> Result<PathBuf> {
     let exe = format!("bin/clang{}", std::env::consts::EXE_SUFFIX);
     let check = |dir: &Path| {
         anyhow::ensure!(dir.join(&exe).is_file(), "missing {exe}");
-        let major = if llvm.is_some() { 23 } else { 22 };
-        let include = dir.join(format!("lib/clang/{major}/include"));
+        let include = dir.join(format!("lib/clang/{EMBEDDED_MAJOR}/include"));
         for header in ["stddef.h", "stdarg.h"] {
             anyhow::ensure!(
                 include.join(header).is_file(),
@@ -320,8 +366,7 @@ pub fn embedded() -> Result<PathBuf> {
         Ok(())
     };
     let dir = cache::checked_entry(&key, check, |out| {
-        let bytes = include_bytes!(env!("CLANG_ARCHIVE"));
-        tar::Archive::new(lzma_rust2::XzReader::new(&bytes[..], false)).unpack(out)?;
+        archive().unpack(out)?;
         #[cfg(unix)]
         if let Some((path, name)) = &llvm {
             std::os::unix::fs::symlink(path, out.join("lib").join(name))?;
@@ -331,7 +376,10 @@ pub fn embedded() -> Result<PathBuf> {
     Ok(std::path::absolute(dir)?.join(exe))
 }
 
-fn configured() -> Result<Option<Clang>> {
+fn configured(target: &Target) -> Result<Option<Clang>> {
+    if let Libc::Android(api) = target.libc {
+        return Clang::new(crate::android::tool(&crate::android::locate(api)?, "clang")).map(Some);
+    }
     let Some(value) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) else {
         return Ok(None);
     };
@@ -353,14 +401,11 @@ pub fn find_read_only(
     target: &Target,
     _on_fallback: impl FnOnce(&anyhow::Error),
 ) -> Result<Option<Clang>> {
-    if matches!(target.libc, Libc::Android(_)) {
-        return find(target).map(Some);
-    }
-    if let Some(clang) = configured()? {
+    if let Some(clang) = configured(target)? {
         return Ok(Some(clang));
     }
     #[cfg(feature = "embedded-clang")]
-    match shared_llvm() {
+    match shared_llvm().and_then(|_| check_archive().context("invalid Clang archive")) {
         Ok(_) => Ok(None),
         Err(err) => {
             let clang = find_system(target)
@@ -375,12 +420,22 @@ pub fn find_read_only(
 
 /// Prefer `$CLANG`, then the embedded driver, then system clang or zig.
 pub fn find(target: &Target) -> Result<Clang> {
-    if let Libc::Android(api) = target.libc {
-        return Clang::new(crate::android::tool(&crate::android::locate(api)?, "clang"));
+    match configured(target)? {
+        Some(clang) => Ok(clang),
+        None => automatic(target, |_, _| {}),
     }
-    if let Some(clang) = configured()? {
-        return Ok(clang);
-    }
+}
+
+/// A missing compiler is fine for Rust-only builds, but an explicit override
+/// must work. Report fallback at setup, not in every compiler wrapper.
+pub fn for_setup(
+    target: &Target,
+    on_fallback: impl FnOnce(&anyhow::Error, &Path),
+) -> Result<Option<Clang>> {
+    Ok(configured(target)?.or_else(|| automatic(target, on_fallback).ok()))
+}
+
+fn automatic(target: &Target, _on_fallback: impl FnOnce(&anyhow::Error, &Path)) -> Result<Clang> {
     #[cfg(feature = "embedded-clang")]
     return embedded()
         .and_then(|exe| {
@@ -391,7 +446,10 @@ pub fn find(target: &Target) -> Result<Clang> {
             Ok(Clang::from_parts(exe, None, Some(line.to_owned())))
         })
         .or_else(|err| {
-            find_system(target).with_context(|| format!("embedded clang unavailable: {err:#}"))
+            let clang = find_system(target)
+                .with_context(|| format!("embedded clang unavailable: {err:#}"))?;
+            _on_fallback(&err, &clang.exe);
+            Ok(clang)
         });
     #[cfg(not(feature = "embedded-clang"))]
     find_system(target)

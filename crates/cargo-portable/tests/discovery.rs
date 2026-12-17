@@ -192,7 +192,12 @@ esac
         fs::write(dir.join("lib").join(library), []).unwrap();
         let out = cmd.output().unwrap();
         assert!(out.status.success(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stdout).contains("embedded clang (not run)"));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("embedded clang 23 (archive checked, driver not run)"),
+            "{text}"
+        );
+        assert!(text.contains("C++ pack: libcxx"));
         fs::remove_file(dir.join("lib").join(library)).unwrap();
         let out = cmd.arg("--json").output().unwrap();
         assert!(out.status.success(), "{out:?}");

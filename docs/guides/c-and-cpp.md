@@ -10,7 +10,11 @@ GitHub releases unpack Clang and its built-in headers into the `cargo-portable` 
 - Windows MSVC uses standalone Clang 22 with LLVM linked in.
 - The Linux musl host binary omits Clang. Install Clang or Zig for C and C++ dependencies. This does not affect targeting musl from other hosts.
 
-Set `CLANG` to a single executable name or path to override the compiler for builds. Relative paths like `./tools/clang` resolve from the directory where you run `cargo portable`. `cargo portable clang` always runs the bundled driver directly, without fallback and without the sysroot or linker setup that `cargo portable cc` and `c++` provide:
+Builds warn when they fall back from bundled Clang and name the replacement compiler. `cargo portable doctor` checks the bundled archive and reports its Clang major version and C++ pack without extracting or running the driver.
+
+Set `CLANG` to a single executable name or path to override the compiler for builds. Relative paths like `./tools/clang` resolve from the directory where you run `cargo portable`. If the override fails its `--version` check, setup fails even for Rust-only projects. Leave `CLANG` unset if you don't need a native compiler. Android always uses the NDK compiler.
+
+`cargo portable clang` always runs the bundled driver directly, without fallback and without the sysroot or linker setup that `cargo portable cc` and `c++` provide:
 
 ```sh
 cargo-portable clang --version

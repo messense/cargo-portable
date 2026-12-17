@@ -82,4 +82,4 @@ Use `--catalog-url <url>` with `fetch-macos-sdk` to override Apple's Software Up
 
 ## Static library archiving on Linux hosts
 
-On Linux hosts, Darwin builds provide a fallback for `xcrun libtool -static` when a build script combines static libraries. Install `llvm-libtool-darwin` (or `llvm-libtool-darwin-NN`) on `PATH` to enable it. An existing `xcrun` executable on `PATH` takes precedence. The fallback supports no other `xcrun` subcommands.
+On Linux hosts, Darwin builds provide a fallback for `xcrun libtool -static -o output.a inputs...`. It combines Mach-O objects and static archives for one architecture without a system LLVM installation. An existing `xcrun` on `PATH` takes precedence, followed by `llvm-libtool-darwin` (or `llvm-libtool-darwin-NN`). Install the latter for multi-architecture inputs or additional libtool options. The fallback supports no other `xcrun` subcommands.

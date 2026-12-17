@@ -104,6 +104,26 @@ fn self_update_requires_an_official_receipt_for_this_copy() {
     assert_eq!(fs::read_to_string(&receipt).unwrap(), data.to_string());
 }
 
+#[test]
+fn broken_clang_override_fails_before_exporting_wrappers() {
+    let tmp = TempDir::new("bad-clang");
+    for command in ["env", "cc"] {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .env("CLANG", tmp.path().join("missing-clang"))
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .args([command, "--target=x86_64-unknown-linux-gnu.2.17"])
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(
+            error.contains("CLANG=") && error.contains("missing-clang"),
+            "{error}"
+        );
+    }
+}
+
 #[cfg(feature = "embedded-clang")]
 #[test]
 fn embedded_clang_compiles_without_a_system_compiler() {
@@ -214,6 +234,18 @@ fn embedded_clang_compiles_without_a_system_compiler() {
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("(fallback)"),
             "{out:?}"
+        );
+        let warning = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            warning
+                .matches("warning: embedded clang unavailable")
+                .count(),
+            1,
+            "{warning}"
+        );
+        assert!(
+            warning.contains("incompatible") && warning.contains("clang-20"),
+            "{warning}"
         );
         fs::remove_file(fallback).unwrap();
         let out = cc.output().unwrap();
@@ -1596,8 +1628,39 @@ fn macos_macho_architecture_and_build_version() {
         );
         #[cfg(target_os = "linux")]
         {
-            // Stand in for a versioned LLVM install without requiring it in CI.
             let xcrun = dir.path().join("cargo-portable/darwin-bin/xcrun");
+            let obj = dir.path().join("one.o");
+            let src = dir.path().join("member.rs");
+            fs::write(&src, "pub fn member() {}").unwrap();
+            let out = Command::new("rustc")
+                .args(["--target", triple, "--emit=obj", "--crate-type=lib", "-o"])
+                .arg(&obj)
+                .arg(src)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let combine = |args: &[&str]| {
+                Command::new(&xcrun)
+                    .current_dir(dir.path())
+                    .env("PATH", dir.path())
+                    .args(["libtool", "-static"])
+                    .args(args)
+                    .output()
+                    .unwrap()
+            };
+            let out = combine(&["-o", "first.a", "one.o"]);
+            assert!(out.status.success(), "{out:?}");
+            fs::rename(&obj, dir.path().join("two.o")).unwrap();
+            let out = combine(&["first.a", "two.o", "-o", "both.a"]);
+            assert!(out.status.success(), "{out:?}");
+            let members = cross_sysroot::ar::read(&dir.path().join("both.a")).unwrap();
+            assert_eq!(
+                members.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(),
+                ["one.o", "two.o"]
+            );
+            assert!(!combine(&["-o", "bad.a", "member.rs"]).status.success());
+            assert!(!dir.path().join("bad.a").exists());
+            // Stand in for a versioned LLVM install without requiring it in CI.
             fs::copy("/bin/echo", dir.path().join("llvm-libtool-darwin-19")).unwrap();
             let out = Command::new(&xcrun)
                 .env("PATH", dir.path())
@@ -1749,6 +1812,33 @@ fn macos_universal_deployment_pin_overrides_environment() {
     assert_eq!(reports[1]["target"], spec);
     assert_eq!(reports[1]["slices"].as_array().unwrap().len(), 2);
     assert_eq!(reports[1]["slices"][0]["min_macos"], "12.0");
+}
+
+#[test]
+fn macos_native_driver_ignores_cc_rs_default_minimum() {
+    let triple = "x86_64-apple-darwin";
+    if !target_installed(triple)
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap()).is_err()
+    {
+        return;
+    }
+    let dir = TempDir::new("macos-cc-default");
+    fs::write(dir.path().join("probe.c"), "#if __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ != 101200\n#error wrong minimum\n#endif\n").unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(dir.path())
+        .env_remove("MACOSX_DEPLOYMENT_TARGET")
+        .args([
+            "cc",
+            "--target",
+            triple,
+            "-mmacosx-version-min=10.7",
+            "-Werror=overriding-option",
+            "-c",
+            "probe.c",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
 }
 
 #[test]

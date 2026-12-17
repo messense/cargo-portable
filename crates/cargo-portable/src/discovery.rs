@@ -229,30 +229,29 @@ fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
             format!("C++ runtime: {}", lib.archive.display()),
         );
     }
-    let Some(c) = clang::find_read_only(t, |err| {
+    let compiler = clang::find_read_only(t, |err| {
         report.add(
             "warning",
             "clang",
             format!("embedded clang unavailable: {err:#}; falling back to a system compiler"),
         );
-    })?
-    else {
-        report.add("optional", "clang", "C/C++: embedded clang (not run)");
-        return Ok(());
+    })?;
+    let description = match &compiler {
+        Some(c) => format!("{} ({})", c.exe.display(), c.version()?),
+        None => format!(
+            "embedded clang {} (archive checked, driver not run)",
+            clang::EMBEDDED_MAJOR
+        ),
     };
-    report.add(
-        "optional",
-        "clang",
-        format!("C/C++: {} ({})", c.exe.display(), c.version()?),
-    );
+    report.add("optional", "clang", format!("C/C++: {description}"));
     if t.libc == Libc::Msvc {
         report.add("optional", "clang", "C++ uses the MSVC SDK");
     } else if libstdcxx.is_none() {
-        report.add(
-            "optional",
-            "clang",
-            format!("C++ pack: {}", c.libcxx_pack(t)?.name()),
-        );
+        let pack = match compiler {
+            Some(c) => c.libcxx_pack(t)?,
+            None => cross_sysroot::libcxx::Pack::Current,
+        };
+        report.add("optional", "clang", format!("C++ pack: {}", pack.name()));
     }
     Ok(())
 }

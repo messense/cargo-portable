@@ -154,6 +154,15 @@ pub fn run_cc(tc: &Toolchain, target: &Target, args: Vec<OsString>, cxx: bool) -
     run_cc_with_native_prefix(tc, target, args, cxx, None)
 }
 
+fn setup_clang(target: &Target) -> Result<Option<cross_sysroot::clang::Clang>> {
+    cross_sysroot::clang::for_setup(target, |err, path| {
+        eprintln!(
+            "warning: embedded clang unavailable: {err:#}; falling back to {}",
+            path.display()
+        );
+    })
+}
+
 /// Like [`run_cc`], with an optional target dependency installation.
 pub fn run_cc_with_native_prefix(
     tc: &Toolchain,
@@ -162,8 +171,8 @@ pub fn run_cc_with_native_prefix(
     cxx: bool,
     prefix: Option<&Path>,
 ) -> Result<ExitCode> {
+    let clang = setup_clang(target)?;
     let sysroot = cross_sysroot::prepare(tc, target)?;
-    let clang = cross_sysroot::clang::find(target).ok();
     let mut config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
     config.libstdcxx = Libstdcxx::from_env(target)?;
     config.native_prefix = prefix.map(resolve_native_prefix).transpose()?;
@@ -223,10 +232,11 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
         {
             anyhow::bail!("only `xcrun libtool -static` is supported");
         }
-        let tool = cross_sysroot::toolchain::which_versioned("llvm-libtool-darwin")
-            .context("`xcrun libtool -static` needs llvm-libtool-darwin on PATH; install LLVM")?;
-        let err = Command::new(tool).arg("-static").args(args).exec();
-        return Err(err).context("failed to run llvm-libtool-darwin");
+        if let Some(tool) = cross_sysroot::toolchain::which_versioned("llvm-libtool-darwin") {
+            let err = Command::new(tool).arg("-static").args(args).exec();
+            return Err(err).context("failed to run llvm-libtool-darwin");
+        }
+        return archive::libtool(args.collect()).map(Some);
     }
     #[cfg(target_os = "linux")]
     if name == "install_name_tool" {
@@ -374,7 +384,7 @@ impl Setup {
         let clang = targets
             .iter()
             .find(|t| !matches!(t.libc, Libc::Android(_)))
-            .and_then(|t| cross_sysroot::clang::find(t).ok());
+            .map_or(Ok(None), setup_clang)?;
         // Development builds can share a package version. Identify the driver
         // without reading the entire executable on every Cargo invocation.
         let meta = exe.metadata()?;
