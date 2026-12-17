@@ -284,6 +284,23 @@ fn take_stdlib(args: &mut Vec<String>) -> Option<String> {
 
 pub fn run(mut config: Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
     let mut args = link::expand_response_files(args)?;
+    if matches!(config.target.libc, Libc::Android(_)) {
+        anyhow::ensure!(!cxx, "Android support is limited to Rust and C");
+        // Keep the NDK driver in charge of CRT objects, unwind and page alignment.
+        let mut cmd = config.clang()?.command();
+        cmd.arg(format!("--target={}", config.target.clang_triple()));
+        if let Some(prefix) = &config.native_prefix {
+            cmd.arg("-isystem").arg(prefix.join("include"));
+        }
+        cmd.args(without_target(&args));
+        if !is_compile_only(&args) {
+            for dir in config.native_lib_dirs() {
+                cmd.arg("-L").arg(dir);
+            }
+            cmd.arg("-Wl,-z,defs");
+        }
+        return exec(cmd);
+    }
     match take_stdlib(&mut args).as_deref() {
         Some("libstdc++") if config.libstdcxx.is_none() => {
             config.libstdcxx = Some(crate::Libstdcxx::discover(&config.target, "g++".as_ref())?);

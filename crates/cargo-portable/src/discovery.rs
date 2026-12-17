@@ -41,6 +41,7 @@ impl Report {
 
 fn baseline(t: &Target) -> Option<String> {
     match t.libc {
+        Libc::Android(api) => Some(format!("Android API {api}")),
         Libc::Glibc(v) => Some(format!("glibc {v}")),
         Libc::Bsd(_, major, minor) => Some(format!("{} {major}.{minor}", t.pack_part())),
         Libc::Darwin => Some(format!("macOS {}", t.macos_deployment_target())),
@@ -61,6 +62,14 @@ pub fn list(json: bool) -> Result<ExitCode> {
     }
     let mut rows = Vec::new();
     for spec in Target::supported_triples().chain([UNIVERSAL2]) {
+        // Show a usable example for targets without a default API.
+        let android_spec;
+        let spec = if cross_sysroot::android::TRIPLES.contains(&spec) {
+            android_spec = format!("{spec}.21");
+            &android_spec
+        } else {
+            spec
+        };
         let (targets, _) = expand_targets(&[spec])?;
         let installed = tc.as_ref().ok().map(|tc| {
             targets
@@ -125,6 +134,10 @@ fn check_baseline(t: &Target) -> Result<()> {
 
 fn check_sdk(t: &Target, report: &mut Report) -> Result<()> {
     match t.libc {
+        Libc::Android(_) => {
+            let c = clang::find(t)?;
+            report.add("ok", "sdk", format!("Android NDK: {} ({})", c.exe.display(), c.version()?));
+        }
         Libc::Msvc => {
             let root = msvc_sdk::locate(t)?;
             for dir in msvc_sdk::lib_dirs(&root, t)? {
@@ -185,6 +198,9 @@ fn check_cache(report: &mut Report) -> Result<()> {
 }
 
 fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
+    if matches!(t.libc, Libc::Android(_)) {
+        return Ok(());
+    }
     let libstdcxx = cargo_portable::Libstdcxx::from_env(t)?;
     if let Some(lib) = &libstdcxx {
         report.add(

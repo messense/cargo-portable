@@ -122,6 +122,18 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
         return dlltool::run(args);
     }
     let config = wrapper::Config::read(config_dir)?;
+    if matches!(config.target.libc, Libc::Android(_)) && matches!(tool, Tool::Ar | Tool::Ranlib) {
+        let root = config.sysroot.as_deref().context("missing NDK sysroot")?;
+        let name = if tool == Tool::Ar {
+            "llvm-ar"
+        } else {
+            "llvm-ranlib"
+        };
+        let status = Command::new(cross_sysroot::android::tool(root, name))
+            .args(args)
+            .status()?;
+        return Ok(child_exit_code(status.code()));
+    }
     match tool {
         Tool::Cc => cc::run(config, args, false),
         Tool::Cxx => cc::run(config, args, true),
@@ -248,6 +260,15 @@ pub fn expand_targets<S: AsRef<str>>(specs: &[S]) -> Result<(Vec<Target>, bool)>
     let mut targets: Vec<Target> = Vec::new();
     for spec in specs {
         let target = Target::parse(spec.as_ref())?;
+        if matches!(target.libc, Libc::Android(_))
+            && let Some(other) = targets
+                .iter()
+                .find(|t| t.triple == target.triple && **t != target)
+        {
+            anyhow::bail!(
+                "conflicting Android API levels `{other}` and `{target}`; run separately"
+            );
+        }
         if target.triple == UNIVERSAL2 {
             universal = true;
             for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
@@ -349,10 +370,10 @@ impl Setup {
             env.push(("MACOSX_DEPLOYMENT_TARGET".into(), version.to_string()));
         }
         let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
-        // Resolve clang once, so the wrappers need not search for it on each
-        // compile. Pure Rust builds need none.
+        // Android always uses its NDK, even in a mixed-target invocation.
         let clang = targets
-            .first()
+            .iter()
+            .find(|t| !matches!(t.libc, Libc::Android(_)))
             .and_then(|t| cross_sysroot::clang::find(t).ok());
         // Development builds can share a package version. Identify the driver
         // without reading the entire executable on every Cargo invocation.
@@ -365,7 +386,16 @@ impl Setup {
         );
         for t in targets {
             let sysroot = cross_sysroot::prepare(tc, t)?;
-            let mut config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
+            let ndk = if matches!(t.libc, Libc::Android(_)) {
+                let root = sysroot.dir.as_deref().context("missing NDK sysroot")?;
+                let compiler =
+                    cross_sysroot::clang::Clang::new(cross_sysroot::android::tool(root, "clang"))?;
+                compiler.version().context("cannot run Android NDK Clang")?;
+                Some(compiler)
+            } else {
+                None
+            };
+            let mut config = wrapper::Config::new(tc, &sysroot, ndk.as_ref().or(clang.as_ref()));
             config.libstdcxx = Libstdcxx::from_env(t)?;
             config.native_prefix = native_prefix.clone();
             // Cargo and cc-rs track the linker and compiler paths, not the
@@ -399,7 +429,7 @@ impl Setup {
                     .iter()
                     .any(|k| std::env::var_os(k).is_some())
             };
-            if native_prefix.is_none() || !overridden("CMAKE_TOOLCHAIN_FILE") {
+            if ndk.is_none() && (native_prefix.is_none() || !overridden("CMAKE_TOOLCHAIN_FILE")) {
                 if t.libc == Libc::Msvc || native_prefix.is_some() {
                     env.push(cmake_var);
                 } else {
@@ -438,7 +468,7 @@ impl Setup {
             env.push((format!("AR_{lower}"), tool_path(Tool::Ar)));
             env.push((format!("RANLIB_{lower}"), tool_path(Tool::Ranlib)));
             // MSVC objects name Microsoft's C++ library themselves.
-            if t.libc != Libc::Msvc {
+            if t.libc != Libc::Msvc && ndk.is_none() {
                 let lib = if config.libstdcxx.is_some() {
                     "stdc++"
                 } else {
@@ -682,6 +712,7 @@ fn write_cmake_toolchain(
         a => a,
     };
     let (system, processor) = match target.libc {
+        Libc::Android(_) => return Ok(()),
         Libc::Darwin => (
             "Darwin",
             if target.arch() == "aarch64" {
@@ -910,6 +941,11 @@ mod tests {
         assert_eq!(targets[1].spec(), "x86_64-apple-darwin.12.0");
         assert!(expand_targets(&[spec, "x86_64-apple-darwin.13.0"]).is_err());
         assert!(expand_targets(&["x86_64-apple-darwin", spec]).is_err());
+    }
+
+    #[test]
+    fn android_api_conflicts_are_not_silently_deduplicated() {
+        assert!(expand_targets(&["i686-linux-android.21", "i686-linux-android.30"]).is_err());
     }
 
     #[test]

@@ -14,6 +14,7 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 | `{riscv64gc,loongarch64,powerpc64}-unknown-linux-musl` | Dynamic musl | Rust executables and `cdylib` link dynamically by default. Use `-C target-feature=+crt-static` for static executables. |
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
+| `{aarch64,x86_64,i686}-linux-android.<minSdk>`, `armv7-linux-androideabi.<minSdk>` | Explicit API required | [Rust and C JNI libraries](#android-jni-libraries) with a local NDK r28 or newer. |
 | `universal2-apple-darwin[.<version>]` | macOS 11.0 | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | MinGW | Import libraries downloaded once from `static.rust-lang.org`. `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool`. For ARM64 Windows with GNU/LLVM, use `aarch64-pc-windows-gnullvm`. |
 | `{x86_64,aarch64,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Windows MSVC](../guides/windows-msvc.md). |
@@ -37,10 +38,28 @@ Rust skips `cdylib` output with `+crt-static`. Leave the default in place when b
 
 ## Version suffixes
 
-Only Linux glibc (`*-linux-gnu*`), macOS (`*-apple-darwin`), FreeBSD (`*-unknown-freebsd`), and NetBSD (`*-unknown-netbsd`) accept version suffixes:
+These targets accept version suffixes:
 
+- Android: `<triple>.<minSdk>` (required, for example `aarch64-linux-android.24`).
 - Linux glibc: `<triple>.<major>.<minor>` (for example `aarch64-unknown-linux-gnu.2.17`).
 - macOS: `<triple>.<major>.<minor>` or `<triple>.<major>.<minor>.<patch>` (for example `aarch64-apple-darwin.13.0`).
 - FreeBSD and NetBSD: `<triple>.<major>` or `<triple>.<major>.<minor>` (for example `x86_64-unknown-freebsd.15`, `x86_64-unknown-netbsd.10.1`).
 
 Always pass the plain Rust triple without a version suffix to `rustup target add`.
+
+## Android JNI libraries
+
+Install the [Android NDK](https://developer.android.com/ndk/downloads) r28 or newer and point `ANDROID_NDK_HOME` at its root. Set `crate-type = ["cdylib"]` under `[lib]` in `Cargo.toml`. For example, to build an ARM64 library for an app with `minSdk = 24`:
+
+```sh
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+rustup target add aarch64-linux-android
+cargo portable doctor --target aarch64-linux-android.24
+cargo portable build --release --target aarch64-linux-android.24
+```
+
+The library lands in `target/aarch64-linux-android/release/`. Use `--isolated` to retain builds for different API levels. The suffix selects the minimum API for both native C compilation through `cc-rs` and linking. Use your app's `minSdk`, not its `targetSdk`. It must be at least 21 and within the installed NDK's platform range. Direct imports of newer symbols fail at link time.
+
+`cargo-portable` uses the NDK's Clang, archiver, headers and runtime in place. It does not download or redistribute the NDK. The [JNI fixture](../../tests/fixtures/android) shows how to call C from Rust and link `liblog`. Android support covers Rust and C shared libraries only. C++ runtime selection, CMake integration and app packaging are outside this scope.
+
+NDK r28 and newer align 64-bit ELF load segments for [16 KB pages](https://developer.android.com/guide/practices/page-sizes) by default. Check the other native libraries, APK alignment and runtime page-size assumptions separately.
