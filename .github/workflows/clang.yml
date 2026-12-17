@@ -23,20 +23,19 @@ defaults:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Require a new revision on main
+      - name: Reserve a new revision while the source is at the tip of main
         env:
+          GH_TOKEN: ${{ github.token }}
           REVISION: ${{ inputs.revision }}
         run: |
           [[ $GITHUB_REF == refs/heads/main && $REVISION =~ ^[1-9][0-9]*$ ]]
-          existing=$(git ls-remote --tags origin "refs/tags/clang-$REVISION")
-          if [[ -n $existing ]]; then
-            echo "::error::clang-$REVISION already exists; choose a new revision"
-            exit 1
-          fi
+          # Create only: never move an existing release tag. GITHUB_TOKEN may
+          # not be able to tag this commit after main advances during the build.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/clang-$REVISION" -f sha="$GITHUB_SHA"
 
   build:
     needs: check
@@ -153,7 +152,9 @@ jobs:
               --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
           done
           sha256sum clang-*.tar.xz > SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
+          [[ $tagged == "$GITHUB_SHA" ]]
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Clang bundle $TAG" --latest=false --prerelease \
             --notes "Host compilers for cargo-portable built from $GITHUB_SHA. Verify each archive with gh attestation verify." \
             clang-*.tar.xz SHA256SUMS clang-manifest.json
