@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - Embed Clang and its built-in headers in GitHub releases (except Linux musl
   hosts) behind the `embedded-clang` feature (off by default for source
