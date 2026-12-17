@@ -6,12 +6,14 @@ mod archive;
 pub mod audit;
 mod cc;
 mod dlltool;
+mod libstdcxx;
 mod link;
 pub mod macho;
 pub mod pe;
 mod pkg_config;
 pub mod wrapper;
 
+pub use libstdcxx::Libstdcxx;
 pub use pkg_config::{find_real as find_pkg_config, libdir as pkg_config_libdir};
 
 use std::ffi::{OsStr, OsString};
@@ -121,8 +123,8 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
     }
     let config = wrapper::Config::read(config_dir)?;
     match tool {
-        Tool::Cc => cc::run(&config, args, false),
-        Tool::Cxx => cc::run(&config, args, true),
+        Tool::Cc => cc::run(config, args, false),
+        Tool::Cxx => cc::run(config, args, true),
         Tool::ClangCl => cc::run_clang_cl(&config, args),
         Tool::Ar => archive::ar(&config, args),
         Tool::Ranlib => archive::ranlib(&config, args),
@@ -151,8 +153,9 @@ pub fn run_cc_with_native_prefix(
     let sysroot = cross_sysroot::prepare(tc, target)?;
     let clang = cross_sysroot::clang::find(target).ok();
     let mut config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
+    config.libstdcxx = Libstdcxx::from_env(target)?;
     config.native_prefix = prefix.map(resolve_native_prefix).transpose()?;
-    cc::run(&config, args, cxx)
+    cc::run(config, args, cxx)
 }
 
 /// Validate and absolutize a prefix as the build wrappers do.
@@ -281,6 +284,7 @@ struct BindgenTarget {
     target: Target,
     sdkroot: Option<PathBuf>,
     native_prefix: Option<PathBuf>,
+    cxx_includes: Vec<PathBuf>,
 }
 
 /// Everything plain cargo needs to build for a set of targets: environment
@@ -362,6 +366,7 @@ impl Setup {
         for t in targets {
             let sysroot = cross_sysroot::prepare(tc, t)?;
             let mut config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
+            config.libstdcxx = Libstdcxx::from_env(t)?;
             config.native_prefix = native_prefix.clone();
             // Cargo and cc-rs track the linker and compiler paths, not the
             // adjacent config. Keep previously exported wrappers usable too.
@@ -414,6 +419,11 @@ impl Setup {
                     target: t.clone(),
                     sdkroot: config.sdkroot,
                     native_prefix: config.native_prefix,
+                    cxx_includes: config
+                        .libstdcxx
+                        .as_ref()
+                        .map(|lib| lib.includes.clone())
+                        .unwrap_or_default(),
                 });
             }
             let linker = match t.libc {
@@ -427,10 +437,14 @@ impl Setup {
             env.push((format!("CXX_{lower}"), tool_path(cxx)));
             env.push((format!("AR_{lower}"), tool_path(Tool::Ar)));
             env.push((format!("RANLIB_{lower}"), tool_path(Tool::Ranlib)));
-            // We build and ship libc++ for every target but MSVC, whose
-            // objects name Microsoft's C++ library themselves.
+            // MSVC objects name Microsoft's C++ library themselves.
             if t.libc != Libc::Msvc {
-                env.push((format!("CXXSTDLIB_{lower}"), "c++".into()));
+                let lib = if config.libstdcxx.is_some() {
+                    "stdc++"
+                } else {
+                    "c++"
+                };
+                env.push((format!("CXXSTDLIB_{lower}"), lib.into()));
             }
             env.extend(pkg_config_env);
             // For MSVC targets, cmake-rs looks for Visual Studio unless told
@@ -516,6 +530,10 @@ impl Setup {
                 clang.as_ref(),
                 bt.sdkroot.as_deref(),
             )?;
+            for dir in &bt.cxx_includes {
+                args.push("-cxx-isystem".into());
+                args.push(dir.display().to_string());
+            }
             if let Some(prefix) = &bt.native_prefix {
                 args.push("-isystem".into());
                 args.push(prefix.join("include").display().to_string());
@@ -1053,6 +1071,7 @@ mod tests {
                 target: target.clone(),
                 sdkroot: None,
                 native_prefix: None,
+                cxx_includes: vec![],
             }],
             clang: None,
         };

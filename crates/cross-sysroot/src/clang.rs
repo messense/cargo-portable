@@ -208,6 +208,7 @@ fn target_flags_for(
         _ => None,
     };
     let vfs_overlay = match target.libc {
+        Libc::Glibc(v) => glibc_vfs_overlay(&libc, v)?,
         _ if cfg!(windows) => None,
         Libc::Mingw => windows_vfs_overlay(&libc)?,
         Libc::Msvc => {
@@ -556,6 +557,30 @@ fn darwin_shims() -> Result<PathBuf> {
     cache::entry(&key, |out| {
         Ok(std::fs::write(out.join("math.h"), DARWIN_MATH_H)?)
     })
+}
+
+/// The pack guards these headers with #error, but __has_include only checks
+/// whether a file exists. Redirect unavailable headers to a missing file in
+/// the overlay directory so different pins can share the unmodified pack.
+fn glibc_vfs_overlay(pack: &Path, version: crate::GlibcVersion) -> Result<Option<PathBuf>> {
+    let inc = pack.join("include/generic-glibc");
+    let mut roots = Vec::new();
+    for (minor, header) in [(28, "threads.h"), (32, "sys/single_threaded.h")] {
+        if version < crate::GlibcVersion::new(2, minor, 0) {
+            roots.push(serde_json::json!({
+                "type": "file", "name": inc.join(header), "external-contents": "missing"
+            }));
+        }
+    }
+    if roots.is_empty() {
+        return Ok(None);
+    }
+    let json = serde_json::to_vec(&serde_json::json!({
+        "version": 0, "overlay-relative": true, "roots": roots
+    }))?;
+    let key = format!("glibc/vfs-{}", cache::hash(&json));
+    let dir = cache::entry(&key, |out| Ok(std::fs::write(out.join("vfs.json"), json)?))?;
+    Ok(Some(dir.join("vfs.json")))
 }
 
 fn windows_vfs_cache_key(pack: &Path, inc: &Path) -> String {

@@ -185,6 +185,14 @@ fn check_cache(report: &mut Report) -> Result<()> {
 }
 
 fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
+    let libstdcxx = cargo_portable::Libstdcxx::from_env(t)?;
+    if let Some(lib) = &libstdcxx {
+        report.add(
+            "optional",
+            "clang",
+            format!("C++ runtime: {}", lib.archive.display()),
+        );
+    }
     let Some(c) = clang::find_read_only(t)? else {
         report.add("optional", "clang", "C/C++: embedded clang (not run)");
         return Ok(());
@@ -196,7 +204,7 @@ fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
     );
     if t.libc == Libc::Msvc {
         report.add("optional", "clang", "C++ uses the MSVC SDK");
-    } else {
+    } else if libstdcxx.is_none() {
         report.add(
             "optional",
             "clang",

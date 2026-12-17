@@ -169,6 +169,9 @@ gives Cargo, with the same sysroot, headers, and rust-lld link, for example:
   cargo portable cc --target aarch64-unknown-linux-gnu.2.17 hello.c -o hello
   cargo portable c++ --target x86_64-pc-windows-gnullvm hello.cpp -o hello.exe
 
+For GNU/Linux, use -stdlib=libstdc++ to select g++'s headers and static
+runtime, or set CARGO_PORTABLE_GXX to the target's g++ executable.
+
 Every other argument goes to the driver. Pass exactly one target;
 universal2-apple-darwin is not supported here.
 ";
@@ -1362,7 +1365,10 @@ fn run_prepare(targets: Vec<Target>, cxx: bool) -> Result<ExitCode> {
         let sr = cross_sysroot::prepare(&tc, &target)?;
         cross_sysroot::clang::bindgen_args(&target, None, sr.dir.as_deref())
             .with_context(|| format!("preparing headers for {target}"))?;
-        if cxx && target.libc != cross_sysroot::Libc::Msvc {
+        if cxx
+            && cargo_portable::Libstdcxx::from_env(&target)?.is_none()
+            && target.libc != cross_sysroot::Libc::Msvc
+        {
             let clang = cross_sysroot::clang::find(&target)?;
             cross_sysroot::libcxx::prepare(&clang, &target)?;
         }

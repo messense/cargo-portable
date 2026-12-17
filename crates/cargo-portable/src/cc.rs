@@ -262,8 +262,38 @@ pub fn run_clang_cl(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     exec(cmd)
 }
 
-pub fn run(config: &Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
+// Clang would warn about an unused -stdlib with our explicit include paths.
+fn take_stdlib(args: &mut Vec<String>) -> Option<String> {
+    let mut stdlib = None;
+    let mut value = false;
+    args.retain(|a| {
+        if value {
+            value = false;
+            return true;
+        }
+        value = takes_value(a);
+        if let Some(name) = a.strip_prefix("-stdlib=") {
+            stdlib = Some(name.to_owned());
+            return false;
+        }
+        true
+    });
+    stdlib
+}
+
+pub fn run(mut config: Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
     let mut args = link::expand_response_files(args)?;
+    match take_stdlib(&mut args).as_deref() {
+        Some("libstdc++") if config.libstdcxx.is_none() => {
+            config.libstdcxx = Some(crate::Libstdcxx::discover(&config.target, "g++".as_ref())?);
+        }
+        Some("libc++") if config.libstdcxx.is_some() => {
+            anyhow::bail!("-stdlib=libc++ conflicts with CARGO_PORTABLE_GXX");
+        }
+        None | Some("libc++" | "libstdc++" | "platform") => {}
+        Some(name) => anyhow::bail!("unsupported C++ standard library: {name}"),
+    }
+    let config = &config;
     if config.target.macos_version.is_some() {
         // cc-rs and CMake may supply a minimum of their own to both drivers.
         args.retain(|a| {
@@ -386,6 +416,7 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
         extra_lib_dirs: Vec::new(),
         late_lib_dirs: Vec::new(),
         cxx: false,
+        libstdcxx: None,
     };
     // rustc passes `-flavor link` itself, taking `lld-link` for rust-lld.
     let rest = match args.as_slice() {
@@ -426,7 +457,13 @@ fn compile_command(config: &Config, clang: &Clang, cxx: bool) -> Result<Command>
             sdk.display()
         );
     }
-    let mut cmd = clang.compile_command(&config.target, cxx)?;
+    let mut cmd = clang.compile_command(&config.target, cxx && config.libstdcxx.is_none())?;
+    if cxx && let Some(lib) = &config.libstdcxx {
+        cmd.arg("-nostdinc++");
+        for dir in &lib.includes {
+            cmd.arg("-isystem").arg(dir);
+        }
+    }
     if let Some(prefix) = &config.native_prefix {
         cmd.arg("-isystem").arg(prefix.join("include"));
     }
@@ -535,8 +572,7 @@ pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 
 fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     let mut extra_lib_dirs = Vec::new();
-    // Prepare libc++ only when the link asks for it. ELF links take
-    // -lstdc++ as libc++ too.
+    // ELF links default to libc++ even when build scripts request -lstdc++.
     let elf = matches!(
         config.target.libc,
         Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..)
@@ -545,7 +581,11 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
         || args.windows(2).any(|w| w[0] == "-l" && w[1] == "stdc++");
     // MSVC targets link Microsoft's C++ library, which the objects name.
     let msvc = config.target.libc == Libc::Msvc;
-    if !msvc && (requests_libcxx(args) || cxx || (elf && stdcxx)) {
+    let libcxx = requests_libcxx(args);
+    if config.libstdcxx.is_some() && libcxx {
+        anyhow::bail!("cannot mix libc++ and libstdc++ in one link");
+    }
+    if !msvc && config.libstdcxx.is_none() && (libcxx || cxx || (elf && stdcxx)) {
         let clang = config.clang()?;
         extra_lib_dirs.push(cross_sysroot::libcxx::prepare(&clang, &config.target)?);
     }
@@ -558,6 +598,7 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
         extra_lib_dirs,
         late_lib_dirs: Vec::new(),
         cxx,
+        libstdcxx: config.libstdcxx.as_ref().map(|lib| lib.archive.as_path()),
     };
     let mut lld_args = link::lld_args(&env, args)?;
     // rust-mingw ships only the import libraries Rust's standard library
@@ -744,6 +785,15 @@ fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
     let (status, stderr) = run_capturing_stderr(cmd)?;
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr);
+        if config.libstdcxx.is_some()
+            && stderr.contains("undefined symbol")
+            && stderr.contains("libstdc++.a")
+        {
+            eprintln!(
+                "cargo-portable: note: the selected libstdc++.a may require newer glibc symbols. Set CARGO_PORTABLE_GXX to a toolchain built for {} or earlier.",
+                config.target
+            );
+        }
         if is_lto_bitcode_error(&stderr) {
             eprintln!(
                 "cargo-portable: note: LTO link failed while reading LLVM bitcode; \
@@ -890,6 +940,7 @@ mod tests {
             target: cross_sysroot::Target::parse(spec).unwrap(),
             sysroot: None,
             native_prefix: None,
+            libstdcxx: None,
             sdkroot: None,
             rust_sysroot: dir.clone(),
             rust_lld: rust_lld.clone(),
@@ -987,6 +1038,7 @@ mod tests {
             extra_lib_dirs: vec![],
             late_lib_dirs: vec![],
             cxx: false,
+            libstdcxx: None,
         };
         let lld = link::lld_args(&env, &link_in).unwrap();
         assert!(!lld.iter().any(|a| a.starts_with("-flto")));
@@ -1143,6 +1195,7 @@ mod tests {
             extra_lib_dirs: vec![],
             late_lib_dirs: vec![],
             cxx: false,
+            libstdcxx: None,
         };
         let lld_args = link::lld_args(
             &env,

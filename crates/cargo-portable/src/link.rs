@@ -22,8 +22,9 @@ pub struct LinkEnv<'a> {
     /// `-L` directories searched last: MinGW import libraries generated for
     /// libraries the link names but rust-mingw lacks.
     pub late_lib_dirs: Vec<PathBuf>,
-    /// Invoked as `c++`, so the default libraries include libc++.
+    /// Invoked as `c++`, so include the selected C++ runtime by default.
     pub cxx: bool,
+    pub libstdcxx: Option<&'a Path>,
 }
 
 /// Whether to add the startup files and the default libraries, as gcc does
@@ -399,7 +400,7 @@ fn has_dynamic_linker(user: &[String]) -> bool {
     })
 }
 
-/// Point `-l<from>` (or `-l <from>`) at `<to>`, or drop it when `to` is `None`.
+/// Replace `-l<from>` (or `-l <from>`) with one argument, or drop it.
 fn rename_lib(user: &mut Vec<String>, from: &str, to: Option<&str>) {
     let joined = format!("-l{from}");
     let mut i = 0;
@@ -414,7 +415,7 @@ fn rename_lib(user: &mut Vec<String>, from: &str, to: Option<&str>) {
         };
         match to {
             Some(to) => {
-                user.splice(i..i + len, [format!("-l{to}")]);
+                user.splice(i..i + len, [to.to_owned()]);
                 i += 1;
             }
             None => {
@@ -429,9 +430,13 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let pie = args.iter().any(|a| a == "-pie" || a == "-static-pie");
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
-    // Build scripts that assume gcc ask for libstdc++ by name; the C++ they
-    // compiled through CXX_<target> uses the libc++ we ship.
-    rename_lib(&mut user, "stdc++", Some("c++"));
+    // Use the exact archive rather than adding GCC's directory to -L, where
+    // it could shadow the pinned sysroot's other libraries.
+    let runtime = env
+        .libstdcxx
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "-lc++".into());
+    rename_lib(&mut user, "stdc++", Some(&runtime));
     let relocatable = is_relocatable(&user);
     let mut out = vec!["-flavor".to_string(), "gnu".to_string()];
     let mut tail = Vec::new();
@@ -467,7 +472,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             if libs {
                 tail.push("--as-needed".into());
                 if env.cxx {
-                    tail.extend(["-lc++", "-lm"].map(String::from));
+                    tail.extend([runtime, "-lm".into()]);
                 }
                 if env.cxx || args.iter().any(|a| a == "-pthread") {
                     tail.push("-lpthread".into());
@@ -720,7 +725,7 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     // libpthread. rust-mingw has no libatomic, which x86 needs only for
     // 16-byte atomics, so drop it as Linux links do.
     if !env.target.is_gnullvm() {
-        rename_lib(&mut user, "winpthread", Some("pthread"));
+        rename_lib(&mut user, "winpthread", Some("-lpthread"));
     }
     rename_lib(&mut user, "atomic", None);
     let relocatable = is_relocatable(&user);
@@ -1078,6 +1083,7 @@ mod tests {
             extra_lib_dirs: vec![],
             late_lib_dirs: vec![],
             cxx: false,
+            libstdcxx: None,
         };
         // CMake's link line for Windows clang.
         let cmake = s(&[
@@ -1198,6 +1204,7 @@ mod tests {
             extra_lib_dirs: vec![],
             late_lib_dirs: vec![],
             cxx: false,
+            libstdcxx: None,
         };
         let out = lld_args(
             &env,
@@ -1274,6 +1281,7 @@ mod tests {
             extra_lib_dirs: vec![],
             late_lib_dirs: vec![PathBuf::from("/gen")],
             cxx: false,
+            libstdcxx: None,
         }
     }
 

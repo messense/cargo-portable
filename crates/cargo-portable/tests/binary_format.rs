@@ -1647,6 +1647,48 @@ fn macos_native_driver_uses_the_pinned_deployment_target() {
     );
 }
 
+#[test]
+fn glibc_header_probes_follow_the_version_pin() {
+    let triple = "x86_64-unknown-linux-gnu";
+    if !target_installed(triple)
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap()).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("glibc-headers");
+    let src = tmp.path().join("probe.c");
+    fs::write(
+        &src,
+        r#"
+        #include <features.h>
+        #if __has_include(<threads.h>) != (__GLIBC_MINOR__ >= 28)
+        #error wrong threads.h visibility
+        #endif
+        #if __has_include(<sys/single_threaded.h>) != (__GLIBC_MINOR__ >= 32)
+        #error wrong single_threaded.h visibility
+        #endif
+    "#,
+    )
+    .unwrap();
+    for minor in [27, 28, 31, 32] {
+        let out = Command::new(cargo_portable_bin())
+            .args([
+                "cc",
+                "--target",
+                &format!("{triple}.2.{minor}"),
+                "-fsyntax-only",
+            ])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "glibc 2.{minor}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 /// `cargo portable c++` builds and links a C++ program that throws and
 /// catches, pinned to glibc 2.17, and the result runs on the host.
 #[test]
@@ -1693,6 +1735,81 @@ fn standalone_cxx_links_glibc_executable_that_catches() {
     let run = Command::new(&exe).output().expect("run hello");
     assert!(run.status.success(), "hello exited with {:?}", run.status);
     assert_eq!(String::from_utf8_lossy(&run.stdout), "caught\n");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn libstdcxx_uses_gcc_headers_and_static_runtime_in_exported_wrappers() {
+    let spec = "x86_64-unknown-linux-gnu.2.44";
+    let target = cargo_portable::Target::parse(spec).unwrap();
+    if Command::new("g++").arg("-dumpmachine").output().is_err()
+        || cross_sysroot::clang::find(&target).is_err()
+    {
+        eprintln!("skipping libstdc++ test: needs g++ and clang");
+        return;
+    }
+    let tmp = TempDir::new("libstdcxx");
+    let out = Command::new(cargo_portable_bin())
+        .args(["env", "--shell", "sh", "--target", spec])
+        .env("CARGO_PORTABLE_GXX", "g++")
+        .env("CARGO_TARGET_DIR", tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let vars = String::from_utf8(out.stdout).unwrap();
+    let get = |name: &str| {
+        let prefix = format!("export {name}_x86_64_unknown_linux_gnu=");
+        unquote_sh_value(vars.lines().find_map(|l| l.strip_prefix(&prefix)).unwrap())
+    };
+    assert_eq!(get("CXXSTDLIB"), "stdc++");
+    fs::write(
+        tmp.path().join("hello.cpp"),
+        r#"
+        #include <string>
+        #ifndef __GLIBCXX__
+        #error expected GCC headers
+        #endif
+        int main() { return std::string(100, 'x').size() != 100; }
+    "#,
+    )
+    .unwrap();
+    let mut direct = Command::new(cargo_portable_bin());
+    direct.args([
+        "c++",
+        "--target",
+        spec,
+        "-stdlib=libstdc++",
+        "-Werror",
+        "hello.cpp",
+        "-o",
+        "direct",
+    ]);
+    let mut compile = Command::new(get("CXX"));
+    compile.args(["-c", "hello.cpp", "-o", "hello.o"]);
+    let mut link = Command::new(get("CC"));
+    link.args(["hello.o", "-l", "stdc++", "-o", "wrapped"]);
+    for mut cmd in [direct, compile, link] {
+        let out = cmd
+            .current_dir(tmp.path())
+            .env_remove("CARGO_PORTABLE_GXX")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{cmd:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    for name in ["direct", "wrapped"] {
+        let exe = tmp.path().join(name);
+        let (ok, stdout, stderr) = audit(spec, &exe);
+        assert!(ok && !stdout.contains("libstdc++.so"), "{stdout}{stderr}");
+        assert!(Command::new(exe).status().unwrap().success());
+    }
 }
 
 /// `-Clink-arg=-fuse-ld=mold` (or wild, or `--ld-path=`) links with that linker instead of

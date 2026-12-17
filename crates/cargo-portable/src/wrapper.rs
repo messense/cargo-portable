@@ -20,6 +20,7 @@ pub struct Config {
     pub target: Target,
     pub sysroot: Option<PathBuf>,
     pub native_prefix: Option<PathBuf>,
+    pub libstdcxx: Option<crate::Libstdcxx>,
     /// For macOS targets, the `SDKROOT` the user set when the wrappers were
     /// created; it replaces the generated SDK.
     pub sdkroot: Option<PathBuf>,
@@ -38,6 +39,7 @@ impl Config {
             target: sysroot.target.clone(),
             sysroot: sysroot.dir.clone(),
             native_prefix: None,
+            libstdcxx: None,
             sdkroot: (sysroot.target.libc == cross_sysroot::Libc::Darwin)
                 .then(|| std::env::var_os("SDKROOT").map(PathBuf::from))
                 .flatten(),
@@ -66,6 +68,12 @@ impl Config {
         }
         if let Some(prefix) = &self.native_prefix {
             s.push_str(&format!("native_prefix={}\n", prefix.display()));
+        }
+        if let Some(lib) = &self.libstdcxx {
+            s.push_str(&format!("libstdcxx={}\n", lib.archive.display()));
+            for dir in &lib.includes {
+                s.push_str(&format!("libstdcxx_include={}\n", dir.display()));
+            }
         }
         if let Some(sdk) = &self.sdkroot {
             s.push_str(&format!("sdkroot={}\n", sdk.display()));
@@ -103,6 +111,13 @@ impl Config {
             target: Target::parse(&get("target").context("config has no target")?)?,
             sysroot: get("sysroot").map(PathBuf::from),
             native_prefix: get("native_prefix").map(PathBuf::from),
+            libstdcxx: get("libstdcxx").map(|archive| crate::Libstdcxx {
+                archive: archive.into(),
+                includes: text
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("libstdcxx_include=").map(PathBuf::from))
+                    .collect(),
+            }),
             sdkroot: get("sdkroot").map(PathBuf::from),
             rust_sysroot: get("rust_sysroot")
                 .context("config has no rust_sysroot; rerun cargo portable")?

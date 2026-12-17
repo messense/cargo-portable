@@ -119,7 +119,10 @@ from reusing another compiler's configuration.
   startup objects and default libraries (`-lc`, and `-lc++` for `c++`)
   unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
   (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). On ELF targets
-  `-lstdc++` links the bundled `libc++`, for build scripts written for gcc. Default
+  `-lstdc++` defaults to bundled `libc++` for build scripts written for gcc.
+  GNU/Linux builds can opt into GCC's C++ headers and static archive with
+  `CARGO_PORTABLE_GXX` or `-stdlib=libstdc++`. Only the archive path reaches
+  the linker, keeping GCC's library search paths out of the sysroot. Default
   flags stay deterministic and overridable: Linux ELF adds `--build-id=sha1`
   (unless `--build-id*` or `-r` is given), ELF executables and shared
   libraries get `--eh-frame-hdr` as with gcc (without it, C++ exceptions

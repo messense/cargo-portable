@@ -32,6 +32,24 @@ When `cargo portable cc` or `c++` compiles and links several sources in one comm
 
 Any stock `clang` works for C. For C++, `cargo-portable` selects `libc++` 18 for Clang 16 to 19 or Apple Clang 15 to 16, and `libc++` 22 for Clang 20 or newer or Apple Clang 17 or newer. Zig uses its bundled Clang version. If a dependency needs newer C++ library features such as `std::atomic_ref` or `std::flat_map`, point `CLANG` to a newer compiler. [Windows MSVC targets](windows-msvc.md) use Microsoft's STL instead of `libc++`.
 
+## Using GCC's libstdc++ on GNU/Linux
+
+Use `libstdc++` when a library exposes GCC C++ types such as `std::string` across its binary interface. The default remains `libc++`. For a standalone build, `-stdlib=libstdc++` looks up `g++` on `PATH`:
+
+```sh
+cargo portable c++ --target x86_64-unknown-linux-gnu.2.39 -stdlib=libstdc++ hello.cpp -o hello
+```
+
+For Cargo, CMake, or a cross compiler, set `CARGO_PORTABLE_GXX` to one target G++ executable. It selects `libstdc++` for both compilation and linking. `cargo portable env` records the resolved paths in the wrappers, so the variable need not stay set.
+
+```sh
+CARGO_PORTABLE_GXX=aarch64-linux-gnu-g++ cargo portable build --target aarch64-unknown-linux-gnu.2.39
+```
+
+Clang still compiles the code. `cargo-portable` asks G++ for its target, C++ headers and `libstdc++.a`, and links that archive statically while keeping glibc dynamic. Do not mix `-lc++` or `-lc++abi` with this mode.
+
+For glibc 2.17, conda-forge's GCC 13.4.0 with the 2.17 sysroot works on x86_64 and AArch64. `__has_include` sees `threads.h` starting at glibc 2.28 and `sys/single_threaded.h` starting at 2.32, so libstdc++ can select its fallback on older targets. The archive itself must still be built for your glibc baseline or older.
+
 ## Header packs and libc++ caching
 
 On the first C or C++ build for a target OS, `cargo-portable` downloads that OS's header pack part once and caches it (about 2 MB for Linux, 0.7 MB for macOS, and 5.5 MB for Windows). C++ builds download only the selected `libc++` sources (about 1 MB). `cargo-portable` compiles `libc++` and `libc++abi` once per target and compiler version and caches the result.
