@@ -35,7 +35,7 @@ pub fn isolated_dir(root: &Path, targets: &[Target]) -> Result<PathBuf> {
 #[derive(Default)]
 pub struct Artifacts {
     pub files: Vec<PathBuf>,
-    images: BTreeSet<PathBuf>,
+    pub images: BTreeSet<PathBuf>,
 }
 
 impl Artifacts {

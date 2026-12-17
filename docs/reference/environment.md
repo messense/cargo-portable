@@ -24,6 +24,7 @@
 | `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang`. Highest priority except on Android, which uses the NDK's Clang. |
 | `SDKROOT` | Path to a full macOS SDK to use for Darwin targets instead of the generated stub SDK. |
 | `MACOSX_DEPLOYMENT_TARGET` | Default macOS deployment target when no version suffix is appended to a Darwin `--target`. An explicit target suffix overrides this variable. |
+| `IPHONEOS_DEPLOYMENT_TARGET` | Minimum iOS version for device and simulator `staticlib` builds, in `major.minor[.patch]` form. An explicit target suffix overrides this variable. |
 | `CARGO_NET_OFFLINE` | Set to `true` or `1` to disable `cargo-portable` network downloads in standalone commands and `cargo portable env` wrappers. |
 | `CARGO_TARGET_DIR` | Overrides the default `target/` directory used for wrappers and `--isolated` build outputs (unless `--target-dir` is passed). |
 | `PKG_CONFIG_PATH`, `PKG_CONFIG_LIBDIR`, `PKG_CONFIG_SYSROOT_DIR` | Control `pkg-config` search paths. Target-scoped variants such as `PKG_CONFIG_PATH_aarch64_unknown_linux_gnu` avoid sharing paths between host and target builds. |

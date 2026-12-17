@@ -32,8 +32,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-          # Exercise the dynamic-default musl ELF tests in binary_format.rs.
-          targets: riscv64gc-unknown-linux-musl, loongarch64-unknown-linux-musl, powerpc64-unknown-linux-musl
+          # Exercise the musl ELF and iOS archive tests in binary_format.rs.
+          targets: >-
+            riscv64gc-unknown-linux-musl, loongarch64-unknown-linux-musl, powerpc64-unknown-linux-musl,
+            aarch64-apple-ios, aarch64-apple-ios-sim
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # For the -fuse-ld=mold and -fuse-ld=wild test.

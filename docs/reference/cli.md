@@ -13,7 +13,7 @@ Short aliases `b` (`build`), `c` (`check`), `t` (`test`), and `r` (`run`) are su
 
 | Option | Applies to | Description |
 | --- | --- | --- |
-| `--target <spec>` | All Cargo subcommands | Target triple with optional glibc, BSD, or macOS deployment suffix. Repeatable where Cargo supports multiple targets. |
+| `--target <spec>` | All Cargo subcommands | Target triple with optional glibc, BSD, macOS, or iOS deployment suffix. Repeatable where Cargo supports multiple targets. [iOS](targets.md#ios-static-libraries) supports `build` with one target only. |
 | `--native-prefix <dir>` | Cargo build subcommands | Add a target dependency prefix (`include`, `lib`, `lib64`, `pkgconfig`) for a single target without replacing the sysroot. |
 | `--isolated` | Cargo build subcommands | Separate artifacts into `target/cargo-portable/isolated/<targets>/` so builds with different version pins do not overwrite one another. |
 | `--audit` | Cargo build subcommands | Audit every executable and shared library reported by Cargo after the build succeeds. |

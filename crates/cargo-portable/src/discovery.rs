@@ -7,6 +7,8 @@ use cargo_portable::{Libc, Target, Toolchain, UNIVERSAL2, expand_targets};
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
+use crate::ios;
+
 mod project;
 pub use project::Project;
 
@@ -61,7 +63,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
         );
     }
     let mut rows = Vec::new();
-    for spec in Target::supported_triples().chain([UNIVERSAL2]) {
+    for spec in Target::supported_triples().chain([UNIVERSAL2, ios::DEVICE, ios::SIM]) {
         // Show a usable example for targets without a default API.
         let android_spec;
         let spec = if cross_sysroot::android::TRIPLES.contains(&spec) {
@@ -70,18 +72,35 @@ pub fn list(json: bool) -> Result<ExitCode> {
         } else {
             spec
         };
-        let (targets, _) = expand_targets(&[spec])?;
+        let mappings: Vec<_> = if ios::matches_spec(spec) {
+            let version = ios::floor(spec);
+            let variant = if spec == ios::SIM { "-simulator" } else { "" };
+            vec![(
+                spec.to_owned(),
+                format!("arm64-apple-ios{version}{variant}"),
+                Some(format!("iOS {version}")),
+            )]
+        } else {
+            expand_targets(&[spec])?
+                .0
+                .into_iter()
+                .map(|t| {
+                    let base = baseline(&t);
+                    (t.triple.clone(), t.clang_triple(), base)
+                })
+                .collect()
+        };
         let installed = tc.as_ref().ok().map(|tc| {
-            targets
+            mappings
                 .iter()
-                .all(|t| tc.check_target_installed(&t.triple).is_ok())
+                .all(|(rust, _, _)| tc.check_target_installed(rust).is_ok())
         });
         if json {
-            let mappings: Vec<_> = targets
+            let mappings: Vec<_> = mappings
                 .iter()
-                .map(|t| {
+                .map(|(rust, clang, base)| {
                     json!({
-                        "rust": t.triple, "clang": t.clang_triple(), "baseline": baseline(t),
+                        "rust": rust, "clang": clang, "baseline": base,
                     })
                 })
                 .collect();
@@ -92,12 +111,13 @@ pub fn list(json: bool) -> Result<ExitCode> {
                 Some(false) => "not installed",
                 None => "unknown",
             };
-            for t in targets {
-                let clang = t.clang_triple();
-                let base = baseline(&t).unwrap_or_else(|| "-".into());
+            for (rust, clang, base) in mappings {
+                let base = base.unwrap_or_else(|| "-".into());
                 print!("{spec:<36} {status:<13} {base:<14} {clang}");
-                if spec != t.triple {
-                    print!(" (Rust: {})", t.triple);
+                if spec != rust {
+                    print!(" (Rust: {rust})");
+                } else if ios::matches_spec(spec) {
+                    print!(" (Rust staticlib only)");
                 }
                 println!();
             }
