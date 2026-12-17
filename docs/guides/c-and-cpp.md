@@ -107,7 +107,7 @@ Every argument other than `--target` and optional `--native-prefix` goes directl
 
 ## Embedding Clang from source
 
-Source builds omit Clang by default. To embed a native compiler from a checkout, run [`scripts/build-clang.sh`](../../scripts/build-clang.sh) in an empty directory with the host triple as its argument. Unix builds need CMake, Ninja, Python and a C++ compiler. Use rustup on shared LLVM hosts, Clang, patchelf, unzip and zstd on GNU/Linux, and Git Bash with 7-Zip on Windows.
+Source builds omit Clang by default. To embed a native compiler from a checkout, run [`scripts/build-clang.sh`](https://github.com/messense/cargo-portable/blob/main/scripts/build-clang.sh) in an empty directory with the host triple as its argument. Unix builds need CMake, Ninja, Python and a C++ compiler. Use rustup on shared LLVM hosts, Clang, patchelf, unzip and zstd on GNU/Linux, and Git Bash with 7-Zip on Windows.
 
 On GNU/Linux the script first builds `cargo-portable` without embedded Clang. Its compiler wrappers target glibc 2.17 and use checksum-pinned GCC 13.4.0 headers and static libstdc++ from conda-forge. No Conda installation is required. The application release uses the same glibc pin when building itself with cargo-dist. Both workflows audit the resulting ELF file and run it with the CentOS 7 loader.
 
@@ -117,11 +117,11 @@ On Unix, Ninja compiles one translation unit per available CPU in parallel and r
 
 ## Updating the release compilers
 
-For hosts that bundle Clang, the Release workflow downloads the archive pinned in [`scripts/clang-manifest.json`](../../scripts/clang-manifest.json) for both pull requests and tags. It verifies the SHA-256 digest and GitHub build attestation before embedding the archive. Missing or unverified compilers fail packaging. End users need neither GitHub CLI nor a separate compiler download on these hosts.
+For hosts that bundle Clang, the Release workflow downloads the archive pinned in [`scripts/clang-manifest.json`](https://github.com/messense/cargo-portable/blob/main/scripts/clang-manifest.json) for both pull requests and tags. It verifies the SHA-256 digest and GitHub build attestation before embedding the archive. Missing or unverified compilers fail packaging. End users need neither GitHub CLI nor a separate compiler download on these hosts.
 
 To change the bundled compilers:
 
-1. Land the build recipe on `main`. Run the [Clang workflow](../../.github/workflows/clang.yml) on `main` with a new positive revision number. It builds each host from scratch and publishes `clang-<revision>` as a prerelease, leaving the latest application release unchanged.
+1. Land the build recipe on `main`. Run the [Clang workflow](https://github.com/messense/cargo-portable/blob/main/.github/workflows/clang.yml) on `main` with a new positive revision number. It builds each host from scratch and publishes `clang-<revision>` as a prerelease, leaving the latest application release unchanged.
 2. Download `clang-manifest.json` from that release into `scripts/`. Check its `source` against the workflow run's commit and review the target list and hashes.
 3. Submit the manifest change for review. Packaging verifies each archive against the pinned commit, `refs/heads/main`, and `.github/workflows/clang.yml` on GitHub-hosted runners. To reproduce that check locally, run `bash scripts/download-clang.sh <host-triple>` with an authenticated GitHub CLI and `jq`.
 

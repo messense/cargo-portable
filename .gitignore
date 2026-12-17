@@ -26,6 +26,7 @@ rustc-ice-*.txt
 # CI scratch directories
 /.cache/
 /binaries/
+/site/
 
 # Amp orb portals
 /.amp/portals/

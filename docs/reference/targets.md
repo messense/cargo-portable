@@ -62,7 +62,7 @@ cargo portable build --release --target aarch64-linux-android.24
 
 The library lands in `target/aarch64-linux-android/release/`. Use `--isolated` to retain builds for different API levels. The suffix selects the minimum API for both native C compilation through `cc-rs` and linking. Use your app's `minSdk`, not its `targetSdk`. It must be at least 21 and within the installed NDK's platform range. Direct imports of newer symbols fail at link time.
 
-`cargo-portable` uses the NDK's Clang, archiver, headers and runtime in place. It does not download or redistribute the NDK. The [JNI fixture](../../tests/fixtures/android) shows how to call C from Rust and link `liblog`. Android support covers Rust and C shared libraries only. C++ runtime selection, CMake integration and app packaging are outside this scope.
+`cargo-portable` uses the NDK's Clang, archiver, headers and runtime in place. It does not download or redistribute the NDK. The [JNI fixture](https://github.com/messense/cargo-portable/tree/main/tests/fixtures/android) shows how to call C from Rust and link `liblog`. Android support covers Rust and C shared libraries only. C++ runtime selection, CMake integration and app packaging are outside this scope.
 
 NDK r28 and newer align 64-bit ELF load segments for [16 KB pages](https://developer.android.com/guide/practices/page-sizes) by default. Check the other native libraries, APK alignment and runtime page-size assumptions separately.
 

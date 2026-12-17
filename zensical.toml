@@ -1,0 +1,97 @@
+[project]
+site_name = "cargo-portable"
+site_description = "Cross-compile portable Rust binaries using only rustup."
+site_author = "messense"
+repo_url = "https://github.com/messense/cargo-portable"
+repo_name = "messense/cargo-portable"
+edit_uri = "edit/main/docs/"
+
+nav = [
+  { "Introduction" = "index.md" },
+  { "Getting started" = [
+    { "Installation" = "getting-started/installation.md" },
+    { "First steps" = "getting-started/first-steps.md" },
+  ] },
+  { "Guides" = [
+    { "Building and running" = "guides/building.md" },
+    { "C and C++ dependencies" = "guides/c-and-cpp.md" },
+    { "macOS" = "guides/macos.md" },
+    { "Windows MSVC" = "guides/windows-msvc.md" },
+    { "Auditing binaries" = "guides/auditing.md" },
+    { "Offline builds and cache" = "guides/offline-and-cache.md" },
+    { "Integrations" = [
+      { "GitHub Actions" = "guides/integration/github-actions.md" },
+      { "Plain Cargo, maturin, and napi-rs" = "guides/integration/maturin-and-napi.md" },
+    ] },
+  ] },
+  { "Reference" = [
+    { "CLI" = "reference/cli.md" },
+    { "Supported targets" = "reference/targets.md" },
+    { "Environment variables" = "reference/environment.md" },
+    { "Application compatibility" = "reference/app-compatibility.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.instant.progress",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.snippets = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true

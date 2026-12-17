@@ -27,4 +27,4 @@
 - [Supported targets](reference/targets.md): target triples, version baselines, and notes.
 - [Environment variables](reference/environment.md): configuration variables for compilers, SDKs, caches, and mirrors.
 - [Application compatibility](reference/app-compatibility.md): weekly real-world crate compatibility suite and local reproduction steps.
-- [Architecture](../ARCHITECTURE.md): internal design of `cargo-portable` and `cross-sysroot`.
+- [Architecture](https://github.com/messense/cargo-portable/blob/main/ARCHITECTURE.md): internal design of `cargo-portable` and `cross-sysroot`.

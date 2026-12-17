@@ -1,6 +1,6 @@
 # Application compatibility
 
-The [application compatibility workflow](../../.github/workflows/app-compatibility.yml) runs on Mondays at 04:23 UTC and on manual dispatch, separately from pull request CI. It cross-compiles and smoke-tests real published crates from crates.io.
+The [application compatibility workflow](https://github.com/messense/cargo-portable/blob/main/.github/workflows/app-compatibility.yml) runs on Mondays at 04:23 UTC and on manual dispatch, separately from pull request CI. It cross-compiles and smoke-tests real published crates from crates.io.
 
 Its GitHub Actions job summary shows each build, target audit, and smoke test result. Download the `app-compatibility` workflow artifact for the full Markdown report, JSON results, and per-command logs.
 
@@ -18,7 +18,7 @@ cat target/app-compatibility/report.md
 
 ## How cases are evaluated
 
-The [case list](../../scripts/check-apps.py) pins crates.io versions and defines the expected outcome for each case:
+The [case list](https://github.com/messense/cargo-portable/blob/main/scripts/check-apps.py) pins crates.io versions and defines the expected outcome for each case:
 
 - Each case builds with `cargo portable install --locked --debug` using the crate's published lockfile and a fresh install root.
 - Linux smoke tests verify real runtime behavior, such as a numbered `ripgrep` match, a known BLAKE3 digest, or creating a SQLite database.
