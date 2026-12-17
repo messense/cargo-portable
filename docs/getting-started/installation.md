@@ -20,6 +20,15 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/messense/cargo-por
 
 Windows MSI installers are also attached to each GitHub release.
 
+For releases that include build attestations, verify a downloaded archive or MSI with the GitHub CLI before extracting or installing it. For example:
+
+```sh
+gh attestation verify cargo-portable-x86_64-unknown-linux-gnu.tar.xz \
+  --repo messense/cargo-portable \
+  --signer-workflow messense/cargo-portable/.github/workflows/release.yml \
+  --deny-self-hosted-runners
+```
+
 ## Updating cargo-portable
 
 If you used the shell or PowerShell installer above, run:
@@ -71,7 +80,7 @@ See the [GitHub Actions guide](../guides/integration/github-actions.md) for full
 ## Prerequisites
 
 - **Pure Rust builds** require only `rustup` and the Rust standard library for each target (`rustup target add <triple>`).
-- **C dependencies** can use [Clang bundled with GitHub releases](../guides/c-and-cpp.md), a stock `clang` binary, or `zig` (`zig clang`).
+- **C dependencies** can use [bundled Clang](../guides/c-and-cpp.md), a stock `clang` binary, or `zig` (`zig clang`). The musl host release requires external Clang or Zig for C and C++.
 - **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
 - **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
 

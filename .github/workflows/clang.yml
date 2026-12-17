@@ -50,7 +50,6 @@ jobs:
         include:
           - {target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04}
           - {target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm}
-          - {target: x86_64-unknown-linux-musl, runner: ubuntu-22.04}
           - {target: x86_64-apple-darwin, runner: macos-15-intel}
           - {target: aarch64-apple-darwin, runner: macos-15}
           - {target: x86_64-pc-windows-msvc, runner: windows-2022}
@@ -66,17 +65,12 @@ jobs:
         run: |
           mkdir dist
           cd dist
-          if [[ $TARGET == *-linux-musl ]]; then
-            docker run --rm -v "$PWD:/work" -w /work -v "$PWD/../scripts:/scripts:ro" alpine:3.23 \
-              sh -ec 'apk add bash build-base cmake curl linux-headers ninja python3 tar xz; bash /scripts/build-clang.sh "$1"' sh "$TARGET"
-          else
-            if [[ $RUNNER_OS == Linux ]]; then
-              sudo apt-get update
-              sudo apt-get install -y ninja-build clang lld patchelf
-              export CC=clang CXX=clang++
-            fi
-            bash ../scripts/build-clang.sh "$TARGET"
+          if [[ $RUNNER_OS == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y ninja-build clang lld patchelf
+            export CC=clang CXX=clang++
           fi
+          bash ../scripts/build-clang.sh "$TARGET"
           mv clang.tar.xz "clang-$TARGET.tar.xz"
       - name: Validate the unpacked driver and headers
         run: |
@@ -141,7 +135,7 @@ jobs:
           python3 - <<'PY'
           import hashlib, json, os, pathlib, tomllib
           targets = tomllib.loads(pathlib.Path('../dist-workspace.toml').read_text())['dist']['targets']
-          archives = {f'clang-{target}.tar.xz' for target in targets}
+          archives = {f'clang-{target}.tar.xz' for target in targets if not target.endswith('-linux-musl')}
           if archives != {p.name for p in pathlib.Path('.').glob('*.tar.xz')}:
               raise SystemExit('Clang archives do not match the release targets')
           hashes = {name: hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in sorted(archives)}

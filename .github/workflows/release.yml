@@ -42,20 +42,16 @@ on:
   pull_request:
   workflow_dispatch:
   push:
-    # Populate default-branch caches for PRs and tags. Path filters don't
-    # apply to tags, so ordinary releases still run on every version tag.
-    branches: [main]
-    paths: [scripts/build-clang.sh, .github/workflows/release.yml, dist-workspace.toml]
     tags:
       - '**[0-9]+.[0-9]+.[0-9]+*'
       - '!data-*'
+      - '!clang-*'
 
 jobs:
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
     runs-on: "ubuntu-22.04"
     outputs:
-      clang-required: ${{ github.event_name != 'pull_request' || steps.recipe.outputs.changed == 'true' }}
       val: ${{ steps.plan.outputs.manifest }}
       tag: ${{ steps.plan.outputs.tag }}
       tag-flag: ${{ steps.plan.outputs.tag && format('--tag={0}', steps.plan.outputs.tag) || '' }}
@@ -65,17 +61,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
           persist-credentials: false
           submodules: recursive
-      - id: recipe
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          # Compare the PR merge commit with its base parent, not the last PR commit.
-          if ! git diff --quiet HEAD^1 HEAD -- scripts/build-clang.sh .github/workflows/release.yml dist-workspace.toml; then
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          fi
       - name: Install dist
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
@@ -125,6 +112,9 @@ jobs:
       # - N "local" tasks that build each platform's binaries and platform-specific installers
       matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      attestations: read
     container: ${{ matrix.container && matrix.container.image || null }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -160,50 +150,16 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
-      - uses: actions/cache/restore@v6
-        id: clang
-        with:
-          path: .cache/clang.tar.xz
-          key: clang-${{ matrix.targets[0] }}-${{ matrix.runner }}-${{ hashFiles('scripts/build-clang.sh', '.github/workflows/release.yml', 'dist-workspace.toml') }}
-      - name: Package without Clang on a cold PR cache
-        id: without-clang
-        if: needs.plan.outputs.clang-required != 'true' && steps.clang.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          echo '::notice::No matching Clang cache. Packaging without Clang for this PR.'
-          sed -i.bak '/^features = /s/"embedded-clang", //' dist-workspace.toml
-      - name: Prepare embedded Clang
-        if: needs.plan.outputs.clang-required == 'true' && steps.clang.outputs.cache-hit != 'true'
+      - name: Download and verify embedded Clang
+        if: "!endsWith(matrix.targets[0], '-linux-musl')"
         shell: bash
         env:
           TARGET: ${{ matrix.targets[0] }}
-        run: |
-          mkdir -p .cache
-          cd .cache
-          if [[ $TARGET == *-linux-musl ]]; then
-            docker run --rm -v "$PWD:/work" -w /work -v "$PWD/../scripts:/scripts:ro" alpine:3.23 \
-              sh -ec 'apk add bash build-base cmake curl linux-headers ninja python3 tar xz; bash /scripts/build-clang.sh "$1"' sh "$TARGET"
-          else
-            if [[ $RUNNER_OS == Linux ]]; then
-              sudo apt-get update
-              sudo apt-get install -y ninja-build clang lld patchelf
-              export CC=clang CXX=clang++
-            fi
-            bash ../scripts/build-clang.sh "$TARGET"
-          fi
-      - name: Check Windows driver architecture and runtime dependencies
-        if: runner.os == 'Windows' && steps.without-clang.outcome == 'skipped'
+        run: bash scripts/download-clang.sh "$TARGET"
+      - name: Package musl hosts with external compiler discovery
+        if: endsWith(matrix.targets[0], '-linux-musl')
         shell: bash
-        run: |
-          tar -xJf .cache/clang.tar.xz bin/clang.exe lib/clang/22/include/stddef.h
-          machine=AMD64
-          if [[ ${{ matrix.targets[0] }} == aarch64-* ]]; then machine=ARM64; fi
-          llvm-readobj --file-headers --coff-imports bin/clang.exe > clang-pe.txt
-          grep -F "Machine: IMAGE_FILE_MACHINE_$machine " clang-pe.txt
-          if grep -Ei 'Name: (VCRUNTIME|MSVCP|libLLVM|libclang).*\.dll' clang-pe.txt; then
-            echo '::error::Clang requires an unbundled runtime DLL'
-            exit 1
-          fi
+        run: sed -i '/^features = /s/"embedded-clang", //' dist-workspace.toml
       - name: Build artifacts
         env:
           CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/.cache/clang.tar.xz
@@ -211,8 +167,16 @@ jobs:
           # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
+      - name: Smoke test musl host with system Clang
+        if: endsWith(matrix.targets[0], '-linux-musl')
+        shell: bash
+        run: |
+          bin=target/${{ matrix.targets[0] }}/dist/cargo-portable
+          "$bin" self update --help
+          echo '#include <stddef.h>' | "$bin" cc --target=${{ matrix.targets[0] }} -ffreestanding -x c -c - -o probe.o
+          test -s probe.o
       - name: Smoke test embedded Clang
-        if: matrix.targets[0] != 'aarch64-pc-windows-msvc' && steps.without-clang.outcome == 'skipped'
+        if: matrix.targets[0] != 'aarch64-pc-windows-msvc' && !endsWith(matrix.targets[0], '-linux-musl')
         shell: bash
         run: |
           # Keep testing against LLVM 23.1 even after stable moves on.
@@ -221,17 +185,12 @@ jobs:
           fi
           echo '#include <stddef.h>' | target/${{ matrix.targets[0] }}/dist/cargo-portable clang --target=aarch64-linux-musl -ffreestanding -x c -c - -o probe.o
       - name: Test embedded compiler discovery and cache handling
-        if: matrix.targets[0] == 'x86_64-unknown-linux-gnu' && steps.without-clang.outcome == 'skipped'
+        if: matrix.targets[0] == 'x86_64-unknown-linux-gnu'
         env:
           CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/.cache/clang.tar.xz
         run: |
           rustup target add --toolchain 1.100.1 wasm32-wasip1
           cargo +1.100.1 test --locked -p cargo-portable --features embedded-clang --test binary_format --test discovery -- embedded_clang checks_selected_toolchain
-      - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request' && steps.clang.outputs.cache-hit != 'true'
-        with:
-          path: .cache/clang.tar.xz
-          key: ${{ steps.clang.outputs.cache-primary-key }}
       - id: cargo-dist
         name: Post-build
         # We force bash here just because github makes it really hard to get values up
@@ -301,6 +260,10 @@ jobs:
             ${{ env.BUILD_MANIFEST_NAME }}
   # Determines if we should publish/announce
   host:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     needs:
       - plan
       - build-local-artifacts
@@ -354,6 +317,13 @@ jobs:
         run: |
           # Remove the granular manifests
           rm -f artifacts/*-dist-manifest.json
+      - name: Attest cargo-portable release archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/cargo-portable-*.tar.xz
+            artifacts/cargo-portable-*.zip
+            artifacts/cargo-portable-*.msi
       - name: Create GitHub Release
         env:
           PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"

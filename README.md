@@ -4,7 +4,7 @@
 [![Crates.io](https://img.shields.io/crates/v/cargo-portable.svg)](https://crates.io/crates/cargo-portable)
 [![docs.rs](https://docs.rs/cargo-portable/badge.svg)](https://docs.rs/cargo-portable/)
 
-Cross-compile Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure Rust builds need nothing besides `rustup`. GitHub releases include Clang for [C and C++ dependencies](docs/guides/c-and-cpp.md). No Docker, `gcc`, or cross-compiler sysroot is required.
+Cross-compile Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure Rust builds need nothing besides `rustup`. GitHub releases include Clang for [C and C++ dependencies](docs/guides/c-and-cpp.md) except on musl hosts, where you can use system Clang or Zig. No Docker, `gcc`, or cross-compiler sysroot is required.
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu

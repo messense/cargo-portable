@@ -18,7 +18,7 @@ install-path = "CARGO_HOME"
 install-updater = false
 # Which actions to run on pull requests
 pr-run-mode = "upload"
-# Keep the Clang build/cache steps and `!data-*` exclusion in release.yml.
+# Keep compiler verification, release attestations and auxiliary tag exclusions in release.yml.
 allow-dirty = ["ci"]
 
 [dist.github-custom-runners]

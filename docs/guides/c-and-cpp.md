@@ -7,7 +7,8 @@ Crates that compile C or C++ through `cc-rs`, `cmake`, or Autotools use bundled 
 GitHub releases unpack Clang and its built-in headers into the `cargo-portable` cache on first use. The **host** determines which compiler ships:
 
 - GNU/Linux and macOS use Clang 23 with the selected `rustc` toolchain's shared LLVM 23.1 library. Check `rustc -vV` for the LLVM version. If the library is missing or incompatible, builds fall back to system Clang or Zig.
-- Windows MSVC and musl Linux use standalone Clang 22 with LLVM linked in.
+- Windows MSVC uses standalone Clang 22 with LLVM linked in.
+- The Linux musl host binary omits Clang. Install Clang or Zig for C and C++ dependencies. This does not affect targeting musl from other hosts.
 
 Set `CLANG` to a single executable name or path to override the compiler for builds. Relative paths like `./tools/clang` resolve from the directory where you run `cargo portable`. `cargo portable clang` always runs the bundled driver directly, without fallback and without the sysroot or linker setup that `cargo portable cc` and `c++` provide:
 
@@ -84,13 +85,21 @@ Every argument other than `--target` and optional `--native-prefix` goes directl
 
 ## Embedding Clang from source
 
-Source builds omit Clang by default. To embed a native compiler from a checkout, run [`scripts/build-clang.sh`](../../scripts/build-clang.sh) in an empty directory with the host triple as its argument. Unix builds need CMake, Ninja, Python and a C++ compiler. Use rustup on shared LLVM hosts, Clang, LLD and patchelf on GNU/Linux, a native musl environment for musl, and Git Bash with 7-Zip on Windows.
+Source builds omit Clang by default. To embed a native compiler from a checkout, run [`scripts/build-clang.sh`](../../scripts/build-clang.sh) in an empty directory with the host triple as its argument. Unix builds need CMake, Ninja, Python and a C++ compiler. Use rustup on shared LLVM hosts, Clang, LLD and patchelf on GNU/Linux, and Git Bash with 7-Zip on Windows.
 
 Set `CARGO_PORTABLE_CLANG_ARCHIVE` to the absolute path of the resulting `clang.tar.xz` and build with `cargo build --release --features embedded-clang`. The archive must contain `bin/clang` (`bin/clang.exe` on Windows) and `lib/clang/<major>/include`.
 
 On Unix, Ninja compiles one translation unit per available CPU in parallel and runs one link at a time. Set `CMAKE_BUILD_PARALLEL_LEVEL` to a positive job count to override the compile limit.
 
-The Release workflow keys `clang.tar.xz` by host triple, runner label, and the contents of the build script, release workflow, and `dist-workspace.toml`. PRs changing these files build and check Clang on a cache miss. Other PRs can package without Clang on a miss. Only non-PR runs save compiler archives. Merging recipe changes warms the cache on `main`; run the workflow manually on `main` to refill it after eviction. Release tags always include Clang.
+## Updating the release compilers
+
+For hosts that bundle Clang, the Release workflow downloads the archive pinned in [`scripts/clang-manifest.json`](../../scripts/clang-manifest.json) for both pull requests and tags. It verifies the SHA-256 digest and GitHub build attestation before embedding the archive. Missing or unverified compilers fail packaging. End users need neither GitHub CLI nor a separate compiler download on these hosts.
+
+To change the bundled compilers:
+
+1. Land the build recipe on `main`. Run the [Clang workflow](../../.github/workflows/clang.yml) on `main` with a new positive revision number. It builds each host from scratch and publishes `clang-<revision>` as a prerelease, leaving the latest application release unchanged.
+2. Download `clang-manifest.json` from that release into `scripts/`. Check its `source` against the workflow run's commit and review the target list and hashes.
+3. Submit the manifest change for review. Packaging verifies each archive against the pinned commit, `refs/heads/main`, and `.github/workflows/clang.yml` on GitHub-hosted runners. To reproduce that check locally, run `bash scripts/download-clang.sh <host-triple>` with an authenticated GitHub CLI and `jq`.
 
 ## Troubleshooting missing target libraries
 
