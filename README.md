@@ -13,14 +13,14 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 
 ## Highlights
 
-- Build [Android JNI shared libraries](docs/reference/targets.md#android-jni-libraries) from Rust and C with a local Android NDK r28 or newer.
 - Cross-compile to Linux (glibc 2.17 to 2.44 and static or dynamic musl), macOS (`x86_64`, `aarch64`, and `universal2`), Windows (`gnu`, `gnullvm`, and `msvc`), FreeBSD, NetBSD, and WASI.
 - Pin minimum OS runtimes per build (`aarch64-unknown-linux-gnu.2.17`, `aarch64-apple-darwin.13.0`, `x86_64-unknown-freebsd.15`) and keep versioned outputs separate with `--isolated`.
-- Build [C and C++ crates](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using cached header packs and `libc++`.
+- Build [C and C++ crates](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled or system Clang, cached header packs, and `libc++` (or optional static GNU `libstdc++`).
 - [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, recursive sysroot dependencies, and RPATH policies.
 - Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/guides/integration/maturin-and-napi.md).
 - Run cross-builds in CI with the [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) GitHub Action.
 - Warm and verify caches with `cargo portable prepare` and `cargo portable cache` for [offline builds](docs/guides/offline-and-cache.md).
+- Build [iOS ARM64 static libraries](docs/reference/targets.md#ios-static-libraries) without an Apple SDK and [Android JNI shared libraries](docs/reference/targets.md#android-jni-libraries) from Rust and C with a local Android NDK r28 or newer.
 
 ## Installation
 
@@ -92,12 +92,12 @@ Read the full user guide in [`docs/`](docs/index.md):
 | Linux musl (`x86_64`, `aarch64`, `i686`, `powerpc64le`, `arm`, `armv7`) | Static by default; shared libraries and `-C target-feature=-crt-static` link dynamically |
 | Linux musl (`riscv64gc`, `loongarch64`, big-endian `powerpc64`) | Dynamic by default, including `cdylib`; use `-C target-feature=+crt-static` for static executables |
 | macOS (`x86_64`, `aarch64`, `universal2`) | Deployment version suffix, built-in framework stubs; set `SDKROOT` or run `fetch-macos-sdk` for a full SDK |
-| [iOS (ARM64 device and simulator)](docs/reference/targets.md#ios-static-libraries) | Build separate Rust `staticlib` archives without an Apple SDK. Link the app in Xcode. |
 | Windows GNU / gnullvm (`x86_64`, `i686`, `aarch64`) | Cached MinGW import libraries and built-in `dlltool` for raw-dylib imports |
 | Windows MSVC (`x86_64`, `aarch64`, `i686`) | Uses `fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK` with `clang-cl` and `lld-link` |
-| Android (`aarch64`, `armv7`, `x86_64`, `i686`) | Rust and C JNI `cdylib` builds require `ANDROID_NDK_HOME` and an explicit API level, e.g. `aarch64-linux-android.24` |
 | FreeBSD (`x86_64`, `aarch64`, `i686`) and NetBSD (`x86_64`) | FreeBSD 14+ and NetBSD 10.1+ with optional release suffix |
 | WASI (`wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip1-threads`) | Rust, C, and C++ (`-fno-exceptions`) |
+| [iOS (ARM64 device and simulator)](docs/reference/targets.md#ios-static-libraries) | Separate Rust `staticlib` archives without an Apple SDK; link the app in Xcode |
+| [Android (`aarch64`, `armv7`, `x86_64`, `i686`)](docs/reference/targets.md#android-jni-libraries) | Rust and C JNI `cdylib` builds with `ANDROID_NDK_HOME` and an explicit API level, for example `aarch64-linux-android.24` |
 
 See [Supported targets](docs/reference/targets.md) for the exact triples and default baselines.
 
@@ -108,8 +108,8 @@ See [Supported targets](docs/reference/targets.md) for the exact triples and def
 | Needs | `rustup`; [bundled or external Clang](docs/guides/c-and-cpp.md) or Zig for C/C++ | `zig` | LLVM (`lld-link`, `clang-cl`) | Docker or Podman |
 | Linker | `rust-lld` (or `mold`/`wild` on Linux) | zig's `lld` | `lld-link` | Each target's `gcc` |
 | glibc version | Any from 2.17, per build | Any from 2.17, per build | Not applicable | The image's glibc |
-| C/C++ | `clang` + header pack; `libc++` (MSVC STL on MSVC) | `zig cc`; `libc++` | `clang-cl` + MSVC SDK; MSVC STL | `gcc`; `libstdc++` |
-| Targets | glibc, musl, macOS, Windows (`gnu`/`gnullvm`/`msvc`), FreeBSD, NetBSD, WASI | glibc, musl, macOS, Windows (`gnu`) | Windows (`msvc`) | Most Rust targets, with `cross test` under QEMU |
+| C/C++ | `clang` + header pack; `libc++` (optional static `libstdc++` on Linux, MSVC STL on MSVC) | `zig cc`; `libc++` | `clang-cl` + MSVC SDK; MSVC STL | `gcc`; `libstdc++` |
+| Targets | glibc, musl, macOS, Windows (`gnu`/`gnullvm`/`msvc`), FreeBSD, NetBSD, WASI, iOS (`staticlib`), Android (NDK) | glibc, musl, macOS, Windows (`gnu`) | Windows (`msvc`) | Most Rust targets, with `cross test` under QEMU |
 
 ## How it works
 

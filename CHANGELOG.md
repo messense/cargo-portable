@@ -1,5 +1,54 @@
 # Changelog
 
+## Unreleased
+
+- Embed Clang and its built-in headers in GitHub releases (except Linux musl
+  hosts) behind the `embedded-clang` feature (off by default for source
+  builds). GNU/Linux and macOS hosts reuse the active `rustc` toolchain's
+  shared LLVM 23.1 library with matching macOS deployment targets, and Windows
+  MSVC hosts bundle standalone Clang 22.
+- Add `cargo portable clang` to run the bundled Clang driver directly without
+  fallback or sysroot wrapping. Warn when builds fall back to system Clang or
+  Zig, validate bundled compilers and explain fallback in `cargo portable
+  doctor`, fail fast on invalid `CLANG` overrides, pin the selected compiler
+  in generated wrappers, repair incomplete compiler caches under a lock, and
+  compile independent sources in parallel during multi-file `cargo portable
+  cc` and `c++` builds.
+- Add `cargo portable self update [--dry-run] [--version <version>]` (enabled
+  in GitHub releases via the `self-update` feature) to update shell and
+  PowerShell installations after checking the install receipt, archive SHA-256
+  checksum, and `--version`, preserving rollback on Windows.
+- Add `riscv64a23-unknown-linux-gnu[.<glibc>]` with a glibc 2.39 floor,
+  `-march=rva23u64` for Clang, and support in ELF auditing, QEMU runs, CMake,
+  and LTO.
+- Add dynamic-default Linux musl targets for `riscv64gc`, `loongarch64`, and
+  big-endian ELFv2 `powerpc64`, linking executables and `cdylib`s dynamically
+  by default and supporting static executables with
+  `-C target-feature=+crt-static`.
+- Add `aarch64-apple-ios[.<version>]` and `aarch64-apple-ios-sim[.<version>]`
+  for SDK-free Rust `staticlib` builds via `cargo portable build --lib`,
+  isolating intermediate build directories by deployment version and verifying
+  Mach-O architecture, platform, and deployment commands in produced archives.
+- Add `{aarch64,x86_64,i686}-linux-android.<minSdk>` and
+  `armv7-linux-androideabi.<minSdk>` for Rust and C JNI `cdylib` builds using
+  a local Android NDK r28 or newer (`ANDROID_NDK_HOME`) with an explicit API
+  level (`minSdk` 21 or higher).
+- Support static GNU `libstdc++` on GNU/Linux targets through
+  `CARGO_PORTABLE_GXX=<g++>` (for Cargo, CMake, and `cargo portable env`
+  wrappers) or `-stdlib=libstdc++` (for standalone `cargo portable c++`),
+  while keeping `libc++` as the default. Gate glibc header availability
+  (`threads.h` at 2.28 and `sys/single_threaded.h` at 2.32) on the pinned
+  glibc version.
+- Add a built-in Mach-O static librarian fallback for `xcrun libtool -static`
+  and a target-local `libtool` wrapper on Linux hosts when `llvm-libtool-darwin`
+  is unavailable, supporting universal archives, `-arch_only`, `-filelist`,
+  `@response` files, `-L`/`-l` searches, `-D`, `-no_warning_for_no_symbols`,
+  and `-warnings_as_errors`. Avoid passing conflicting Darwin deployment flags.
+- Bootstrap GNU/Linux release binaries and bundled Clang against glibc 2.17
+  with static `libstdc++`, verify pinned Clang build attestations during
+  packaging, and publish GitHub build attestations for release archives and
+  MSIs.
+
 ## 0.6.0
 
 - Add `cargo portable targets [--json]` to list supported Rust-to-clang
@@ -23,9 +72,8 @@
   PE32/PE32+ import and runtime auditing.
 - Support `.major.minor[.patch]` deployment target suffixes on
   `*-apple-darwin` and `universal2-apple-darwin`. Export `kIOMainPortDefault`
-  in the generated macOS IOKit stub, provide `xcrun libtool -static` and a
-  target-local `libtool` on Linux with built-in support for universal archives,
-  file lists and architecture selection, and diagnose missing `SDKROOT`
+  in the generated macOS IOKit stub, provide an `xcrun libtool -static`
+  fallback via `llvm-libtool-darwin` on Linux, and diagnose missing `SDKROOT`
   paths or `sys/syscall.h` failures with actionable hints.
 - Add `--native-prefix <dir>` to Cargo build commands, `cargo portable env`,
   `cargo portable doctor --project`, and `cargo portable cc`/`c++` to overlay
