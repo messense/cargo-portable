@@ -169,7 +169,17 @@ esac
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stdout).contains("(fallback)"));
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("(fallback)"));
+        let warning = text
+            .lines()
+            .find_map(|line| line.strip_prefix("[warning] embedded clang unavailable: "))
+            .unwrap();
+        assert!(warning.contains("LLVM 23.1") && warning.contains("LLVM 22.1.8"));
+        let out = cmd.env("CLANG", &clang).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("embedded clang"));
+        cmd.env_remove("CLANG");
         let compatible = fs::read_to_string(&rustc)
             .unwrap()
             .replace("22.1.8", "23.1.5");
@@ -183,6 +193,19 @@ esac
         let out = cmd.output().unwrap();
         assert!(out.status.success(), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).contains("embedded clang (not run)"));
+        fs::remove_file(dir.join("lib").join(library)).unwrap();
+        let out = cmd.arg("--json").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["ok"], true);
+        assert!(json["checks"].as_array().unwrap().iter().any(|row| {
+            row["check"] == "clang"
+                && row["level"] == "warning"
+                && row["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("embedded clang unavailable")
+        }));
         assert!(!dir.join("cache").exists());
     }
     let old = run(

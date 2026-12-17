@@ -261,16 +261,23 @@ fn shared_llvm() -> Result<Option<(PathBuf, &'static str)>> {
         )
     };
     let version = query("-vV")?;
-    if !version
+    let llvm = version
         .lines()
-        .any(|line| line.starts_with("LLVM version: 23.1."))
-    {
-        bail!("embedded clang requires a Rust toolchain with LLVM 23.1");
+        .find_map(|line| line.strip_prefix("LLVM version: "))
+        .context(
+            "selected rustc did not report its LLVM version; embedded clang requires LLVM 23.1",
+        )?;
+    if !llvm.starts_with("23.1.") {
+        bail!("selected rustc uses LLVM {llvm}, but embedded clang requires LLVM 23.1");
     }
     let lib = PathBuf::from(query("--print=sysroot")?.trim()).join("lib");
     if cfg!(target_os = "macos") {
         let name = "libLLVM.dylib";
-        return Ok(Some((lib.join(name).canonicalize()?, name)));
+        let path = lib.join(name);
+        let resolved = path
+            .canonicalize()
+            .with_context(|| format!("cannot resolve {}", path.display()))?;
+        return Ok(Some((resolved, name)));
     }
     let path = std::fs::read_dir(&lib)?
         .filter_map(Result::ok)
@@ -341,7 +348,11 @@ fn configured() -> Result<Option<Clang>> {
 
 /// Inspect discovery without extracting the bundled driver. `None` means the
 /// bundle's prerequisites are present, but the driver hasn't been tested.
-pub fn find_read_only(target: &Target) -> Result<Option<Clang>> {
+/// Report why the bundle was skipped when a system compiler is found instead.
+pub fn find_read_only(
+    target: &Target,
+    _on_fallback: impl FnOnce(&anyhow::Error),
+) -> Result<Option<Clang>> {
     if matches!(target.libc, Libc::Android(_)) {
         return find(target).map(Some);
     }
@@ -351,9 +362,12 @@ pub fn find_read_only(target: &Target) -> Result<Option<Clang>> {
     #[cfg(feature = "embedded-clang")]
     match shared_llvm() {
         Ok(_) => Ok(None),
-        Err(err) => find_system(target)
-            .map(Some)
-            .with_context(|| format!("embedded clang unavailable: {err:#}")),
+        Err(err) => {
+            let clang = find_system(target)
+                .with_context(|| format!("embedded clang unavailable: {err:#}"))?;
+            _on_fallback(&err);
+            Ok(Some(clang))
+        }
     }
     #[cfg(not(feature = "embedded-clang"))]
     find_system(target).map(Some)

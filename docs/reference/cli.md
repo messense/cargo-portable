@@ -52,6 +52,8 @@ cargo portable targets [--json]
 
 Check host tools, Rust target installation, deployment baselines, SDKs, cache directory metadata, and optional project metadata without preparing a sysroot or downloading assets. Exits nonzero on blockers.
 
+If the selected Rust toolchain lacks a compatible shared LLVM library, `doctor` explains why it falls back to system Clang or Zig. This warning does not block builds. Setting `CLANG` explicitly bypasses the bundled compiler check.
+
 ```text
 cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
 ```

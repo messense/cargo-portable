@@ -229,7 +229,14 @@ fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
             format!("C++ runtime: {}", lib.archive.display()),
         );
     }
-    let Some(c) = clang::find_read_only(t)? else {
+    let Some(c) = clang::find_read_only(t, |err| {
+        report.add(
+            "warning",
+            "clang",
+            format!("embedded clang unavailable: {err:#}; falling back to a system compiler"),
+        );
+    })?
+    else {
         report.add("optional", "clang", "C/C++: embedded clang (not run)");
         return Ok(());
     };
