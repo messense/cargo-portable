@@ -229,8 +229,25 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
     #[cfg(target_os = "linux")]
     if matches!(name, "xcrun" | "libtool") {
         use std::os::unix::process::CommandExt;
-        if name == "xcrun" && args.next().as_deref() != Some(OsStr::new("libtool")) {
-            anyhow::bail!("only `xcrun libtool -static` is supported");
+        let mut args = args.peekable();
+        if name == "xcrun" && args.next_if_eq("libtool").is_none() {
+            let args: Vec<_> = args.collect();
+            let query = match args.as_slice() {
+                [query] => query,
+                [flag, sdk, query] | [query, flag, sdk] if flag == "--sdk" && sdk == "macosx" => {
+                    query
+                }
+                _ => anyhow::bail!("expected a macOS SDK query or `xcrun libtool -static`"),
+            };
+            let sdk = std::env::var("SDKROOT").context("macOS SDK query requires SDKROOT")?;
+            match query.to_str() {
+                Some("--show-sdk-path") => println!("{sdk}"),
+                Some("--show-sdk-version") => {
+                    println!("{}", cross_sysroot::darwin_sdk_version(Path::new(&sdk))?)
+                }
+                _ => anyhow::bail!("unsupported xcrun query: {query:?}"),
+            }
+            return Ok(Some(ExitCode::SUCCESS));
         }
         if let Some(tool) = cross_sysroot::toolchain::which_versioned("llvm-libtool-darwin") {
             let err = Command::new(tool).args(args).exec();
@@ -376,8 +393,16 @@ impl Setup {
         let native_prefix = prefix.map(resolve_native_prefix).transpose()?;
         let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
         check_macos_versions(targets)?;
-        if let Some(version) = targets.iter().find_map(|t| t.macos_version) {
-            env.push(("MACOSX_DEPLOYMENT_TARGET".into(), version.to_string()));
+        // Both universal2 slices share one minimum; ARM64 requires macOS 11.
+        if let Some(target) = targets
+            .iter()
+            .filter(|t| t.libc == Libc::Darwin)
+            .max_by_key(|t| t.arch() == "aarch64")
+        {
+            env.push((
+                "MACOSX_DEPLOYMENT_TARGET".into(),
+                target.macos_deployment_target(),
+            ));
         }
         let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
         // Android always uses its NDK, even in a mixed-target invocation.
@@ -496,7 +521,7 @@ impl Setup {
             {
                 env.push((generator, "Ninja".into()));
             }
-            // Leave a full xcrun on PATH ahead of our libtool-only fallback.
+            // Leave a full xcrun on PATH ahead of our fallback.
             #[cfg(target_os = "linux")]
             if t.libc == Libc::Darwin && !path_append.contains(&wrapper_root.join("darwin-bin")) {
                 let bin = wrapper_root.join("darwin-bin");

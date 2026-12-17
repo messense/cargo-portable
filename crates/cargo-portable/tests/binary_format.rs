@@ -1727,6 +1727,21 @@ fn macos_macho_architecture_and_build_version() {
         checked += 1;
 
         let dir = TempDir::new(&format!("darwin-{triple}"));
+        let env = Command::new(cargo_portable_bin())
+            .env_remove("MACOSX_DEPLOYMENT_TARGET")
+            .args(["env", "--target", triple, "--shell", "sh"])
+            .output()
+            .unwrap();
+        assert!(env.status.success(), "{env:?}");
+        let expected = format!(
+            "export MACOSX_DEPLOYMENT_TARGET={}.{}",
+            min_expected.0, min_expected.1
+        );
+        assert!(
+            String::from_utf8_lossy(&env.stdout)
+                .lines()
+                .any(|line| line == expected)
+        );
         let bin = build_hello(
             triple,
             dir.path(),
@@ -1815,7 +1830,30 @@ fn macos_macho_architecture_and_build_version() {
                 String::from_utf8_lossy(&out.stderr)
             );
             assert_eq!(out.stdout, b"-static -o out.a in.a\n");
-            let unsupported = Command::new(xcrun).arg("--show-sdk-path").output().unwrap();
+            let sdk = dir.path().join("Test SDK");
+            fs::create_dir(&sdk).unwrap();
+            fs::write(sdk.join("SDKSettings.json"), r#"{"Version":"15.2"}"#).unwrap();
+            for (query, expected) in [
+                (
+                    ["--show-sdk-path", "--sdk", "macosx"],
+                    sdk.to_str().unwrap(),
+                ),
+                (["--show-sdk-version", "--sdk", "macosx"], "15.2"),
+                (["--sdk", "macosx", "--show-sdk-version"], "15.2"),
+            ] {
+                let out = Command::new(&xcrun)
+                    .env("SDKROOT", &sdk)
+                    .args(query)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), expected);
+            }
+            let unsupported = Command::new(xcrun)
+                .env("SDKROOT", &sdk)
+                .args(["--show-sdk-path", "--sdk", "iphoneos"])
+                .output()
+                .unwrap();
             assert!(!unsupported.status.success());
 
             let tool = wrappers.join("bin/install_name_tool");
