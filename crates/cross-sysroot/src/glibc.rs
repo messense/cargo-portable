@@ -592,6 +592,20 @@ mod tests {
     }
 
     #[test]
+    fn riscv64_glibc_floors() {
+        for (triple, floor, older) in [
+            ("riscv64gc-unknown-linux-gnu", "2.29", "2.28"),
+            ("riscv64a23-unknown-linux-gnu", "2.39", "2.38"),
+        ] {
+            let target = Target::parse(&format!("{triple}.{floor}")).unwrap();
+            check_version(&target).unwrap();
+            let old = Target::parse(&format!("{triple}.{older}")).unwrap();
+            let err = check_version(&old).unwrap_err();
+            assert!(err.to_string().contains(&format!("older than {floor}")));
+        }
+    }
+
+    #[test]
     fn picks_newest_version_up_to_the_target_as_default() {
         // memcpy got a new version in 2.14; the 2.2.5 one stays as a compat symbol.
         let old = libc_asm("x86_64-linux-gnu", GlibcVersion::new(2, 13, 0));

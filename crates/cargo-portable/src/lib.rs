@@ -676,7 +676,7 @@ fn write_cmake_toolchain(
     native_prefix: Option<&Path>,
 ) -> Result<()> {
     let elf_processor = match target.arch() {
-        "riscv64gc" => "riscv64",
+        "riscv64gc" | "riscv64a23" => "riscv64",
         "powerpc64le" => "ppc64le",
         a if a.starts_with("armv7") => "armv7l",
         a => a,
@@ -938,6 +938,7 @@ mod tests {
             ("aarch64-unknown-freebsd", "FreeBSD", "aarch64"),
             ("x86_64-unknown-netbsd.10.1", "NetBSD", "x86_64"),
             ("riscv64gc-unknown-linux-gnu.2.29", "Linux", "riscv64"),
+            ("riscv64a23-unknown-linux-gnu.2.39", "Linux", "riscv64"),
             ("aarch64-apple-darwin", "Darwin", "arm64"),
             ("aarch64-pc-windows-gnullvm", "Windows", "ARM64"),
             ("x86_64-pc-windows-msvc", "Windows", "AMD64"),

@@ -377,6 +377,22 @@ const ARM_INIT_LOAD: (&str, &str) = (
 );
 const ARM_INIT_LIT: (&str, &str) = (".Linit: .word __libc_csu_init - (.Lp1 + 8)", "");
 
+// Both RISC-V profiles use LP64D, but Rust sets different glibc floors.
+const RISCV64GC: GnuArch = GnuArch {
+    rust: &["riscv64gc-unknown-linux-gnu"],
+    abilists: "riscv64-linux-gnu",
+    ldso: "/lib/ld-linux-riscv64-lp64d.so.1",
+    ptr64: true,
+    stat_ver: 0,
+    mknod_ver: 0,
+    start: RISCV64_START,
+    init_load: ("lla a3, __libc_csu_init", "li a3, 0"),
+    init_lit: ("", ""),
+    gcc_s: GCC_S,
+    nonshared_asm: &[],
+    min_glibc: GlibcVersion::new(2, 29, 0),
+};
+
 pub(crate) const GNU_ARCHES: &[GnuArch] = &[
     GnuArch {
         rust: &["x86_64-unknown-linux-gnu"],
@@ -500,19 +516,11 @@ pub(crate) const GNU_ARCHES: &[GnuArch] = &[
         nonshared_asm: &[],
         min_glibc: GlibcVersion::new(2, 17, 0),
     },
+    RISCV64GC,
     GnuArch {
-        rust: &["riscv64gc-unknown-linux-gnu"],
-        abilists: "riscv64-linux-gnu",
-        ldso: "/lib/ld-linux-riscv64-lp64d.so.1",
-        ptr64: true,
-        stat_ver: 0,
-        mknod_ver: 0,
-        start: RISCV64_START,
-        init_load: ("lla a3, __libc_csu_init", "li a3, 0"),
-        init_lit: ("", ""),
-        gcc_s: GCC_S,
-        nonshared_asm: &[],
-        min_glibc: GlibcVersion::new(2, 29, 0),
+        rust: &["riscv64a23-unknown-linux-gnu"],
+        min_glibc: GlibcVersion::new(2, 39, 0),
+        ..RISCV64GC
     },
     GnuArch {
         rust: &["loongarch64-unknown-linux-gnu"],
@@ -722,8 +730,11 @@ impl Target {
                 "{}{major}.{minor}",
                 self.triple.replacen("riscv64gc-", "riscv64-", 1)
             ),
-            // clang has no "riscv64gc" arch; rv64gc is its riscv64 default.
-            _ => self.triple.replacen("riscv64gc-", "riscv64-", 1),
+            // Clang selects the RISC-V profile with -march.
+            _ if matches!(self.arch(), "riscv64gc" | "riscv64a23") => {
+                self.triple.replacen(self.arch(), "riscv64", 1)
+            }
+            _ => self.triple.clone(),
         }
     }
 

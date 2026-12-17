@@ -110,7 +110,8 @@ from reusing another compiler's configuration.
   `-Xclang -internal-externc-isystem` for glibc headers (or
   `-Xclang -internal-isystem` on other targets) so clang's builtin headers
   stay ahead of libc without shadowing user `-isystem` paths. `riscv64gc`
-  adds `-march=rv64gc`, `-mabi=lp64d`, and `-mllvm -enable-machine-outliner=never`.
+  and `riscv64a23` select `-march=rv64gc` and `-march=rva23u64` respectively.
+  Both add `-mabi=lp64d` and `-mllvm -enable-machine-outliner=never`.
   MinGW adds `-mno-incremental-linker-compatible` (reproducible COFF
   timestamps) and, on non-Windows hosts, a cached case-insensitive JSON VFS
   overlay (`-ivfsoverlay`) over `any-windows-any` headers.
@@ -126,7 +127,7 @@ from reusing another compiler's configuration.
   flags stay deterministic and overridable: Linux ELF adds `--build-id=sha1`
   (unless `--build-id*` or `-r` is given), ELF executables and shared
   libraries get `--eh-frame-hdr` as with gcc (without it, C++ exceptions
-  terminate), `riscv64gc` adds
+  terminate), `riscv64gc` and `riscv64a23` add
   `--plugin-opt=-target-abi=lp64d` for LTO, glibc and BSD skip their default
   `--dynamic-linker` when the caller passes an explicit one, MinGW adds
   `--no-insert-timestamp`, and macOS adds `-headerpad_max_install_names` and

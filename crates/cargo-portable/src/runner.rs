@@ -31,7 +31,7 @@ impl Runner {
                 "arm" | "armv5te" | "armv7" | "thumbv7neon" => "qemu-arm",
                 "powerpc64le" => "qemu-ppc64le",
                 "s390x" => "qemu-s390x",
-                "riscv64gc" => "qemu-riscv64",
+                "riscv64gc" | "riscv64a23" => "qemu-riscv64",
                 "loongarch64" => "qemu-loongarch64",
                 _ => bail!("no QEMU runner for `{}`", target.triple),
             },
@@ -123,6 +123,7 @@ mod tests {
             ("i686-unknown-linux-gnu", "qemu", "qemu-i386"),
             ("powerpc64le-unknown-linux-gnu", "qemu", "qemu-ppc64le"),
             ("riscv64gc-unknown-linux-gnu", "qemu", "qemu-riscv64"),
+            ("riscv64a23-unknown-linux-gnu", "qemu", "qemu-riscv64"),
             ("x86_64-pc-windows-gnu", "wine", "wine"),
             ("wasm32-wasip2", "wasmtime", "wasmtime"),
         ] {
