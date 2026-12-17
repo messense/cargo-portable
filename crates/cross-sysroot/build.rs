@@ -21,6 +21,20 @@ fn hash_dir(dir: &Path, h: &mut DefaultHasher) {
 }
 
 fn main() {
+    #[cfg(feature = "embedded-clang")]
+    {
+        println!("cargo:rerun-if-env-changed=CARGO_PORTABLE_CLANG_ARCHIVE");
+        let archive = std::env::var_os("CARGO_PORTABLE_CLANG_ARCHIVE")
+            .expect("set CARGO_PORTABLE_CLANG_ARCHIVE to the absolute path of clang.tar.xz");
+        let path = Path::new(&archive)
+            .canonicalize()
+            .expect("cannot locate clang archive");
+        println!("cargo:rerun-if-changed={}", path.display());
+        println!("cargo:rustc-env=CLANG_ARCHIVE={}", path.display());
+        let mut h = DefaultHasher::new();
+        h.write(&std::fs::read(path).unwrap());
+        println!("cargo:rustc-env=CLANG_ARCHIVE_HASH={:016x}", h.finish());
+    }
     println!("cargo:rerun-if-changed=src");
     let mut h = DefaultHasher::new();
     hash_dir(Path::new("src"), &mut h);

@@ -4,7 +4,7 @@
 [![Crates.io](https://img.shields.io/crates/v/cargo-portable.svg)](https://crates.io/crates/cargo-portable)
 [![docs.rs](https://docs.rs/cargo-portable/badge.svg)](https://docs.rs/cargo-portable/)
 
-Cross-compile Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure Rust builds need nothing besides `rustup`. C dependencies need a stock `clang` or `zig`. [C++ dependencies](docs/guides/c-and-cpp.md) using `libc++` need Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`. No Docker, `gcc`, or cross-compiler sysroot is required.
+Cross-compile Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure Rust builds need nothing besides `rustup`. GitHub releases include Clang for [C and C++ dependencies](docs/guides/c-and-cpp.md). No Docker, `gcc`, or cross-compiler sysroot is required.
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
@@ -38,6 +38,8 @@ cargo binstall cargo-portable
 # From source
 cargo install cargo-portable
 ```
+
+If you used the shell or PowerShell installer, run [`cargo portable self update`](docs/getting-started/installation.md#updating-cargo-portable) to update.
 
 For GitHub Actions, use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable):
 
@@ -99,7 +101,7 @@ See [Supported targets](docs/reference/targets.md) for the exact triples and def
 
 | | cargo-portable | [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) | [cargo-xwin](https://github.com/rust-cross/cargo-xwin) | [cross](https://github.com/cross-rs/cross) |
 | --- | --- | --- | --- | --- |
-| Needs | `rustup`; `clang` or `zig` for C/C++ | `zig` | LLVM (`lld-link`, `clang-cl`) | Docker or Podman |
+| Needs | `rustup`; [bundled or external Clang](docs/guides/c-and-cpp.md) or Zig for C/C++ | `zig` | LLVM (`lld-link`, `clang-cl`) | Docker or Podman |
 | Linker | `rust-lld` (or `mold`/`wild` on Linux) | zig's `lld` | `lld-link` | Each target's `gcc` |
 | glibc version | Any from 2.17, per build | Any from 2.17, per build | Not applicable | The image's glibc |
 | C/C++ | `clang` + header pack; `libc++` (MSVC STL on MSVC) | `zig cc`; `libc++` | `clang-cl` + MSVC SDK; MSVC STL | `gcc`; `libstdc++` |

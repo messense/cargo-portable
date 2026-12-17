@@ -185,7 +185,10 @@ fn check_cache(report: &mut Report) -> Result<()> {
 }
 
 fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
-    let c = clang::find(t)?;
+    let Some(c) = clang::find_read_only(t)? else {
+        report.add("optional", "clang", "C/C++: embedded clang (not run)");
+        return Ok(());
+    };
     report.add(
         "optional",
         "clang",

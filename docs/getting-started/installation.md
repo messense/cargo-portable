@@ -20,6 +20,20 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/messense/cargo-por
 
 Windows MSI installers are also attached to each GitHub release.
 
+## Updating cargo-portable
+
+If you used the shell or PowerShell installer above, run:
+
+```sh
+cargo portable self update --dry-run  # Check for a newer stable release
+cargo portable self update            # Install it
+cargo portable self update --version 0.5.1  # Select a release, including a downgrade
+```
+
+`cargo-portable self update` works without Cargo. It checks the install receipt against the running executable's path and version, verifies the release archive's SHA-256 checksum, and runs the new binary with `--version` before replacing the old one. It leaves `PATH` unchanged. A receipt cannot distinguish a same-version replacement at the same path.
+
+For a manually unpacked archive, an MSI, or a package manager install, update using the original installation method. Source builds omit the `self-update` feature by default. `cargo portable update` still runs `cargo update` for your project dependencies.
+
 ## With cargo-binstall
 
 Install a prebuilt binary through [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall):
@@ -54,7 +68,7 @@ See the [GitHub Actions guide](../guides/integration/github-actions.md) for full
 ## Prerequisites
 
 - **Pure Rust builds** require only `rustup` and the Rust standard library for each target (`rustup target add <triple>`).
-- **C dependencies** require a stock `clang` binary or `zig` (`zig clang`).
+- **C dependencies** can use [Clang bundled with GitHub releases](../guides/c-and-cpp.md), a stock `clang` binary, or `zig` (`zig clang`).
 - **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
 - **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
 

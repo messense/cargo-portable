@@ -5,6 +5,7 @@ members = ["cargo:."]
 [dist]
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
 cargo-dist-version = "0.34.0"
+features = ["embedded-clang", "self-update"]
 # CI backends to support
 ci = "github"
 # The installers to generate for each app
@@ -17,7 +18,7 @@ install-path = "CARGO_HOME"
 install-updater = false
 # Which actions to run on pull requests
 pr-run-mode = "upload"
-# Keep the custom `!data-*` tag exclusion in .github/workflows/release.yml.
+# Keep the Clang build/cache steps and `!data-*` exclusion in release.yml.
 allow-dirty = ["ci"]
 
 [dist.github-custom-runners]

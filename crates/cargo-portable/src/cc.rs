@@ -702,9 +702,7 @@ fn exec_compile(mut cmd: Command, config: &Config) -> Result<ExitCode> {
              {MACOS_SDK_HINT}"
         );
     }
-    Ok(ExitCode::from(
-        status.code().unwrap_or(1).clamp(0, 255) as u8
-    ))
+    Ok(crate::child_exit_code(status.code()))
 }
 
 fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
@@ -734,18 +732,14 @@ fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
             );
         }
     }
-    Ok(ExitCode::from(
-        status.code().unwrap_or(1).clamp(0, 255) as u8
-    ))
+    Ok(crate::child_exit_code(status.code()))
 }
 
 fn exec(mut cmd: Command) -> Result<ExitCode> {
     let status = cmd
         .status()
         .with_context(|| format!("failed to run {:?}", cmd.get_program()))?;
-    Ok(ExitCode::from(
-        status.code().unwrap_or(1).clamp(0, 255) as u8
-    ))
+    Ok(crate::child_exit_code(status.code()))
 }
 
 #[cfg(test)]

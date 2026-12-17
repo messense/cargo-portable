@@ -15,7 +15,7 @@ pub(crate) fn offline() -> bool {
 /// An HTTP agent that honors the usual proxy environment variables and
 /// verifies certificates with the OS trust store, so corporate CAs and
 /// TLS-inspecting proxies work without extra setup.
-pub(crate) fn http_agent() -> Result<ureq::Agent> {
+pub fn http_agent() -> Result<ureq::Agent> {
     if offline() {
         bail!("offline mode forbids downloads; rerun the fetch command online");
     }
@@ -223,7 +223,7 @@ fn fetch_rust_mingw(tc: &Toolchain, triple: &str) -> Result<Vec<u8>> {
 
 /// Fetch a dist artifact and check it against the `.sha256` file published
 /// next to it.
-fn fetch_checked(url: &str) -> Result<Vec<u8>> {
+pub fn fetch_checked(url: &str) -> Result<Vec<u8>> {
     let data = fetch(url)?;
     let sums = String::from_utf8(fetch(&format!("{url}.sha256"))?)?;
     let want = sums.split_whitespace().next().unwrap_or_default();

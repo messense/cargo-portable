@@ -14,6 +14,8 @@ mod audit_elf;
 mod build;
 mod discovery;
 mod runner;
+#[cfg(feature = "self-update")]
+mod self_update;
 
 const USAGE: &str = "\
 cargo-portable: cross compile Rust with only rustup (and clang for C/C++)
@@ -28,9 +30,11 @@ usage:
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--cxx] [--offline]
   cargo portable cache <dir|list|verify|clean>
+  cargo portable self update [--dry-run] [--version <version>]
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [--native-prefix <dir>] [clang/gcc args]
+  cargo portable clang [clang args] (with the embedded-clang feature)
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
 
 Without --target, Cargo subcommands run without cross-compilation setup.
@@ -47,6 +51,16 @@ targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          {x86_64,aarch64,i686}-pc-windows-msvc (after fetch-msvc-sdk),
          universal2-apple-darwin[.<version>] (builds both macOS targets; `build` merges
          them into target/universal2-apple-darwin)
+";
+
+const SELF_UPDATE_USAGE: &str = "\
+Update cargo-portable installed by the GitHub release shell or PowerShell installer
+
+usage:
+  cargo portable self update [--dry-run] [--version <version>]
+
+  --dry-run            Report the update without installing it
+  --version <version>  Install a specific release, even an older one (default: latest stable)
 ";
 
 const ENV_USAGE: &str = "\
@@ -213,6 +227,13 @@ enum CliAction {
         cxx: bool,
     },
     Cache(CacheCommand),
+    #[cfg(feature = "self-update")]
+    SelfUpdate {
+        version: Option<String>,
+        dry_run: bool,
+    },
+    #[cfg(feature = "embedded-clang")]
+    Clang(Vec<OsString>),
     Targets {
         json: bool,
     },
@@ -309,7 +330,16 @@ fn real_main() -> Result<ExitCode> {
     let cmd = usize::from(args.first().is_some_and(|s| s == "portable"));
     let native = matches!(
         args.get(cmd).and_then(|s| s.to_str()),
-        Some("prepare" | "sysroot" | "env" | "cc" | "c++" | "fetch-msvc-sdk" | "fetch-macos-sdk")
+        Some(
+            "self"
+                | "prepare"
+                | "sysroot"
+                | "env"
+                | "cc"
+                | "c++"
+                | "fetch-msvc-sdk"
+                | "fetch-macos-sdk"
+        )
     );
     if let Some(i) = args
         .iter()
@@ -324,6 +354,26 @@ fn real_main() -> Result<ExitCode> {
         }
     }
     match parse_cli(args)? {
+        #[cfg(feature = "self-update")]
+        CliAction::SelfUpdate { version, dry_run } => {
+            self_update::run(version, dry_run)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(feature = "embedded-clang")]
+        CliAction::Clang(args) => {
+            let mut cmd = Command::new(cross_sysroot::clang::embedded()?);
+            cmd.args(args);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                Err(cmd.exec()).context("failed to run embedded clang")
+            }
+            #[cfg(not(unix))]
+            {
+                let status = cmd.status().context("failed to run embedded clang")?;
+                Ok(cargo_portable::child_exit_code(status.code()))
+            }
+        }
         CliAction::UsageError => {
             eprint!("{USAGE}");
             Ok(ExitCode::FAILURE)
@@ -395,9 +445,7 @@ fn real_main() -> Result<ExitCode> {
                 .args(args)
                 .status()
                 .context("failed to run cargo")?;
-            Ok(ExitCode::from(
-                status.code().unwrap_or(1).clamp(0, 255) as u8
-            ))
+            Ok(cargo_portable::child_exit_code(status.code()))
         }
         CliAction::Cargo(args) => run_cargo(args),
     }
@@ -432,6 +480,7 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "-h" | "--help" => Ok(CliAction::Help(USAGE)),
         "help" => parse_help(args),
         "-V" | "--version" => Ok(CliAction::Version),
+        "self" => parse_self(args),
         "cache" => match args.as_slice() {
             [op] if op == "-h" || op == "--help" => Ok(CliAction::Help(CACHE_USAGE)),
             [op] if op == "dir" => Ok(CliAction::Cache(CacheCommand::Dir)),
@@ -440,6 +489,10 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
             [op] if op == "clean" => Ok(CliAction::Cache(CacheCommand::Clean)),
             _ => bail!("expected one cache command\n\n{CACHE_USAGE}"),
         },
+        #[cfg(feature = "embedded-clang")]
+        "clang" => Ok(CliAction::Clang(args)),
+        #[cfg(not(feature = "embedded-clang"))]
+        "clang" => bail!("this binary was built without the `embedded-clang` feature"),
         "targets" => match args.as_slice() {
             [] => Ok(CliAction::Targets { json: false }),
             [a] if a == "--json" => Ok(CliAction::Targets { json: true }),
@@ -470,6 +523,9 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
     let Some(topic) = it.next() else {
         return Ok(CliAction::Help(USAGE));
     };
+    if topic == "self" && matches!(it.as_slice(), [cmd] if cmd == "update") {
+        return Ok(CliAction::Help(SELF_UPDATE_USAGE));
+    }
     if let Some(extra) = it.next() {
         bail!(
             "unexpected argument `{}` for `help`",
@@ -480,6 +536,8 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         .into_string()
         .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
     match topic.as_str() {
+        "self" => Ok(CliAction::Help(SELF_UPDATE_USAGE)),
+        "clang" => parse_cli(vec!["clang".into(), "--help".into()]),
         "env" => Ok(CliAction::Help(ENV_USAGE)),
         "targets" => Ok(CliAction::Help(TARGETS_USAGE)),
         "doctor" => Ok(CliAction::Help(DOCTOR_USAGE)),
@@ -496,6 +554,40 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         }),
         other => bail!("unknown command `{other}`\n\n{USAGE}"),
     }
+}
+
+fn parse_self(args: Vec<OsString>) -> Result<CliAction> {
+    let mut args = args.into_iter();
+    match args.next().as_deref().and_then(OsStr::to_str) {
+        Some("-h" | "--help") => return Ok(CliAction::Help(SELF_UPDATE_USAGE)),
+        Some("update") => {}
+        _ => bail!("expected `self update`\n\n{SELF_UPDATE_USAGE}"),
+    }
+    let mut version = None;
+    let mut dry_run = false;
+    while let Some(arg) = args.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok(CliAction::Help(SELF_UPDATE_USAGE));
+        } else if arg == "--dry-run" && !dry_run {
+            dry_run = true;
+        } else if let Some(value) = option_value(&arg, "--version", &mut args)? {
+            if version.is_some() {
+                bail!("--version may only be specified once");
+            }
+            version = Some(os_to_utf8(&value, "--version")?);
+        } else {
+            bail!(
+                "unexpected argument `{}`\n\n{SELF_UPDATE_USAGE}",
+                arg.to_string_lossy()
+            );
+        }
+    }
+    #[cfg(feature = "self-update")]
+    return Ok(CliAction::SelfUpdate { version, dry_run });
+    #[cfg(not(feature = "self-update"))]
+    bail!(
+        "this binary was built without self-update; update cargo-portable with your package manager"
+    )
 }
 
 fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
@@ -1729,9 +1821,7 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     if status.success() && build.audit {
         artifacts.audit(&targets, merge)?;
     }
-    Ok(ExitCode::from(
-        status.code().unwrap_or(1).clamp(0, 255) as u8
-    ))
+    Ok(cargo_portable::child_exit_code(status.code()))
 }
 
 /// The leading words of an installed subcommand's arguments, such as `run`
@@ -2078,6 +2168,13 @@ mod tests {
 
     #[test]
     fn parse_cli_passes_installed_subcommands_to_cargo() {
+        assert_eq!(
+            parse_cli(os(&["portable", "update", "-p", "serde"])).unwrap(),
+            CliAction::CargoPassthrough {
+                subcommand: "update".into(),
+                args: os(&["-p", "serde"]),
+            }
+        );
         let action = parse_cli(os(&[
             "portable",
             "nextest",

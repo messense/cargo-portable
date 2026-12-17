@@ -46,6 +46,163 @@ fn cargo_portable_bin() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cargo-portable"))
 }
 
+#[cfg(feature = "self-update")]
+#[test]
+fn self_update_requires_an_official_receipt_for_this_copy() {
+    let dir = TempDir::new("update");
+    let receipt = dir
+        .path()
+        .join("cargo-portable/cargo-portable-receipt.json");
+    fs::create_dir(receipt.parent().unwrap()).unwrap();
+    let name = format!("cargo-portable{}", std::env::consts::EXE_SUFFIX);
+    let exe = dir.path().join("bin").join(&name);
+    fs::create_dir(exe.parent().unwrap()).unwrap();
+    fs::copy(cargo_portable_bin(), &exe).unwrap();
+    let check = |args: &[&str], message: &str| {
+        let out = Command::new(&exe)
+            .args(["portable", "self", "update", "--dry-run"])
+            .args(args)
+            .env_remove("CARGO_NET_OFFLINE")
+            .env("XDG_CONFIG_HOME", dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(message),
+            "{out:?}"
+        );
+    };
+    check(&["--offline"], "offline mode");
+    check(&["--version=data-0.1.0"], "expected a release version");
+    check(&[], "use your package manager");
+    let mut data = serde_json::json!({
+        "install_prefix": dir.path().join("different"), "binaries": [name], "version": "0.0.0",
+        "source": {"release_type":"github", "owner":"other", "name":"cargo-portable", "app_name":"cargo-portable"},
+        "provider": {"source":"cargo-dist", "version":"0.34.0"}
+    });
+    fs::write(&receipt, data.to_string()).unwrap();
+    check(&[], "not from messense/cargo-portable");
+    data["source"]["owner"] = "messense".into();
+    fs::write(&receipt, data.to_string()).unwrap();
+    check(&["--version", "v0.5.1"], "install receipt is for");
+    data["install_prefix"] = serde_json::json!(dir.path());
+    fs::write(&receipt, data.to_string()).unwrap();
+    check(
+        &["--version", env!("CARGO_PKG_VERSION")],
+        "receipt version does not match",
+    );
+    data["version"] = env!("CARGO_PKG_VERSION").into();
+    fs::write(&receipt, data.to_string()).unwrap();
+    let out = Command::new(&exe)
+        .env_remove("CARGO_NET_OFFLINE")
+        .env("XDG_CONFIG_HOME", dir.path())
+        .args(["self", "update", "--version", env!("CARGO_PKG_VERSION")])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("already up to date"));
+    assert_eq!(fs::read_to_string(&receipt).unwrap(), data.to_string());
+}
+
+#[cfg(feature = "embedded-clang")]
+#[test]
+fn embedded_clang_compiles_without_a_system_compiler() {
+    let tmp = TempDir::new("embedded-clang");
+    let mut cmd = Command::new(cargo_portable_bin());
+    #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+    cmd.env(
+        "RUSTC",
+        cargo_portable::Toolchain::detect()
+            .unwrap()
+            .sysroot
+            .join("bin/rustc"),
+    );
+    cmd.current_dir(tmp.path())
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .env("CLANG", "missing-clang")
+        .env("PATH", "")
+        .args([
+            "clang",
+            "--target=aarch64-linux-musl",
+            "-ffreestanding",
+            "-c",
+            "probe.c",
+        ]);
+    fs::write(
+        tmp.path().join("probe.c"),
+        "#include <stddef.h>\nsize_t n;\n",
+    )
+    .unwrap();
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = fs::read(tmp.path().join("probe.o")).unwrap();
+    let obj = ElfFile64::<LittleEndian>::parse(&*bytes).unwrap();
+    assert_eq!(obj.architecture(), Architecture::Aarch64);
+    assert!(
+        !cmd.arg("-invalid-option")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    let cache = |op: &str, success: bool| {
+        let out = Command::new(cargo_portable_bin())
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .args(["cache", op])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let list = cache("list", true);
+    assert!(list.starts_with("clang/"), "{list}");
+    let entry = tmp.path().join(list.trim());
+    cache("verify", true);
+    fs::remove_file(
+        entry
+            .join("bin")
+            .join(format!("clang{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
+    cache("verify", false);
+
+    #[cfg(unix)]
+    if target_installed("wasm32-wasip1") {
+        use std::os::unix::fs::PermissionsExt;
+        let fallback = tmp.path().join("clang-20");
+        fs::write(&fallback, "#!/bin/sh\necho 'clang version 20 (fallback)'\n").unwrap();
+        fs::set_permissions(&fallback, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir(tmp.path().join("parts")).unwrap();
+        fs::write(tmp.path().join("parts/wasi"), []).unwrap();
+        let out = Command::new(cargo_portable_bin())
+            .env_remove("CLANG")
+            .env(
+                "RUSTC",
+                cargo_portable::Toolchain::detect()
+                    .unwrap()
+                    .sysroot
+                    .join("bin/rustc"),
+            )
+            .env("PATH", tmp.path())
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .env("CARGO_PORTABLE_DATA", tmp.path())
+            .args(["cc", "--target=wasm32-wasip1", "--version"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("(fallback)"),
+            "{out:?}"
+        );
+    }
+    cache("clean", true);
+    assert!(!entry.exists());
+}
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

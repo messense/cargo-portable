@@ -25,6 +25,16 @@ pub use cross_sysroot::{self, GlibcVersion, Libc, Sysroot, Target, Toolchain};
 /// Builds for both macOS architectures, then merges them with `fat-macho`.
 pub const UNIVERSAL2: &str = "universal2-apple-darwin";
 
+/// Preserve ordinary child exit codes without turning Windows exceptions
+/// (negative as i32) or Unix signals into success.
+pub fn child_exit_code(code: Option<i32>) -> ExitCode {
+    match code {
+        Some(0) => ExitCode::SUCCESS,
+        Some(code) => ExitCode::from(code.clamp(1, 255) as u8),
+        None => ExitCode::FAILURE,
+    }
+}
+
 /// One of the toolchain wrapper executables provided by `cargo-portable`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
@@ -835,6 +845,19 @@ pub fn merge_universal2<P: AsRef<Path>>(artifacts: &[P]) -> Result<Vec<PathBuf>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_zero_child_exit_code_succeeds() {
+        assert_eq!(child_exit_code(Some(0)), ExitCode::SUCCESS);
+        assert_eq!(child_exit_code(Some(37)), ExitCode::from(37));
+        assert_eq!(child_exit_code(Some(256)), ExitCode::from(255));
+        assert_eq!(child_exit_code(None), ExitCode::FAILURE);
+        // Windows STATUS_ACCESS_VIOLATION.
+        assert_eq!(
+            child_exit_code(Some(0xc0000005u32 as i32)),
+            ExitCode::FAILURE
+        );
+    }
 
     #[test]
     fn tool_name_round_trip() {

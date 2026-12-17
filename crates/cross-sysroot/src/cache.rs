@@ -151,6 +151,7 @@ pub fn entries() -> Result<Vec<Entry>> {
         root.display()
     );
     let mut namespaces = vec![
+        "clang",
         "data",
         "glibc",
         "musl",

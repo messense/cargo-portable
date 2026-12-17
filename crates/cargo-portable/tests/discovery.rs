@@ -93,7 +93,7 @@ fn checks_selected_toolchain_without_preparing_a_build() {
         r#"#!/bin/sh
 test "$RUSTUP_AUTO_INSTALL" = 0 || exit 1
 case "$1" in
-  -vV) printf 'host: test-host\nrelease: 1.99.0\n';;
+  -vV) printf 'host: test-host\nrelease: 1.98.0\nLLVM version: 22.1.8\n';;
   --print=sysroot) pwd;;
   *) exit 1;;
 esac
@@ -133,6 +133,45 @@ esac
         true,
     );
     assert!(good.contains("glibc 2.28") && good.contains("[optional]") && good.contains("CLANG"));
+    #[cfg(all(
+        feature = "embedded-clang",
+        any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))
+    ))]
+    {
+        let clang = dir.join("clang");
+        fs::write(
+            &clang,
+            "#!/bin/sh\necho 'clang version 20.1.8 (fallback)'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&clang, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cmd = portable();
+        cmd.current_dir(&dir)
+            .env("PATH", &dir)
+            .env("RUSTC", &rustc)
+            .env_remove("CLANG")
+            .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"));
+        let out = cmd
+            .args(["doctor", "--target=aarch64-unknown-linux-gnu"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("(fallback)"));
+        let compatible = fs::read_to_string(&rustc)
+            .unwrap()
+            .replace("22.1.8", "23.1.5");
+        fs::write(&rustc, compatible).unwrap();
+        let library = if cfg!(target_os = "macos") {
+            "libLLVM.dylib"
+        } else {
+            "libLLVM.so.23.1-rust-test"
+        };
+        fs::write(dir.join("lib").join(library), []).unwrap();
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("embedded clang (not run)"));
+        assert!(!dir.join("cache").exists());
+    }
     let old = run(
         &["doctor", "--target=aarch64-unknown-linux-gnu.2.16"],
         false,

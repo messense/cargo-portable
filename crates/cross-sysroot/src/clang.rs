@@ -231,22 +231,117 @@ fn target_flags_for(
     ))
 }
 
-/// Find clang: `$CLANG` (a clang, or a `zig` to run as `zig clang`), then the
-/// newest `clang-NN` on `PATH`, then `clang`, then `zig`, then the `ziglang`
-/// Python package's zig.
-pub fn find(target: &Target) -> Result<Clang> {
-    Clang::new(find_exe(target)?)
+// Only GNU/Linux and macOS rustup hosts ship a usable shared LLVM. Keep the
+// link private to this driver: loader environment variables also affect child
+// tools such as rust-lld, which may need a different library.
+#[cfg(feature = "embedded-clang")]
+fn shared_llvm() -> Result<Option<(PathBuf, &'static str)>> {
+    use crate::toolchain::{Toolchain, output};
+    use anyhow::Context;
+
+    if !cfg!(any(
+        target_os = "macos",
+        all(target_os = "linux", target_env = "gnu")
+    )) {
+        return Ok(None);
+    }
+    let rustc = Toolchain::compiler();
+    let query = |flag: &str| {
+        output(
+            Command::new(&rustc)
+                .env("RUSTUP_AUTO_INSTALL", "0")
+                .arg(flag),
+        )
+    };
+    let version = query("-vV")?;
+    if !version
+        .lines()
+        .any(|line| line.starts_with("LLVM version: 23.1."))
+    {
+        bail!("embedded clang requires a Rust toolchain with LLVM 23.1");
+    }
+    let lib = PathBuf::from(query("--print=sysroot")?.trim()).join("lib");
+    if cfg!(target_os = "macos") {
+        let name = "libLLVM.dylib";
+        return Ok(Some((lib.join(name).canonicalize()?, name)));
+    }
+    let path = std::fs::read_dir(&lib)?
+        .filter_map(Result::ok)
+        .find(|e| {
+            e.file_name()
+                .as_encoded_bytes()
+                .starts_with(b"libLLVM.so.23.1-rust-")
+        })
+        .with_context(|| format!("no Rust LLVM 23.1 library in {}", lib.display()))?
+        .path();
+    Ok(Some((path.canonicalize()?, "libLLVM.so.23.1")))
 }
 
-fn find_exe(target: &Target) -> Result<PathBuf> {
-    if let Some(c) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) {
-        return Ok(PathBuf::from(c));
+/// Extract the bundled driver and builtin headers once per archive and LLVM path.
+#[cfg(feature = "embedded-clang")]
+pub fn embedded() -> Result<PathBuf> {
+    let key = concat!("clang/", env!("CLANG_ARCHIVE_HASH"));
+    let llvm = shared_llvm()?;
+    let key = match &llvm {
+        Some((path, _)) => format!("{key}-{}", cache::hash(path.as_os_str().as_encoded_bytes())),
+        None => key.to_owned(),
+    };
+    let exe = format!("bin/clang{}", std::env::consts::EXE_SUFFIX);
+    let dir = cache::entry(&key, |out| {
+        let bytes = include_bytes!(env!("CLANG_ARCHIVE"));
+        tar::Archive::new(lzma_rust2::XzReader::new(&bytes[..], false)).unpack(out)?;
+        #[cfg(unix)]
+        if let Some((path, name)) = llvm {
+            std::os::unix::fs::symlink(path, out.join("lib").join(name))?;
+        }
+        Ok(())
+    })?;
+    Ok(std::path::absolute(dir)?.join(exe))
+}
+
+fn configured() -> Option<PathBuf> {
+    std::env::var_os("CLANG")
+        .filter(|c| !c.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Inspect discovery without extracting the bundled driver. `None` means the
+/// bundle's prerequisites are present, but the driver hasn't been tested.
+pub fn find_read_only(target: &Target) -> Result<Option<Clang>> {
+    if let Some(path) = configured() {
+        return Clang::new(path).map(Some);
     }
+    #[cfg(feature = "embedded-clang")]
+    if shared_llvm().is_ok() {
+        return Ok(None);
+    }
+    find_system(target).map(Some)
+}
+
+/// Prefer `$CLANG`, then the embedded driver, then system clang or zig.
+pub fn find(target: &Target) -> Result<Clang> {
+    if let Some(path) = configured() {
+        return Clang::new(path);
+    }
+    #[cfg(feature = "embedded-clang")]
+    if let Ok(exe) = embedded()
+        // Even a warm entry can lose its driver or its compatible libLLVM.
+        && let Ok(version) = crate::toolchain::output(
+            Command::new(&exe).env("LD_BIND_NOW", "1").arg("--version"),
+        )
+        && let Some(line) = version.lines().next()
+    {
+        return Ok(Clang::from_parts(exe, None, Some(line.to_owned())));
+    }
+    find_system(target)
+}
+
+fn find_system(target: &Target) -> Result<Clang> {
     if let Some(p) = crate::toolchain::which_versioned("clang") {
-        return Ok(p);
+        return Clang::new(p);
     }
     if let Some(p) = crate::toolchain::which("zig").or_else(python_ziglang) {
-        return Ok(p);
+        return Clang::new(p);
     }
     bail!(
         "compiling C or C++ for {target} needs clang, which was not found; install clang \
