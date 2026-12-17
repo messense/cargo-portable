@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.7.1
+
+- Defer unpacking the embedded Clang archive until a native wrapper runs, so
+  pure Rust builds skip Clang extraction during setup. Store the embedded
+  archive in one static buffer instead of duplicating it in release binaries.
+- Require GitHub CLI (`gh attestation verify`) build attestation verification
+  in `cargo portable self update` before extracting or running a release
+  archive. The verified attestation entry must match both the platform archive
+  name and the SHA-256 digest of the downloaded bytes. `--dry-run` still checks
+  release availability without `gh`.
+- Validate ELF `PT_INTERP` paths in `cargo portable audit --target` and build
+  `--audit` against the target's standard dynamic linker path. With
+  `--recursive --sysroot`, follow symlinks at the exact interpreter path inside
+  the sysroot and check the loader's ELF architecture, bitness, and byte order.
+- Answer `xcrun [--sdk macosx] --show-sdk-path` and `--show-sdk-version` in the
+  Linux macOS `xcrun` fallback using `SDKROOT`. Always export
+  `MACOSX_DEPLOYMENT_TARGET` with the target's baseline deployment version,
+  using the ARM64 minimum for `universal2`, so `cc-rs` matches the target
+  deployment floor.
+- Verify the Visual Studio package manifest's SHA-256 digest from the channel
+  manifest before parsing it in `cargo portable fetch-msvc-sdk`.
+- Add `CARGO_PORTABLE_I686_RUST_STD` to supply a local
+  `rust-std-1.99.0-i686-pc-windows-gnu.tar.xz` archive for offline
+  `i686-pc-windows-gnu` builds, checked against the pinned SHA-256 digest.
+- Lower the workspace MSRV from Rust 1.98 to Rust 1.89.0.
+- Publish the user guide with Zensical at
+  [cargo-portable.netlify.app](https://cargo-portable.netlify.app/), add an
+  Android JNI and iOS static library guide (`docs/guides/mobile.md`), and check
+  documentation builds with `--strict` in CI.
+
 ## 0.7.0
 
 - Embed Clang and its built-in headers in GitHub releases (except Linux musl
