@@ -3,6 +3,7 @@
 [![CI](https://github.com/messense/cargo-portable/workflows/CI/badge.svg)](https://github.com/messense/cargo-portable/actions?query=workflow%3ACI)
 [![Crates.io](https://img.shields.io/crates/v/cargo-portable.svg)](https://crates.io/crates/cargo-portable)
 [![docs.rs](https://docs.rs/cargo-portable/badge.svg)](https://docs.rs/cargo-portable/)
+[![User Guide](https://img.shields.io/badge/user%20guide-netlify-00C7B7?logo=netlify)](https://cargo-portable.netlify.app/)
 
 Cross-compile Rust projects to Linux (any glibc version from 2.17 or musl), macOS, Windows, FreeBSD, NetBSD, and WASI using only the rustup toolchain. Pure Rust builds need nothing besides `rustup`. GitHub releases include Clang for [C and C++ dependencies](docs/guides/c-and-cpp.md) except on musl hosts, where you can use system Clang or Zig. No Docker, `gcc`, or cross-compiler sysroot is required.
 

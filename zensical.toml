@@ -1,5 +1,6 @@
 [project]
 site_name = "cargo-portable"
+site_url = "https://cargo-portable.netlify.app/"
 site_description = "Cross-compile portable Rust binaries using only rustup."
 site_author = "messense"
 repo_url = "https://github.com/messense/cargo-portable"
