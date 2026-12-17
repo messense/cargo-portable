@@ -1,11 +1,10 @@
 [build]
   command = """
-    curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$HOME/.local/bin" sh && \
-    export PATH="$HOME/.local/bin:$PATH" && \
-    uvx --python 3.12 zensical==0.1.6 build --clean --strict
+    python -m pip install -r requirements-docs.txt && \
+    python -m zensical build --clean --strict
   """
   publish = "site"
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- docs/ zensical.toml netlify.toml"
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- docs/ zensical.toml netlify.toml requirements-docs.txt"
 
 [build.environment]
   PYTHON_VERSION = "3.12"
