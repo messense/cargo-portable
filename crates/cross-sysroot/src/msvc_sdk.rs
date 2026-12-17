@@ -158,7 +158,11 @@ impl Payload {
     }
 
     fn fetch(&self) -> Result<Vec<u8>> {
-        let data = download::fetch(&self.url)?;
+        self.fetch_with(download::fetch)
+    }
+
+    fn fetch_with(&self, get: impl FnOnce(&str) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+        let data = get(&self.url)?;
         let got = crate::data::hex_sha256(&data);
         ensure!(
             got.eq_ignore_ascii_case(&self.sha256),
@@ -176,17 +180,19 @@ pub struct Packages(HashMap<String, Package>);
 impl Packages {
     /// Download the package manifest from Visual Studio's release channel.
     pub fn load() -> Result<Self> {
-        let channel: Channel = serde_json::from_slice(&download::fetch(CHANNEL_URL)?)
+        Self::load_with(download::fetch)
+    }
+
+    fn load_with(get: impl Fn(&str) -> Result<Vec<u8>>) -> Result<Self> {
+        let channel: Channel = serde_json::from_slice(&get(CHANNEL_URL)?)
             .context("failed to parse Visual Studio's channel manifest")?;
-        let url = channel
+        let payload = channel
             .items
             .iter()
             .find(|i| i.kind == "Manifest")
             .and_then(|i| i.payloads.first())
-            .context("Visual Studio's channel lists no package manifest")?
-            .url
-            .clone();
-        let manifest: Manifest = serde_json::from_slice(&download::fetch(&url)?)
+            .context("Visual Studio's channel lists no package manifest")?;
+        let manifest: Manifest = serde_json::from_slice(&payload.fetch_with(get)?)
             .context("failed to parse Visual Studio's package manifest")?;
         let mut map = HashMap::new();
         for p in manifest.packages {
@@ -778,6 +784,34 @@ fn extract_cab(data: &[u8], files: &[(String, PathBuf)], out: &Path) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verifies_the_channel_digest_before_parsing_the_package_manifest() {
+        let manifest = br#"{"packages":[{"id":"Example"}]}"#;
+        let channel = serde_json::json!({"channelItems": [{
+            "type": "Manifest",
+            "payloads": [{"fileName": "vsman", "url": "https://example.org/vsman",
+                          "sha256": crate::data::hex_sha256(manifest).to_uppercase()}]
+        }]});
+        let load = |bytes: &[u8]| {
+            Packages::load_with(|url| match url {
+                CHANNEL_URL => Ok(channel.to_string().into_bytes()),
+                "https://example.org/vsman" => Ok(bytes.to_vec()),
+                _ => panic!("unexpected request: {url}"),
+            })
+        };
+        for changed in [br#"{"packages":[]}"#.as_slice(), b"invalid JSON"] {
+            let err = load(changed).err().unwrap();
+            assert!(
+                err.to_string()
+                    .contains("https://example.org/vsman has sha256")
+            );
+        }
+        assert_eq!(
+            load(manifest).unwrap().get("example").unwrap().id,
+            "Example"
+        );
+    }
 
     fn p(s: &str) -> Vec<String> {
         s.split('/').map(String::from).collect()
