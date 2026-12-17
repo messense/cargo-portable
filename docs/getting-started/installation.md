@@ -31,18 +31,18 @@ gh attestation verify cargo-portable-x86_64-unknown-linux-gnu.tar.xz \
 
 ## Updating cargo-portable
 
-If you used the shell or PowerShell installer above, run:
+If you used the shell or PowerShell installer above, install a recent [GitHub CLI](https://cli.github.com/) and run `gh auth login` to verify release attestations. A dry run only checks availability and does not need `gh`.
 
 ```sh
 cargo portable self update --dry-run  # Check for a newer stable release
 cargo portable self update            # Install it
 ```
 
-Use `cargo portable self update --version <version>` to select a specific release, including a downgrade. Releases through 0.6.0 lack `self update`. To upgrade again from one of those versions, rerun the installer above.
+Use `cargo portable self update --version <version>` to select a specific attested release, including a downgrade. Older archives such as the 0.6.0 x86-64 GNU/Linux release lack attestations and cannot be installed this way. If you're running 0.6.0 or earlier, rerun the installer above to upgrade.
 
 If an interrupted Windows update leaves `cargo-portable.exe` missing, rename `cargo-portable.previous.exe` in the same directory back to `cargo-portable.exe`. If the executable and receipt versions disagree, rerun the installer.
 
-`cargo-portable self update` works without Cargo. It checks the install receipt against the running executable's path and version, verifies the release archive's SHA-256 checksum, and runs the new binary with `--version` before replacing the old one. It leaves `PATH` unchanged. A receipt cannot distinguish a same-version replacement at the same path.
+`cargo-portable self update` works without Cargo. It checks the install receipt against the running executable's path and version. Before extraction, it checks the SHA-256 checksum and uses `gh attestation verify` to confirm that the project's release workflow built the archive from the requested tag on a GitHub-hosted runner. If verification fails or the release has no attestation, the update stops. The updater runs the verified binary with `--version` before replacing the old one. It leaves `PATH` unchanged. A receipt cannot distinguish a same-version replacement at the same path.
 
 For a manually unpacked archive, an MSI, or a package manager install, update using the original installation method. Source builds omit the `self-update` feature by default. `cargo portable update` still runs `cargo update` for your project dependencies.
 

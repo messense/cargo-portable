@@ -22,7 +22,7 @@ Short aliases `b` (`build`), `c` (`check`), `t` (`test`), and `r` (`run`) are su
 
 ## `cargo portable self update`
 
-Update a [shell or PowerShell installation](../getting-started/installation.md#updating-cargo-portable) to the latest stable GitHub release. Use `--dry-run` to check without installing or `--version` to select a specific release, including an older version.
+Update a [shell or PowerShell installation](../getting-started/installation.md#updating-cargo-portable) to the latest stable GitHub release. Installation requires an authenticated GitHub CLI (`gh`) and a verified build attestation. Use `--dry-run` to check availability without verifying or installing the archive, or `--version` to select a specific release, including an older version.
 
 ```sh
 cargo portable self update [--dry-run] [--version <version>]

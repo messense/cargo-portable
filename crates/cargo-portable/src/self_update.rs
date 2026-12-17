@@ -107,11 +107,14 @@ pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
     let url = format!("{RELEASES}/download/v{target}/{ARTIFACT}.{ext}");
     if dry_run {
         check_release(&agent, &url)?;
-        println!("Would update cargo-portable from {current} to {target}");
+        println!(
+            "Would update cargo-portable from {current} to {target} (attestation not checked)"
+        );
         return Ok(());
     }
 
     let bytes = download::fetch_checked(&url)?;
+    verify_attestation(&target, &bytes)?;
     install(&exe, &path, &mut receipt, &target, &bytes)?;
     println!("Updated cargo-portable from {current} to {target}");
     Ok(())
@@ -123,6 +126,29 @@ fn check_release(agent: &ureq::Agent, url: &str) -> Result<()> {
         .get(format!("{url}.sha256"))
         .call()
         .context("release checksum not available")?;
+    Ok(())
+}
+
+fn verify_attestation(target: &Version, bytes: &[u8]) -> Result<()> {
+    // gh needs a file. Extract only from the original in-memory bytes.
+    let dir = tempfile::tempdir()?;
+    let archive = dir.path().join(ARTIFACT);
+    fs::write(&archive, bytes)?;
+    let status = Command::new("gh")
+        .args(["attestation", "verify"])
+        .arg(archive)
+        .args([
+            "--repo", "messense/cargo-portable",
+            "--signer-workflow", "messense/cargo-portable/.github/workflows/release.yml",
+            "--source-ref", &format!("refs/tags/v{target}"),
+            "--deny-self-hosted-runners",
+        ])
+        .status()
+        .context("self update requires GitHub CLI (gh) for attestation verification; install gh and run `gh auth login`")?;
+    ensure!(
+        status.success(),
+        "could not verify the GitHub build attestation for v{target}; check `gh auth status` and use a recent GitHub CLI. Older releases may lack attestations"
+    );
     Ok(())
 }
 

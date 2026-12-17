@@ -59,6 +59,7 @@ targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
 
 const SELF_UPDATE_USAGE: &str = "\
 Update cargo-portable installed by the GitHub release shell or PowerShell installer
+Installation requires an authenticated GitHub CLI (gh) to verify build attestations.
 
 usage:
   cargo portable self update [--dry-run] [--version <version>]
