@@ -1057,7 +1057,11 @@ fn audit_fails_binaries_newer_than_the_glibc_pin() {
             continue;
         }
         let dir = TempDir::new(&format!("audit-{triple}"));
-        let bin = build_hello(&format!("{triple}.2.34"), dir.path(), &[]);
+        let bin = build_hello(
+            &format!("{triple}.2.34"),
+            dir.path(),
+            &[("RUSTFLAGS", "--cfg audit_gettid")],
+        );
 
         let (ok, stdout, stderr) = audit(&format!("{triple}.2.34"), &bin);
         assert!(ok, "{triple}: audit at 2.34 failed:\n{stdout}{stderr}");

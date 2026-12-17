@@ -41,6 +41,14 @@ fn main() {
             fn __deregister_frame(begin: *const u8);
         }
         std::hint::black_box((__register_frame as *const (), __deregister_frame as *const ()));
+        // Only the audit fixture needs GLIBC_2.30; not every Rust std imports gettid.
+        #[cfg(audit_gettid)]
+        {
+            unsafe extern "C" {
+                fn gettid() -> i32;
+            }
+            std::hint::black_box(gettid as *const ());
+        }
     }
     #[cfg(target_os = "macos")]
     macos_frameworks();
