@@ -1486,6 +1486,94 @@ fn missing_macos_framework_suggests_sdkroot() {
 }
 
 #[test]
+fn ios_rejects_invalid_deployment_and_combined_platforms() {
+    for (spec, extra, expected) in [
+        ("aarch64-apple-ios.9.3", "--lib", "requires iOS 10.0"),
+        ("aarch64-apple-ios-sim.13.9", "--lib", "requires iOS 14.0"),
+        ("aarch64-apple-ios.15.256", "--lib", "invalid iOS"),
+        ("aarch64-apple-ios", "--lib", "IPHONEOS_DEPLOYMENT_TARGET"),
+        (
+            "aarch64-apple-ios",
+            "--target=aarch64-apple-ios-sim",
+            "separately",
+        ),
+    ] {
+        let out = Command::new(cargo_portable_bin())
+            .args(["portable", "build", "--target", spec, extra])
+            .env("IPHONEOS_DEPLOYMENT_TARGET", "bad")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn ios_staticlib_tracks_platform_and_deployment_changes() {
+    let dir = TempDir::new("ios");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[workspace]
+[package]
+name = "probe"
+version = "0.1.0"
+edition = "2021"
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("lib.rs"),
+        r#"
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" { fn CFAbsoluteTimeGetCurrent() -> f64; }
+#[no_mangle]
+pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
+"#,
+    )
+    .unwrap();
+    for (triple, platform) in [("aarch64-apple-ios", 2), ("aarch64-apple-ios-sim", 7)] {
+        if !target_installed(triple) {
+            continue;
+        }
+        for (suffix, expected) in [(".15.0", 0x0f0000), ("", 0x100301)] {
+            let out = Command::new(cargo_portable_bin())
+                .current_dir(dir.path())
+                .args(["portable", "build", "--lib", "--target-dir", "out"])
+                .arg(format!("--target={triple}{suffix}"))
+                .env("IPHONEOS_DEPLOYMENT_TARGET", "16.3.1")
+                .env_remove("SDKROOT")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let bytes =
+                fs::read(dir.path().join(format!("out/{triple}/debug/libprobe.a"))).unwrap();
+            let archive = object::read::archive::ArchiveFile::parse(&*bytes).unwrap();
+            let mut latest = 0;
+            for member in archive.members() {
+                let data = member.unwrap().data(&bytes[..]).unwrap();
+                let file = MachOFile64::<LittleEndian>::parse(data).unwrap();
+                assert_eq!(file.architecture(), Architecture::Aarch64);
+                let mut commands = file.macho_load_commands().unwrap();
+                while let Some(cmd) = commands.next().unwrap() {
+                    if let LoadCommandVariant::BuildVersion(v) = cmd.variant().unwrap() {
+                        assert_eq!(v.platform.get(LittleEndian), platform);
+                        latest = latest.max(v.minos.get(LittleEndian));
+                    }
+                }
+            }
+            assert_eq!(latest, expected);
+        }
+    }
+}
+
+#[test]
 fn macos_macho_architecture_and_build_version() {
     let cases = [
         ("aarch64-apple-darwin", Architecture::Aarch64, (11, 0, 0)),

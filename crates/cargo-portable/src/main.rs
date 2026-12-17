@@ -13,6 +13,7 @@ use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand
 mod audit_elf;
 mod build;
 mod discovery;
+mod ios;
 mod runner;
 #[cfg(feature = "self-update")]
 mod self_update;
@@ -49,6 +50,7 @@ targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
          wasm32-wasip1, wasm32-wasip2,
          <arch>-apple-darwin[.<version>], {x86_64,i686}-pc-windows-gnu,
+         aarch64-apple-ios[.<version>], aarch64-apple-ios-sim[.<version>] (build: Rust staticlib only),
          {x86_64,aarch64}-pc-windows-gnullvm,
          {x86_64,aarch64,i686}-pc-windows-msvc (after fetch-msvc-sdk),
          universal2-apple-darwin[.<version>] (builds both macOS targets; `build` merges
@@ -287,6 +289,12 @@ enum CliAction {
         args: Vec<OsString>,
         cxx: bool,
     },
+    IosBuild {
+        target: ios::Target,
+        build: BuildOptions,
+        rest: Vec<OsString>,
+        user_message_format: Option<String>,
+    },
     Cargo(CargoArgs),
 }
 
@@ -452,6 +460,12 @@ fn real_main() -> Result<ExitCode> {
                 .context("failed to run cargo")?;
             Ok(cargo_portable::child_exit_code(status.code()))
         }
+        CliAction::IosBuild {
+            target,
+            build,
+            rest,
+            user_message_format,
+        } => target.build(build, &rest, user_message_format.as_deref()),
         CliAction::Cargo(args) => run_cargo(args),
     }
 }
@@ -1068,6 +1082,23 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
         } else {
             rest.push(a);
         }
+    }
+    if let Some(spec) = specs.iter().find(|s| ios::matches_spec(s)) {
+        if specs.len() != 1 {
+            bail!("build each iOS device or simulator target separately");
+        }
+        if !is_build || native_prefix.is_some() || build.audit {
+            bail!(
+                "iOS supports only `build` for Rust staticlib crates without --native-prefix or --audit; {}",
+                ios::SDK_HINT
+            );
+        }
+        return Ok(CliAction::IosBuild {
+            target: ios::Target::parse(spec)?,
+            build,
+            rest,
+            user_message_format,
+        });
     }
     let (targets, universal) = expand_targets(&specs)?;
     if build.audit {
@@ -1726,16 +1757,12 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     // Auditing and universal2 share Cargo's artifact stream. Echo only
     // explicitly requested JSON, leaving the default diagnostics on stderr.
     let merge = universal && matches!(cmd, "build" | "b");
-    if (merge || build.audit)
-        && user_message_format
-            .as_deref()
-            .is_some_and(|f| !f.split(',').all(|v| v == "json" || v.starts_with("json-")))
-    {
-        let option = if build.audit { "--audit" } else { UNIVERSAL2 };
-        bail!("{option} needs a JSON --message-format, or none");
-    }
-
     let mut c = Command::new(cargo());
+    c.arg(cmd);
+    if merge || build.audit {
+        let option = if build.audit { "--audit" } else { UNIVERSAL2 };
+        capture_artifacts(&mut c, user_message_format.as_deref(), option)?;
+    }
     if let Some(runner) = runner {
         runner.apply(&mut c, &targets[0], &rest)?;
     }
@@ -1784,7 +1811,6 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     }
     linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
 
-    c.arg(cmd);
     if build.isolated {
         let dir = build::isolated_dir(&root, &targets)?;
         // Keep fingerprints and intermediate objects isolated even if Cargo
@@ -1792,12 +1818,6 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         c.arg("--target-dir")
             .arg(&dir)
             .env("CARGO_BUILD_BUILD_DIR", &dir);
-    }
-    if merge || build.audit {
-        if user_message_format.is_none() {
-            c.arg("--message-format=json-render-diagnostics");
-        }
-        c.stdout(Stdio::piped());
     }
     // A subcommand cargo installs, such as `nextest run`, takes `--target`
     // only after its own subcommand words.
@@ -1812,18 +1832,7 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     }
     c.args(&rest[at..]);
     s.apply(&mut c);
-    let mut child = c.spawn().context("failed to run cargo")?;
-    let mut artifacts = build::Artifacts::default();
-    if let Some(out) = child.stdout.take() {
-        for line in BufReader::new(out).lines() {
-            let line = line?;
-            if user_message_format.is_some() {
-                println!("{line}");
-            }
-            artifacts.record(&line);
-        }
-    }
-    let status = child.wait().context("failed to run cargo")?;
+    let (status, mut artifacts) = run_with_artifacts(c, user_message_format.is_some())?;
     if status.success() && merge {
         for out in cargo_portable::merge_universal2(&artifacts.files)? {
             eprintln!("{:>12} {}", "Universal2", out.display());
@@ -1834,6 +1843,36 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         artifacts.audit(&targets, merge)?;
     }
     Ok(cargo_portable::child_exit_code(status.code()))
+}
+
+fn capture_artifacts(c: &mut Command, format: Option<&str>, option: &str) -> Result<()> {
+    if format.is_some_and(|f| !f.split(',').all(|v| v == "json" || v.starts_with("json-"))) {
+        bail!("{option} needs a JSON --message-format, or none");
+    }
+    if format.is_none() {
+        c.arg("--message-format=json-render-diagnostics");
+    }
+    c.stdout(Stdio::piped());
+    Ok(())
+}
+
+fn run_with_artifacts(
+    mut c: Command,
+    echo: bool,
+) -> Result<(std::process::ExitStatus, build::Artifacts)> {
+    let mut child = c.spawn().context("failed to run cargo")?;
+    let mut artifacts = build::Artifacts::default();
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines() {
+            let line = line?;
+            if echo {
+                println!("{line}");
+            }
+            artifacts.record(&line);
+        }
+    }
+    let status = child.wait().context("failed to run cargo")?;
+    Ok((status, artifacts))
 }
 
 /// The leading words of an installed subcommand's arguments, such as `run`

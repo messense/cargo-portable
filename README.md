@@ -92,6 +92,7 @@ Read the full user guide in [`docs/`](docs/index.md):
 | Linux musl (`x86_64`, `aarch64`, `i686`, `powerpc64le`, `arm`, `armv7`) | Static by default; shared libraries and `-C target-feature=-crt-static` link dynamically |
 | Linux musl (`riscv64gc`, `loongarch64`, big-endian `powerpc64`) | Dynamic by default, including `cdylib`; use `-C target-feature=+crt-static` for static executables |
 | macOS (`x86_64`, `aarch64`, `universal2`) | Deployment version suffix, built-in framework stubs; set `SDKROOT` or run `fetch-macos-sdk` for a full SDK |
+| [iOS (ARM64 device and simulator)](docs/reference/targets.md#ios-static-libraries) | Build separate Rust `staticlib` archives without an Apple SDK. Link the app in Xcode. |
 | Windows GNU / gnullvm (`x86_64`, `i686`, `aarch64`) | Cached MinGW import libraries and built-in `dlltool` for raw-dylib imports |
 | Windows MSVC (`x86_64`, `aarch64`, `i686`) | Uses `fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK` with `clang-cl` and `lld-link` |
 | Android (`aarch64`, `armv7`, `x86_64`, `i686`) | Rust and C JNI `cdylib` builds require `ANDROID_NDK_HOME` and an explicit API level, e.g. `aarch64-linux-android.24` |
