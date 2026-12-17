@@ -3,6 +3,7 @@
 //! the mingw import libraries. C and C++ support adds a header pack, a stock
 //! clang, and a libc++ built and cached per target.
 
+pub mod android;
 pub mod ar;
 pub mod bsd;
 pub mod cache;
@@ -100,6 +101,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             Some(cache::entry(&key, |out| musl::build(tc, target, out))?)
         }
         Libc::Wasi => None,
+        Libc::Android(api) => Some(android::locate(api)?),
         // Microsoft's libraries, which cargo-portable never ships.
         Libc::Msvc => Some(msvc_sdk::locate(target)?),
         Libc::Bsd(os, ..) => {

@@ -20,7 +20,8 @@
 
 | Variable | Effect |
 | --- | --- |
-| `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang`. Highest priority during compiler discovery. |
+| `ANDROID_NDK_HOME` | Root of an installed [Android NDK](targets.md#android-jni-libraries) r28 or newer, containing `source.properties`. Required for Android, including pure Rust builds. |
+| `CLANG` | Path to a `clang` binary, or a `zig` binary to run as `zig clang`. Highest priority except on Android, which uses the NDK's Clang. |
 | `SDKROOT` | Path to a full macOS SDK to use for Darwin targets instead of the generated stub SDK. |
 | `MACOSX_DEPLOYMENT_TARGET` | Default macOS deployment target when no version suffix is appended to a Darwin `--target`. An explicit target suffix overrides this variable. |
 | `CARGO_NET_OFFLINE` | Set to `true` or `1` to disable `cargo-portable` network downloads in standalone commands and `cargo portable env` wrappers. |

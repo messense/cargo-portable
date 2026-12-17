@@ -248,6 +248,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
 /// Build the `rust-lld` command line for this link.
 pub fn lld_args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     match env.target.libc {
+        Libc::Android(_) => anyhow::bail!("Android links require the NDK Clang driver"),
         Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) => elf(env, args),
         Libc::Mingw => mingw(env, args),
         Libc::Darwin => darwin(env, args),

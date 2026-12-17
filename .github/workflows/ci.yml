@@ -46,6 +46,19 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo test --locked -p cargo-portable --features self-update self_update
 
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - run: cargo build --locked
+      - name: Link JNI libraries with the runner's newest installed NDK
+        run: |
+          export ANDROID_NDK_HOME=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
+          bash scripts/ci-android.sh
+
   msrv:
     runs-on: ubuntu-24.04
     steps:

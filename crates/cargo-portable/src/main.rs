@@ -44,6 +44,8 @@ run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
   Existing Cargo runners take precedence.
 
 targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
+         {aarch64,x86_64,i686}-linux-android.<minSdk>, armv7-linux-androideabi.<minSdk>
+         (Rust and C JNI cdylibs; set ANDROID_NDK_HOME to NDK r28 or newer),
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
          wasm32-wasip1, wasm32-wasip2,
          <arch>-apple-darwin[.<version>], {x86_64,i686}-pc-windows-gnu,
@@ -1363,6 +1365,10 @@ fn run_prepare(targets: Vec<Target>, cxx: bool) -> Result<ExitCode> {
     let tc = Toolchain::detect()?;
     for target in targets {
         let sr = cross_sysroot::prepare(&tc, &target)?;
+        anyhow::ensure!(
+            !cxx || !matches!(target.libc, cross_sysroot::Libc::Android(_)),
+            "Android support is limited to Rust and C"
+        );
         cross_sysroot::clang::bindgen_args(&target, None, sr.dir.as_deref())
             .with_context(|| format!("preparing headers for {target}"))?;
         if cxx
@@ -1900,6 +1906,13 @@ fn print_env(
     bindgen: bool,
     manifest_path: Option<PathBuf>,
 ) -> Result<ExitCode> {
+    if cmake
+        && targets
+            .iter()
+            .any(|t| matches!(t.libc, cross_sysroot::Libc::Android(_)))
+    {
+        bail!("Android does not support env --cmake; use the NDK's CMake toolchain");
+    }
     let tc = Toolchain::detect()?;
     let (root, _) = cargo_dirs(&tc, &targets, manifest_path.as_deref(), true, None)?;
     let s = Setup::prepare_with_native_prefix(&tc, &targets, &root, native_prefix.as_deref())?;

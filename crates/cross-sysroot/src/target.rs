@@ -55,6 +55,8 @@ impl FromStr for GlibcVersion {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Libc {
     Glibc(GlibcVersion),
+    /// Bionic at an explicit minimum Android API level.
+    Android(u32),
     Musl,
     Darwin,
     Mingw,
@@ -599,6 +601,7 @@ impl Target {
         GNU_ARCHES
             .iter()
             .flat_map(|a| a.rust.iter().copied())
+            .chain(crate::android::TRIPLES)
             .chain([
                 "x86_64-unknown-linux-musl",
                 "aarch64-unknown-linux-musl",
@@ -662,9 +665,16 @@ impl Target {
                 bail!("`{spec}`: {triple} requires macOS {floor} or newer");
             }
             Libc::Darwin
+        } else if crate::android::TRIPLES.contains(&triple) {
+            let api = version
+                .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|s| s.parse().ok())
+                .filter(|&api| api >= 21)
+                .with_context(|| format!("`{spec}` requires an explicit Android minSdk of at least 21, e.g. `{triple}.21`"))?;
+            Libc::Android(api)
         } else if version.is_some() {
             bail!(
-                "`{spec}`: only *-linux-gnu, *-apple-darwin and BSD targets take a version suffix"
+                "`{spec}`: only *-linux-gnu, *-apple-darwin, Android and BSD targets take a version suffix"
             );
         } else if triple.contains("-linux-musl") {
             // rustc links riscv64 and loongarch64 musl dynamically, against
@@ -688,7 +698,7 @@ impl Target {
             Libc::Wasi
         } else {
             bail!(
-                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, *-apple-darwin, *-pc-windows-{{gnu,gnullvm,msvc}}, wasm32-wasip* and *-unknown-{{freebsd,netbsd}}[.version]"
+                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, Android.minSdk, *-apple-darwin, *-pc-windows-{{gnu,gnullvm,msvc}}, wasm32-wasip* and *-unknown-{{freebsd,netbsd}}[.version]"
             );
         };
         Ok(Self {
@@ -716,6 +726,7 @@ impl Target {
     /// The triple clang should compile for.
     pub fn clang_triple(&self) -> String {
         match self.libc {
+            Libc::Android(api) => format!("{}{api}", self.triple.replacen("armv7-", "armv7a-", 1)),
             Libc::Darwin => {
                 let arch = if self.arch() == "aarch64" {
                     "arm64"
@@ -753,6 +764,7 @@ impl Target {
             return format!("{}.{v}", self.triple);
         }
         match self.libc {
+            Libc::Android(api) => format!("{}.{api}", self.triple),
             Libc::Glibc(v) => format!("{}.{v}", self.triple),
             Libc::Bsd(_, major, 0) => format!("{}.{major}", self.triple),
             Libc::Bsd(_, major, minor) => format!("{}.{major}.{minor}", self.triple),
@@ -792,6 +804,7 @@ impl Target {
     /// targets have none: their headers come with the MSVC SDK.
     pub fn pack_part(&self) -> &'static str {
         match self.libc {
+            Libc::Android(_) => "android",
             Libc::Msvc => "msvc",
             Libc::Glibc(_) | Libc::Musl => "linux",
             Libc::Darwin => "darwin",
@@ -834,6 +847,20 @@ fn gnu_arch(triple: &str) -> Result<&'static GnuArch> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_requires_an_api_and_preserves_it_in_wrappers() {
+        for triple in crate::android::TRIPLES {
+            for suffix in ["", ".", ".20", ".21.0", ".+21", ".Q"] {
+                assert!(Target::parse(&format!("{triple}{suffix}")).is_err());
+            }
+            let t = Target::parse(&format!("{triple}.29")).unwrap();
+            assert_eq!(t.triple, triple);
+            assert_eq!(t.libc, Libc::Android(29));
+            assert_eq!(Target::parse(&t.spec()).unwrap(), t);
+        }
+        assert!(Target::parse("riscv64-linux-android.35").is_err());
+    }
 
     #[test]
     fn macos_deployment_suffix() {

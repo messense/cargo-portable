@@ -102,7 +102,7 @@ impl Clang {
     /// directories, ready to receive the user's compile arguments.
     pub fn compile_command(&self, target: &Target, cxx: bool) -> Result<Command> {
         // MSVC targets use Microsoft's C++ standard library, from the SDK.
-        let libcxx = if cxx && target.libc != Libc::Msvc {
+        let libcxx = if cxx && !matches!(target.libc, Libc::Msvc | Libc::Android(_)) {
             Some(data::part_for(target, self.libcxx_pack(target)?.name())?)
         } else {
             None
@@ -195,6 +195,13 @@ fn target_flags_for(
     codegen: bool,
 ) -> Result<Vec<String>> {
     let libc = match target.libc {
+        Libc::Android(api) => {
+            let root = crate::android::locate(api)?;
+            return Ok(vec![
+                format!("--target={}", target.clang_triple()),
+                format!("--sysroot={}", root.display()),
+            ]);
+        }
         Libc::Msvc => crate::msvc_sdk::locate(target)?,
         _ => data::part_for(target, target.pack_part())?,
     };
@@ -335,6 +342,9 @@ fn configured() -> Result<Option<Clang>> {
 /// Inspect discovery without extracting the bundled driver. `None` means the
 /// bundle's prerequisites are present, but the driver hasn't been tested.
 pub fn find_read_only(target: &Target) -> Result<Option<Clang>> {
+    if matches!(target.libc, Libc::Android(_)) {
+        return find(target).map(Some);
+    }
     if let Some(clang) = configured()? {
         return Ok(Some(clang));
     }
@@ -351,6 +361,9 @@ pub fn find_read_only(target: &Target) -> Result<Option<Clang>> {
 
 /// Prefer `$CLANG`, then the embedded driver, then system clang or zig.
 pub fn find(target: &Target) -> Result<Clang> {
+    if let Libc::Android(api) = target.libc {
+        return Clang::new(crate::android::tool(&crate::android::locate(api)?, "clang"));
+    }
     if let Some(clang) = configured()? {
         return Ok(clang);
     }
@@ -430,11 +443,13 @@ fn bsd_abi(arch: &str) -> &str {
 pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
     // The MSVC SDK keeps them under its root, in `xwin splat`'s layout.
     let inc = match target.libc {
+        Libc::Android(_) => libc.join("usr/include"),
         Libc::Msvc => libc.to_path_buf(),
         _ => libc.join("include"),
     };
     let arch = target.arch();
     let names: Vec<String> = match target.libc {
+        Libc::Android(_) => vec![target.triple.replacen("armv7-", "arm-", 1), String::new()],
         Libc::Glibc(_) => {
             let a = glibc_arch(arch);
             vec![

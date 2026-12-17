@@ -63,6 +63,10 @@ fn catalog_survives_missing_compiler() {
         assert_eq!(mapping["clang"], "riscv64-unknown-linux-gnu");
         assert_eq!(mapping["baseline"], baseline);
     }
+    let arm = &row("armv7-linux-androideabi.21")["mappings"][0];
+    assert_eq!(arm["rust"], "armv7-linux-androideabi");
+    assert_eq!(arm["clang"], "armv7a-linux-androideabi21");
+    assert_eq!(arm["baseline"], "Android API 21");
     assert_eq!(
         row("loongarch64-unknown-linux-gnu")["mappings"][0]["baseline"],
         "glibc 2.36"
