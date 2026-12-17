@@ -44,6 +44,7 @@ fn takes_compile_value(a: &str) -> bool {
     matches!(
         a,
         "-x" | "-I"
+            | "-Xclang"
             | "-D"
             | "-U"
             | "-F"
@@ -215,7 +216,7 @@ fn link_args(args: Vec<String>) -> Vec<String> {
                 out.extend(it.next());
             }
             "-x" | "-I" | "-D" | "-U" | "-include" | "-imacros" | "-isystem" | "-iquote"
-            | "-idirafter" | "-iframework" | "-MF" | "-MT" | "-MQ" => {
+            | "-idirafter" | "-iframework" | "-MF" | "-MT" | "-MQ" | "-Xclang" => {
                 it.next();
             }
             "-MD" | "-MMD" | "-MP" => {}
@@ -892,6 +893,8 @@ mod tests {
     #[test]
     fn cmake_object_link_drops_include_paths_but_keeps_linker_values() {
         let args = s(&[
+            "-Xclang",
+            "-fno-pch-timestamp",
             "-idirafter",
             "khronos",
             "src.c.o",

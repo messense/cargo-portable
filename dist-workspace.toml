@@ -21,6 +21,11 @@ pr-run-mode = "upload"
 # Keep compiler verification, release attestations and auxiliary tag exclusions in release.yml.
 allow-dirty = ["ci"]
 
+# The GNU binaries use cargo-portable's sysroot, not the runner's libc.
+[dist.min-glibc-version]
+x86_64-unknown-linux-gnu = "2.17"
+aarch64-unknown-linux-gnu = "2.17"
+
 [dist.github-custom-runners]
 # WiX requires Windows to build the ARM64 MSI installer.
 aarch64-pc-windows-msvc = "windows-2022"

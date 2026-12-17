@@ -103,7 +103,9 @@ Every argument other than `--target` and optional `--native-prefix` goes directl
 
 ## Embedding Clang from source
 
-Source builds omit Clang by default. To embed a native compiler from a checkout, run [`scripts/build-clang.sh`](../../scripts/build-clang.sh) in an empty directory with the host triple as its argument. Unix builds need CMake, Ninja, Python and a C++ compiler. Use rustup on shared LLVM hosts, Clang, LLD and patchelf on GNU/Linux, and Git Bash with 7-Zip on Windows.
+Source builds omit Clang by default. To embed a native compiler from a checkout, run [`scripts/build-clang.sh`](../../scripts/build-clang.sh) in an empty directory with the host triple as its argument. Unix builds need CMake, Ninja, Python and a C++ compiler. Use rustup on shared LLVM hosts, Clang, patchelf, unzip and zstd on GNU/Linux, and Git Bash with 7-Zip on Windows.
+
+On GNU/Linux the script first builds `cargo-portable` without embedded Clang. Its compiler wrappers target glibc 2.17 and use checksum-pinned GCC 13.4.0 headers and static libstdc++ from conda-forge. No Conda installation is required. The application release uses the same glibc pin when building itself with cargo-dist. Both workflows audit the resulting ELF file and run it with the CentOS 7 loader.
 
 Set `CARGO_PORTABLE_CLANG_ARCHIVE` to the absolute path of the resulting `clang.tar.xz` and build with `cargo build --release --features embedded-clang`. The archive must contain `bin/clang` (`bin/clang.exe` on Windows) and `lib/clang/<major>/include`.
 

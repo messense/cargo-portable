@@ -33,6 +33,36 @@ case "$1" in
     *-linux-gnu|*-apple-darwin)
         jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
         [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid parallel build level: $jobs" >&2; exit 1; }
+        if [[ $1 == *-linux-gnu ]]; then
+            # Only extract G++ (for discovery) and the matching headers and
+            # static archive. Clang and cargo-portable provide everything else.
+            repo=$(cd "$(dirname "$0")/.." && pwd)
+            channel=https://conda.anaconda.org/conda-forge
+            case "$1" in
+                x86_64-unknown-linux-gnu)
+                    fetch "$channel/linux-64/gxx_impl_linux-64-13.4.0-h5415f34_20.conda" gxx.conda 688ef3ea82110a862b3b6be6175b087c698b54c542944fc8b7b92f2bffb82050
+                    fetch "$channel/noarch/libstdcxx-devel_linux-64-13.4.0-h6963c3b_120.conda" std.conda c322903ff3c6330ad9a9da72b2b86503595fc072a7d90405021491168c21701c ;;
+                aarch64-unknown-linux-gnu)
+                    fetch "$channel/linux-aarch64/gxx_impl_linux-aarch64-13.4.0-hde1a13e_20.conda" gxx.conda 81bb5bc4fc1778f8699a4d675b45ccf81ad974fdb0bbb063e0bcf3cee9977776
+                    fetch "$channel/noarch/libstdcxx-devel_linux-aarch64-13.4.0-h54ca4b8_20.conda" std.conda 8bebed8bee0f1c89752d576b9bebcf6324368d4381e2c1c2aab7922c2dc6b19b ;;
+                *) echo "Unsupported GNU host: $1" >&2; exit 1 ;;
+            esac
+            mkdir gcc
+            for pkg in gxx.conda std.conda; do
+                unzip -p "$pkg" 'pkg-*.tar.zst' | tar --zstd -xf - -C gcc
+            done
+            # The pack uses modern math.h even at 2.17. Tell <cmath> to use
+            # its builtins instead of the pre-2.23 ::isinf/::isnan overloads.
+            sed -i 's/^#define _GLIBCXX_NO_OBSOLETE_ISINF_ISNAN_DYNAMIC .*/#define _GLIBCXX_NO_OBSOLETE_ISINF_ISNAN_DYNAMIC 1/' \
+                gcc/lib/gcc/*/13.4.0/include/c++/*/bits/os_defines.h
+            cargo build --locked --manifest-path "$repo/Cargo.toml" -p cargo-portable --target-dir bootstrap
+            wrappers=$(CARGO_PORTABLE_GXX="$PWD/gcc/bin/${1%%-*}-conda-linux-gnu-g++" \
+                bootstrap/debug/cargo-portable env --shell sh --target "$1.2.17")
+            eval "$wrappers"
+            cc_var=CC_${1//-/_}
+            cxx_var=CXX_${1//-/_}
+            export CC=${!cc_var} CXX=${!cxx_var}
+        fi
         # Match Rust 1.100.1's fork, backends and ABI settings. Linking the
         # official dylib also resolves C++ error categories against Rust's
         # copy of libstdc++ on Linux.
@@ -52,7 +82,7 @@ case "$1" in
             flags+=(-DLLVM_VERSIONED_DYLIB_NAME_ON_DARWIN=OFF '-DCMAKE_INSTALL_RPATH=@loader_path/../lib')
         else
             name=libLLVM.so.23.1
-            flags+=(-DLLVM_USE_LINKER=lld)
+            flags+=(-DLLVM_USE_LINKER=lld -DLLVM_ENABLE_ZLIB=OFF)
         fi
         cmake -S "$src/llvm" -B build -DCMAKE_BUILD_TYPE=MinSizeRel \
             -DLLVM_ENABLE_PROJECTS=clang -DCLANG_ENABLE_STATIC_ANALYZER=OFF \

@@ -48,8 +48,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04}
-          - {target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm}
+          - {target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04}
+          - {target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm}
           - {target: x86_64-apple-darwin, runner: macos-15-intel}
           - {target: aarch64-apple-darwin, runner: macos-15}
           - {target: x86_64-pc-windows-msvc, runner: windows-2022}
@@ -67,8 +67,7 @@ jobs:
           cd dist
           if [[ $RUNNER_OS == Linux ]]; then
             sudo apt-get update
-            sudo apt-get install -y ninja-build clang lld patchelf
-            export CC=clang CXX=clang++
+            sudo apt-get install -y ninja-build clang patchelf unzip zstd rpm2cpio cpio
           fi
           bash ../scripts/build-clang.sh "$TARGET"
           mv clang.tar.xz "clang-$TARGET.tar.xz"
@@ -82,8 +81,14 @@ jobs:
           test -s lib/clang/*/include/stdarg.h
           case "$TARGET" in
             *-linux-gnu)
+              ../dist/bootstrap/debug/cargo-portable audit --target "$TARGET.2.17" bin/clang
+              if patchelf --print-needed bin/clang | grep -F 'libstdc++.so'; then
+                echo '::error::Clang requires a system libstdc++'
+                exit 1
+              fi
               rustlib=$(rustup run 1.100.1 rustc --print sysroot)/lib
-              ln -s "$rustlib"/libLLVM.so.23.1-rust-* lib/libLLVM.so.23.1 ;;
+              ln -s "$rustlib"/libLLVM.so.23.1-rust-* lib/libLLVM.so.23.1
+              bash ../scripts/test-glibc-2.17.sh ./bin/clang --version ;;
             *-apple-darwin)
               ln -s "$(rustup run 1.100.1 rustc --print sysroot)/lib/libLLVM.dylib" lib/libLLVM.dylib ;;
             *-windows-msvc)
