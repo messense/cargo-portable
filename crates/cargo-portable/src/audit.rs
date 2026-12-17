@@ -168,9 +168,10 @@ impl Audit {
     /// Check an ELF object independently of its libc version requirements.
     pub fn check_arch(&self, target: &Target) -> Result<()> {
         let want = target_arch(target.arch());
+        let big_endian = matches!(target.arch(), "s390x" | "powerpc64");
         if !target.is_elf()
             || self.arch != want
-            || self.little_endian != (want != "s390x")
+            || self.little_endian == big_endian
             || self.is_64 == matches!(want, "arm" | "x86")
         {
             bail!(

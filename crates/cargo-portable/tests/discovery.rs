@@ -70,11 +70,16 @@ fn catalog_survives_missing_compiler() {
             .len(),
         2
     );
-    assert!(
-        !rows
-            .iter()
-            .any(|r| r["target"] == "riscv64gc-unknown-linux-musl")
-    );
+    for (rust, clang) in [
+        ("riscv64gc", "riscv64"),
+        ("loongarch64", "loongarch64"),
+        ("powerpc64", "powerpc64"),
+    ] {
+        assert_eq!(
+            row(&format!("{rust}-unknown-linux-musl"))["mappings"][0]["clang"],
+            format!("{clang}-unknown-linux-musl")
+        );
+    }
 }
 
 #[cfg(unix)]

@@ -39,6 +39,11 @@ fn arch_names(target: &Target) -> Result<(&'static str, &'static str)> {
         "aarch64" => ("aarch64", "aarch64"),
         "i686" | "i586" => ("i386", "x86"),
         "powerpc64le" => ("powerpc64le", "ppc64le"),
+        // No big-endian Alpine port. Use the musllinux spelling; upstream
+        // musl resolves any libc.* dependency to the loader itself.
+        "powerpc64" => ("powerpc64", "ppc64"),
+        "riscv64gc" => ("riscv64", "riscv64"),
+        "loongarch64" => ("loongarch64", "loongarch64"),
         "s390x" => ("s390x", "s390x"),
         _ if (a.starts_with("armv7") || a.starts_with("thumbv7")) && hf => ("armhf", "armv7"),
         _ if a.starts_with("arm") && hf => ("armhf", "armhf"),

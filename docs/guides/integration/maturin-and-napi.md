@@ -46,7 +46,7 @@ maturin build --release --target aarch64-unknown-linux-gnu --compatibility manyl
 
 ### musl shared libraries and musllinux wheels
 
-musl targets link statically by default, and `rustc` does not emit a `cdylib` for them unless static CRT linking is disabled. With `-C target-feature=-crt-static`, `rustc` builds the `cdylib` and links binaries dynamically against `libc.musl-<arch>.so.1` (Alpine's soname, required by auditwheel's `musllinux` policy), and executables load `/lib/ld-musl-<arch>.so.1`. The unwinder still links statically, so libc is the only dynamic dependency and wheels need no bundled shared libraries:
+On static-default musl targets such as `x86_64`, disable static CRT linking so `rustc` emits a `cdylib`. The [dynamic-default targets](../../reference/targets.md#dynamic-musl-targets) (`riscv64gc`, `loongarch64`, `powerpc64`) already use this mode. Dynamic links use `libc.musl-<arch>.so.1` and executables load `/lib/ld-musl-<arch>.so.1`. The unwinder still links statically, so wheels need no bundled `libgcc_s`:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
@@ -67,7 +67,7 @@ eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 napi build --platform --release --target aarch64-unknown-linux-gnu
 ```
 
-For musl targets, disable static CRT linking so `rustc` can build the addon `cdylib`:
+For static-default musl targets, disable static CRT linking so `rustc` can build the addon `cdylib`:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
