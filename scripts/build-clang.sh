@@ -79,6 +79,13 @@ case "$1" in
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_CXX_FLAGS_MINSIZEREL=-Oz -DNDEBUG')
         if [[ $1 == *-apple-darwin ]]; then
             name=libLLVM.dylib
+            # Match Rust 1.100.1's libLLVM, not the build runner's macOS.
+            case "$1" in
+                x86_64-apple-darwin) minos=10.12 ;;
+                aarch64-apple-darwin) minos=11.0 ;;
+                *) echo "Unsupported macOS host: $1" >&2; exit 1 ;;
+            esac
+            flags+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=$minos")
             flags+=(-DLLVM_VERSIONED_DYLIB_NAME_ON_DARWIN=OFF '-DCMAKE_INSTALL_RPATH=@loader_path/../lib')
         else
             name=libLLVM.so.23.1
