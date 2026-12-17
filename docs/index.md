@@ -12,6 +12,7 @@
 - [Building and running](guides/building.md): Cargo subcommands, toolchains, glibc and BSD version pins, isolated target directories, faster linking with `mold` or `wild`, and running binaries under emulators.
 - [C and C++ dependencies](guides/c-and-cpp.md): `clang` and `zig` discovery, `libc++` selection, `--native-prefix`, `pkg-config`, `bindgen`, CMake, Autotools, standalone `cc`/`c++`, and troubleshooting missing target libraries.
 - [macOS](guides/macos.md): deployment target suffixes, `universal2-apple-darwin`, built-in framework stubs, `SDKROOT`, `fetch-macos-sdk`, and Linux `llvm-libtool-darwin` support.
+- [Android and iOS](guides/mobile.md): call Rust from Java through JNI or link a Rust static library into a Swift app.
 - [Windows MSVC](guides/windows-msvc.md): fetching Microsoft's Visual C++ runtime and Windows SDK, `clang-cl` and `lld-link`, CMake resource and assembly files, and static CRT linking.
 - [Auditing binaries](guides/auditing.md): checking ELF, recursive sysroot dependencies, Mach-O slices, and Windows PE images locally and in CI.
 - [Offline builds and cache](guides/offline-and-cache.md): warming caches with `prepare`, building with `--offline`, hosting local header packs, and managing the cache.
