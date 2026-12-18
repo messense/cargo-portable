@@ -9,14 +9,14 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 | `x86_64-unknown-linux-gnu[.<glibc>]`, `aarch64-unknown-linux-gnu[.<glibc>]`, `{armv7,arm,thumbv7neon}-unknown-linux-gnueabihf[.<glibc>]`, `{armv7,arm,armv5te}-unknown-linux-gnueabi[.<glibc>]`, `{i686,i586}-unknown-linux-gnu[.<glibc>]`, `powerpc64le-unknown-linux-gnu[.<glibc>]`, `s390x-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.44. Links glibc dynamically. |
 | `powerpc-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.43. C code uses the secure PLT, as Rust does. |
 | `x86_64-unknown-linux-gnux32` | glibc 2.17 | x86-64 instructions with 32-bit pointers. Requires an x32-enabled kernel and runtime. |
-| `{aarch64_be,mips,mipsel}-unknown-linux-gnu`, `{mips64,mips64el}-unknown-linux-gnuabi64` | glibc 2.17 | [Source-built std](#linux-targets-without-prebuilt-std). MIPS uses hard float, O32 or N64. |
+| `{aarch64_be,mips,mipsel}-unknown-linux-gnu`, `{mips64,mips64el}-unknown-linux-gnuabi64` | glibc 2.17 | [Source-built std](#targets-without-prebuilt-std). MIPS uses hard float, O32 or N64. |
 | `{mipsisa32r6,mipsisa32r6el}-unknown-linux-gnu`, `{mipsisa64r6,mipsisa64r6el}-unknown-linux-gnuabi64` | glibc 2.23 | Source-built std. Use a Release 6 CPU and NaN-2008 runtime. |
 | `riscv32gc-unknown-linux-gnu` | glibc 2.33 | Source-built std, RV32GC with ILP32D. |
 | `riscv64gc-unknown-linux-gnu[.<glibc>]` | glibc 2.29 | Supports glibc 2.29 to 2.44. |
 | `riscv64a23-unknown-linux-gnu[.<glibc>]` | glibc 2.39 | Supports glibc 2.39 to 2.44. Requires an [RVA23-capable CPU](https://doc.rust-lang.org/rustc/platform-support/riscv64a23-unknown-linux-gnu.html). For QEMU, use `QEMU_CPU=rva23u64` with a version that supports this profile. |
 | `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.36 | Supports glibc 2.36 to 2.44. |
 | `{x86_64,aarch64,i586,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv5te,armv7}-unknown-linux-musleabi`, `{arm,armv7}-unknown-linux-musleabihf` | Static musl | Static linking via rustup's self-contained musl; `cdylib` and `-C target-feature=-crt-static` binaries link dynamically. |
-| `{aarch64_be,mips,mipsel,riscv32gc,s390x}-unknown-linux-musl`, `{mips64,mips64el}-unknown-linux-muslabi64`, `mips64-openwrt-linux-musl` | Dynamic musl | [Source-built std](#linux-targets-without-prebuilt-std). MIPS32 and OpenWrt use soft float. The other MIPS64 targets use hard float. |
+| `{aarch64_be,mips,mipsel,riscv32gc,s390x}-unknown-linux-musl`, `{mips64,mips64el}-unknown-linux-muslabi64`, `mips64-openwrt-linux-musl` | Dynamic musl | [Source-built std](#targets-without-prebuilt-std). MIPS32 and OpenWrt use soft float. The other MIPS64 targets use hard float. |
 | `{riscv64gc,loongarch64,powerpc64}-unknown-linux-musl` | Dynamic musl | Rust executables and `cdylib` link dynamically by default. Use `-C target-feature=+crt-static` for static executables. |
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
@@ -28,13 +28,15 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 | `{x86_64,aarch64,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Windows MSVC](../guides/windows-msvc.md). |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 | Supports NetBSD 10.1 or later. |
+| `{aarch64,i586,i686}-unknown-netbsd[.<release>]` | NetBSD 10.1 | [Source-built std](#targets-without-prebuilt-std). Supports NetBSD 10.1 or later. |
+| `riscv64gc-unknown-netbsd[.<release>]` | NetBSD 11.0 | Source-built std. Supports NetBSD 11.0 or later. |
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the libraries of the illumos sysroot Rust's own illumos builds use. C only: libc++ does not support illumos. |
 | `x86_64-pc-solaris` | Solaris 11.4 | Links against the same illumos libraries and headers, which Solaris 11.4 runs binaries for. C functions illumos added after the fork link but may be missing at run time. C only. `sparcv9-sun-solaris` is not supported. |
 | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip1-threads` | WASI | C and C++ (`-fno-exceptions`; single-threaded for `wasip1`/`wasip2`, threaded for `wasip1-threads`). Older Apple Clang lacks the `wasm32` target; use Homebrew LLVM or `zig` on macOS. |
 
-## Linux targets without prebuilt std
+## Targets without prebuilt std
 
-If rustup distributes the target for your toolchain, cargo-portable uses the installed library or runs `rustup target add` for that toolchain. A failed installation never triggers a source build. For a supported Linux target that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
+If rustup distributes the target for your toolchain, cargo-portable uses the installed library or runs `rustup target add` for that toolchain. A failed installation never triggers a source build. For a supported Linux or BSD target that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
 
 ```sh
 rustup toolchain install nightly --component rust-src
@@ -42,7 +44,7 @@ cargo +nightly portable doctor --target mips64-openwrt-linux-musl
 cargo +nightly portable build --target mips64-openwrt-linux-musl
 ```
 
-`doctor` checks prerequisites without building. On first use, cargo-portable runs Cargo's `-Zbuild-std` in a private workspace and caches the Rust libraries by compiler and target. It leaves rustup's installation unchanged. The initial build needs access to Cargo dependencies.
+`doctor` checks prerequisites without building. On first use, cargo-portable runs Cargo's `-Zbuild-std` in a private workspace and caches the Rust libraries by compiler and target. It leaves rustup's installation unchanged. The initial build needs access to Cargo dependencies and a host linker for their build scripts.
 
 For these musl targets, install Clang, a POSIX shell, GNU Make, `ar` and `ranlib` even for pure Rust projects. cargo-portable downloads and verifies musl 1.2.5, builds its startup files and generates link stubs. Deploy with the matching musl loader and `libgcc_s.so.1`. These targets lack rustup's static unwinder, so use dynamic linking. For MIPS Release 6 under QEMU, set `QEMU_CPU=mips32r6-generic` or `QEMU_CPU=I6400` for 32 or 64 bits respectively.
 

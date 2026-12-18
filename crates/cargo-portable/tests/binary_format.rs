@@ -584,6 +584,7 @@ fn standalone_compile_validates_abi_before_discovery() {
         ),
         ("x86_64-unknown-netbsd.9", "older than every release"),
         ("x86_64-unknown-freebsd.6", "predates FBSD_1.0"),
+        ("riscv64gc-unknown-netbsd.10.1", "requires release 11.0"),
     ] {
         let out = Command::new(cargo_portable_bin())
             .env("RUSTC", "missing-rustc")
@@ -1369,6 +1370,24 @@ fn linux_source_std_abis() {
         let elf = Audit::parse(&fs::read(exe).unwrap()).unwrap();
         elf.check_arch(&Target::parse(triple).unwrap()).unwrap();
         assert_eq!(elf.interpreter.as_deref(), Some(interpreter), "{triple}");
+    }
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src"]
+fn netbsd_source_std_elf() {
+    use cargo_portable::{Target, audit::Audit};
+    let dir = TempDir::new("netbsd");
+    for triple in [
+        "aarch64-unknown-netbsd",
+        "i586-unknown-netbsd",
+        "i686-unknown-netbsd",
+        "riscv64gc-unknown-netbsd",
+    ] {
+        let audit = Audit::parse(&fs::read(build_hello(triple, dir.path(), &[])).unwrap()).unwrap();
+        audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
+        assert_eq!(audit.interpreter.as_deref(), Some("/usr/libexec/ld.elf_so"));
+        assert!(audit.needed.iter().any(|n| n == "libc.so.12"), "{triple}");
     }
 }
 
