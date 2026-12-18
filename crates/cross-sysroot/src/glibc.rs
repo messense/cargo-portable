@@ -17,6 +17,17 @@ use crate::toolchain::{Toolchain, run};
 
 /// zig's `lib/libc/glibc/abilists` (zig 0.17.1), vendored.
 pub static ABILISTS: &[u8] = include_bytes!("../data/abilists");
+/// The 32-bit PowerPC part of zig 0.16.0's `abilists`, which zig 0.17
+/// dropped (see `scripts/update-powerpc-abilists.py`).
+static POWERPC_ABILISTS: &[u8] = include_bytes!("../data/powerpc.abilists");
+
+/// The ABI data that lists `target`'s glibc symbols.
+pub(crate) fn abilists(target: &Target) -> Result<&'static [u8]> {
+    Ok(match target.gnu_arch()?.abilists {
+        "powerpc-linux-gnueabihf" => POWERPC_ABILISTS,
+        _ => ABILISTS,
+    })
+}
 
 /// The libraries in `abilists`, in its order: (name, soname major, removed in).
 const LIBS: &[(&str, u8, Option<GlibcVersion>)] = &[
@@ -214,7 +225,7 @@ fn stub_asm(abi: &Abilists, syms: &LibSymbols, ptr64: bool) -> String {
 
 /// Check the requested glibc against the embedded ABI and Rust's minimum.
 pub fn check_version(target: &Target) -> Result<()> {
-    version_index(&Abilists::parse(ABILISTS)?, target).map(|_| ())
+    version_index(&Abilists::parse(abilists(target)?)?, target).map(|_| ())
 }
 
 fn version_index(abi: &Abilists<'_>, target: &Target) -> Result<usize> {
@@ -241,7 +252,7 @@ fn version_index(abi: &Abilists<'_>, target: &Target) -> Result<usize> {
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;
-    let abi = Abilists::parse(ABILISTS)?;
+    let abi = Abilists::parse(abilists(target)?)?;
     let ti = abi
         .targets
         .iter()
@@ -639,6 +650,24 @@ mod tests {
             let err = check_version(&old).unwrap_err();
             assert!(err.to_string().contains(&format!("older than {floor}")));
         }
+    }
+
+    #[test]
+    fn powerpc_reads_zig_0_16_data() {
+        let target = Target::parse("powerpc-unknown-linux-gnu").unwrap();
+        assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 17, 0)));
+        check_version(&target).unwrap();
+        check_version(&Target::parse("powerpc-unknown-linux-gnu.2.43").unwrap()).unwrap();
+        assert!(check_version(&Target::parse("powerpc-unknown-linux-gnu.2.44").unwrap()).is_err());
+        let abi = Abilists::parse(abilists(&target).unwrap()).unwrap();
+        assert_eq!(abi.targets, ["powerpc-linux-gnueabihf"]);
+        let tv = abi
+            .versions
+            .iter()
+            .position(|x| *x == GlibcVersion::new(2, 17, 0));
+        let asm = stub_asm(&abi, &abi.symbols(1, 0, tv.unwrap()).unwrap(), true, false);
+        assert!(asm.contains("__libc_start_main@@GLIBC_2.0"));
+        assert!(asm.contains("clock_gettime@@GLIBC_2.17"));
     }
 
     #[test]

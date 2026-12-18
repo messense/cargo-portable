@@ -89,7 +89,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 
 | Target family | Notes |
 | --- | --- |
-| Linux glibc (`x86_64`, `aarch64`, `armv7`, `arm`, `thumbv7neon`, `armv5te`, `i686`, `i586`, `powerpc64le`, `s390x`, `riscv64gc`, `riscv64a23`, `loongarch64`) | Pin any glibc version from 2.17 to 2.44 (2.29+ on `riscv64gc`, 2.36+ on `loongarch64`, 2.39+ on `riscv64a23`) |
+| Linux glibc (`x86_64`, `aarch64`, `armv7`, `arm`, `thumbv7neon`, `armv5te`, `i686`, `i586`, `powerpc`, `powerpc64le`, `s390x`, `riscv64gc`, `riscv64a23`, `loongarch64`) | Pin any glibc version from 2.17 to 2.44 (2.29+ on `riscv64gc`, 2.36+ on `loongarch64`, 2.39+ on `riscv64a23`, up to 2.43 on `powerpc`) |
 | Linux musl (`x86_64`, `aarch64`, `i686`, `powerpc64le`, `arm`, `armv7`) | Static by default; shared libraries and `-C target-feature=-crt-static` link dynamically |
 | Linux musl (`riscv64gc`, `loongarch64`, big-endian `powerpc64`) | Dynamic by default, including `cdylib`; use `-C target-feature=+crt-static` for static executables |
 | macOS (`x86_64`, `aarch64`, `universal2`) | Deployment version suffix, built-in framework stubs; set `SDKROOT` or run `fetch-macos-sdk` for a full SDK |

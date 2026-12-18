@@ -53,6 +53,7 @@ HELLO_TARGETS=(
     x86_64-unknown-linux-gnu.2.34 aarch64-unknown-linux-gnu.2.34 armv7-unknown-linux-gnueabihf.2.34
     i686-unknown-linux-gnu.2.17 powerpc64le-unknown-linux-gnu.2.17 s390x-unknown-linux-gnu.2.17
     riscv64gc-unknown-linux-gnu.2.29 loongarch64-unknown-linux-gnu.2.36 armv5te-unknown-linux-gnueabi.2.17
+    powerpc-unknown-linux-gnu.2.17
     x86_64-unknown-linux-musl aarch64-unknown-linux-musl i686-unknown-linux-musl
     armv7-unknown-linux-musleabihf powerpc64le-unknown-linux-musl
     x86_64-pc-windows-gnu i686-pc-windows-gnu x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
@@ -548,6 +549,7 @@ linux_arch() {
     aarch64-*) echo "qemu-aarch64 aarch64-linux-gnu aarch64 lib64" ;;
     armv7-*) echo "qemu-arm arm-linux-gnueabihf armv7hl lib" ;;
     armv5te-*) echo "qemu-arm arm-linux-gnueabi - -" ;;
+    powerpc-*) echo "qemu-ppc powerpc-linux-gnu - -" ;;
     powerpc64le-*) echo "qemu-ppc64le powerpc64le-linux-gnu ppc64le lib64" ;;
     s390x-*) echo "qemu-s390x s390x-linux-gnu - -" ;;
     riscv64gc-*) echo "qemu-riscv64 riscv64-linux-gnu - -" ;;

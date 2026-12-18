@@ -251,6 +251,37 @@ _start:
     nop
 "#;
 
+// powerpc: __libc_start_main takes the same structure as on powerpc64le.
+// rust-lld's PLT stubs in position-independent code load through r30, so
+// point it at the GOT as glibc does. r13 gets the unused small data base.
+const PPC_START: &str = r#"
+.section .data.rel.ro.local,"aw"
+.balign 4
+.Lstart_addresses:
+    .long 0
+    .long main
+    INIT_LIT
+    .long 0
+.text
+.globl _start
+.type _start,%function
+_start:
+    mr 9, 1
+    clrrwi 1, 1, 4
+    bcl 20, 31, .Lgot
+.Lgot:
+    mflr 13
+    li 0, 0
+    stwu 1, -16(1)
+    mtlr 0
+    stw 0, 0(1)
+    addis 30, 13, _GLOBAL_OFFSET_TABLE_-.Lgot@ha
+    addis 8, 13, .Lstart_addresses-.Lgot@ha
+    addi 30, 30, _GLOBAL_OFFSET_TABLE_-.Lgot@l
+    lwzu 13, .Lstart_addresses-.Lgot@l(8)
+    b __libc_start_main@plt
+"#;
+
 const S390X_START: &str = r#"
 .text
 .globl _start
@@ -314,7 +345,8 @@ _start:
 "#;
 
 // libgcc_s unwinder ABI, checked against real libgcc_s.so.1 files (CentOS 7
-// x86_64 gcc 4.8.5; Debian arm64, i386, ppc64el, s390x, riscv64, loong64).
+// x86_64 gcc 4.8.5; Debian arm64, i386, powerpc, ppc64el, s390x, riscv64,
+// loong64).
 pub(crate) const GCC_S: &[(&str, &str)] = &[
     ("_Unwind_Backtrace", "GCC_3.3"),
     ("_Unwind_DeleteException", "GCC_3.0"),
@@ -653,6 +685,20 @@ _start:
             "pushl $0",
         ),
         init_lit: ("", ""),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 17, 0),
+    },
+    GnuArch {
+        rust: &["powerpc-unknown-linux-gnu"],
+        abilists: "powerpc-linux-gnueabihf",
+        ldso: "/lib/ld.so.1",
+        ptr64: false,
+        stat_ver: 3,
+        mknod_ver: 1,
+        start: PPC_START,
+        init_load: ("", ""),
+        init_lit: (".long __libc_csu_init", ".long 0"),
         gcc_s: GCC_S,
         nonshared_asm: &[],
         min_glibc: GlibcVersion::new(2, 17, 0),

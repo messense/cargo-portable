@@ -104,7 +104,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             let key = format!(
                 "glibc/{}-{v}-{VERSION}-{}",
                 target.triple,
-                cache::hash(glibc::ABILISTS)
+                cache::hash(glibc::abilists(target)?)
             );
             Some(cache::entry(&key, |out| {
                 glibc::build(tc, target, out)?;

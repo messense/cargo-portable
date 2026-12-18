@@ -128,9 +128,11 @@ from reusing another compiler's configuration.
   stay ahead of libc without shadowing user `-isystem` paths. `riscv64gc`
   and `riscv64a23` select `-march=rv64gc` and `-march=rva23u64` respectively.
   Both add `-mabi=lp64d` and `-mllvm -enable-machine-outliner=never`.
-  MinGW adds `-mno-incremental-linker-compatible` (reproducible COFF
-  timestamps) and, on non-Windows hosts, a cached case-insensitive JSON VFS
-  overlay (`-ivfsoverlay`) over `any-windows-any` headers.
+  32-bit `powerpc` adds `-msecure-plt`, matching Rust and the only PLT
+  `rust-lld` links. MinGW adds `-mno-incremental-linker-compatible`
+  (reproducible COFF timestamps) and, on non-Windows hosts, a cached
+  case-insensitive JSON VFS overlay (`-ivfsoverlay`) over `any-windows-any`
+  headers.
 - **Link-only invocations** translate gcc-style link lines into `rust-lld`
   arguments (`-flavor gnu`, `darwin`, or `wasm`). Like `gcc`, `cc` adds
   startup objects and default libraries (`-lc`, and `-lc++` for `c++`)
@@ -180,7 +182,8 @@ through `rust-lld`.
 
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs)
 parses Zig's vendored `abilists` file and generates, per target and glibc
-version:
+version (32-bit PowerPC, which Zig 0.17 dropped, uses the part of Zig
+0.16.0's file that `scripts/update-powerpc-abilists.py` extracts):
 
 - Stub shared libraries (`libc.so.6`, `libm.so.6`, `libpthread.so.0`,
   `libdl.so.2`, `librt.so.1`, `libutil.so.1`, `libresolv.so.2`,
@@ -422,6 +425,8 @@ changes never reuse stale cached sysroots.
   [ziglang/libc-abi-tools](https://codeberg.org/ziglang/libc-abi-tools) from
   glibc `.abilist` and BSD symbol lists; if a new glibc release arrives
   before Zig updates, regenerate `abilists` directly with `libc-abi-tools`.
+  `powerpc.abilists` stays at Zig 0.16.0 (glibc 2.43), the last release
+  with `powerpc-linux-gnueabihf`.
 - **Upstream Rust changes to watch**:
   - `rust-lang/rust#163942`: moving mingw CRT objects into `rust-mingw`.
   - `rust-lang/compiler-team#993`: switching `windows-gnu` from msvcrt to UCRT.
@@ -459,11 +464,11 @@ changes never reuse stale cached sysroots.
   glibc ABI probes), run by
   [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) across
   glibc, musl (including `i686-unknown-linux-musl`), macOS, and FreeBSD
-  alongside the extended Linux C/C++ architecture matrix (`powerpc64le`,
-  `s390x`, `riscv64gc`, `loongarch64`, `armv5te`). The probes build for
-  glibc 2.17, 2.33, and 2.34, and `ci-test.sh run` checks that each binary
-  binds the symbol versions its glibc introduced: `__xstat` before 2.33 and
-  `stat@GLIBC_2.33` after, `pthread_create`/`dlsym`/`timer_create@GLIBC_2.34`
+  alongside the extended Linux C/C++ architecture matrix (`powerpc`,
+  `powerpc64le`, `s390x`, `riscv64gc`, `loongarch64`, `armv5te`). The probes
+  build for glibc 2.17, 2.33, and 2.34, and `ci-test.sh run` checks that each
+  binary binds the symbol versions its glibc introduced: `__xstat` before 2.33
+  and `stat@GLIBC_2.33` after, `pthread_create`/`dlsym`/`timer_create@GLIBC_2.34`
   with no `libpthread`/`libdl`/`librt`, and on 32-bit targets from 2.34
   `_TIME_BITS=64` (`__stat64_time64`, `__clock_gettime64`, `__fcntl_time64`).
 - MinGW startup objects: `ci-test.sh build` checks that the `crt2.o` and
