@@ -1,0 +1,68 @@
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+// Exercise the exported environment without requiring rustup targets or an SDK.
+struct Project(PathBuf);
+
+impl Project {
+    fn new(target: &str) -> Self {
+        let root =
+            std::env::temp_dir().join(format!("portable-tools-{}-{target}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir_all(root.join(format!("lib/rustlib/{target}/lib"))).unwrap();
+        let rustc = root.join("rustc");
+        fs::write(
+            &rustc,
+            "#!/bin/sh\ncase $1 in\n-vV) echo 'host: x86_64-unknown-linux-gnu\nrelease: 1.90.0';;\n--print=sysroot) pwd;;\nesac\n",
+        )
+        .unwrap();
+        fs::set_permissions(rustc, fs::Permissions::from_mode(0o755)).unwrap();
+        Self(root)
+    }
+
+    fn env(&self, target: &str) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-portable"));
+        cmd.current_dir(&self.0)
+            .args(["portable", "env", "--target", target])
+            .env_clear()
+            .env("PATH", &self.0)
+            .env("RUSTC", self.0.join("rustc"))
+            .env("CLANG", "/bin/true")
+            .env("CARGO_TARGET_DIR", self.0.join("real project/target"))
+            .env("CARGO_PORTABLE_CACHE_DIR", self.0.join("cache"));
+        cmd
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn exports(cmd: &mut Command) -> String {
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn make_tools_avoid_spaces_in_project_path() {
+    let target = "wasm32-wasip1";
+    let project = Project::new(target);
+    let env = exports(&mut project.env(target));
+    for tool in ["CC", "CXX", "AR", "RANLIB"] {
+        let key = format!("export {tool}_wasm32_wasip1=");
+        let path = env.lines().find_map(|s| s.strip_prefix(&key)).unwrap();
+        assert!(!path.contains(' '));
+        assert!(Path::new(path).is_file());
+    }
+}

@@ -409,7 +409,8 @@ impl Setup {
     }
 
     /// Prepare sysroots and wrappers under `wrapper_root`, linking to the
-    /// current executable.
+    /// current executable. Wrapper paths containing whitespace use the
+    /// portable cache instead when it has a whitespace-free path.
     pub fn prepare(tc: &Toolchain, targets: &[Target], wrapper_root: &Path) -> Result<Self> {
         Self::prepare_with_native_prefix(tc, targets, wrapper_root, None)
     }
@@ -461,6 +462,18 @@ impl Setup {
             "--native-prefix requires exactly one target"
         );
         let native_prefix = prefix.map(resolve_native_prefix).transpose()?;
+        // Makefiles such as vendored OpenSSL's expand $(CC) and $(AR)
+        // unquoted. Move only our wrappers, never Cargo's build output.
+        let cache_root;
+        let wrapper_root = if wrapper_root.to_string_lossy().contains(char::is_whitespace)
+            && let Ok(cache) = cross_sysroot::cache::root()
+            && !cache.to_string_lossy().contains(char::is_whitespace)
+        {
+            cache_root = cache.join("wrappers");
+            &cache_root
+        } else {
+            wrapper_root
+        };
         let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
         check_macos_versions(targets)?;
         // Both universal2 slices share one minimum; ARM64 requires macOS 11.
