@@ -46,6 +46,39 @@ fn cargo_portable_bin() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cargo-portable"))
 }
 
+#[test]
+fn prepare_linux_headers_offline_from_an_empty_cache() {
+    if !target_installed("x86_64-unknown-linux-gnu") {
+        return;
+    }
+    let tmp = TempDir::new("offline-linux");
+    let out = Command::new(cargo_portable_bin())
+        .env_remove("CARGO_PORTABLE_DATA")
+        .env_remove("CARGO_PORTABLE_DATA_URL")
+        .env_remove("CARGO_PORTABLE_DATA_UNVERIFIED")
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .args([
+            "prepare",
+            "--offline",
+            "--target=x86_64-unknown-linux-gnu.2.17",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let pack = fs::read_dir(tmp.path().join("data"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|dir| dir.join("parts/linux").is_file())
+        .unwrap();
+    for header in [
+        "generic-glibc/stdio.h",
+        "generic-musl/stdio.h",
+        "any-linux-any/linux/videodev2.h",
+    ] {
+        assert!(pack.join("include").join(header).is_file(), "{header}");
+    }
+}
+
 #[cfg(feature = "self-update")]
 #[test]
 fn self_update_requires_an_official_receipt_for_this_copy() {

@@ -24,7 +24,8 @@ For each target it prepares, and caches:
   compat helpers for msvcrt, and on-demand import libraries generated from
   mingw-w64 `.def` files;
 - for C and C++ (including C for `wasm32-wasip1` and `wasm32-wasip2`): clang
-  flags pointing at headers downloaded per OS, and libc++/libc++abi built
+  flags pointing at embedded Linux headers or headers downloaded per OS,
+  and libc++/libc++abi built
   once per target and compiler version.
 
 Everything is assembled with `rustc --emit=obj` and `global_asm!`, so no
@@ -65,6 +66,8 @@ cache directory plus `cargo-portable`.
   packing each OS part, `libcxx`, and `libcxx18`. Because `liblzma` output can vary
   across OS versions, the pinned hashes in `src/data.rs` are generated and
   checked by CI on `ubuntu-24.04` via `scripts/check-header-pack.sh`.
+  `scripts/check-zig-update.py --apply` also refreshes `data/linux.tar.xz`.
+  For manual pack revisions, copy the pinned Linux tarball there unchanged.
 - **Upstream Rust changes to watch:** `rust-lang/rust#163942` (moving mingw
   CRT objects into `rust-mingw`), `rust-lang/compiler-team#993` (switching
   `windows-gnu` to UCRT, which affects the `msvcrt` shims and

@@ -11,7 +11,7 @@ The workspace has two crates:
 - [`crates/cross-sysroot`](crates/cross-sysroot): library that prepares and
   caches target sysroots (glibc/BSD stub shared libraries, startup objects,
   macOS `.tbd` SDK, MinGW import libraries), discovers `clang` / `zig`,
-  downloads split header pack parts, and builds `libc++`/`libc++abi`.
+  loads target headers, and builds `libc++`/`libc++abi`.
 - [`crates/cargo-portable`](crates/cargo-portable): CLI (`cargo portable`)
   and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`, `wasm-ld`),
   plus universal2 Mach-O merging via `fat-macho` and `cargo portable audit`,
@@ -366,6 +366,9 @@ verifying each upstream Zig tarball and `libcxx.zig` against
 `UPSTREAM_SHA256`. Each part is published on GitHub Releases (`data-<ver>`) and checked against
 the sha256 pins in
 [`crates/cross-sysroot/src/data.rs`](crates/cross-sysroot/src/data.rs).
+`cross-sysroot` embeds the pinned Linux tarball and extracts it on first use
+into the same cache entry as a verified download. Explicit local data and
+mirror settings take precedence. Other parts still download on demand.
 `CARGO_PORTABLE_DATA_URL` accepts one or more comma-separated mirror base
 URLs. `download::fetch_any_verified` tries them in order and verifies every
 download against the pinned SHA-256, rejecting a mirror on checksum mismatch

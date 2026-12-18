@@ -1,8 +1,7 @@
 //! The header data pack, built by `scripts/build-header-pack.py` from a
 //! pinned zig release and published as release assets, one per part: the C
-//! headers of each OS, and the libc++/libc++abi sources. A part is
-//! downloaded on the first C or C++ build that needs it and unpacked into
-//! the cache.
+//! headers of each OS, and the libc++/libc++abi sources. Linux headers are
+//! embedded. Other parts are downloaded on demand. All unpack into the cache.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,6 +10,8 @@ use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
 use crate::{Target, cache, download};
+
+static LINUX_HEADERS: &[u8] = include_bytes!("../data/linux.tar.xz");
 
 /// The zig release the pack is built from.
 pub const ZIG_VERSION: &str = "0.17.1";
@@ -72,9 +73,10 @@ pub(crate) fn part_for(target: &Target, name: &str) -> Result<PathBuf> {
     })
 }
 
-/// Return the unpacked directory of one part of the pack. The tarball is
-/// downloaded from `$CARGO_PORTABLE_DATA_URL` (one or more comma-separated
-/// base URLs tried in order) instead of [`BASE_URL`] when that is set.
+/// Return the unpacked directory of one part of the pack. Linux uses the
+/// embedded tarball unless a local directory or mirror is configured.
+/// `$CARGO_PORTABLE_DATA_URL` sets one or more comma-separated mirror base
+/// URLs to try in order instead of [`BASE_URL`].
 /// Downloads are verified against the pinned SHA-256 by default even when
 /// `$CARGO_PORTABLE_DATA_URL` is set; a checksum mismatch rejects that mirror
 /// and falls back to the next URL. Set `$CARGO_PORTABLE_DATA_UNVERIFIED=1` to
@@ -108,7 +110,13 @@ pub fn part(name: &str) -> Result<PathBuf> {
         };
         return cache::entry(&key, |out| unpack(&data, name, out));
     }
-    let data_url = std::env::var("CARGO_PORTABLE_DATA_URL").ok();
+    let data_url = std::env::var("CARGO_PORTABLE_DATA_URL")
+        .ok()
+        .filter(|urls| urls.split(',').any(|url| !url.trim().is_empty()));
+    if name == "linux" && data_url.is_none() {
+        let key = resolve_download_plan(None, None, name, pinned).cache_key;
+        return cache::entry(&key, |out| unpack(LINUX_HEADERS, name, out));
+    }
     let unverified = std::env::var("CARGO_PORTABLE_DATA_UNVERIFIED").ok();
     let plan = resolve_download_plan(data_url.as_deref(), unverified.as_deref(), name, pinned);
     cache::entry(&plan.cache_key, |out| {
@@ -217,6 +225,12 @@ pub fn id(dir: &Path, part: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_linux_headers_match_the_published_pack() {
+        let (_, pinned) = PARTS.iter().find(|p| p.0 == "linux").unwrap();
+        assert_eq!(hex_sha256(LINUX_HEADERS), *pinned);
+    }
 
     #[test]
     fn parse_base_urls_handles_commas_whitespace_and_defaults() {
