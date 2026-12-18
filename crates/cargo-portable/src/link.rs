@@ -41,17 +41,26 @@ fn defaults(args: &[String]) -> (bool, bool) {
 
 /// Rust's `compiler_builtins`, which stands in for libgcc: the helpers
 /// clang-built code calls, such as `__udivti3`.
-fn compiler_builtins(libdir: &Path) -> Option<String> {
-    std::fs::read_dir(libdir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("libcompiler_builtins-") && n.ends_with(".rlib"))
-        })
-        .map(|p| p.display().to_string())
+fn compiler_builtins(env: &LinkEnv) -> Vec<String> {
+    let mut libs = Vec::new();
+    let Ok(entries) = std::fs::read_dir(env.rust_libdir) else {
+        return libs;
+    };
+    if let Some(archive) = entries.flatten().map(|e| e.path()).find(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("libcompiler_builtins-") && n.ends_with(".rlib"))
+    }) {
+        libs.push(path(archive));
+        // Only default-library C links reach here (not -nodefaultlibs or -nolibc).
+        // Search after user libraries so an actual Rust personality wins.
+        if let Some(sr) = env.sysroot
+            && env.target.libc != Libc::Wasi
+        {
+            libs.push(path(sr.join("libportable_personality.a")));
+        }
+    }
+    libs
 }
 
 fn path(p: PathBuf) -> String {
@@ -510,7 +519,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                     tail.push("-lpthread".into());
                 }
                 tail.extend(["-lgcc_s", "--no-as-needed", "-lc"].map(String::from));
-                tail.extend(compiler_builtins(env.rust_libdir));
+                tail.extend(compiler_builtins(env));
             }
         }
         Libc::Musl => {
@@ -591,7 +600,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                 tail.push(path(nonshared));
             }
             if libs {
-                tail.extend(compiler_builtins(env.rust_libdir));
+                tail.extend(compiler_builtins(env));
             }
             if start {
                 let s = if shared || pie { "S" } else { "" };
@@ -649,7 +658,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                     tail.push("-lgcc_s".into());
                 }
                 tail.extend(["--no-as-needed", "-lc"].map(String::from));
-                tail.extend(compiler_builtins(env.rust_libdir));
+                tail.extend(compiler_builtins(env));
             }
             // NetBSD's crtendS.o ends the .eh_frame crtbeginS.o registers.
             if let Some(end) = env
@@ -808,6 +817,9 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             .iter()
             .map(|d| format!("-L{}", d.display())),
     );
+    if !relocatable && let Some(sr) = env.sysroot {
+        out.push(path(sr.join("libportable_atomic.a")));
+    }
     if nolibc {
         out.push("-lunwind".into());
     } else if libs && env.target.is_gnullvm() {
@@ -829,7 +841,7 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             ]
             .map(String::from),
         );
-        out.extend(compiler_builtins(env.rust_libdir));
+        out.extend(compiler_builtins(env));
     } else if libs {
         if env.cxx {
             out.push("-lc++".into());
@@ -851,9 +863,6 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             ]
             .map(String::from),
         );
-    }
-    if !relocatable && let Some(sr) = env.sysroot {
-        out.push(path(sr.join("libportable_atomic.a")));
     }
     Ok(out)
 }
@@ -953,7 +962,7 @@ fn wasi(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             out.push("-lc++".into());
         }
         out.push("-lc".into());
-        out.extend(compiler_builtins(env.rust_libdir));
+        out.extend(compiler_builtins(env));
     }
     Ok(out)
 }
@@ -1646,6 +1655,32 @@ mod tests {
                 "{out:?}"
             );
         }
+    }
+
+    #[test]
+    fn personality_fallback_is_only_for_default_library_links() {
+        let dir = std::env::temp_dir().join(format!("cp-personality-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("libcompiler_builtins-test.rlib"), []).unwrap();
+        for (spec, rustc_flag) in [
+            ("x86_64-unknown-linux-gnu", "-nodefaultlibs"),
+            ("x86_64-unknown-linux-musl", "-nodefaultlibs"),
+            ("x86_64-unknown-freebsd", "-nodefaultlibs"),
+            ("aarch64-pc-windows-gnullvm", "-nolibc"),
+        ] {
+            let t = Target::parse(spec).unwrap();
+            let mut env = env_for(&t);
+            env.rust_libdir = &dir;
+            let has_fallback = |args: &[&str]| {
+                lld_args(&env, &s(args))
+                    .unwrap()
+                    .iter()
+                    .any(|a| a.ends_with("libportable_personality.a"))
+            };
+            assert!(has_fallback(&["x.o"]), "{spec}");
+            assert!(!has_fallback(&["x.o", rustc_flag]), "{spec}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

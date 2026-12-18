@@ -71,3 +71,24 @@ int main(void) {
         &["-latomic"],
     );
 }
+
+#[test]
+fn standalone_int128_division() {
+    check_c(
+        "division",
+        &[
+            "x86_64-unknown-linux-gnu.2.17",
+            "x86_64-unknown-linux-musl",
+            "x86_64-unknown-freebsd",
+            "x86_64-unknown-netbsd",
+            "aarch64-pc-windows-gnullvm",
+        ],
+        r#"
+int main(int argc, char **argv) {
+    volatile __int128 n = (__int128)argc << 70;
+    return n / (argc + 2) <= 0;
+}
+"#,
+        &[],
+    );
+}

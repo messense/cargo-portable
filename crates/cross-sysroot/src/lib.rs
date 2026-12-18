@@ -88,6 +88,15 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     } else {
         tc
     };
+    let personality = |out: &Path| {
+        runtime_archive(
+            tc,
+            target,
+            out,
+            "personality",
+            include_str!("rt/personality.rs"),
+        )
+    };
     let dir = match target.libc {
         Libc::Glibc(v) => {
             let key = format!(
@@ -95,7 +104,10 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
                 target.triple,
                 cache::hash(glibc::ABILISTS)
             );
-            Some(cache::entry(&key, |out| glibc::build(tc, target, out))?)
+            Some(cache::entry(&key, |out| {
+                glibc::build(tc, target, out)?;
+                personality(out)
+            })?)
         }
         // The stub libc.so comes from rustup's libc.a, which a toolchain
         // update can change.
@@ -109,7 +121,10 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
                     .map(|d| format!("-{d}"))
                     .unwrap_or_default()
             );
-            Some(cache::entry(&key, |out| musl::build(tc, target, out))?)
+            Some(cache::entry(&key, |out| {
+                musl::build(tc, target, out)?;
+                personality(out)
+            })?)
         }
         Libc::Wasi => None,
         Libc::Android(api) => Some(android::locate(api)?),
@@ -122,7 +137,10 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
                 target.spec(),
                 cache::hash(bsd::abilists(os))
             );
-            Some(cache::entry(&key, |out| bsd::build(tc, target, out))?)
+            Some(cache::entry(&key, |out| {
+                bsd::build(tc, target, out)?;
+                personality(out)
+            })?)
         }
         Libc::Darwin => {
             let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
@@ -142,6 +160,9 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             Some(cache::entry(&key, |out| {
                 download::mingw_libs(tc, &target.triple, out)?;
                 runtime_archive(tc, target, out, "atomic", ATOMIC_RT)?;
+                if target.is_gnullvm() {
+                    personality(out)?;
+                }
                 if target.triple == "i686-pc-windows-gnu" {
                     patch_i686_rs_objects(tc, &target.triple, out)?;
                 }
