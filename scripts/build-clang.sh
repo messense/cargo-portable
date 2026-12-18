@@ -17,18 +17,27 @@ fetch() {
 
 case "$1" in
     *-windows-msvc)
-        # The official Windows drivers statically link LLVM. Extract the target
-        # architecture, not the runner's (WiX builds both MSIs on x64).
-        if [[ $1 == aarch64-* ]]; then
-            fetch "$release/LLVM-$version-woa64.exe" llvm.exe 76f44ef1ba6eeb5a65904e9500f042f588fade49952778ce48f0374daa934396
+        # LLVM 22 no longer ships a win32 installer. Use llvm-mingw's real
+        # driver (clang.exe is a MinGW wrapper) and its private DLLs on x86.
+        if [[ $1 == i686-* ]]; then
+            pkg=llvm-mingw-20260616-ucrt-i686
+            fetch "https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/$pkg.zip" llvm.zip c68b26561883d5c7f33307aeb2b9b6c188eb705808b3f780dfce0be49f4e835d
+            7z x llvm.zip "$pkg/bin/clang-22.exe" "$pkg/bin/libLLVM-22.dll" "$pkg/bin/libclang-cpp.dll" \
+                "$pkg/bin/libc++.dll" "$pkg/bin/libunwind.dll" "$pkg/lib/clang/22/include/*"
+            mv "$pkg" build
+            mv build/bin/clang-22.exe build/bin/clang.exe
         else
-            fetch "$release/LLVM-$version-win64.exe" llvm.exe 16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c
+            if [[ $1 == aarch64-* ]]; then
+                fetch "$release/LLVM-$version-woa64.exe" llvm.exe 76f44ef1ba6eeb5a65904e9500f042f588fade49952778ce48f0374daa934396
+            else
+                fetch "$release/LLVM-$version-win64.exe" llvm.exe 16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c
+            fi
+            7z x -obuild llvm.exe bin/clang.exe 'lib/clang/22/include/*'
         fi
-        7z x -obuild llvm.exe bin/clang.exe 'lib/clang/22/include/*'
         raw=https://raw.githubusercontent.com/llvm/llvm-project/$tag
         fetch "$raw/llvm/LICENSE.TXT" build/LICENSE-LLVM.txt 8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee
         fetch "$raw/clang/LICENSE.TXT" build/LICENSE-Clang.txt ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47
-        driver=bin/clang.exe
+        driver=bin
         ;;
     *-linux-gnu|*-apple-darwin)
         jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}

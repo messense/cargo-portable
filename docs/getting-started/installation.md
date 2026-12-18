@@ -4,7 +4,16 @@ Install `cargo-portable` with a standalone installer, `cargo-binstall`, Cargo fr
 
 ## Standalone installers
 
-Prebuilt binaries for Linux, macOS, and Windows are attached to each [GitHub release](https://github.com/messense/cargo-portable/releases).
+Choose the [release archive](https://github.com/messense/cargo-portable/releases) for the **host** that runs `cargo-portable`. The [targets you can build for](../reference/targets.md) are independent of the host.
+
+| Host | Architectures |
+| --- | --- |
+| Linux (glibc) | `x86_64`, `i686`, `aarch64`, `armv7` (hard float), `arm` (soft and hard float), `loongarch64`, `powerpc64le`, `riscv64gc`, `s390x` |
+| Linux (static musl) | `x86_64`, `i686`, `aarch64`, `armv7` and `arm` (hard float), `loongarch64`, `powerpc64`, `powerpc64le`, `riscv64gc` |
+| macOS | `x86_64`, `aarch64` |
+| Windows (MSVC) | `x86_64`, `i686`, `aarch64` |
+
+GNU/Linux binaries require glibc 2.17 or later, except `riscv64gc` (2.29) and `loongarch64` (2.36). If the installer cannot detect your Linux ABI, unpack `cargo-portable-<host-triple>.tar.xz` and put `cargo-portable` on `PATH`.
 
 On Linux and macOS, run the shell installer:
 
@@ -82,7 +91,7 @@ See the [GitHub Actions guide](../guides/integration/github-actions.md) for full
 ## Prerequisites
 
 - **Pure Rust builds** for Linux, macOS (using built-in framework stubs), Windows GNU and gnullvm, FreeBSD, NetBSD, WASI, and iOS static libraries require only `rustup` and the Rust standard library for each target (`rustup target add <triple>`).
-- **C dependencies** can use [bundled Clang](../guides/c-and-cpp.md), a stock `clang` binary, or `zig` (`zig clang`). The musl host release requires external Clang or Zig for C and C++.
+- **C dependencies** can use [bundled Clang](../guides/c-and-cpp.md#bundled-clang) on `x86_64` and `aarch64` GNU/Linux, macOS, and Windows releases. Other hosts and source builds require a stock `clang` binary or `zig` (`zig clang`).
 - **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
 - **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
 - **Android targets** require a local Android NDK r28 or newer pointed to by `ANDROID_NDK_HOME`. See [Android JNI libraries](../reference/targets.md#android-jni-libraries).

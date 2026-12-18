@@ -6,9 +6,10 @@ Crates that compile C or C++ through `cc-rs`, `cmake`, or Autotools use bundled 
 
 GitHub releases unpack Clang and its built-in headers into the `cargo-portable` cache on first use. The **host** determines which compiler ships:
 
-- GNU/Linux and macOS use Clang 23 with the selected `rustc` toolchain's shared LLVM 23.1 library. Rustup's Rust 1.99 and 1.100 ship LLVM 23.1. Check `rustc -vV` for the LLVM version on other toolchains. If the library is missing or incompatible, builds fall back to system Clang or Zig.
-- Windows MSVC uses standalone Clang 22 with LLVM linked in.
-- The Linux musl host binary omits Clang. Install Clang or Zig for C and C++ dependencies. This does not affect targeting musl from other hosts.
+- GNU/Linux and macOS on `x86_64` and `aarch64` use Clang 23 with the selected `rustc` toolchain's shared LLVM 23.1 library. Rustup's Rust 1.99 and 1.100 ship LLVM 23.1. Check `rustc -vV` for the LLVM version on other toolchains. If the library is missing or incompatible, builds fall back to system Clang or Zig.
+- Windows MSVC on `x86_64` and `aarch64` uses standalone Clang 22 with LLVM linked in.
+- Windows `i686` can use the [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) Clang 22 bundle once its verified archive is pinned in the release manifest. It supports x86 and Arm code generation. For other architectures, set `CLANG` to a full Clang installation.
+- All other hosts, including Linux musl, omit Clang. Install Clang or Zig for C and C++ dependencies. This does not affect targeting those platforms from other hosts.
 
 Builds warn when they fall back from bundled Clang and name the replacement compiler. `cargo portable doctor` checks the bundled archive and reports its Clang major version and C++ pack without extracting or running the driver.
 
@@ -113,7 +114,7 @@ Every argument other than `--target` and optional `--native-prefix` goes directl
 
 Source builds omit Clang by default. To embed a native compiler from a checkout, run [`scripts/build-clang.sh`](https://github.com/messense/cargo-portable/blob/main/scripts/build-clang.sh) in an empty directory with the host triple as its argument. Unix builds need CMake, Ninja, Python and a C++ compiler. Use rustup on shared LLVM hosts, Clang, patchelf, unzip and zstd on GNU/Linux, and Git Bash with 7-Zip on Windows.
 
-On GNU/Linux the script first builds `cargo-portable` without embedded Clang. Its compiler wrappers target glibc 2.17 and use checksum-pinned GCC 13.4.0 headers and static libstdc++ from conda-forge. No Conda installation is required. The application release uses the same glibc pin when building itself with cargo-dist. Both workflows audit the resulting ELF file and run it with the CentOS 7 loader.
+On GNU/Linux the script first builds `cargo-portable` without embedded Clang. Its compiler wrappers target glibc 2.17 and use checksum-pinned GCC 13.4.0 headers and static libstdc++ from conda-forge. No Conda installation is required. On these two hosts the application release uses the same glibc pin when building itself with cargo-dist. Both workflows audit the resulting ELF file and run it with the CentOS 7 loader.
 
 Set `CARGO_PORTABLE_CLANG_ARCHIVE` to the absolute path of the resulting `clang.tar.xz` and build with `cargo build --release --features embedded-clang`. The archive must contain `bin/clang` (`bin/clang.exe` on Windows) and `lib/clang/<major>/include`.
 

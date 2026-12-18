@@ -16,7 +16,7 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 
 - Cross-compile to Linux (glibc 2.17 to 2.44 and static or dynamic musl), [macOS](docs/guides/macos.md) (`x86_64`, `aarch64`, and `universal2` with built-in framework stubs), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md) with Microsoft's CRT and Windows SDK), FreeBSD, NetBSD, and WASI.
 - Pin minimum OS runtimes per build (`aarch64-unknown-linux-gnu.2.17`, `aarch64-apple-darwin.13.0`, `x86_64-unknown-freebsd.15`) and keep versioned outputs separate with `--isolated`.
-- Build [C and C++ crates](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using Clang bundled in GitHub releases (or external Clang or Zig on musl hosts and source builds), cached header packs, and `libc++` (or optional static GNU `libstdc++`).
+- Build [C and C++ crates](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled Clang, system Clang or Zig, cached header packs, and `libc++` (or optional static GNU `libstdc++`).
 - [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, recursive sysroot dependencies, and RPATH policies.
 - Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/guides/integration/maturin-and-napi.md).
 - Run cross-builds in CI with the [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) GitHub Action.
@@ -25,7 +25,7 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 
 ## Installation
 
-Install a prebuilt binary from [GitHub releases](https://github.com/messense/cargo-portable/releases):
+Install a prebuilt binary from [GitHub releases](https://github.com/messense/cargo-portable/releases). See [host architectures](docs/getting-started/installation.md#standalone-installers) for Linux, macOS, and Windows:
 
 ```sh
 # Linux and macOS
