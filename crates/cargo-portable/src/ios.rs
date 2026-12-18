@@ -72,7 +72,7 @@ impl Target {
             .target_dir
             .as_deref()
             .or_else(|| super::cargo_flag_value(args, "--target-dir").map(Path::new));
-        let (root, _) = super::cargo_dirs(&tc, None, manifest, false, dir)?;
+        let (root, _) = super::cargo_dirs(&tc, None, manifest, false, dir, args)?;
         let mut cmd = Command::new(super::cargo());
         cmd.args(["build", "--target", &self.triple])
             .env(DEPLOYMENT, self.version.to_string());

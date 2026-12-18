@@ -1,7 +1,7 @@
 //! Supply a target runner to Cargo, which owns executable selection and argv.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -57,11 +57,8 @@ impl Runner {
         args: &[OsString],
     ) -> Result<()> {
         let triple = &target.triple;
-        if cargo_config2::Config::load()?
-            .runner(triple.as_str())?
-            .is_some()
-            || config_runner(args, triple)?
-        {
+        let config = cargo_config2::Config::load()?;
+        if config.runner(triple.as_str())?.is_some() || config_runner(&config, args, triple)? {
             return Ok(());
         }
         if let Some(root) = self.runtime {
@@ -92,31 +89,40 @@ impl Runner {
 }
 
 // cargo-config2 reads Cargo's environment and discovered files, but not
-// --config. Leave explicit cfg runners to Cargo to resolve as well.
-fn config_runner(args: &[OsString], triple: &str) -> Result<bool> {
-    let mut args = args.iter().take_while(|a| *a != "--");
-    while let Some(arg) = args.next() {
-        let value = if arg == "--config" {
-            args.next().context("--config needs a value")?.as_os_str()
-        } else if let Some(value) = super::strip_os_prefix(arg, "--config=") {
-            value
-        } else {
-            continue;
-        };
-        let config = if Path::new(value).is_file() {
-            cargo_config2::de::Config::load_file(value)?
-        } else {
-            toml::from_str(value.to_str().context("non-UTF-8 --config")?)?
-        };
-        if config
-            .target
-            .iter()
-            .any(|(key, t)| (key == triple || key.starts_with("cfg(")) && t.runner.is_some())
-        {
-            return Ok(true);
+// --config. Only runners matching this target take precedence over --runner.
+fn config_runner(config: &cargo_config2::Config, args: &[OsString], triple: &str) -> Result<bool> {
+    let mut predicates = Vec::new();
+    for value in super::cargo_configs(args) {
+        for (key, target) in super::read_config(value)?.target {
+            if target.runner.is_none() {
+                continue;
+            }
+            if key == triple {
+                return Ok(true);
+            }
+            if key.starts_with("cfg(") {
+                predicates.push(key.parse::<cargo_platform::Platform>()?);
+            }
         }
     }
-    Ok(false)
+    if predicates.is_empty() {
+        return Ok(false);
+    }
+    let out = Command::from(config.rustc())
+        .args(["--print=cfg", "--target", triple])
+        .output()
+        .context("failed to query runner target cfg")?;
+    if !out.status.success() {
+        bail!(
+            "rustc --print=cfg failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let cfg = String::from_utf8(out.stdout)?
+        .lines()
+        .map(str::parse)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(predicates.iter().any(|p| p.matches(triple, &cfg)))
 }
 
 #[cfg(test)]

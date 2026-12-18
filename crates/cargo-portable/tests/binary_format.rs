@@ -585,6 +585,7 @@ fn main() {
     let run = command("run")
         .args([
             "--runtime=/",
+            "--config=target.'cfg(windows)'.runner='wine'",
             "--",
             "two words",
             "--runner",
@@ -627,6 +628,17 @@ fn main() {
     assert!(
         inline.status.success() && inline.stdout.starts_with(b"inline "),
         "{inline:?}"
+    );
+    let matching = command("run")
+        .args([
+            "--config",
+            "target.'cfg(all(unix, not(windows)))'.runner=['echo','match']",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        matching.status.success() && matching.stdout.starts_with(b"match "),
+        "{matching:?}"
     );
     fs::create_dir(dir.join(".cargo")).unwrap();
     fs::write(
@@ -1844,6 +1856,26 @@ fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
         return;
     }
     let dir = TempDir::new("isolated");
+    let configured = Command::new(cargo_portable_bin())
+        .current_dir(dir.path())
+        .args([
+            "build",
+            "--isolated",
+            "--target",
+            triple,
+            "--config",
+            "build.target-dir='artifacts'",
+            "--manifest-path",
+        ])
+        .arg(hello_manifest())
+        .output()
+        .unwrap();
+    assert!(configured.status.success(), "{configured:?}");
+    assert!(
+        dir.path()
+            .join("artifacts/cargo-portable/isolated")
+            .is_dir()
+    );
     let build = |pin: &str, success: bool| {
         let spec = format!("{triple}.{pin}");
         let out = Command::new(cargo_portable_bin())

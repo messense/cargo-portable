@@ -1243,6 +1243,31 @@ fn wrapper_cache_key(
     cross_sysroot::cache::hash(&id)
 }
 
+fn cargo_configs(args: &[OsString]) -> impl Iterator<Item = &OsStr> {
+    let mut it = args.iter().take_while(|a| *a != "--");
+    std::iter::from_fn(move || {
+        while let Some(arg) = it.next() {
+            if arg == "--config" {
+                return it.next().map(OsString::as_os_str);
+            }
+            if let Some(value) = strip_os_prefix(arg, "--config=") {
+                return Some(value);
+            }
+        }
+        None
+    })
+}
+
+fn read_config(value: &OsStr) -> Result<cargo_config2::de::Config> {
+    if Path::new(value).is_file() {
+        Ok(cargo_config2::de::Config::load_file(value)?)
+    } else {
+        Ok(toml::from_str(
+            value.to_str().context("non-UTF-8 --config")?,
+        )?)
+    }
+}
+
 /// The value of a cargo flag such as `--target-dir`, in either form, before
 /// any `--`.
 fn cargo_flag_value<'a>(args: &'a [OsString], flag: &str) -> Option<&'a OsStr> {
@@ -1295,6 +1320,7 @@ fn cargo_dirs(
     manifest: Option<&Path>,
     standalone: bool,
     target_dir: Option<&Path>,
+    args: &[OsString],
 ) -> Result<(PathBuf, Option<PathBuf>)> {
     if standalone {
         if let Some(d) = std::env::var_os("CARGO_TARGET_DIR") {
@@ -1306,6 +1332,9 @@ fn cargo_dirs(
     }
     let mut cmd = Command::new(cargo());
     cmd.args(["metadata", "--no-deps", "--format-version", "1"]);
+    for value in cargo_configs(args) {
+        cmd.arg("--config").arg(value);
+    }
     if let Some(m) = manifest {
         cmd.arg("--manifest-path").arg(m);
     }
@@ -1784,6 +1813,7 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
             manifest_path.as_deref(),
             false,
             build.target_dir.as_deref(),
+            &rest,
         )?
     };
     let mut s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
@@ -1910,10 +1940,7 @@ fn linker_in_rustflags(
     env: &mut Vec<(String, String)>,
 ) -> Result<()> {
     let multi = targets.len() > 1;
-    let user_config = rest
-        .iter()
-        .take_while(|a| *a != "--")
-        .any(|a| a == "--config" || strip_os_prefix(a, "--config=").is_some());
+    let user_config = cargo_configs(rest).next().is_some();
     if user_config
         || multi
             && (test
@@ -2009,7 +2036,14 @@ fn print_env(
         bail!("Android does not support env --cmake; use the NDK's CMake toolchain");
     }
     let (tc, clang) = Setup::detect(&targets)?;
-    let (root, _) = cargo_dirs(&tc, clang.as_ref(), manifest_path.as_deref(), true, None)?;
+    let (root, _) = cargo_dirs(
+        &tc,
+        clang.as_ref(),
+        manifest_path.as_deref(),
+        true,
+        None,
+        &[],
+    )?;
     let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
     let mut vars = s.env_vars();
     if env_flag(std::env::var_os("CARGO_NET_OFFLINE").as_deref()) {
