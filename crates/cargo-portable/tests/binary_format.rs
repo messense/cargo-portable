@@ -1240,6 +1240,25 @@ fn audit_weak_glibc_loader_tables() {
         let (ok, text, _) = audit(pin, &consumer);
         assert!(!ok && text.contains("needs glibc 2.39"), "{kind}: {text}");
     }
+
+    // Goblin follows p_offset, while the loader reads PT_DYNAMIC at p_vaddr.
+    // Even an identical detached copy cannot establish the loader's view.
+    let (i, dynamic) = elf
+        .program_headers
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.p_type == elf::PT_DYNAMIC)
+        .unwrap();
+    let offset = elf.header.e_phoff as usize
+        + i * elf.header.e_phentsize as usize
+        + std::mem::offset_of!(elf::ProgramHeader64<LittleEndian>, p_offset);
+    let mut detached = bytes.clone();
+    detached[offset..offset + 8].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+    detached.extend_from_slice(&bytes[dynamic.file_range()]);
+    fs::write(&consumer, detached).unwrap();
+    let (ok, text, _) = audit(pin, &consumer);
+    assert!(!ok && text.contains("needs glibc 2.39"), "{text}");
+
     fs::write(&consumer, fixture(true).0).unwrap();
     let (ok, text, _) = audit(pin, &consumer);
     assert!(!ok && text.contains("copied@GLIBC_2.39"), "{text}");

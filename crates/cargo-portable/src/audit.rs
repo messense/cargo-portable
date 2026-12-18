@@ -10,7 +10,7 @@ use goblin::elf::{
     Elf,
     dynamic::{DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM},
     header,
-    program_header::{PT_INTERP, PT_LOAD},
+    program_header::{PT_DYNAMIC, PT_INTERP, PT_LOAD},
     section_header::{SHT_GNU_VERNEED, SHT_GNU_VERSYM},
     sym::STB_WEAK,
     symver::VER_FLG_WEAK,
@@ -333,12 +333,43 @@ impl fmt::Display for GlibcRequirement {
     }
 }
 
-// Goblin reads version tables from section headers, but the loader follows
-// dynamic tags. Only relax requirements when both point to the same bytes.
+fn matches_load(elf: &Elf<'_>, addr: u64, offset: u64, size: u64) -> bool {
+    let Some(end) = addr.checked_add(size) else {
+        return false;
+    };
+    let mut loads = elf.program_headers.iter().filter(|p| {
+        p.p_type == PT_LOAD && p.p_vaddr < end && addr < p.p_vaddr.saturating_add(p.p_memsz)
+    });
+    let Some(load) = loads.next() else {
+        return false;
+    };
+    let Some(delta) = addr.checked_sub(load.p_vaddr) else {
+        return false;
+    };
+    loads.next().is_none()
+        && load.p_offset.checked_add(delta) == Some(offset)
+        && end - load.p_vaddr <= load.p_filesz.min(load.p_memsz)
+}
+
+// Goblin reads PT_DYNAMIC and the version sections at file offsets. Only
+// relax requirements if the loader maps those same bytes at their addresses.
 fn loader_version_tables_match(elf: &Elf<'_>) -> bool {
     let Some(dynamic) = &elf.dynamic else {
         return false;
     };
+    let mut segments = elf
+        .program_headers
+        .iter()
+        .filter(|p| p.p_type == PT_DYNAMIC);
+    let Some(segment) = segments.next() else {
+        return false;
+    };
+    if segments.next().is_some()
+        || segment.p_filesz > segment.p_memsz
+        || !matches_load(elf, segment.p_vaddr, segment.p_offset, segment.p_filesz)
+    {
+        return false;
+    }
     let tag = |kind| {
         let mut entries = dynamic.dyns.iter().filter(|d| d.d_tag == kind);
         let value = entries.next()?.d_val;
@@ -349,20 +380,9 @@ fn loader_version_tables_match(elf: &Elf<'_>) -> bool {
         let (Some(section), Some(addr)) = (sections.next(), tag(pointer)) else {
             return false;
         };
-        if sections.next().is_some() || section.sh_addr != addr {
-            return false;
-        }
-        let mut loads = elf
-            .program_headers
-            .iter()
-            .filter(|p| p.p_type == PT_LOAD && addr >= p.p_vaddr && addr - p.p_vaddr < p.p_memsz);
-        let Some(load) = loads.next() else {
-            return false;
-        };
-        let delta = addr - load.p_vaddr;
-        if loads.next().is_some()
-            || load.p_offset.checked_add(delta) != Some(section.sh_offset)
-            || section.sh_size > load.p_filesz.saturating_sub(delta)
+        if sections.next().is_some()
+            || section.sh_addr != addr
+            || !matches_load(elf, addr, section.sh_offset, section.sh_size)
         {
             return false;
         }
