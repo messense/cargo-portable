@@ -1904,6 +1904,15 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     c.args(&rest[at..]);
     s.apply(&mut c);
     let (status, mut artifacts) = run_with_artifacts(c, user_message_format.is_some())?;
+    // Configure scripts can bury the wrapper's stderr in config.log. Check
+    // headers only on failure so pure Rust builds still work with a cold cache.
+    if !status.success()
+        && env_flag(std::env::var_os("CARGO_NET_OFFLINE").as_deref())
+        && targets.iter().any(use_pack)
+        && let Err(err) = s.bindgen_env()
+    {
+        eprintln!("cargo-portable: note: if this build needs native headers: {err:#}");
+    }
     if status.success() && merge {
         artifacts.merge_universal2()?;
     }

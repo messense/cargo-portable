@@ -97,6 +97,41 @@ fn offline_config_applies_before_header_downloads() {
             "{out:?}"
         );
     }
+
+    // Model a configure script that discards the compiler's stderr.
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname='probe'\nversion='0.1.0'\n[workspace]\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        dir.join("build.rs"),
+        r#"
+fn main() {
+    let cc = std::env::var("CC_x86_64_unknown_linux_gnu").unwrap();
+    let out = std::process::Command::new(cc).args(["-c", "probe.c"]).output().unwrap();
+    assert!(out.status.success(), "configure failed");
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("probe.c"), "#include <stdio.h>\n").unwrap();
+    let out = command()
+        .env("CARGO_PORTABLE_BINDGEN", "0")
+        .args(["build", "--target", triple])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("configure failed"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&missing) && stderr.contains("cargo portable prepare"),
+        "{stderr}"
+    );
 }
 
 #[test]
