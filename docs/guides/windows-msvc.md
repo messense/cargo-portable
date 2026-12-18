@@ -36,7 +36,11 @@ C++ compilation requires a Clang version accepted by the fetched MSVC STL:
 - `fetch-msvc-sdk` defaults to Visual C++ runtime `14.51`, the newest version compatible with Clang 20.
 - Runtime `14.52` and later require Clang 22. Pass `--crt-version 14.52` (or newer) only when building with Clang 22.
 
-CMake builds (`cmake-rs`) use Ninja and may need `llvm-mt` and `llvm-rc` to embed manifests during compiler checks. Versioned binary names such as `llvm-mt-20` work automatically.
+## Application manifests
+
+Even a pure Rust binary can need `mt.exe` when it supplies a manifest to `rust-lld` with `/manifestinput`. If the linker reports `unable to find mt.exe in PATH`, install `llvm-mt` on `PATH`. `cargo-portable` exposes it as `mt.exe` for MSVC builds, including versioned installations such as `llvm-mt-18`. An existing `mt.exe` on `PATH` takes precedence.
+
+CMake builds (`cmake-rs`) use Ninja and may need both `llvm-mt` and `llvm-rc` to embed manifests during compiler checks.
 
 ## Resource files, assembly, and static CRT
 

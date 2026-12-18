@@ -102,3 +102,27 @@ fn cross_strip_is_next_to_cc_only_without_user_overrides() {
     }
     assert!(link.exists());
 }
+
+#[test]
+fn msvc_appends_manifest_tool_without_exposing_host_compilers() {
+    let target = "x86_64-pc-windows-msvc";
+    let project = Project::new(target);
+    fs::create_dir_all(project.0.join("crt/include")).unwrap();
+    fs::create_dir_all(project.0.join("crt/lib/x86_64")).unwrap();
+    let mut cmd = project.env(target);
+    cmd.env("CARGO_PORTABLE_MSVC_SDK", &project.0);
+    assert!(!exports(&mut cmd).contains("export PATH="));
+
+    let mt = project.0.join("llvm-mt-18");
+    std::os::unix::fs::symlink("/bin/true", &mt).unwrap();
+    let env = exports(&mut cmd);
+    let bin = env
+        .lines()
+        .find_map(|s| s.strip_prefix("export PATH=\"$PATH\":"))
+        .map(Path::new)
+        .unwrap();
+    assert_eq!(fs::read_link(bin.join("mt.exe")).unwrap(), mt);
+    assert_eq!(fs::read_dir(bin).unwrap().count(), 1);
+    let cmake = fs::read_to_string(bin.parent().unwrap().join("toolchain.cmake")).unwrap();
+    assert!(cmake.contains(&format!("set(CMAKE_MT \"{}\"", mt.display())));
+}

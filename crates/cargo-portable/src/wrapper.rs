@@ -247,6 +247,14 @@ pub fn create_dlltool(dir: &Path, target: &Target, exe: &Path) -> Result<()> {
     link_exe(exe, &link).with_context(|| format!("failed to create {}", link.display()))
 }
 
+/// Symlink targets must be absolute even when PATH entries are relative.
+pub(crate) fn llvm_tool(name: &str) -> Result<Option<PathBuf>> {
+    Ok(cross_sysroot::toolchain::which_versioned(name)
+        .filter(|p| p.is_file())
+        .map(std::path::absolute)
+        .transpose()?)
+}
+
 pub(crate) fn link_exe(exe: &Path, link: &Path) -> Result<()> {
     #[cfg(unix)]
     if fs::read_link(link).ok().as_deref() == Some(exe) {

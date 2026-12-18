@@ -518,17 +518,19 @@ impl Setup {
             };
             let cross = t.triple != tc.host && !matches!(t.libc, Libc::Msvc | Libc::Wasi);
             let strip = if cross && !overridden("STRIP") {
-                cross_sysroot::toolchain::which_versioned("llvm-strip")
-                    .filter(|p| p.is_file())
-                    .map(std::path::absolute)
-                    .transpose()?
+                wrapper::llvm_tool("llvm-strip")?
+            } else {
+                None
+            };
+            let mt = if t.libc == Libc::Msvc {
+                wrapper::llvm_tool("llvm-mt")?
             } else {
                 None
             };
             // Cargo and cc-rs track the linker and compiler paths, not the
             // adjacent config. Keep previously exported wrappers usable too.
             let key = cross_sysroot::cache::hash(
-                format!("{driver}\n{strip:?}\n{}", config.serialize()).as_bytes(),
+                format!("{driver}\n{strip:?}\n{mt:?}\n{}", config.serialize()).as_bytes(),
             );
             let dir = wrapper_root.join(t.spec()).join(key);
             wrapper::create_for_exe(&dir, &config, exe)?;
@@ -538,6 +540,14 @@ impl Setup {
                 if !path_prepend.contains(&bin) {
                     path_prepend.push(bin);
                 }
+            }
+            // rust-lld needs mt.exe for /manifestinput, even without CMake.
+            // Append only this alias so an installed mt.exe still wins.
+            if let Some(mt) = &mt {
+                let bin = dir.join("bin");
+                std::fs::create_dir_all(&bin)?;
+                wrapper::link_exe(mt, &bin.join("mt.exe"))?;
+                path_append.push(bin);
             }
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
             let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
@@ -557,7 +567,14 @@ impl Setup {
             }
             let sysroot_root = config.sdkroot.as_deref().or(sysroot.dir.as_deref());
             let cmake = dir.join("toolchain.cmake");
-            write_cmake_toolchain(&cmake, t, &dir, sysroot_root, native_prefix.as_deref())?;
+            write_cmake_toolchain(
+                &cmake,
+                t,
+                &dir,
+                sysroot_root,
+                native_prefix.as_deref(),
+                mt.as_deref(),
+            )?;
             let cmake_var = (
                 format!("CMAKE_TOOLCHAIN_FILE_{lower}"),
                 cmake.display().to_string(),
@@ -840,6 +857,7 @@ fn write_cmake_toolchain(
     dir: &Path,
     root: Option<&Path>,
     native_prefix: Option<&Path>,
+    mt: Option<&Path>,
 ) -> Result<()> {
     let elf_processor = match target.arch() {
         "riscv32gc" => "riscv32",
@@ -959,10 +977,10 @@ endif()
         );
         // CMake's vs_link_exe needs the manifest tool even for compiler
         // checks. On Unix `mt` usually controls a tape drive.
-        if let Some(mt) = cross_sysroot::toolchain::which_versioned("llvm-mt") {
+        if let Some(mt) = mt {
             text.push_str(&format!(
                 "set(CMAKE_MT \"{}\" CACHE FILEPATH \"Manifest tool\")\n",
-                cmake_path(&mt)
+                cmake_path(mt)
             ));
         }
         // CMake enables RC even without resources. Leave llvm-rc unresolved
@@ -1128,7 +1146,7 @@ mod tests {
         for (spec, system, proc) in cases {
             let t = Target::parse(spec).unwrap();
             let tc = dir.join(format!("{spec}.cmake"));
-            write_cmake_toolchain(&tc, &t, &dir, Some(&dir), None).unwrap();
+            write_cmake_toolchain(&tc, &t, &dir, Some(&dir), None, None).unwrap();
             let text = std::fs::read_to_string(&tc).unwrap();
             assert!(
                 text.contains(&format!("set(CMAKE_SYSTEM_NAME {system})\n")),
