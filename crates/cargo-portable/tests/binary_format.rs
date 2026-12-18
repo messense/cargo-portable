@@ -2799,6 +2799,102 @@ fn macos_macho_architecture_and_build_version() {
 }
 
 #[test]
+fn macos_universal_all_targets_pairs_test_harnesses() {
+    if !target_installed("aarch64-apple-darwin") || !target_installed("x86_64-apple-darwin") {
+        return;
+    }
+    let dir = TempDir::new("universal-tests");
+    let spec = "universal2-apple-darwin";
+    let out = Command::new(cargo_portable_bin())
+        .args([
+            "build",
+            "--target",
+            spec,
+            "--all-targets",
+            "--message-format=json",
+        ])
+        .arg("--manifest-path")
+        .arg(hello_manifest())
+        .arg("--target-dir")
+        .arg(dir.path())
+        .env_remove("CARGO_BUILD_BUILD_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let arm = dir.path().join("aarch64-apple-darwin");
+    let harness = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|line| {
+            let msg: serde_json::Value = serde_json::from_str(line).unwrap();
+            if msg["profile"]["test"] != true {
+                return None;
+            }
+            let path = Path::new(msg["executable"].as_str()?);
+            Some(dir.path().join(spec).join(path.strip_prefix(&arm).ok()?))
+        })
+        .expect("ARM test executable");
+    assert!(audit(spec, &harness).0);
+    assert!(audit(spec, &dir.path().join(spec).join("debug/hello")).0);
+}
+
+#[test]
+fn macos_universal_skips_arm_only_dependency_archive() {
+    if !target_installed("aarch64-apple-darwin") || !target_installed("x86_64-apple-darwin") {
+        return;
+    }
+    let dir = TempDir::new("universal-dep");
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("dsp/src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        r#"[workspace]
+[package]
+name = "audio"
+version = "0.1.0"
+edition = "2024"
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+dsp = { path = "dsp" }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.rs"),
+        "fn main() { #[cfg(target_arch = \"aarch64\")] dsp::init(); }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("dsp/Cargo.toml"),
+        r#"[package]
+name = "dsp"
+version = "0.1.0"
+edition = "2024"
+[lib]
+crate-type = ["rlib", "staticlib"]
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("dsp/src/lib.rs"), "pub fn init() {}").unwrap();
+    let spec = "universal2-apple-darwin";
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(root)
+        .args(["build", "--target", spec, "--target-dir", "target"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(audit(spec, &root.join("target").join(spec).join("debug/audio")).0);
+}
+
+#[test]
 fn macos_universal_deployment_pin_overrides_environment() {
     if !target_installed("aarch64-apple-darwin") || !target_installed("x86_64-apple-darwin") {
         eprintln!("skipping universal2: needs both Darwin targets");

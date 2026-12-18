@@ -988,14 +988,20 @@ pub fn merge_universal2<P: AsRef<Path>>(artifacts: &[P]) -> Result<Vec<PathBuf>>
         let target_dir = arm_dir.parent().context("target dir")?;
         let x86 = target_dir.join("x86_64-apple-darwin").join(rel);
         let out = target_dir.join(UNIVERSAL2).join(rel);
-        let mut fat = fat_macho::FatWriter::new();
-        fat.add_file(&x86)?;
-        fat.add_file(f)?;
-        std::fs::create_dir_all(out.parent().context("output dir")?)?;
-        fat.write_to_file(&out)?;
+        merge_universal2_pair(&x86, f, &out)?;
         written.push(out);
     }
     Ok(written)
+}
+
+/// Merge two macOS slices whose Cargo-generated filenames may differ.
+pub fn merge_universal2_pair(x86: &Path, arm: &Path, out: &Path) -> Result<()> {
+    let mut fat = fat_macho::FatWriter::new();
+    fat.add_file(x86)?;
+    fat.add_file(arm)?;
+    std::fs::create_dir_all(out.parent().context("output dir")?)?;
+    fat.write_to_file(out)?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1844,10 +1844,7 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     s.apply(&mut c);
     let (status, mut artifacts) = run_with_artifacts(c, user_message_format.is_some())?;
     if status.success() && merge {
-        for out in cargo_portable::merge_universal2(&artifacts.files)? {
-            eprintln!("{:>12} {}", "Universal2", out.display());
-            artifacts.merged(out);
-        }
+        artifacts.merge_universal2()?;
     }
     if status.success() && build.audit {
         artifacts.audit(&targets, merge)?;

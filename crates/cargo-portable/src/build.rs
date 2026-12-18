@@ -1,6 +1,6 @@
 //! Post-process only the artifacts Cargo reported for this invocation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
@@ -32,8 +32,25 @@ pub fn isolated_dir(root: &Path, targets: &[Target]) -> Result<PathBuf> {
     Ok(root.join("isolated").join(key))
 }
 
+// Cargo hashes test and dependency filenames separately for each architecture.
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct ArtifactKey {
+    package: String,
+    name: String,
+    kind: String,
+    test: bool,
+    extension: String,
+}
+
+#[derive(Default)]
+struct Slices {
+    arm: Option<(PathBuf, PathBuf)>, // input and universal output
+    x86: Option<PathBuf>,
+}
+
 #[derive(Default)]
 pub struct Artifacts {
+    darwin: BTreeMap<ArtifactKey, Slices>,
     pub files: Vec<PathBuf>,
     pub images: BTreeSet<PathBuf>,
 }
@@ -59,21 +76,58 @@ impl Artifacts {
         }
         if let Some(files) = msg["filenames"].as_array() {
             for path in files.iter().filter_map(Value::as_str).map(Path::new) {
-                if matches!(
-                    path.extension().and_then(|s| s.to_str()),
-                    Some("so" | "dylib" | "dll")
-                ) {
+                let ext = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default();
+                if matches!(ext, "so" | "dylib" | "dll") {
                     self.images.insert(path.into());
+                }
+                if matches!(ext, "a" | "dylib") || msg["executable"].as_str() == path.to_str() {
+                    self.record_slice(&msg, path, ext);
                 }
                 self.files.push(path.into());
             }
         }
     }
 
-    pub fn merged(&mut self, path: PathBuf) {
-        if path.extension().is_none_or(|ext| ext != "a") {
-            self.images.insert(path);
+    fn record_slice(&mut self, msg: &Value, path: &Path, ext: &str) {
+        let Some(dir) = path
+            .ancestors()
+            .skip(1)
+            .find(|p| p.ends_with("aarch64-apple-darwin") || p.ends_with("x86_64-apple-darwin"))
+        else {
+            return;
+        };
+        let key = ArtifactKey {
+            package: msg["package_id"].as_str().unwrap_or_default().into(),
+            name: msg["target"]["name"].as_str().unwrap_or_default().into(),
+            kind: msg["target"]["kind"][0].as_str().unwrap_or_default().into(),
+            test: msg["profile"]["test"] == true,
+            extension: ext.into(),
+        };
+        let slices = self.darwin.entry(key).or_default();
+        if dir.ends_with("aarch64-apple-darwin") {
+            let rel = path.strip_prefix(dir).expect("ancestor of artifact");
+            slices.arm = Some((path.into(), dir.with_file_name(UNIVERSAL2).join(rel)));
+        } else {
+            slices.x86 = Some(path.into());
         }
+    }
+
+    pub fn merge_universal2(&mut self) -> Result<()> {
+        for slices in std::mem::take(&mut self.darwin).into_values() {
+            let (Some((arm, out)), Some(x86)) = (slices.arm, slices.x86) else {
+                // Target-specific dependencies may produce only one slice.
+                continue;
+            };
+            cargo_portable::merge_universal2_pair(&x86, &arm, &out)?;
+            eprintln!("{:>12} {}", "Universal2", out.display());
+            if out.extension().is_none_or(|ext| ext != "a") {
+                self.images.insert(out);
+            }
+        }
+        Ok(())
     }
 
     pub fn audit(self, targets: &[Target], merge: bool) -> Result<()> {
