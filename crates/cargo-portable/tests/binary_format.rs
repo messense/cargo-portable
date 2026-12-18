@@ -1208,6 +1208,82 @@ fn audit_elf_runtime_versions_and_search_paths() {
 }
 
 #[test]
+fn multi_target_build_keys_script_outputs_by_linker() {
+    let arm = "aarch64-unknown-linux-gnu";
+    let x86 = "x86_64-unknown-linux-gnu";
+    if !target_installed(arm) || !target_installed(x86) {
+        return;
+    }
+    let dir = TempDir::new("multi-pin");
+    if dir.path().as_os_str().as_encoded_bytes().contains(&b' ') {
+        return; // Target rustflags cannot encode this linker path.
+    }
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::create_dir(dir.path().join(".cargo")).unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\n[package]\nname='pins'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".cargo/config.toml"),
+        "[build]\nrustflags=['--cfg','fallback']\n[target.aarch64-unknown-linux-gnu]\nrustflags=['--cfg','arm_only']\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("src/main.rs"),
+        r#"#[cfg(target_arch="aarch64")]
+           const _: () = assert!(cfg!(arm_only) && cfg!(extra) && !cfg!(fallback));
+           #[cfg(target_arch="x86_64")]
+           const _: () = assert!(cfg!(fallback) && !cfg!(arm_only) && !cfg!(extra));
+           fn main() {}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("build.rs"),
+        "fn main() { println!(\"cargo:rerun-if-changed=build.rs\"); }",
+    )
+    .unwrap();
+    let build = |pin: &str| {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(dir.path())
+            .args(["build", "--message-format=json", "--target", x86])
+            .arg(format!("--target={arm}.{pin}"))
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("CARGO_BUILD_RUSTFLAGS")
+            .env_remove("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS")
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_BUILD_DIR")
+            .env(
+                "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+                "--cfg extra",
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let messages: Vec<serde_json::Value> = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        let script_dir = |triple: &str| {
+            messages
+                .iter()
+                .filter_map(|m| m["out_dir"].as_str())
+                .map(PathBuf::from)
+                .find(|p| p.iter().any(|part| part == triple))
+                .unwrap()
+        };
+        (script_dir(arm), script_dir(x86))
+    };
+    let old = build("2.34");
+    let new = build("2.17");
+    assert_ne!(old.0, new.0);
+    assert_eq!(old.1, new.1);
+    assert_eq!(old, build("2.34"));
+}
+
+#[test]
 fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
     let triple = "x86_64-unknown-linux-gnu";
     if !target_installed(triple) {

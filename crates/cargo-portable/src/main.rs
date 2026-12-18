@@ -1897,51 +1897,86 @@ fn external_words(rest: &[OsString]) -> usize {
 /// and reruns every build script. With `--target`, rustflags reach only
 /// target artifacts and key their build script OUT_DIRs. This also keeps
 /// CMake from reconfiguring a previous compiler's build tree and losing
-/// its cross settings. Pass the target linker in rustflags, ahead
-/// of the rustflags cargo would otherwise use so that a `-C linker` of the
-/// user's still wins. `CARGO_ENCODED_RUSTFLAGS` applies to every `--target`
-/// and cargo-config2 does not read `--config` arguments, so builds with
-/// either keep the linker variable.
+/// its cross settings. Keep the linker variable when cargo-config2 can't
+/// see CLI overrides, or global rustflags would mask per-target flags.
 fn linker_in_rustflags(
     tc: &Toolchain,
     targets: &[Target],
     rest: &[OsString],
     manifest_path: Option<&Path>,
-    env: &mut Vec<(String, String)>,
+    env: &mut [(String, String)],
 ) -> Result<()> {
-    let [t] = targets else { return Ok(()) };
+    let multi = targets.len() > 1;
     let user_config = rest
         .iter()
         .take_while(|a| *a != "--")
         .any(|a| a == "--config" || strip_os_prefix(a, "--config=").is_some());
-    if user_config {
+    if user_config
+        || multi
+            && (std::env::var_os("RUSTFLAGS").is_some()
+                || std::env::var_os("CARGO_ENCODED_RUSTFLAGS").is_some())
+    {
         return Ok(());
     }
-    let key = format!(
-        "CARGO_TARGET_{}_LINKER",
-        t.triple.to_uppercase().replace(['-', '.'], "_")
-    );
-    let Some(i) = env.iter().position(|(k, _)| *k == key) else {
-        return Ok(());
-    };
     let dir = match manifest_path {
-        Some(m) => {
+        // Cargo merges per-target flags from the invocation directory,
+        // even when --manifest-path points into a different workspace.
+        Some(m) if !multi => {
             let abs = std::path::absolute(m)?;
             abs.parent().unwrap_or(Path::new(".")).to_path_buf()
         }
-        None => std::env::current_dir()?,
+        _ => std::env::current_dir()?,
     };
-    let options = cargo_config2::ResolveOptions::default().host_triple(tc.host.clone());
-    let config = cargo_config2::Config::load_with_options(dir, options)
+    let options = || cargo_config2::ResolveOptions::default().host_triple(tc.host.clone());
+    let mut config = cargo_config2::Config::load_with_options(&dir, options())
         .context("failed to read the cargo config")?;
-    let user = config
-        .rustflags(t.triple.as_str())
-        .context("failed to resolve rustflags")?
-        .unwrap_or_default();
-    let (_, linker) = env.remove(i);
-    let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
-    flags.flags.extend(user.flags);
-    env.push(("CARGO_ENCODED_RUSTFLAGS".into(), flags.encode()?));
+    // Cargo appends target env flags to target config but drops build.rustflags.
+    // Resolve without that fallback to tell which targets need it copied.
+    let mut build_flags = cargo_config2::Flags::default();
+    if multi && let Some(flags) = config.build.rustflags.take() {
+        build_flags = flags;
+        let vars = std::env::vars_os().chain([("CARGO_BUILD_RUSTFLAGS".into(), OsString::new())]);
+        config = cargo_config2::Config::load_with_options(dir, options().env(vars))?;
+    }
+    for t in targets {
+        let prefix = format!(
+            "CARGO_TARGET_{}",
+            t.triple.to_uppercase().replace(['-', '.'], "_")
+        );
+        let key = format!("{prefix}_LINKER");
+        let Some((name, linker)) = env.iter_mut().find(|(k, _)| *k == key) else {
+            continue;
+        };
+        let user = config.rustflags(t.triple.as_str())?.unwrap_or_default();
+        let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
+        if !multi {
+            flags.flags.extend(user.flags);
+            *name = "CARGO_ENCODED_RUSTFLAGS".into();
+            *linker = flags.encode()?;
+            continue;
+        }
+        // A linker from target config would precede (and lose to) ours.
+        if user
+            .flags
+            .iter()
+            .any(|f| f.starts_with("-Clinker=") || f.starts_with("linker="))
+        {
+            continue;
+        }
+        let target_key = format!("{prefix}_RUSTFLAGS");
+        if user.flags.is_empty() {
+            flags.flags.extend_from_slice(&build_flags.flags);
+        } else if let Ok(existing) = std::env::var(&target_key) {
+            flags
+                .flags
+                .extend(cargo_config2::Flags::from_space_separated(&existing).flags);
+        }
+        // Unlike encoded flags, target variables cannot quote paths with spaces.
+        if let Ok(value) = flags.encode_space_separated() {
+            *name = target_key;
+            *linker = value;
+        }
+    }
     Ok(())
 }
 
