@@ -93,28 +93,6 @@ fn takes_value(a: &str) -> bool {
     a == "-target" || a == "--target" || takes_compile_value(a) || takes_link_value(a)
 }
 
-/// Indices of the source files among `args`.
-fn sources(args: &[String]) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        if takes_value(a) {
-            i += 1;
-        } else if a == "-"
-            || (!a.starts_with('-')
-                && Path::new(a)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| SOURCE_EXTS.contains(&e)))
-        {
-            out.push(i);
-        }
-        i += 1;
-    }
-    out
-}
-
 /// `args` without any `--target`: ours names the target, and cc-rs's can
 /// differ (it passes `arm-unknown-linux-gnueabihf` for armv7).
 fn without_target(args: &[String]) -> Vec<String> {
@@ -159,30 +137,44 @@ fn is_link_only(a: &str) -> bool {
                 .any(|e| a.ends_with(e) || a.contains(".so.")))
 }
 
-/// Filter a one-step `cc x.c ... -o x` invocation down to the flags clang needs
-/// for `-c`, dropping sources, target overrides, and link-only flags (including
-/// two-token link flags such as `-l m`, `-L /dir`, and `-framework Security`).
-fn onestep_compile_args(args: &[String], srcs: &[usize]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        if a == "-target" || a == "--target" || takes_link_value(a) {
-            i += 2;
-            continue;
-        }
-        if takes_compile_value(a) {
-            out.push(a.clone());
-            if let Some(v) = args.get(i + 1) {
-                out.push(v.clone());
+#[derive(Default)]
+struct OneStep<'a> {
+    // Argument index and the language in force at that position.
+    sources: Vec<(usize, Option<&'a str>)>,
+    compile: Vec<&'a str>,
+}
+
+/// Split `cc x.c ... -o x` into inputs and their common compile flags.
+/// Unlike other flags, `-x` applies only to subsequent inputs until reset.
+fn one_step(args: &[String]) -> OneStep<'_> {
+    let mut out = OneStep::default();
+    let mut language = None;
+    let mut it = args.iter().map(String::as_str).enumerate();
+    while let Some((i, a)) = it.next() {
+        if let Some(lang) = a.strip_prefix("-x") {
+            language = if lang.is_empty() {
+                it.next().map(|(_, v)| v)
+            } else {
+                Some(lang)
             }
-            i += 2;
-            continue;
+            .filter(|&v| v != "none");
+        } else if a == "-target" || a == "--target" || takes_link_value(a) {
+            it.next();
+        } else if takes_compile_value(a) {
+            out.compile.push(a);
+            out.compile.extend(it.next().map(|(_, v)| v));
+        } else if a == "-"
+            || (!a.starts_with('-')
+                && (language.is_some()
+                    || Path::new(a)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| SOURCE_EXTS.contains(&e))))
+        {
+            out.sources.push((i, language));
+        } else if !a.starts_with("--target=") && !is_link_only(a) {
+            out.compile.push(a);
         }
-        if !srcs.contains(&i) && !a.starts_with("--target=") && !is_link_only(a) {
-            out.push(a.clone());
-        }
-        i += 1;
     }
     out
 }
@@ -225,7 +217,9 @@ fn link_args(args: Vec<String>) -> Vec<String> {
                 it.next();
             }
             "-MD" | "-MMD" | "-MP" => {}
-            _ if a.starts_with("-idirafter") || a.starts_with("-isystem") => {}
+            _ if a.starts_with("-x")
+                || a.starts_with("-idirafter")
+                || a.starts_with("-isystem") => {}
             _ => out.push(a),
         }
     }
@@ -454,7 +448,10 @@ fn drive_link(
             .native_lib_dirs()
             .map(|p| format!("-L{}", p.display())),
     );
-    let srcs = sources(&args);
+    let OneStep {
+        sources: srcs,
+        compile,
+    } = one_step(&args);
     if srcs.is_empty() {
         return link(config, &link_args(args), cxx, compiler);
     }
@@ -470,9 +467,8 @@ fn drive_link(
     ));
     std::fs::create_dir_all(&tmp)?;
     let result = (|| {
-        let compile = onestep_compile_args(&args, &srcs);
         let mut objects = args.clone();
-        for (n, &i) in srcs.iter().enumerate() {
+        for (n, &(i, _)) in srcs.iter().enumerate() {
             objects[i] = tmp.join(format!("{n}.o")).display().to_string();
         }
         // Preserve linker order regardless of which translation unit finishes first.
@@ -480,12 +476,16 @@ fn drive_link(
         let failure = std::sync::OnceLock::new();
         let worker = || {
             while failure.get().is_none() {
-                let Some(&i) = queue.lock().unwrap().next() else {
+                let Some(&(i, language)) = queue.lock().unwrap().next() else {
                     break;
                 };
                 let result = compile_command(&settings, clang, cxx).and_then(|mut cmd| {
                     cmd.args(msvc_runtime(settings.target, &args));
-                    cmd.args(&compile).args(["-c", &args[i], "-o", &objects[i]]);
+                    cmd.args(&compile);
+                    if let Some(lang) = language {
+                        cmd.args(["-x", lang]);
+                    }
+                    cmd.args(["-c", &args[i], "-o", &objects[i]]);
                     exec_compile(cmd, &settings, false)
                 });
                 if !matches!(result, Ok(code) if code == ExitCode::SUCCESS) {
@@ -992,12 +992,13 @@ mod tests {
     fn stdin_uses_the_target_linker_unless_compile_only() {
         let args = s(&["-x", "c", "-", "-lz", "-o", "app"]);
         assert!(!is_compile_only(&args));
-        assert_eq!(sources(&args), [2]);
-        assert_eq!(onestep_compile_args(&args, &[2]), s(&["-x", "c"]));
+        let step = one_step(&args);
+        assert_eq!(step.sources, [(2, Some("c"))]);
+        assert!(step.compile.is_empty());
         assert!(!is_compile_only(&s(&["-xc", "-", "-v"])));
         assert!(is_compile_only(&s(&["-x", "c", "-", "-E"])));
         assert!(is_compile_only(&s(&["-x", "c", "-", "-c"])));
-        assert!(sources(&s(&["main.o", "-o", "-"])).is_empty());
+        assert!(one_step(&s(&["main.o", "-o", "-"])).sources.is_empty());
     }
 
     #[test]
@@ -1023,9 +1024,8 @@ mod tests {
             "-o",
             "app",
         ]);
-        let srcs = sources(&args);
-        assert_eq!(srcs, [0]);
-        let compile = onestep_compile_args(&args, &srcs);
+        let OneStep { sources, compile } = one_step(&args);
+        assert_eq!(sources, [(0, None)]);
         assert_eq!(
             compile,
             s(&["-I", "inc", "-D", "FOO=1", "-F", "/Frameworks", "-O2"])
@@ -1055,7 +1055,7 @@ mod tests {
             "-o",
             "app",
         ]);
-        assert!(sources(&args).is_empty());
+        assert!(one_step(&args).sources.is_empty());
         assert_eq!(
             link_args(args),
             s(&["src.c.o", "-Xlinker", "-x", "-o", "app"])
@@ -1176,10 +1176,8 @@ mod tests {
             "-o",
             "foo",
         ]);
-        let srcs = sources(&args);
-        assert_eq!(srcs, [2]);
-
-        let compile = onestep_compile_args(&args, &srcs);
+        let OneStep { sources, compile } = one_step(&args);
+        assert_eq!(sources, [(2, None)]);
         assert_eq!(compile, s(&["-flto=thin", "-O2"]));
 
         let mut linked = args.clone();
