@@ -142,6 +142,37 @@ struct OneStep<'a> {
     // Argument index and the language in force at that position.
     sources: Vec<(usize, Option<&'a str>)>,
     compile: Vec<&'a str>,
+    deps: Dependencies<'a>,
+}
+
+#[derive(Default)]
+struct Dependencies<'a> {
+    enabled: bool,
+    explicit_file: bool,
+    explicit_target: bool,
+    output: Option<&'a str>,
+}
+
+impl Dependencies<'_> {
+    // Clang normally derives both defaults from -o. Our -c command instead
+    // names a temporary object, so restore the original driver's defaults.
+    fn add_defaults(&self, cmd: &mut Command, source: &str) {
+        if !self.enabled {
+            return;
+        }
+        let target = match self.output {
+            Some(output) => Path::new(output).to_owned(),
+            None => {
+                Path::new(Path::new(source).file_name().unwrap_or_default()).with_extension("o")
+            }
+        };
+        if !self.explicit_file {
+            cmd.arg("-MF").arg(target.with_extension("d"));
+        }
+        if !self.explicit_target {
+            cmd.arg("-MQ").arg(target);
+        }
+    }
 }
 
 /// Split `cc x.c ... -o x` into inputs and their common compile flags.
@@ -151,7 +182,16 @@ fn one_step(args: &[String]) -> OneStep<'_> {
     let mut language = None;
     let mut it = args.iter().map(String::as_str).enumerate();
     while let Some((i, a)) = it.next() {
-        if let Some(lang) = a.strip_prefix("-x") {
+        out.deps.enabled |= matches!(a, "-MD" | "-MMD");
+        out.deps.explicit_file |= a.starts_with("-MF");
+        out.deps.explicit_target |= a.starts_with("-MT") || a.starts_with("-MQ");
+        if let Some(output) = a.strip_prefix("-o") {
+            out.deps.output = if output.is_empty() {
+                it.next().map(|(_, v)| v)
+            } else {
+                Some(output)
+            };
+        } else if let Some(lang) = a.strip_prefix("-x") {
             language = if lang.is_empty() {
                 it.next().map(|(_, v)| v)
             } else {
@@ -218,6 +258,9 @@ fn link_args(args: Vec<String>) -> Vec<String> {
             }
             "-MD" | "-MMD" | "-MP" => {}
             _ if a.starts_with("-x")
+                || a.starts_with("-MF")
+                || a.starts_with("-MQ")
+                || a.starts_with("-MT")
                 || a.starts_with("-idirafter")
                 || a.starts_with("-isystem") => {}
             _ => out.push(a),
@@ -451,6 +494,7 @@ fn drive_link(
     let OneStep {
         sources: srcs,
         compile,
+        deps,
     } = one_step(&args);
     if srcs.is_empty() {
         return link(config, &link_args(args), cxx, compiler);
@@ -482,6 +526,7 @@ fn drive_link(
                 let result = compile_command(&settings, clang, cxx).and_then(|mut cmd| {
                     cmd.args(msvc_runtime(settings.target, &args));
                     cmd.args(&compile);
+                    deps.add_defaults(&mut cmd, &args[i]);
                     if let Some(lang) = language {
                         cmd.args(["-x", lang]);
                     }
@@ -494,8 +539,9 @@ fn drive_link(
             }
         };
         // A parent jobserver already schedules its own compiler invocations.
-        // Explicit dependency outputs and stdin cannot be shared by workers.
+        // Multiple inputs may write the same depfile. Match Clang's input order.
         if srcs.len() == 1
+            || deps.enabled
             || std::env::var_os("CARGO_MAKEFLAGS").is_some()
             || std::env::var_os("MAKEFLAGS").is_some()
             || args.iter().any(|a| {
@@ -1024,7 +1070,9 @@ mod tests {
             "-o",
             "app",
         ]);
-        let OneStep { sources, compile } = one_step(&args);
+        let OneStep {
+            sources, compile, ..
+        } = one_step(&args);
         assert_eq!(sources, [(0, None)]);
         assert_eq!(
             compile,
@@ -1176,7 +1224,9 @@ mod tests {
             "-o",
             "foo",
         ]);
-        let OneStep { sources, compile } = one_step(&args);
+        let OneStep {
+            sources, compile, ..
+        } = one_step(&args);
         assert_eq!(sources, [(2, None)]);
         assert_eq!(compile, s(&["-flto=thin", "-O2"]));
 
