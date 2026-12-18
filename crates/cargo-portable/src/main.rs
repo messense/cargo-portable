@@ -1106,12 +1106,10 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
             check_audit_target(target)?;
         }
     }
-    if build.audit || build.isolated {
-        for spec in &specs {
-            let t = Target::parse(spec)?;
-            if let Some(other) = targets.iter().find(|o| o.triple == t.triple && **o != t) {
-                bail!("conflicting deployment targets `{other}` and `{t}`; run separately");
-            }
+    for spec in &specs {
+        let t = Target::parse(spec)?;
+        if let Some(other) = targets.iter().find(|o| o.triple == t.triple && **o != t) {
+            bail!("conflicting deployment targets `{other}` and `{t}`; run separately");
         }
     }
     let runner = match runner {
@@ -2474,6 +2472,28 @@ mod tests {
                 );
             }
             other => panic!("expected Cargo, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_prepare_can_use_two_pins_for_one_triple() {
+        for (old, new) in [
+            (
+                "--target=aarch64-unknown-linux-gnu.2.17",
+                "--target=aarch64-unknown-linux-gnu.2.28",
+            ),
+            (
+                "--target=x86_64-unknown-freebsd.14",
+                "--target=x86_64-unknown-freebsd.15",
+            ),
+        ] {
+            for cmd in ["build", "check", "test"] {
+                let err = parse_cli(os(&[cmd, new, old])).unwrap_err();
+                assert!(err.to_string().contains("conflicting deployment targets"));
+                assert!(parse_cli(os(&[cmd, old, old])).is_ok());
+            }
+            assert!(matches!(parse_cli(os(&["prepare", old, new])).unwrap(),
+                CliAction::Prepare { targets, .. } if targets.len() == 2));
         }
     }
 
