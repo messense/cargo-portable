@@ -43,10 +43,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-          # Exercise the musl ELF and iOS archive tests in binary_format.rs.
+          # Exercise the musl, glibc powerpc and iOS archive tests in binary_format.rs.
           targets: >-
             riscv64gc-unknown-linux-musl, loongarch64-unknown-linux-musl, powerpc64-unknown-linux-musl,
-            aarch64-apple-ios, aarch64-apple-ios-sim
+            powerpc-unknown-linux-gnu, aarch64-apple-ios, aarch64-apple-ios-sim
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # For the -fuse-ld=mold and -fuse-ld=wild test.
@@ -192,7 +192,7 @@ jobs:
             i686-unknown-linux-musl, armv7-unknown-linux-musleabihf, powerpc64le-unknown-linux-musl,
             i686-unknown-linux-gnu, powerpc64le-unknown-linux-gnu, s390x-unknown-linux-gnu,
             riscv64gc-unknown-linux-gnu, loongarch64-unknown-linux-gnu, armv5te-unknown-linux-gnueabi,
-            x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-gnu, i686-pc-windows-gnu,
+            powerpc-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-gnu, i686-pc-windows-gnu,
             x86_64-pc-windows-gnullvm, aarch64-pc-windows-gnullvm,
             x86_64-unknown-freebsd, aarch64-unknown-freebsd, i686-unknown-freebsd, x86_64-unknown-netbsd,
             wasm32-wasip1, wasm32-wasip2
@@ -312,8 +312,8 @@ jobs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             qemu-user rpm2cpio cpio patchelf \
-            libc6-{arm64,armhf,armel,i386,ppc64el,s390x,riscv64,loong64}-cross \
-            libgcc-s1-{arm64,armhf,armel,i386,ppc64el,s390x,riscv64,loong64}-cross
+            libc6-{arm64,armhf,armel,i386,powerpc,ppc64el,s390x,riscv64,loong64}-cross \
+            libgcc-s1-{arm64,armhf,armel,i386,powerpc,ppc64el,s390x,riscv64,loong64}-cross
       - name: Cache CentOS 7 glibc
         if: runner.os == 'Linux'
         id: centos7

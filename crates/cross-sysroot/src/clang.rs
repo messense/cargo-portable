@@ -845,6 +845,14 @@ fn glibc_vfs_overlay(
             "external-contents": inc.join(format!("gnu/stubs-{abi}_hard.h"))
         }));
     }
+    // Zig keeps only PowerPC's 64-bit ELFv2 list, which matches the 32-bit one.
+    if arch == "powerpc" {
+        let gnu = pack.join("include/powerpc-linux-gnu/gnu");
+        roots.push(serde_json::json!({
+            "type": "file", "name": gnu.join("stubs-32.h"),
+            "external-contents": gnu.join("stubs-64-v2.h")
+        }));
+    }
     for (minor, header) in [(28, "threads.h"), (32, "sys/single_threaded.h")] {
         if version < crate::GlibcVersion::new(2, minor, 0) {
             roots.push(serde_json::json!({
@@ -1135,6 +1143,8 @@ pub(crate) fn linux_abi_flags(target: &Target) -> &'static [&'static str] {
         }
         "mips64" | "mips64el" => &["-march=mips64r2"],
         "riscv32gc" => &["-march=rv32gc", "-mabi=ilp32d"],
+        // Rust uses the secure PLT, the only kind rust-lld links.
+        "powerpc" => &["-msecure-plt"],
         _ => &[],
     }
 }

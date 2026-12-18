@@ -36,11 +36,16 @@ LIBCXX_ZIG_URL = "https://codeberg.org/ziglang/zig/raw/tag/{v}/src/libs/libcxx.z
 LIBCXX18_ZIG_URL = "https://raw.githubusercontent.com/ziglang/zig/0.13.0/src/libcxx.zig"
 
 # Pinned sha256s of upstream inputs per Zig release, so pack rebuilds never
-# silently consume modified or floating upstream files.
+# silently consume modified or floating upstream files. 0.16.0 supplies the
+# PowerPC glibc ABI data (scripts/update-powerpc-abilists.py).
 UPSTREAM_SHA256 = {
     "0.13.0": {
         "zig": "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea",
         "libcxx.zig": "211d62692955326ad41da1cc7aa6aa1c3363d3e5106f3173b2f8070a10de7928",
+    },
+    "0.16.0": {
+        "zig": "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00",
+        "libcxx.zig": "ecf95f312968baab5b9dfedd26b1bd0a2dd7f88c9b4c242c82b5067cf9530fe7",
     },
     "0.17.1": {
         "zig": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",

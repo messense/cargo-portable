@@ -35,6 +35,7 @@ impl Runner {
                 "mips64el" | "mipsisa64r6el" => "qemu-mips64el",
                 "riscv32gc" => "qemu-riscv32",
                 "arm" | "armv5te" | "armv7" | "thumbv7neon" => "qemu-arm",
+                "powerpc" => "qemu-ppc",
                 "powerpc64le" => "qemu-ppc64le",
                 "powerpc64" => "qemu-ppc64",
                 "s390x" => "qemu-s390x",
@@ -128,6 +129,7 @@ mod tests {
         for (spec, name, program) in [
             ("armv7-unknown-linux-musleabihf", "qemu", "qemu-arm"),
             ("i686-unknown-linux-gnu", "qemu", "qemu-i386"),
+            ("powerpc-unknown-linux-gnu", "qemu", "qemu-ppc"),
             ("powerpc64le-unknown-linux-gnu", "qemu", "qemu-ppc64le"),
             ("powerpc64-unknown-linux-musl", "qemu", "qemu-ppc64"),
             ("riscv64gc-unknown-linux-gnu", "qemu", "qemu-riscv64"),

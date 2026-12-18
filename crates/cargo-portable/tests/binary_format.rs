@@ -833,6 +833,26 @@ fn linux_musl_dynamic_defaults_and_static_override() {
 }
 
 #[test]
+fn linux_powerpc_glibc_interpreter_and_arch() {
+    use cargo_portable::{Target, audit::Audit};
+
+    let triple = "powerpc-unknown-linux-gnu";
+    if !target_installed(triple) {
+        eprintln!("skipping {triple}: rustup target is not installed");
+        return;
+    }
+    let dir = TempDir::new("powerpc");
+    let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
+    let elf = Audit::parse(&bytes).unwrap();
+    elf.check_arch(&Target::parse(triple).unwrap()).unwrap();
+    assert!(
+        elf.check_arch(&Target::parse("powerpc64-unknown-linux-musl").unwrap())
+            .is_err()
+    );
+    assert_eq!(elf.interpreter.as_deref(), Some("/lib/ld.so.1"));
+}
+
+#[test]
 fn linux_glibc_headers_interp_verneed_and_build_id() {
     let cases = [
         (
