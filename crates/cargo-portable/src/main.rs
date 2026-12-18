@@ -360,19 +360,29 @@ fn real_main() -> Result<ExitCode> {
                 | "fetch-macos-sdk"
         )
     );
-    if let Some(i) = args
+    let offline_flag = args
         .iter()
         .take_while(|s| *s != "--")
-        .position(|s| s == "--offline" || (!native && s == "--frozen"))
-    {
+        .position(|s| s == "--offline" || (!native && s == "--frozen"));
+    if let Some(i) = offline_flag.filter(|_| native) {
+        args.remove(i);
+    }
+    let action = parse_cli(args)?;
+    let offline = if offline_flag.is_some() {
+        Some(true)
+    } else if let CliAction::Cargo(args) = &action {
+        configured_offline(&args.rest)?
+    } else if native {
+        configured_offline(&[])?
+    } else {
+        None
+    };
+    if let Some(offline) = offline {
         // SAFETY: startup is still single-threaded. Cargo metadata, build
         // scripts and wrappers must inherit the same policy as setup.
-        unsafe { std::env::set_var("CARGO_NET_OFFLINE", "true") };
-        if native {
-            args.remove(i);
-        }
+        unsafe { std::env::set_var("CARGO_NET_OFFLINE", offline.to_string()) };
     }
-    match parse_cli(args)? {
+    match action {
         #[cfg(feature = "self-update")]
         CliAction::SelfUpdate { version, dry_run } => {
             self_update::run(version, dry_run)?;
@@ -1266,6 +1276,23 @@ fn read_config(value: &OsStr) -> Result<cargo_config2::de::Config> {
             value.to_str().context("non-UTF-8 --config")?,
         )?)
     }
+}
+
+// Cargo applies command-line overrides last, above the environment and files.
+fn configured_offline(args: &[OsString]) -> Result<Option<bool>> {
+    let mut override_value = None;
+    for value in cargo_configs(args) {
+        if let Some(setting) = read_config(value)?.net.offline {
+            override_value = Some(setting.val);
+        }
+    }
+    if override_value.is_some() || std::env::var_os("CARGO_NET_OFFLINE").is_some() {
+        return Ok(override_value);
+    }
+    Ok(cargo_config2::de::Config::load()?
+        .net
+        .offline
+        .map(|v| v.val))
 }
 
 /// The value of a cargo flag such as `--target-dir`, in either form, before

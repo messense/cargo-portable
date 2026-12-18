@@ -47,6 +47,59 @@ fn cargo_portable_bin() -> &'static Path {
 }
 
 #[test]
+fn offline_config_applies_before_header_downloads() {
+    let triple = "x86_64-unknown-linux-gnu";
+    if !target_installed(triple) {
+        return;
+    }
+    let tmp = TempDir::new("offline-config");
+    let dir = tmp.path();
+    fs::create_dir(dir.join(".cargo")).unwrap();
+    fs::write(dir.join(".cargo/config.toml"), "[net]\noffline = true\n").unwrap();
+    let command = || {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.current_dir(dir)
+            .env_remove("CARGO_PORTABLE_DATA")
+            .env_remove("CARGO_NET_OFFLINE")
+            .env("CARGO_PORTABLE_DATA_URL", "http://127.0.0.1:1")
+            .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"));
+        cmd
+    };
+    let missing = format!("missing {} offline", cross_sysroot::data::asset("linux"));
+    let out = command()
+        .args(["prepare", "--target", triple])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(&missing),
+        "{out:?}"
+    );
+
+    for config in ["net.offline=true", ".cargo/config.toml"] {
+        let out = command()
+            .env("CARGO_NET_OFFLINE", "false")
+            .env("CARGO_PORTABLE_BINDGEN", "1")
+            .args([
+                "build",
+                "--target",
+                triple,
+                "--config",
+                config,
+                "--manifest-path",
+            ])
+            .arg(hello_manifest())
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(&missing),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn embedded_headers_control_cold_offline_prepare() {
     for (target, part, header) in [
         ("x86_64-unknown-linux-gnu", "linux", "generic-glibc/stdio.h"),

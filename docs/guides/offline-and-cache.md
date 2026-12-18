@@ -22,7 +22,7 @@ cargo portable build --offline --target aarch64-unknown-linux-gnu.2.17
 
 ## Offline and frozen builds
 
-Cargo's `--offline` and `--frozen` flags disable `cargo-portable` network downloads during setup and inside compiler and linker wrappers.
+Cargo's `--offline` and `--frozen` flags disable `cargo-portable` network downloads during setup and inside compiler and linker wrappers. You can also set `net.offline = true` in `.cargo/config.toml` or pass `--config net.offline=true` to a Cargo build.
 
 For standalone subcommands or wrappers exported by `cargo portable env`, set `CARGO_NET_OFFLINE=true`. Local sysroot generation still works offline.
 
