@@ -1703,6 +1703,64 @@ fn audit_elf_runtime_versions_and_search_paths() {
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn doctests_use_the_pinned_linker_and_invocation_config() {
+    let tmp = TempDir::new("doctest");
+    let dir = tmp.path();
+    fs::create_dir(dir.join(".cargo")).unwrap();
+    fs::create_dir_all(dir.join("nested/.cargo")).unwrap();
+    fs::create_dir(dir.join("nested/src")).unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[build]\nrustflags=['--cfg','production']\nrustdocflags=['--cfg','docs_enabled']\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("nested/.cargo/config.toml"),
+        "[build]\nrustflags=['--cfg','preview']\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("nested/Cargo.toml"),
+        "[workspace]\n[package]\nname='meter'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("nested/src/lib.rs"), r#"
+#![allow(unexpected_cfgs)]
+#[cfg(all(not(doc), any(not(production), preview)))]
+compile_error!("wrong config");
+#[cfg(all(doc, not(docs_enabled)))]
+compile_error!("lost rustdoc flags");
+/// ```
+/// std::fs::copy(std::env::current_exe().unwrap(), std::env::var_os("SAVE_TEST").unwrap()).unwrap();
+/// ```
+pub fn example() {}
+"#).unwrap();
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    let saved = dir.join("doctest");
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(dir)
+        .args([
+            "test",
+            "--target",
+            spec,
+            "--doc",
+            "--manifest-path",
+            "nested/Cargo.toml",
+        ])
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTDOCFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTDOCFLAGS")
+        .env("SAVE_TEST", &saved)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let (ok, stdout, stderr) = audit(spec, &saved);
+    assert!(ok, "{stdout}{stderr}");
+}
+
 #[test]
 fn multi_target_build_keys_script_outputs_by_linker() {
     let arm = "aarch64-unknown-linux-gnu";

@@ -1817,7 +1817,13 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         }
         None => {}
     }
-    linker_in_rustflags(&tc, &targets, &rest, manifest_path.as_deref(), &mut s.env)?;
+    linker_in_rustflags(
+        &tc,
+        &targets,
+        &rest,
+        matches!(cmd, "test" | "t"),
+        &mut s.env,
+    )?;
 
     if build.isolated {
         let dir = build::isolated_dir(&root, &targets)?;
@@ -1900,8 +1906,8 @@ fn linker_in_rustflags(
     tc: &Toolchain,
     targets: &[Target],
     rest: &[OsString],
-    manifest_path: Option<&Path>,
-    env: &mut [(String, String)],
+    test: bool,
+    env: &mut Vec<(String, String)>,
 ) -> Result<()> {
     let multi = targets.len() > 1;
     let user_config = rest
@@ -1910,20 +1916,14 @@ fn linker_in_rustflags(
         .any(|a| a == "--config" || strip_os_prefix(a, "--config=").is_some());
     if user_config
         || multi
-            && (std::env::var_os("RUSTFLAGS").is_some()
+            && (test
+                || std::env::var_os("RUSTFLAGS").is_some()
                 || std::env::var_os("CARGO_ENCODED_RUSTFLAGS").is_some())
     {
         return Ok(());
     }
-    let dir = match manifest_path {
-        // Cargo merges per-target flags from the invocation directory,
-        // even when --manifest-path points into a different workspace.
-        Some(m) if !multi => {
-            let abs = std::path::absolute(m)?;
-            abs.parent().unwrap_or(Path::new(".")).to_path_buf()
-        }
-        _ => std::env::current_dir()?,
-    };
+    // --manifest-path never changes where Cargo discovers configuration.
+    let dir = std::env::current_dir()?;
     let options = || cargo_config2::ResolveOptions::default().host_triple(tc.host.clone());
     let mut config = cargo_config2::Config::load_with_options(&dir, options())
         .context("failed to read the cargo config")?;
@@ -1953,9 +1953,20 @@ fn linker_in_rustflags(
         let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
         flags.flags.extend(sysroot);
         if !multi {
+            // Doctests link through rustdoc, which doesn't read RUSTFLAGS.
+            let mut doc = flags.clone();
             flags.flags.extend(user.flags);
             *name = "CARGO_ENCODED_RUSTFLAGS".into();
             *linker = flags.encode()?;
+            if test {
+                doc.flags.extend(
+                    config
+                        .rustdocflags(t.triple.as_str())?
+                        .unwrap_or_default()
+                        .flags,
+                );
+                env.push(("CARGO_ENCODED_RUSTDOCFLAGS".into(), doc.encode()?));
+            }
             continue;
         }
         // A linker from target config would precede (and lose to) ours.
@@ -2834,18 +2845,7 @@ mod tests {
     }
 
     #[test]
-    fn linker_in_rustflags_reads_manifest_dir_config() {
-        let dir = std::env::temp_dir().join(format!("cp-host-rf-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join(".cargo")).unwrap();
-        std::fs::write(
-            dir.join(".cargo/config.toml"),
-            "[build]\nrustflags = [\"-C\", \"debuginfo=1\"]\n",
-        )
-        .unwrap();
-        let manifest = dir.join("Cargo.toml");
-        std::fs::write(&manifest, "").unwrap();
-
+    fn linker_in_rustflags_keys_host_and_cross_builds() {
         let host = "x86_64-unknown-linux-gnu";
         let tc = Toolchain {
             rustc: PathBuf::from("rustc"),
@@ -2860,7 +2860,7 @@ mod tests {
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
             "/wrap/cc".into(),
         )];
-        linker_in_rustflags(&tc, &[target], &[], Some(&manifest), &mut env).unwrap();
+        linker_in_rustflags(&tc, &[target], &[], false, &mut env).unwrap();
         assert!(
             !env.iter()
                 .any(|(k, _)| k == "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER")
@@ -2871,22 +2871,19 @@ mod tests {
             .unwrap();
         let parts: Vec<&str> = rf.split('\x1f').collect();
         assert_eq!(parts[0], "-Clinker=/wrap/cc");
-        // If RUSTFLAGS/CARGO_ENCODED_RUSTFLAGS isn't overriding .cargo/config.toml
-        // in the test environment, the manifest dir's rustflags follow.
-        if std::env::var_os("CARGO_ENCODED_RUSTFLAGS").is_none()
-            && std::env::var_os("RUSTFLAGS").is_none()
-        {
-            assert!(parts.contains(&"-C") && parts.contains(&"debuginfo=1"));
-        }
         // Cross builds also need the wrapper path in the OUT_DIR fingerprint.
         let cross = Target::parse("aarch64-unknown-linux-gnu").unwrap();
         let mut env = vec![(
             "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER".into(),
             "/cross/cc".into(),
         )];
-        linker_in_rustflags(&tc, &[cross], &[], Some(&manifest), &mut env).unwrap();
+        linker_in_rustflags(&tc, &[cross], &[], true, &mut env).unwrap();
         assert!(env.iter().any(|(k, v)| k == "CARGO_ENCODED_RUSTFLAGS" && v.starts_with("-Clinker=/cross/cc")));
-        std::fs::remove_dir_all(dir).unwrap();
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "CARGO_ENCODED_RUSTDOCFLAGS"
+                    && v.starts_with("-Clinker=/cross/cc"))
+        );
     }
 
     #[test]

@@ -107,9 +107,10 @@ artifact whenever you alternate between the host triple and another target.
 When `cargo portable <cmd>` builds a single target (with no `--config`
 CLI flags), `linker_in_rustflags` in
 [`crates/cargo-portable/src/main.rs`](crates/cargo-portable/src/main.rs)
-reads the user's effective rustflags with `cargo-config2` (from
-`--manifest-path`'s parent directory or `cwd`) and passes `-Clinker=<wrapper>`
-ahead of them in `CARGO_ENCODED_RUSTFLAGS`. With `--target`, rustflags apply
+reads the user's effective rustflags from the invocation directory with
+`cargo-config2` and passes `-Clinker=<wrapper>` ahead of them in
+`CARGO_ENCODED_RUSTFLAGS`. Tests also pass the linker and sysroot to rustdoc
+alongside the user's rustdoc flags. With `--target`, rustflags apply
 only to target artifacts, so host artifacts stay cached. Cargo also gives
 each set of rustflags its own build script output directory, keeping CMake
 from reusing another compiler's configuration.
