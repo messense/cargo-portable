@@ -347,6 +347,16 @@ fn build_gcc_s(
             ("__deregister_frame_info_bases", "GCC_3.0"),
         ]);
     }
+    gcc_stub(tc, target, work, out, &symbols)
+}
+
+pub(crate) fn gcc_stub(
+    tc: &Toolchain,
+    target: &Target,
+    work: &Path,
+    out: &Path,
+    symbols: &[(&str, &str)],
+) -> Result<()> {
     let mut s = String::from(".text\n");
     let mut versions = BTreeSet::new();
     for (n, v) in symbols {
@@ -430,8 +440,18 @@ pub unsafe extern "C" fn __libc_csu_init(c: i32, v: *const *const u8, e: *const 
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
     fs::copy(obj, out.join("Scrt1.o"))?;
 
-    let word = if arch.ptr64 { ".quad" } else { ".long" };
-    let size = if arch.ptr64 { 8 } else { 4 };
+    crtbegin(tc, target, work, out, arch.ptr64)
+}
+
+pub(crate) fn crtbegin(
+    tc: &Toolchain,
+    target: &Target,
+    work: &Path,
+    out: &Path,
+    ptr64: bool,
+) -> Result<()> {
+    let word = if ptr64 { ".quad" } else { ".long" };
+    let size = if ptr64 { 8 } else { 4 };
     let dso = format!(
         ".data\n.balign {size}\n.globl __dso_handle\n.hidden __dso_handle\n.type __dso_handle, %object\n.size __dso_handle, {size}\n__dso_handle: {word} __dso_handle\n.section .note.GNU-stack,\"\",%progbits\n"
     );
@@ -527,7 +547,7 @@ unsafe extern "C" {
     let a = target.arch();
     if matches!(a, "x86_64" | "i686" | "i586") {
         sources.insert("cpu_model".into(), include_str!("rt/cpu_model.rs").into());
-    } else if a == "aarch64" || a.starts_with("arm") || a.starts_with("thumb") {
+    } else if a.starts_with("aarch64") || a.starts_with("arm") || a.starts_with("thumb") {
         sources.insert(
             "clear_cache".into(),
             include_str!("rt/clear_cache.rs").into(),

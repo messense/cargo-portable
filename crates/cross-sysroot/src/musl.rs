@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use object::{Object as _, ObjectSymbol as _, SymbolFlags, SymbolKind};
@@ -37,6 +38,13 @@ fn arch_names(target: &Target) -> Result<(&'static str, &'static str)> {
     Ok(match a {
         "x86_64" => ("x86_64", "x86_64"),
         "aarch64" => ("aarch64", "aarch64"),
+        "aarch64_be" => ("aarch64_be", "aarch64_be"),
+        "mips" => ("mips-sf", "mips-sf"),
+        "mipsel" => ("mipsel-sf", "mipsel-sf"),
+        "mips64" if target.triple == "mips64-openwrt-linux-musl" => ("mips64-sf", "mips64-sf"),
+        "mips64" => ("mips64", "mips64"),
+        "mips64el" => ("mips64el", "mips64el"),
+        "riscv32gc" => ("riscv32", "riscv32"),
         "i686" | "i586" => ("i386", "x86"),
         "powerpc64le" => ("powerpc64le", "ppc64le"),
         // No big-endian Alpine port. Use the musllinux spelling; upstream
@@ -88,7 +96,7 @@ fn build_nonshared(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> 
         members.push((format!("{name}.o"), fs::read(&obj)?));
         Ok(())
     };
-    if arm || x86 {
+    if arm || x86 || matches!(target.arch(), "mips" | "mipsel" | "riscv32gc") {
         add("atomic", ATOMIC_RT)?;
     }
     if arm {
@@ -103,12 +111,73 @@ fn build_nonshared(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> 
     ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
 }
 
+// build-std supplies Rust libraries but none of rustup's self-contained
+// native objects. Build musl's archive and startup files with the same ABI
+// as native dependencies, then generate the usual libc stub from the archive.
+fn source_runtime(target: &Target, out: &Path) -> Result<()> {
+    let runtime = crate::cache::entry(&format!("musl-runtime/1.2.5-{}", target.triple), |dir| {
+        let source = crate::cache::entry("sources/musl-1.2.5", |dir| {
+            let (_, bytes) = crate::download::fetch_any_verified(
+                &[
+                    "https://musl.libc.org/releases/musl-1.2.5.tar.gz".into(),
+                    "https://sources.buildroot.net/musl/musl-1.2.5.tar.gz".into(),
+                ],
+                Some("a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"),
+            )?;
+            fs::write(dir.join("musl.tar.gz"), bytes)?;
+            Ok(())
+        })?;
+        let archive = fs::File::open(source.join("musl.tar.gz"))?;
+        tar::Archive::new(flate2::read::GzDecoder::new(archive)).unpack(dir)?;
+        let src = dir.join("musl-1.2.5");
+        let clang = crate::clang::find(target)?;
+        let cc = format!(
+            "{} --target={} {}",
+            clang.exe.display(),
+            target.clang_triple(),
+            crate::clang::linux_abi_flags(target).join(" ")
+        );
+        run(Command::new("sh")
+            .current_dir(&src)
+            .args(["./configure", "--disable-shared"])
+            .arg(format!("--target={}", target.clang_triple()))
+            .env("CC", cc)
+            .env("AR", "ar")
+            .env("RANLIB", "ranlib"))?;
+        run(Command::new("make").current_dir(&src).args([
+            "-s",
+            "-j4",
+            "lib/libc.a",
+            "lib/crt1.o",
+            "lib/Scrt1.o",
+            "lib/rcrt1.o",
+            "lib/crti.o",
+            "lib/crtn.o",
+        ]))?;
+        fs::rename(src.join("lib"), dir.join("lib"))?;
+        fs::remove_dir_all(src)?;
+        Ok(())
+    })?;
+    for file in fs::read_dir(runtime.join("lib"))? {
+        let file = file?;
+        fs::copy(file.path(), out.join(file.file_name()))?;
+    }
+    Ok(())
+}
+
 /// A stub `libc.so` exporting every function and object rustup's `libc.a`
 /// defines with default visibility (musl hides its internals).
 fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Result<()> {
-    let libc_a = tc
+    let mut libc_a = tc
         .target_libdir(&target.triple)
         .join("self-contained/libc.a");
+    if tc.target_root.is_some() {
+        source_runtime(target, out)?;
+        libc_a = out.join("libc.a");
+        glibc::gcc_stub(tc, target, work, out, crate::target::GCC_S)?;
+        let ptr64 = !matches!(target.arch(), "mips" | "mipsel" | "riscv32gc");
+        glibc::crtbegin(tc, target, work, out, ptr64)?;
+    }
     // name -> (is a function, size, weak); a strong definition wins.
     let mut syms: BTreeMap<String, (bool, u64, bool)> = BTreeMap::new();
     for (member, data) in

@@ -513,6 +513,12 @@ impl Setup {
             }
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
             let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
+            if sysroot.rust_sysroot != tc.sysroot {
+                env.push((
+                    format!("CARGO_TARGET_{upper}_RUSTFLAGS"),
+                    format!("--sysroot={}", sysroot.rust_sysroot.display()),
+                ));
+            }
             let lower = t.triple.replace('-', "_");
             let sysroot_root = config.sdkroot.as_deref().or(sysroot.dir.as_deref());
             let cmake = dir.join("toolchain.cmake");
@@ -806,6 +812,7 @@ fn write_cmake_toolchain(
     native_prefix: Option<&Path>,
 ) -> Result<()> {
     let elf_processor = match target.arch() {
+        "riscv32gc" => "riscv32",
         "riscv64gc" | "riscv64a23" => "riscv64",
         "powerpc64le" => "ppc64le",
         a if a.starts_with("armv7") => "armv7l",

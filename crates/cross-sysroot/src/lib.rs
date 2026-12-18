@@ -68,6 +68,8 @@ pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
 #[derive(Clone, Debug)]
 pub struct Sysroot {
     pub target: Target,
+    /// Root containing the target Rust libraries, including source builds.
+    pub rust_sysroot: PathBuf,
     /// Directory the linker searches (`-L`), or the SDK root on macOS.
     /// `None` for WASI. On musl it holds only what rustup's self-contained
     /// files lack (see [`musl`]).
@@ -76,7 +78,16 @@ pub struct Sysroot {
 
 /// Prepare (or reuse from the cache) the sysroot for `target`.
 pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
-    tc.check_target_installed(&target.triple)?;
+    let local;
+    let tc = if tc.needs_build_std(target)? {
+        local = Toolchain {
+            target_root: Some(tc.build_std(&target.triple)?),
+            ..tc.clone()
+        };
+        &local
+    } else {
+        tc
+    };
     let dir = match target.libc {
         Libc::Glibc(v) => {
             let key = format!(
@@ -148,6 +159,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     };
     Ok(Sysroot {
         target: target.clone(),
+        rust_sysroot: tc.target_root.as_ref().unwrap_or(&tc.sysroot).clone(),
         dir,
     })
 }

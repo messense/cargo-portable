@@ -319,18 +319,31 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
         }
         if let Ok(tc) = &tc {
             let lib = tc.target_libdir(&t.triple);
-            let installed = tc.check_target_installed(&t.triple).and_then(|()| {
-                if matches!(t.libc, Libc::Musl | Libc::Wasi) {
+            let installed = tc.needs_build_std(t).and_then(|source| {
+                if source && t.libc == Libc::Musl {
+                    for tool in ["sh", "make", "ar", "ranlib"] {
+                        ensure!(
+                            toolchain::which(tool).is_some(),
+                            "building musl requires {tool}"
+                        );
+                    }
+                    clang::find_read_only(t, |_| {})?;
+                } else if matches!(t.libc, Libc::Musl | Libc::Wasi) {
                     ensure!(
                         lib.join("self-contained/libc.a").is_file(),
                         "missing self-contained/libc.a; reinstall the {} Rust target",
                         t.triple
                     );
                 }
-                Ok(())
+                Ok(source)
             });
             match installed {
-                Ok(()) => report.add(
+                Ok(true) => report.add(
+                    "ok",
+                    "rust-std",
+                    "No prebuilt std; using nightly build-std with rust-src",
+                ),
+                Ok(false) => report.add(
                     "ok",
                     "rust-std",
                     format!("Rust standard library: {}", lib.display()),

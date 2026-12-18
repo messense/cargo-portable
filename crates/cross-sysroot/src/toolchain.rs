@@ -2,6 +2,7 @@
 //! target, and `rust-lld` as the linker.
 
 use std::borrow::Cow;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,6 +13,8 @@ pub struct Toolchain {
     pub rustc: PathBuf,
     /// `rustc --print sysroot`.
     pub sysroot: PathBuf,
+    /// Private rustlib when the target needs build-std. Host tools stay in sysroot.
+    pub target_root: Option<PathBuf>,
     /// The host triple rustc runs on.
     pub host: String,
     /// `1.100.1`, `1.101.0-beta.3` or `1.102.0-nightly`.
@@ -116,6 +119,7 @@ impl Toolchain {
             tc: Cow::Owned(Self {
                 rustc,
                 sysroot,
+                target_root: None,
                 host,
                 release,
                 commit_date,
@@ -140,7 +144,134 @@ impl Toolchain {
 
     /// The target's standard library directory (`lib/rustlib/<target>/lib`).
     pub fn target_libdir(&self, triple: &str) -> PathBuf {
-        self.sysroot.join("lib/rustlib").join(triple).join("lib")
+        self.target_root
+            .as_ref()
+            .unwrap_or(&self.sysroot)
+            .join("lib/rustlib")
+            .join(triple)
+            .join("lib")
+    }
+
+    /// Check the active distribution without installing components or writing
+    /// to the cache. A missing installed component is not a tier-three target.
+    pub fn needs_build_std(&self, target: &crate::Target) -> Result<bool> {
+        let triple = &target.triple;
+        if self.target_libdir(triple).is_dir() {
+            return Ok(false);
+        }
+        let rustlib = self.sysroot.join("lib/rustlib");
+        if !matches!(target.libc, crate::Libc::Glibc(_) | crate::Libc::Musl)
+            || !crate::Target::supported_triples().any(|t| t == triple)
+        {
+            return self.check_target_installed(triple).map(|()| false);
+        }
+        // Consult the selected toolchain, not rustup's default channel. A
+        // custom compiler without distribution metadata can still build std.
+        let manifest = rustlib.join("multirust-channel-manifest.toml");
+        if manifest.is_file() {
+            let dist: toml::Table = toml::from_str(&fs::read_to_string(&manifest)?)?;
+            let targets = dist
+                .get("pkg")
+                .and_then(|p| p.get("rust-std"))
+                .and_then(|p| p.get("target"))
+                .context("missing rust-std targets in rustup channel manifest")?;
+            if targets
+                .get(triple.as_str())
+                .and_then(|t| t.get("available"))
+                .and_then(toml::Value::as_bool)
+                == Some(true)
+            {
+                return self.check_target_installed(triple).map(|()| false);
+            }
+        }
+        let targets = output(
+            Command::new(&self.rustc)
+                .env("RUSTUP_AUTO_INSTALL", "0")
+                .arg("--print=target-list"),
+        )?;
+        anyhow::ensure!(
+            targets.lines().any(|t| t == triple),
+            "rustc {} does not recognize `{triple}`",
+            self.release
+        );
+        anyhow::ensure!(
+            self.release.contains("nightly"),
+            "no prebuilt std for `{triple}`; build-std requires nightly: rustup toolchain install nightly --component rust-src; use cargo +nightly portable"
+        );
+        anyhow::ensure!(
+            rustlib.join("src/rust/library/Cargo.lock").is_file(),
+            "build-std for `{triple}` needs rust-src; run `rustup component add rust-src --toolchain {}`",
+            self.sysroot
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        );
+        Ok(true)
+    }
+
+    /// Sysroot generation itself needs core before the user's Cargo can run.
+    pub(crate) fn build_std(&self, triple: &str) -> Result<PathBuf> {
+        let id = crate::cache::hash(output(Command::new(&self.rustc).arg("-vV"))?.as_bytes());
+        crate::cache::entry(&format!("rust-std/{triple}-{id}-v2"), |out| {
+            eprintln!("cargo-portable: building std for {triple}");
+            let work = out.join("work");
+            fs::create_dir(&work)?;
+            fs::write(
+                work.join("Cargo.toml"),
+                "[workspace]\n[package]\nname='portable_std'\nversion='0.0.0'\nedition='2021'\n[lib]\npath='lib.rs'\n[profile.dev]\ndebug=0\n",
+            )?;
+            fs::write(work.join("lib.rs"), "")?;
+            // LLVM's MIPS32r6 backend traps emitting unoptimized core.
+            let opt = if triple.starts_with("mipsisa32r6") {
+                "1"
+            } else {
+                "0"
+            };
+            let messages = output(
+                Command::new(
+                    self.sysroot
+                        .join("bin")
+                        .join(format!("cargo{}", std::env::consts::EXE_SUFFIX)),
+                )
+                .current_dir(&work)
+                .env("RUSTC", &self.rustc)
+                .env("CARGO_PROFILE_DEV_OPT_LEVEL", opt)
+                .env("CARGO_ENCODED_RUSTFLAGS", "")
+                .env("CARGO_BUILD_BUILD_DIR", work.join("target"))
+                .args([
+                    "build",
+                    "--lib",
+                    "-Zbuild-std=std,panic_abort,test",
+                    "--message-format=json-render-diagnostics",
+                    "--target",
+                    triple,
+                    "--target-dir",
+                    "target",
+                ]),
+            )?;
+            let lib = out.join("lib/rustlib").join(triple).join("lib");
+            fs::create_dir_all(&lib)?;
+            // Cargo's output layout varies across nightlies. Use the reported
+            // artifacts, including split metadata required by newer rustc.
+            for line in messages.lines() {
+                let msg: serde_json::Value = serde_json::from_str(line)?;
+                if msg["target"]["name"] == "portable_std" {
+                    continue;
+                }
+                if let Some(files) = msg["filenames"].as_array() {
+                    for path in files.iter().filter_map(|v| v.as_str()).map(Path::new) {
+                        if path
+                            .extension()
+                            .is_some_and(|e| e == "rlib" || e == "rmeta")
+                        {
+                            fs::copy(path, lib.join(path.file_name().unwrap()))?;
+                        }
+                    }
+                }
+            }
+            fs::remove_dir_all(work)?;
+            Ok(())
+        })
     }
 
     /// Check that `rustup target add <triple>` has been run.
@@ -160,9 +291,16 @@ impl Toolchain {
     /// full assembler for every architecture Rust supports.
     pub fn compile_obj(&self, triple: &str, src: &str, dir: &Path, name: &str) -> Result<PathBuf> {
         let rs = dir.join(format!("{name}.rs"));
+        let mut cmd = Command::new(&self.rustc);
+        if triple.starts_with("mips") {
+            cmd.arg("-Zcrate-attr=feature(asm_experimental_arch)");
+        }
         std::fs::write(&rs, src)?;
         let obj = dir.join(format!("{name}.o"));
-        run(Command::new(&self.rustc)
+        if let Some(root) = &self.target_root {
+            cmd.arg("--sysroot").arg(root);
+        }
+        run(cmd
             .args([
                 "--crate-type=lib",
                 "--emit=obj",

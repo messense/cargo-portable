@@ -231,7 +231,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         "mold" => (Linker::Mold(requested), None),
         "wild" => {
             let emulation = match target.arch() {
-                "x86_64" => "elf_x86_64",
+                "x86_64" if !target.triple.ends_with("gnux32") => "elf_x86_64",
                 "aarch64" => "aarch64linux",
                 "riscv64gc" => "elf64lriscv",
                 "loongarch64" => "elf64loongarch",
@@ -499,14 +499,19 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                         | "-latomic"
                 )
             });
-            // rustup's self-contained musl: crt objects, libc.a, libunwind.a.
-            let sc = env.rust_libdir.join("self-contained");
+            // Source-built musl has its own crt and links the system libgcc_s
+            // dynamically. Only rustup ships a static LLVM unwinder.
+            let source = env.sysroot.filter(|sr| sr.join("libc.a").is_file());
+            let sc = source
+                .map(Path::to_owned)
+                .unwrap_or_else(|| env.rust_libdir.join("self-contained"));
             // Link against the sysroot's stub libc.so for a shared object,
             // which must not carry its own libc.a, or when the shared unwinder
             // is asked for, as rustc does with `-C target-feature=-crt-static`.
             // Other links stay static.
-            let dynamic =
-                !is_static && !relocatable && (shared || user.iter().any(|a| a == "-lgcc_s"));
+            let dynamic = !is_static
+                && !relocatable
+                && (shared || source.is_some() || user.iter().any(|a| a == "-lgcc_s"));
             let mut pie = pie;
             if dynamic {
                 let sr = env
@@ -528,13 +533,15 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             // Both rustc's dynamic links and native crates such as snmalloc-sys
             // on static musl ask for GCC's unwinder. rustup ships LLVM's
             // static libunwind instead, so dynamic outputs need only libc.
-            for a in user.iter_mut().filter(|a| *a == "-lgcc_s") {
-                *a = path(sc.join("libunwind.a"));
+            if source.is_none() {
+                for a in user.iter_mut().filter(|a| *a == "-lgcc_s") {
+                    *a = path(sc.join("libunwind.a"));
+                }
             }
             // A native -L directory can shadow rustc's -lunwind with an
             // archive that lacks the _Unwind_* ABI. Keep the requested
             // library first and resolve any remaining symbols from rustup.
-            if is_static && user.iter().any(|a| a == "-lunwind") {
+            if source.is_none() && is_static && user.iter().any(|a| a == "-lunwind") {
                 tail.push(path(sc.join("libunwind.a")));
             }
             if start || libs {
@@ -568,8 +575,12 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                     })));
                 }
                 out.push(path(sc.join("crti.o")));
-                out.push(path(sc.join(format!("crtbegin{s}.o"))));
-                tail.push(path(sc.join(format!("crtend{s}.o"))));
+                if source.is_some() {
+                    out.push(path(sc.join("crtbeginS.o")));
+                } else {
+                    out.push(path(sc.join(format!("crtbegin{s}.o"))));
+                    tail.push(path(sc.join(format!("crtend{s}.o"))));
+                }
                 tail.push(path(sc.join("crtn.o")));
             }
         }
@@ -643,11 +654,16 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     {
         out.push("--eh-frame-hdr".into());
     }
-    if matches!(env.target.arch(), "riscv64gc" | "riscv64a23")
+    if matches!(env.target.arch(), "riscv32gc" | "riscv64gc" | "riscv64a23")
         && !relocatable
         && !user.iter().any(|a| a.contains("target-abi"))
     {
-        out.push("--plugin-opt=-target-abi=lp64d".into());
+        let abi = if env.target.arch() == "riscv32gc" {
+            "ilp32d"
+        } else {
+            "lp64d"
+        };
+        out.push(format!("--plugin-opt=-target-abi={abi}"));
     }
     out.extend(
         env.extra_lib_dirs

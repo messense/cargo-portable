@@ -45,7 +45,9 @@ run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
   QEMU needs a real --runtime for glibc, not the generated link stubs.
   Existing Cargo runners take precedence.
 
-targets: <arch>-unknown-linux-gnu[.<glibc version>], <arch>-unknown-linux-musl,
+targets: <arch>-unknown-linux-gnu*[.<glibc version>], <arch>-unknown-linux-musl*,
+         mips64-openwrt-linux-musl (use cargo +nightly portable with rust-src
+         for Linux targets without prebuilt Rust standard libraries),
          {aarch64,x86_64,i686}-linux-android.<minSdk>, armv7-linux-androideabi.<minSdk>
          (Rust and C JNI cdylibs; set ANDROID_NDK_HOME to NDK r28 or newer),
          <arch>-unknown-freebsd[.<release>], x86_64-unknown-netbsd[.<release>],
@@ -1940,11 +1942,17 @@ fn linker_in_rustflags(
             t.triple.to_uppercase().replace(['-', '.'], "_")
         );
         let key = format!("{prefix}_LINKER");
+        let target_key = format!("{prefix}_RUSTFLAGS");
+        let sysroot = env
+            .iter()
+            .find(|(k, _)| *k == target_key)
+            .map(|(_, v)| v.clone());
         let Some((name, linker)) = env.iter_mut().find(|(k, _)| *k == key) else {
             continue;
         };
         let user = config.rustflags(t.triple.as_str())?.unwrap_or_default();
         let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
+        flags.flags.extend(sysroot);
         if !multi {
             flags.flags.extend(user.flags);
             *name = "CARGO_ENCODED_RUSTFLAGS".into();
@@ -1959,7 +1967,6 @@ fn linker_in_rustflags(
         {
             continue;
         }
-        let target_key = format!("{prefix}_RUSTFLAGS");
         if user.flags.is_empty() {
             flags.flags.extend_from_slice(&build_flags.flags);
         } else if let Ok(existing) = std::env::var(&target_key) {
@@ -2822,6 +2829,7 @@ mod tests {
         let tc = Toolchain {
             rustc: PathBuf::from("rustc"),
             sysroot: PathBuf::from("/rust"),
+            target_root: None,
             host: host.into(),
             release: "1.100.0".into(),
             commit_date: None,

@@ -7,10 +7,15 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 | Targets | Default baseline | Notes |
 | --- | --- | --- |
 | `x86_64-unknown-linux-gnu[.<glibc>]`, `aarch64-unknown-linux-gnu[.<glibc>]`, `{armv7,arm,thumbv7neon}-unknown-linux-gnueabihf[.<glibc>]`, `{armv7,arm,armv5te}-unknown-linux-gnueabi[.<glibc>]`, `{i686,i586}-unknown-linux-gnu[.<glibc>]`, `powerpc64le-unknown-linux-gnu[.<glibc>]`, `s390x-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.44. Links glibc dynamically. |
+| `x86_64-unknown-linux-gnux32` | glibc 2.17 | x86-64 instructions with 32-bit pointers. Requires an x32-enabled kernel and runtime. |
+| `{aarch64_be,mips,mipsel}-unknown-linux-gnu`, `{mips64,mips64el}-unknown-linux-gnuabi64` | glibc 2.17 | [Source-built std](#linux-targets-without-prebuilt-std). MIPS uses hard float, O32 or N64. |
+| `{mipsisa32r6,mipsisa32r6el}-unknown-linux-gnu`, `{mipsisa64r6,mipsisa64r6el}-unknown-linux-gnuabi64` | glibc 2.23 | Source-built std. Use a Release 6 CPU and NaN-2008 runtime. |
+| `riscv32gc-unknown-linux-gnu` | glibc 2.33 | Source-built std, RV32GC with ILP32D. |
 | `riscv64gc-unknown-linux-gnu[.<glibc>]` | glibc 2.29 | Supports glibc 2.29 to 2.44. |
 | `riscv64a23-unknown-linux-gnu[.<glibc>]` | glibc 2.39 | Supports glibc 2.39 to 2.44. Requires an [RVA23-capable CPU](https://doc.rust-lang.org/rustc/platform-support/riscv64a23-unknown-linux-gnu.html). For QEMU, use `QEMU_CPU=rva23u64` with a version that supports this profile. |
 | `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.36 | Supports glibc 2.36 to 2.44. |
-| `{x86_64,aarch64,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv7}-unknown-linux-musleabihf` | Static musl | Static linking via rustup's self-contained musl; `cdylib` and `-C target-feature=-crt-static` binaries link dynamically. |
+| `{x86_64,aarch64,i586,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv5te,armv7}-unknown-linux-musleabi`, `{arm,armv7}-unknown-linux-musleabihf` | Static musl | Static linking via rustup's self-contained musl; `cdylib` and `-C target-feature=-crt-static` binaries link dynamically. |
+| `{aarch64_be,mips,mipsel,riscv32gc,s390x}-unknown-linux-musl`, `{mips64,mips64el}-unknown-linux-muslabi64`, `mips64-openwrt-linux-musl` | Dynamic musl | [Source-built std](#linux-targets-without-prebuilt-std). MIPS32 and OpenWrt use soft float. The other MIPS64 targets use hard float. |
 | `{riscv64gc,loongarch64,powerpc64}-unknown-linux-musl` | Dynamic musl | Rust executables and `cdylib` link dynamically by default. Use `-C target-feature=+crt-static` for static executables. |
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
@@ -24,13 +29,27 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 | Supports NetBSD 10.1 or later. |
 | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip1-threads` | WASI | C and C++ (`-fno-exceptions`; single-threaded for `wasip1`/`wasip2`, threaded for `wasip1-threads`). Older Apple Clang lacks the `wasm32` target; use Homebrew LLVM or `zig` on macOS. |
 
+## Linux targets without prebuilt std
+
+If rustup distributes the target for your toolchain, install it with `rustup target add <triple>`. A missing prebuilt component never triggers a source build. For a supported Linux target that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
+
+```sh
+rustup toolchain install nightly --component rust-src
+cargo +nightly portable doctor --target mips64-openwrt-linux-musl
+cargo +nightly portable build --target mips64-openwrt-linux-musl
+```
+
+`doctor` checks prerequisites without building. On first use, cargo-portable runs Cargo's `-Zbuild-std` in a private workspace and caches the Rust libraries by compiler and target. It leaves rustup's installation unchanged. The initial build needs access to Cargo dependencies.
+
+For these musl targets, install Clang, a POSIX shell, GNU Make, `ar` and `ranlib` even for pure Rust projects. cargo-portable downloads and verifies musl 1.2.5, builds its startup files and generates link stubs. Deploy with the matching musl loader and `libgcc_s.so.1`. These targets lack rustup's static unwinder, so use dynamic linking. For MIPS Release 6 under QEMU, set `QEMU_CPU=mips32r6-generic` or `QEMU_CPU=I6400` for 32 or 64 bits respectively.
+
 ## Dynamic musl targets
 
-Rust and native C dependencies use LP64D on RISC-V and LoongArch, and big-endian ELFv2 on `powerpc64`. Use matching native libraries. Neither little-endian `powerpc64le` nor big-endian ELFv1 objects are compatible with `powerpc64-unknown-linux-musl`.
+Rust and native C dependencies use ILP32D on RV32GC, LP64D on RV64GC and LoongArch, and big-endian ELFv2 on `powerpc64`. Use matching native libraries. Neither little-endian `powerpc64le` nor big-endian ELFv1 objects are compatible with `powerpc64-unknown-linux-musl`.
 
 For [QEMU runs](../guides/building.md), pass `--runtime` a real musl root. Alpine's `riscv64` and `loongarch64` roots supply the corresponding loaders. Alpine only ships little-endian PowerPC64. For `qemu-ppc64`, use a big-endian musl root containing `/lib/ld-musl-powerpc64.so.1`. Upstream musl resolves the `libc.musl-ppc64.so.1` dependency to the loader itself, so no separate file with that name is needed.
 
-For a standalone executable, skip the runtime by linking statically:
+For a target with rustup's self-contained musl, skip the runtime by linking statically:
 
 ```sh
 RUSTFLAGS='-C target-feature=+crt-static' cargo portable run --target powerpc64-unknown-linux-musl --runner qemu

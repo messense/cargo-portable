@@ -238,7 +238,7 @@ fn target_flags_for(
         _ => None,
     };
     let vfs_overlay = match target.libc {
-        Libc::Glibc(v) => glibc_vfs_overlay(&libc, v)?,
+        Libc::Glibc(v) => glibc_vfs_overlay(&libc, v, target.arch())?,
         _ if cfg!(windows) => None,
         Libc::Mingw => windows_vfs_overlay(&libc)?,
         Libc::Msvc => {
@@ -642,6 +642,8 @@ fn find_system(target: &Target) -> Result<Clang> {
 fn glibc_arch(arch: &str) -> &str {
     match arch {
         "x86_64" | "i686" | "i586" => "x86",
+        "aarch64_be" => "aarch64",
+        a if a.starts_with("mips") => "mips",
         a if a.starts_with("arm") || a.starts_with("thumb") => "arm",
         a if a.starts_with("riscv") => "riscv",
         "powerpc64le" | "powerpc64" | "powerpc" => "powerpc",
@@ -655,6 +657,10 @@ fn musl_arch(arch: &str) -> &str {
         "i686" | "i586" => "x86",
         a if a.starts_with("arm") || a.starts_with("thumb") => "arm",
         "powerpc64le" => "powerpc64",
+        "aarch64_be" => "aarch64",
+        "mipsel" => "mips",
+        "mips64el" => "mips64",
+        "riscv32gc" => "riscv32",
         "riscv64gc" => "riscv64",
         a => a,
     }
@@ -818,14 +824,31 @@ fn darwin_shims() -> Result<PathBuf> {
 
 /// The pack guards these headers with #error, but __has_include only checks
 /// whether a file exists. Redirect unavailable headers to a missing file in
-/// the overlay directory so different pins can share the unmodified pack.
-fn glibc_vfs_overlay(pack: &Path, version: crate::GlibcVersion) -> Result<Option<PathBuf>> {
+/// the pack so different pins can share the unmodified headers.
+fn glibc_vfs_overlay(
+    pack: &Path,
+    version: crate::GlibcVersion,
+    arch: &str,
+) -> Result<Option<PathBuf>> {
     let inc = pack.join("include/generic-glibc");
     let mut roots = Vec::new();
+    // Zig omits the NaN-2008 variants. The list of unimplemented libc
+    // functions depends on the ABI, not the floating-point encoding.
+    if arch.starts_with("mipsisa") {
+        let abi = if arch.starts_with("mipsisa64") {
+            "n64"
+        } else {
+            "o32"
+        };
+        roots.push(serde_json::json!({
+            "type": "file", "name": inc.join(format!("gnu/stubs-{abi}_hard_2008.h")),
+            "external-contents": inc.join(format!("gnu/stubs-{abi}_hard.h"))
+        }));
+    }
     for (minor, header) in [(28, "threads.h"), (32, "sys/single_threaded.h")] {
         if version < crate::GlibcVersion::new(2, minor, 0) {
             roots.push(serde_json::json!({
-                "type": "file", "name": inc.join(header), "external-contents": "missing"
+                "type": "file", "name": inc.join(header), "external-contents": inc.join(".missing")
             }));
         }
     }
@@ -833,7 +856,7 @@ fn glibc_vfs_overlay(pack: &Path, version: crate::GlibcVersion) -> Result<Option
         return Ok(None);
     }
     let json = serde_json::to_vec(&serde_json::json!({
-        "version": 0, "overlay-relative": true, "roots": roots
+        "version": 0, "roots": roots
     }))?;
     let key = format!("glibc/vfs-{}", cache::hash(&json));
     let dir = cache::entry(&key, |out| Ok(std::fs::write(out.join("vfs.json"), json)?))?;
@@ -1037,6 +1060,7 @@ fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<Stri
             sdk.join("usr/include").display().to_string(),
         ]);
     }
+    f.extend(linux_abi_flags(target).iter().map(|s| s.to_string()));
     if matches!(target.arch(), "riscv64gc" | "riscv64a23") {
         let march = if target.arch() == "riscv64a23" {
             "rva23u64"
@@ -1097,6 +1121,21 @@ fn version_supports_no_default_config(line: &str) -> bool {
         Some((true, major)) => major >= 15,
         Some((false, major)) => major >= 16,
         None => false,
+    }
+}
+
+pub(crate) fn linux_abi_flags(target: &Target) -> &'static [&'static str] {
+    match target.arch() {
+        "mipsisa32r6" | "mipsisa32r6el" => &["-march=mips32r6", "-mnan=2008"],
+        "mipsisa64r6" | "mipsisa64r6el" => &["-march=mips64r6", "-mnan=2008"],
+        "mips" | "mipsel" if target.libc == Libc::Musl => &["-march=mips32r2", "-msoft-float"],
+        "mips" | "mipsel" => &["-march=mips32r2", "-mfpxx"],
+        "mips64" if target.triple == "mips64-openwrt-linux-musl" => {
+            &["-march=mips64r2", "-msoft-float"]
+        }
+        "mips64" | "mips64el" => &["-march=mips64r2"],
+        "riscv32gc" => &["-march=rv32gc", "-mabi=ilp32d"],
+        _ => &[],
     }
 }
 

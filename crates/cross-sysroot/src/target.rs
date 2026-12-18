@@ -395,37 +395,204 @@ const RISCV64GC: GnuArch = GnuArch {
     min_glibc: GlibcVersion::new(2, 29, 0),
 };
 
+// At process entry $25 is unspecified. Recover the GOT from a local
+// branch-and-link, preserving the loader's finalizer in $2.
+const MIPS: GnuArch = GnuArch {
+    rust: &["mips-unknown-linux-gnu"],
+    abilists: "mips-linux-gnueabihf",
+    ldso: "/lib/ld.so.1",
+    ptr64: false,
+    stat_ver: 3,
+    mknod_ver: 1,
+    start: r#"
+.text
+.set noreorder
+.globl __start
+.globl _start
+__start:
+_start:
+    bal 1f
+    nop
+1:  .cpload $31
+    lw $4, %got(main)($gp)
+    lw $5, 0($sp)
+    addiu $6, $sp, 4
+    INIT_LOAD
+    addiu $sp, $sp, -32
+    sw $zero, 16($sp)
+    sw $2, 20($sp)
+    sw $sp, 24($sp)
+    lw $25, %call16(__libc_start_main)($gp)
+    jalr $25
+    nop
+    break
+"#,
+    init_load: ("lw $7, %got(__libc_csu_init)($gp)", "move $7, $zero"),
+    init_lit: ("", ""),
+    gcc_s: GCC_S,
+    nonshared_asm: &[],
+    min_glibc: GlibcVersion::new(2, 17, 0),
+};
+const MIPS64: GnuArch = GnuArch {
+    rust: &["mips64-unknown-linux-gnuabi64"],
+    abilists: "mips64-linux-gnuabi64",
+    ldso: "/lib64/ld.so.1",
+    ptr64: true,
+    start: r#"
+.text
+.set noreorder
+.globl __start
+.globl _start
+__start:
+_start:
+    bal 1f
+    nop
+1:  lui $gp, %hi(%neg(%gp_rel(1b)))
+    daddu $gp, $gp, $31
+    daddiu $gp, $gp, %lo(%neg(%gp_rel(1b)))
+    ld $4, %got_disp(main)($gp)
+    ld $5, 0($sp)
+    daddiu $6, $sp, 8
+    INIT_LOAD
+    move $8, $zero
+    move $9, $2
+    move $10, $sp
+    ld $25, %call16(__libc_start_main)($gp)
+    jalr $25
+    nop
+    break
+"#,
+    init_load: ("ld $7, %got_disp(__libc_csu_init)($gp)", "move $7, $zero"),
+    ..MIPS
+};
+const MIPS_R6: GnuArch = GnuArch {
+    rust: &["mipsisa32r6-unknown-linux-gnu"],
+    ldso: "/lib/ld-linux-mipsn8.so.1",
+    min_glibc: GlibcVersion::new(2, 23, 0),
+    ..MIPS
+};
+const MIPS64_R6: GnuArch = GnuArch {
+    rust: &["mipsisa64r6-unknown-linux-gnuabi64"],
+    ldso: "/lib64/ld-linux-mipsn8.so.1",
+    min_glibc: GlibcVersion::new(2, 23, 0),
+    ..MIPS64
+};
+const X86_64: GnuArch = GnuArch {
+    rust: &["x86_64-unknown-linux-gnu"],
+    abilists: "x86_64-linux-gnu",
+    ldso: "/lib64/ld-linux-x86-64.so.2",
+    ptr64: true,
+    stat_ver: 1,
+    mknod_ver: 0,
+    start: X86_64_START,
+    init_load: ("lea __libc_csu_init(%rip), %rcx", "xor %ecx, %ecx"),
+    init_lit: ("", ""),
+    gcc_s: GCC_S,
+    nonshared_asm: &[],
+    min_glibc: GlibcVersion::new(2, 17, 0),
+};
+const AARCH64: GnuArch = GnuArch {
+    rust: &["aarch64-unknown-linux-gnu"],
+    abilists: "aarch64-linux-gnu",
+    ldso: "/lib/ld-linux-aarch64.so.1",
+    ptr64: true,
+    stat_ver: 0,
+    mknod_ver: 0,
+    start: AARCH64_START,
+    init_load: (
+        "adrp x3, __libc_csu_init\n    add x3, x3, :lo12:__libc_csu_init",
+        "mov x3, #0",
+    ),
+    init_lit: ("", ""),
+    gcc_s: GCC_S,
+    nonshared_asm: &[],
+    min_glibc: GlibcVersion::new(2, 17, 0),
+};
+
 pub(crate) const GNU_ARCHES: &[GnuArch] = &[
+    X86_64,
     GnuArch {
-        rust: &["x86_64-unknown-linux-gnu"],
-        abilists: "x86_64-linux-gnu",
-        ldso: "/lib64/ld-linux-x86-64.so.2",
-        ptr64: true,
-        stat_ver: 1,
-        mknod_ver: 0,
-        start: X86_64_START,
-        init_load: ("lea __libc_csu_init(%rip), %rcx", "xor %ecx, %ecx"),
-        init_lit: ("", ""),
-        gcc_s: GCC_S,
-        nonshared_asm: &[],
-        min_glibc: GlibcVersion::new(2, 17, 0),
+        rust: &["x86_64-unknown-linux-gnux32"],
+        abilists: "x86_64-linux-gnux32",
+        ldso: "/libx32/ld-linux-x32.so.2",
+        ptr64: false,
+        start: r#"
+.att_syntax prefix
+.text
+.globl _start
+_start:
+    xor %ebp, %ebp
+    mov %edx, %r9d
+    mov (%rsp), %esi
+    lea 4(%rsp), %edx
+    and $-16, %rsp
+    push %rax
+    push %rsp
+    xor %r8d, %r8d
+    INIT_LOAD
+    mov main@GOTPCREL(%rip), %edi
+    call *__libc_start_main@GOTPCREL(%rip)
+    hlt
+"#,
+        ..X86_64
+    },
+    AARCH64,
+    GnuArch {
+        rust: &["aarch64_be-unknown-linux-gnu"],
+        abilists: "aarch64_be-linux-gnu",
+        ldso: "/lib/ld-linux-aarch64_be.so.1",
+        ..AARCH64
+    },
+    MIPS,
+    GnuArch {
+        rust: &["mipsel-unknown-linux-gnu"],
+        abilists: "mipsel-linux-gnueabihf",
+        ..MIPS
+    },
+    MIPS64,
+    GnuArch {
+        rust: &["mips64el-unknown-linux-gnuabi64"],
+        abilists: "mips64el-linux-gnuabi64",
+        ..MIPS64
+    },
+    MIPS_R6,
+    GnuArch {
+        rust: &["mipsisa32r6el-unknown-linux-gnu"],
+        abilists: "mipsel-linux-gnueabihf",
+        ..MIPS_R6
+    },
+    MIPS64_R6,
+    GnuArch {
+        rust: &["mipsisa64r6el-unknown-linux-gnuabi64"],
+        abilists: "mips64el-linux-gnuabi64",
+        ..MIPS64_R6
     },
     GnuArch {
-        rust: &["aarch64-unknown-linux-gnu"],
-        abilists: "aarch64-linux-gnu",
-        ldso: "/lib/ld-linux-aarch64.so.1",
-        ptr64: true,
-        stat_ver: 0,
-        mknod_ver: 0,
-        start: AARCH64_START,
-        init_load: (
-            "adrp x3, __libc_csu_init\n    add x3, x3, :lo12:__libc_csu_init",
-            "mov x3, #0",
-        ),
-        init_lit: ("", ""),
-        gcc_s: GCC_S,
-        nonshared_asm: &[],
-        min_glibc: GlibcVersion::new(2, 17, 0),
+        rust: &["riscv32gc-unknown-linux-gnu"],
+        abilists: "riscv32-linux-gnu",
+        ldso: "/lib/ld-linux-riscv32-ilp32d.so.1",
+        ptr64: false,
+        min_glibc: GlibcVersion::new(2, 33, 0),
+        start: r#"
+.text
+.globl _start
+_start:
+.option push
+.option norelax
+    lla gp, __global_pointer$
+.option pop
+    mv a5, a0
+    lga a0, main
+    lw a1, 0(sp)
+    addi a2, sp, 4
+    andi sp, sp, -16
+    INIT_LOAD
+    li a4, 0
+    mv a6, sp
+    call __libc_start_main@plt
+    ebreak
+"#,
+        ..RISCV64GC
     },
     GnuArch {
         rust: &[
@@ -605,6 +772,18 @@ impl Target {
             .chain([
                 "x86_64-unknown-linux-musl",
                 "aarch64-unknown-linux-musl",
+                "aarch64_be-unknown-linux-musl",
+                "arm-unknown-linux-musleabi",
+                "armv5te-unknown-linux-musleabi",
+                "armv7-unknown-linux-musleabi",
+                "i586-unknown-linux-musl",
+                "mips-unknown-linux-musl",
+                "mipsel-unknown-linux-musl",
+                "mips64-openwrt-linux-musl",
+                "mips64-unknown-linux-muslabi64",
+                "mips64el-unknown-linux-muslabi64",
+                "riscv32gc-unknown-linux-musl",
+                "s390x-unknown-linux-musl",
                 "i686-unknown-linux-musl",
                 "powerpc64le-unknown-linux-musl",
                 "powerpc64-unknown-linux-musl",
@@ -738,6 +917,10 @@ impl Target {
                 self.triple.replacen("riscv64gc-", "riscv64-", 1)
             ),
             // Clang selects the RISC-V profile with -march.
+            _ if self.arch() == "riscv32gc" => self.triple.replacen("riscv32gc-", "riscv32-", 1),
+            _ if self.arch().starts_with("mipsisa") => {
+                self.triple.replace("isa32r6", "").replace("isa64r6", "64")
+            }
             _ if matches!(self.arch(), "riscv64gc" | "riscv64a23") => {
                 self.triple.replacen(self.arch(), "riscv64", 1)
             }

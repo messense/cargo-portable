@@ -50,7 +50,7 @@ impl Config {
             native_prefix: None,
             libstdcxx: None,
             sysroot: sysroot.dir.clone(),
-            rust_sysroot: tc.sysroot.clone(),
+            rust_sysroot: sysroot.rust_sysroot.clone(),
             rust_lld: tc.rust_lld(),
             #[cfg(feature = "embedded-clang")]
             embedded: clang.and_then(|c| c.embedded.clone()),

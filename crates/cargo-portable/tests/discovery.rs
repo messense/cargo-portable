@@ -55,6 +55,27 @@ fn catalog_survives_missing_compiler() {
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     assert!(rows.iter().all(|r| r.get("installed").unwrap().is_null()));
     let row = |name: &str| rows.iter().find(|r| r["target"] == name).unwrap();
+    for (triple, clang, baseline) in [
+        (
+            "riscv32gc-unknown-linux-gnu",
+            "riscv32-unknown-linux-gnu",
+            "glibc 2.33",
+        ),
+        (
+            "mipsisa32r6el-unknown-linux-gnu",
+            "mipsel-unknown-linux-gnu",
+            "glibc 2.23",
+        ),
+        (
+            "mipsisa64r6-unknown-linux-gnuabi64",
+            "mips64-unknown-linux-gnuabi64",
+            "glibc 2.23",
+        ),
+    ] {
+        let mapping = &row(triple)["mappings"][0];
+        assert_eq!(mapping["clang"], clang);
+        assert_eq!(mapping["baseline"], baseline);
+    }
     for (triple, baseline) in [
         ("riscv64gc-unknown-linux-gnu", "glibc 2.29"),
         ("riscv64a23-unknown-linux-gnu", "glibc 2.39"),
@@ -108,6 +129,7 @@ test "$RUSTUP_AUTO_INSTALL" = 0 || exit 1
 case "$1" in
   -vV) printf 'host: test-host\nrelease: 1.98.0\nLLVM version: 22.1.8\n';;
   --print=sysroot) pwd;;
+  --print=target-list) printf 'mips-unknown-linux-gnu\ni586-unknown-linux-musl\n';;
   *) exit 1;;
 esac
 "#,
@@ -248,6 +270,29 @@ esac
     assert!(windows.contains("fetch-msvc-sdk --arch i686"));
     let mac = run(&["doctor", "--target=universal2-apple-darwin"], false);
     assert!(mac.contains("macOS 11.0") && mac.contains("rustup target add x86_64-apple-darwin"));
+    fs::write(
+        rustlib.join("multirust-channel-manifest.toml"),
+        "[pkg.rust-std.target.i586-unknown-linux-musl]\navailable = true\n",
+    )
+    .unwrap();
+    let mips = &["doctor", "--target=mips-unknown-linux-gnu"];
+    assert!(run(mips, false).contains("build-std requires nightly"));
+    let nightly = fs::read_to_string(&rustc)
+        .unwrap()
+        .replace("1.98.0", "1.98.0-nightly");
+    fs::write(&rustc, nightly).unwrap();
+    assert!(run(mips, false).contains("rustup component add rust-src"));
+    fs::create_dir_all(rustlib.join("src/rust/library")).unwrap();
+    fs::write(rustlib.join("src/rust/library/Cargo.lock"), "").unwrap();
+    assert!(run(mips, true).contains("using nightly build-std"));
+    assert!(
+        run(&["doctor", "--target=i586-unknown-linux-musl"], false)
+            .contains("rustup target add i586-unknown-linux-musl")
+    );
+    assert!(
+        run(&["doctor", "--target=riscv32gc-unknown-linux-gnu"], false)
+            .contains("does not recognize")
+    );
     assert!(!dir.join("cache").exists() && !dir.join("target").exists());
     fs::write(dir.join("cache"), "not a directory").unwrap();
     fs::remove_file(lld).unwrap();

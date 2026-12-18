@@ -199,11 +199,22 @@ impl Audit {
     /// Check an ELF object independently of its libc version requirements.
     pub fn check_arch(&self, target: &Target) -> Result<()> {
         let want = target_arch(target.arch());
-        let big_endian = matches!(target.arch(), "s390x" | "powerpc64");
+        let big_endian = matches!(
+            target.arch(),
+            "s390x"
+                | "powerpc64"
+                | "aarch64_be"
+                | "mips"
+                | "mips64"
+                | "mipsisa32r6"
+                | "mipsisa64r6"
+        );
+        let bits32 =
+            matches!(want, "arm" | "x86" | "riscv32" | "mips") || target.triple.ends_with("gnux32");
         if !target.is_elf()
             || self.arch != want
             || self.little_endian == big_endian
-            || self.is_64 == matches!(want, "arm" | "x86")
+            || self.is_64 == bits32
         {
             bail!(
                 "the file is {}, but `{target}` is {want}",
@@ -293,6 +304,8 @@ fn elf_arch(machine: u16, is_64: bool) -> &'static str {
         header::EM_X86_64 => "x86_64",
         header::EM_386 => "x86",
         header::EM_AARCH64 => "aarch64",
+        header::EM_MIPS if is_64 => "mips64",
+        header::EM_MIPS => "mips",
         header::EM_ARM => "arm",
         header::EM_PPC64 => "powerpc64",
         header::EM_S390 => "s390x",
@@ -309,6 +322,10 @@ fn target_arch(arch: &str) -> &str {
         "i586" | "i686" => "x86",
         "armv5te" | "armv7" | "thumbv7neon" => "arm",
         "powerpc64le" => "powerpc64",
+        "aarch64_be" => "aarch64",
+        "mipsel" | "mipsisa32r6" | "mipsisa32r6el" => "mips",
+        "mips64el" | "mipsisa64r6" | "mipsisa64r6el" => "mips64",
+        "riscv32gc" => "riscv32",
         "riscv64gc" | "riscv64a23" => "riscv64",
         other => other,
     }

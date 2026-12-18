@@ -744,6 +744,41 @@ fn unquote_sh_value(raw: &str) -> String {
 }
 
 #[test]
+#[ignore = "requires nightly with rust-src, clang, make and network access for musl"]
+fn linux_source_std_abis() {
+    use cargo_portable::{Target, audit::Audit};
+    let dir = TempDir::new("source-std");
+    for (triple, interpreter) in [
+        (
+            "aarch64_be-unknown-linux-gnu",
+            "/lib/ld-linux-aarch64_be.so.1",
+        ),
+        ("mips-unknown-linux-gnu", "/lib/ld.so.1"),
+        ("mips64el-unknown-linux-gnuabi64", "/lib64/ld.so.1"),
+        (
+            "mipsisa32r6el-unknown-linux-gnu",
+            "/lib/ld-linux-mipsn8.so.1",
+        ),
+        (
+            "mipsisa64r6-unknown-linux-gnuabi64",
+            "/lib64/ld-linux-mipsn8.so.1",
+        ),
+        (
+            "riscv32gc-unknown-linux-gnu",
+            "/lib/ld-linux-riscv32-ilp32d.so.1",
+        ),
+        ("mips64-openwrt-linux-musl", "/lib/ld-musl-mips64-sf.so.1"),
+        ("mips64-unknown-linux-muslabi64", "/lib/ld-musl-mips64.so.1"),
+        ("mipsel-unknown-linux-musl", "/lib/ld-musl-mipsel-sf.so.1"),
+    ] {
+        let exe = build_hello(triple, dir.path(), &[]);
+        let elf = Audit::parse(&fs::read(exe).unwrap()).unwrap();
+        elf.check_arch(&Target::parse(triple).unwrap()).unwrap();
+        assert_eq!(elf.interpreter.as_deref(), Some(interpreter), "{triple}");
+    }
+}
+
+#[test]
 fn linux_musl_dynamic_defaults_and_static_override() {
     use cargo_portable::{Target, audit::Audit};
 
