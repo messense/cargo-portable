@@ -73,6 +73,22 @@ int main(void) {
 }
 
 #[test]
+fn powerpc_double_double_arithmetic() {
+    check_c(
+        "long-double",
+        &["powerpc64le-unknown-linux-gnu.2.17"],
+        r#"
+int main(void) {
+    volatile long double x = 9, y = 3;
+    volatile long double result = (x + y) * (x - y) / y;
+    return (double)result != 24;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
 fn standalone_int128_division() {
     check_c(
         "division",

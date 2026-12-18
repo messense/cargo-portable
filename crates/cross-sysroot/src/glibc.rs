@@ -328,6 +328,15 @@ fn build_gcc_s(
     // GCC kept the historical glibc versions of the DWARF registration API
     // on most Linux targets. ARM EHABI has no DWARF frame registry.
     let mut symbols = arch.gcc_s.to_vec();
+    // Clang lowers IBM double-double long double arithmetic to libgcc calls.
+    if arch.abilists == "powerpc64le-linux-gnu" {
+        symbols.extend([
+            ("__gcc_qadd", "GCC_3.4.4"),
+            ("__gcc_qsub", "GCC_3.4.4"),
+            ("__gcc_qmul", "GCC_3.4.4"),
+            ("__gcc_qdiv", "GCC_3.4.4"),
+        ]);
+    }
     let frame_version = match arch.abilists {
         "arm-linux-gnueabi" | "arm-linux-gnueabihf" => None,
         "x86_64-linux-gnu" => Some("GCC_3.0"),
