@@ -38,14 +38,20 @@ pub unsafe extern "C" fn __clear_cache(start: *mut u8, end: *mut u8) {
     unsafe { asm!("isb sy", options(nostack)) };
 }
 
-/// Linux 32-bit ARM flushes through the `cacheflush` system call.
+/// Linux 32-bit ARM flushes through the `cacheflush` system call. The
+/// syscall number goes in r7, which Thumb code reserves as the frame pointer
+/// and inline asm cannot take as an operand, so the asm saves and restores it.
 #[cfg(target_arch = "arm")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __clear_cache(start: *mut u8, end: *mut u8) {
     unsafe {
         asm!(
+            "mov {tmp}, r7",
+            "mov r7, {nr}",
             "svc #0",
-            in("r7") 0x0f_0002,
+            "mov r7, {tmp}",
+            nr = in(reg) 0x0f_0002,
+            tmp = out(reg) _,
             inlateout("r0") start => _,
             in("r1") end,
             in("r2") 0,

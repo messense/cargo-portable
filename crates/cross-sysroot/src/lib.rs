@@ -1074,6 +1074,27 @@ int main(void) {
     }
 
     #[test]
+    fn thumb_glibc_sysroot_builds_arm_helpers() {
+        use object::ObjectSection as _;
+        let tc = Toolchain::detect().unwrap();
+        let target = Target::parse("thumbv7neon-unknown-linux-gnueabihf.2.17").unwrap();
+        if tc.check_target_installed(&target.triple).is_err() {
+            return;
+        }
+        let dir = prepare(&tc, &target).unwrap().dir.unwrap();
+        let members = ar::read(&dir.join("libc_nonshared.a")).unwrap();
+        assert!(members.iter().any(|(n, _)| n == "ns_clear_cache.o"));
+        // __aeabi_read_tp's symbol is ARM, so its `bx lr` must be ARM too.
+        let (_, tp) = members
+            .iter()
+            .find(|(n, _)| n == "ns___aeabi_read_tp.o")
+            .unwrap();
+        let obj = object::File::parse(tp.as_slice()).unwrap();
+        let text = obj.section_by_name(".text").unwrap().data().unwrap();
+        assert_eq!(text[4..8], 0xe12f_ff1e_u32.to_le_bytes());
+    }
+
+    #[test]
     fn musl_nonshared_has_atomic_helpers_on_both_pointer_widths() {
         let tc = Toolchain::detect().unwrap();
         let t32 = Target::parse("i686-unknown-linux-musl").unwrap();
