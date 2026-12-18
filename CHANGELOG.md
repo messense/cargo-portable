@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.2
+
+- Embed the Linux and macOS C header packs in GitHub release binaries on every
+  host behind the `embedded-headers` feature. Source builds leave
+  `embedded-headers` off by default and download header packs on demand. The
+  Linux pack covers glibc, musl, and Linux UAPI headers. Each embedded pack
+  verifies its pinned SHA-256 digest and unpacks into the cache on first use, so
+  Linux and macOS C builds can run offline from an empty cache.
+  `CARGO_PORTABLE_DATA` and `CARGO_PORTABLE_DATA_URL` take precedence over the
+  embedded packs.
+
 ## 0.7.1
 
 - Defer unpacking the embedded Clang archive until a native wrapper runs, so
