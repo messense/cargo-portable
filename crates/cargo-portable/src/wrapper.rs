@@ -12,6 +12,14 @@ use cross_sysroot::{Sysroot, Target, Toolchain};
 
 use crate::Tool;
 
+pub(crate) fn sdkroot(target: &Target) -> Option<PathBuf> {
+    if target.libc == cross_sysroot::Libc::Darwin {
+        std::env::var_os("SDKROOT").map(PathBuf::from)
+    } else {
+        None
+    }
+}
+
 /// What a wrapper needs to know, written next to the links. Setup pins the
 /// compiler, but only a native compilation needs to unpack the bundle.
 #[derive(Clone, Debug)]
@@ -38,12 +46,10 @@ impl Config {
     pub fn new(tc: &Toolchain, sysroot: &Sysroot, clang: Option<&Clang>) -> Self {
         Self {
             target: sysroot.target.clone(),
-            sysroot: sysroot.dir.clone(),
+            sdkroot: sdkroot(&sysroot.target),
             native_prefix: None,
             libstdcxx: None,
-            sdkroot: (sysroot.target.libc == cross_sysroot::Libc::Darwin)
-                .then(|| std::env::var_os("SDKROOT").map(PathBuf::from))
-                .flatten(),
+            sysroot: sysroot.dir.clone(),
             rust_sysroot: tc.sysroot.clone(),
             rust_lld: tc.rust_lld(),
             #[cfg(feature = "embedded-clang")]

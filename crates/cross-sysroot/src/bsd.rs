@@ -332,7 +332,12 @@ fn abilists_target(target: &Target, os: Bsd) -> String {
 fn version_index(abi: &Abilists, target: &Target, os: Bsd) -> Result<usize> {
     let (major, minor) = target.bsd_version().context("not a BSD target")?;
     let want = match os {
-        Bsd::FreeBsd => (1, major - 7),
+        Bsd::FreeBsd => (
+            1,
+            major
+                .checked_sub(7)
+                .context("FreeBSD release predates FBSD_1.0")?,
+        ),
         _ => (major, minor),
     };
     // The newest listed version not newer than the target's.
@@ -356,17 +361,27 @@ fn version_index(abi: &Abilists, target: &Target, os: Bsd) -> Result<usize> {
         })
 }
 
-/// Build a complete sysroot for a BSD `target` into `out`.
-pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
-    let os = target.bsd().context("not a BSD target")?;
-    let abi = Abilists::parse(os, abilists(os))?;
+fn target_indices(abi: &Abilists, target: &Target, os: Bsd) -> Result<(usize, usize)> {
     let tname = abilists_target(target, os);
     let ti = abi
         .targets
         .iter()
         .position(|t| *t == tname)
         .with_context(|| format!("`{tname}` is not in zig's abilists"))?;
-    let tv = version_index(&abi, target, os)?;
+    Ok((ti, version_index(abi, target, os)?))
+}
+
+/// Validate the architecture and release without building linker stubs.
+pub fn check_target(target: &Target) -> Result<()> {
+    let os = target.bsd().context("not a BSD target")?;
+    target_indices(&Abilists::parse(os, abilists(os))?, target, os).map(|_| ())
+}
+
+/// Build a complete sysroot for a BSD `target` into `out`.
+pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
+    let os = target.bsd().context("not a BSD target")?;
+    let abi = Abilists::parse(os, abilists(os))?;
+    let (ti, tv) = target_indices(&abi, target, os)?;
     let (os_major, _) = target.bsd_version().unwrap();
     let ptr64 = matches!(
         target.arch(),

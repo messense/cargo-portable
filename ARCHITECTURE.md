@@ -61,15 +61,25 @@ otherwise under `<cache>/wrappers/<key>/`, keyed by the Rust sysroot,
 builtin headers path. `cargo portable env` uses the same cache directory
 when run outside a Cargo project.
 
-`cargo portable cc` and `cargo portable c++` skip the wrapper directory.
-`run_cc` in [`crates/cargo-portable/src/lib.rs`](crates/cargo-portable/src/lib.rs)
-prepares the same sysroot, resolves clang the same way, builds the same
-in-memory `Config`, and calls the same driver. Their output therefore
-matches the wrappers', byte for byte.
+`cargo portable cc` and `cargo portable c++` expand response files before
+deciding whether to prepare a linker sysroot. Compile-only commands use
+the same header flags as the wrappers without requiring the Rust target.
+Standalone commands cache Clang versions and automatic G++ paths only for
+ELF drivers in `/usr/bin` or Linux's `/usr/lib/llvm-N/bin` after resolving
+symlinks. Scripts and custom installations get a live probe. Compiler and local archive
+metadata are optional: a read-only cache can still serve warmed builds. Hosts
+without Unix file change stamps skip these metadata shortcuts.
+Object-only links resolve Clang only if they need it, for example to build
+libc++. On shared LLVM hosts, embedded Clang uses the selected Rust
+toolchain's LLVM version and sysroot, detecting them only if needed.
 
-Pre-resolving `rustc`, `rust-lld`, and `clang` into `config` keeps the
-per-compile wrapper overhead around 1.4 ms per call instead of spawning
-`rustc` or scanning `PATH` on every C/C++ file.
+For repeated compiles, use the wrappers from `cargo portable env` so setup
+resolves `rustc`, `rust-lld`, and `clang` once. On Unix, compile-only `cc`
+and `c++` commands replace themselves with Clang unless they need to inspect
+diagnostics for missing macOS SDK headers. Library calls and multi-step
+compiles still wait for Clang. Compare two release builds on x86_64 Linux
+with `scripts/bench-wrappers.py <before> <after>`; add `--standalone` to
+measure the commands without generated wrappers.
 
 `cargo-portable` exports only target-scoped variables (`CARGO_TARGET_<T>_LINKER`,
 `CC_<t>`, `CXX_<t>`, `AR_<t>`, `RANLIB_<t>`, `CXXSTDLIB_<t>`, and optionally
@@ -127,7 +137,9 @@ from reusing another compiler's configuration.
   (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). On ELF targets
   `-lstdc++` defaults to bundled `libc++` for build scripts written for gcc.
   GNU/Linux builds can opt into GCC's C++ headers and static archive with
-  `CARGO_PORTABLE_GXX` or `-stdlib=libstdc++`. Only the archive path reaches
+  `CARGO_PORTABLE_GXX` or `-stdlib=libstdc++`. Setup records an explicit G++
+  in the wrapper config. For the flag alone, wrappers cache the discovered
+  paths by target and G++ file identity. Only the archive path reaches
   the linker, keeping GCC's library search paths out of the sysroot. Default
   flags stay deterministic and overridable: Linux ELF adds `--build-id=sha1`
   (unless `--build-id*` or `-r` is given), ELF executables and shared
@@ -371,6 +383,10 @@ to verify and stage the Linux and Darwin tarballs before compilation. Neither
 archive is in the source crates. On first use, each embedded pack unpacks into
 the same cache entry as a verified download. Explicit local data and mirror
 settings take precedence. Other parts still download on demand.
+For local `CARGO_PORTABLE_DATA` tarballs the cache records the extraction
+directory name by file identity so warm compiles skip reading the compressed bytes.
+Extraction still uses the content digest, so a matching local tarball can
+warm the download cache for offline builds.
 `CARGO_PORTABLE_DATA_URL` accepts one or more comma-separated mirror base
 URLs. `download::fetch_any_verified` tries them in order and verifies every
 download against the pinned SHA-256, rejecting a mirror on checksum mismatch

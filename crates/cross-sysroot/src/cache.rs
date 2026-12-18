@@ -192,6 +192,7 @@ pub fn entries() -> Result<Vec<Entry>> {
         "msvc-sdk",
         "libcxx",
         "libcxx18",
+        "libstdcxx",
         "wrappers",
     ]
     .into_iter()
@@ -232,6 +233,94 @@ pub fn entries() -> Result<Vec<Entry>> {
     }
     entries.sort_by(|a, b| a.key.cmp(&b.key));
     Ok(entries)
+}
+
+/// Missing or unreadable probe metadata is a cache miss, not a build error.
+pub fn read_metadata<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
+    let bytes = fs::read(root().ok()?.join(key).join("metadata.json")).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Replace stale or unreadable metadata only if it still differs under the lock.
+pub fn store_metadata(key: &str, value: &impl serde::Serialize) {
+    let (Ok(root), Ok(bytes)) = (root(), serde_json::to_vec(value)) else {
+        return;
+    };
+    let _ = checked_entry(
+        &root,
+        key,
+        |dir| {
+            ensure!(
+                fs::read(dir.join("metadata.json"))? == bytes,
+                "stale metadata"
+            );
+            Ok(())
+        },
+        |out| Ok(fs::write(out.join("metadata.json"), &bytes)?),
+    );
+}
+
+/// Even a native launcher named `clang` or `g++` can switch compilers without
+/// changing its own identity. Only trust system drivers, not Apple shims.
+#[cfg(unix)]
+pub fn compiler_id(path: &Path, driver: &str) -> Option<String> {
+    let exe = path.canonicalize().ok()?;
+    let dir = exe.parent()?.to_str()?;
+    let system_llvm = cfg!(target_os = "linux")
+        && dir
+            .strip_prefix("/usr/lib/llvm-")
+            .and_then(|s| s.strip_suffix("/bin"))
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+    if cfg!(target_vendor = "apple") || (dir != "/usr/bin" && !system_llvm) {
+        return None;
+    }
+    let stem = exe.file_stem()?.to_str()?;
+    let name = stem
+        .rsplit_once('-')
+        .filter(|(_, v)| v.parse::<u32>().is_ok())
+        .map_or(stem, |(name, _)| name);
+    if name != driver && !name.ends_with(&format!("-{driver}")) {
+        return None;
+    }
+    let mut magic = [0; 4];
+    File::open(&exe).ok()?.read_exact(&mut magic).ok()?;
+    if &magic != b"\x7fELF" {
+        return None;
+    }
+    resolved_file_id(path, &exe)
+}
+
+#[cfg(not(unix))]
+pub fn compiler_id(_: &Path, _: &str) -> Option<String> {
+    None
+}
+
+#[cfg(unix)]
+pub(crate) fn file_id(path: &Path) -> Option<String> {
+    resolved_file_id(path, &path.canonicalize().ok()?)
+}
+
+/// Include the link spelling as well as the destination (GCC uses argv[0]).
+#[cfg(unix)]
+fn resolved_file_id(path: &Path, target: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let path = std::path::absolute(path).ok()?;
+    let meta = target.metadata().ok()?;
+    let stamp = (
+        meta.len(),
+        meta.modified().ok()?,
+        meta.dev(),
+        meta.ino(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    );
+    Some(hash(format!("{path:?}:{target:?}:{stamp:?}").as_bytes()))
+}
+
+// Without a change stamp, a same-size replacement can preserve mtime.
+#[cfg(not(unix))]
+pub(crate) fn file_id(_: &Path) -> Option<String> {
+    None
 }
 
 /// A short hex digest of `data`.

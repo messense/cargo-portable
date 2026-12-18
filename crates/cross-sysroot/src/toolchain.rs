@@ -1,6 +1,7 @@
 //! The rustup toolchain: `rustc` as the assembler and compiler for every
 //! target, and `rust-lld` as the linker.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,6 +20,56 @@ pub struct Toolchain {
     pub commit_date: Option<String>,
 }
 
+/// Keep the LLVM version from this invocation's `rustc -vV` alongside the
+/// selected toolchain without changing the public `Toolchain` layout.
+pub struct Probe<'a> {
+    tc: Cow<'a, Toolchain>,
+    #[cfg(feature = "embedded-clang")]
+    llvm: std::sync::OnceLock<Option<String>>,
+}
+
+impl Probe<'_> {
+    pub fn toolchain(&self) -> &Toolchain {
+        &self.tc
+    }
+
+    pub fn into_toolchain(self) -> Toolchain {
+        self.tc.into_owned()
+    }
+
+    #[cfg(feature = "embedded-clang")]
+    pub(crate) fn llvm_version(&self) -> Result<Option<&str>> {
+        if let Some(version) = self.llvm.get() {
+            return Ok(version.as_deref());
+        }
+        let vv = output(
+            Command::new(&self.tc.rustc)
+                .env("RUSTUP_AUTO_INSTALL", "0")
+                .arg("-vV"),
+        )?;
+        Ok(self
+            .llvm
+            .get_or_init(|| version_field(&vv, "LLVM version:"))
+            .as_deref())
+    }
+}
+
+fn version_field(vv: &str, key: &str) -> Option<String> {
+    vv.lines()
+        .find_map(|line| line.strip_prefix(key))
+        .map(|v| v.trim().to_owned())
+}
+
+impl<'a> From<&'a Toolchain> for Probe<'a> {
+    fn from(tc: &'a Toolchain) -> Self {
+        Self {
+            tc: Cow::Borrowed(tc),
+            #[cfg(feature = "embedded-clang")]
+            llvm: Default::default(),
+        }
+    }
+}
+
 impl Toolchain {
     /// Use `$RUSTC`, or `rustc` from `PATH`.
     pub fn detect() -> Result<Self> {
@@ -33,6 +84,10 @@ impl Toolchain {
 
     /// Inspect the selected compiler without asking rustup to install it.
     pub fn detect_read_only() -> Result<Self> {
+        Ok(Self::probe_read_only()?.into_toolchain())
+    }
+
+    pub(crate) fn probe_read_only() -> Result<Probe<'static>> {
         let rustc = Self::compiler();
         Self::probe(rustc, |path| {
             let mut cmd = Command::new(path);
@@ -42,27 +97,31 @@ impl Toolchain {
     }
 
     pub fn with_rustc(rustc: PathBuf) -> Result<Self> {
-        Self::probe(rustc, |path| Command::new(path))
+        Ok(Self::probe(rustc, |path| Command::new(path))?.into_toolchain())
     }
 
-    fn probe(rustc: PathBuf, command: impl Fn(&Path) -> Command) -> Result<Self> {
+    /// Return the LLVM version from the same `rustc -vV` used for linking.
+    pub fn detect_with_llvm() -> Result<Probe<'static>> {
+        Self::probe(Self::compiler(), |path| Command::new(path))
+    }
+
+    fn probe(rustc: PathBuf, command: impl Fn(&Path) -> Command) -> Result<Probe<'static>> {
         let vv = output(command(&rustc).arg("-vV"))
             .with_context(|| format!("failed to run `{}`; is Rust installed?", rustc.display()))?;
-        let field = |k: &str| {
-            vv.lines()
-                .find_map(|l| l.strip_prefix(k))
-                .map(|v| v.trim().to_string())
-        };
-        let host = field("host:").context("`rustc -vV` printed no host")?;
-        let release = field("release:").context("`rustc -vV` printed no release")?;
-        let commit_date = field("commit-date:").filter(|d| d != "unknown");
+        let host = version_field(&vv, "host:").context("`rustc -vV` printed no host")?;
+        let release = version_field(&vv, "release:").context("`rustc -vV` printed no release")?;
+        let commit_date = version_field(&vv, "commit-date:").filter(|d| d != "unknown");
         let sysroot = PathBuf::from(output(command(&rustc).arg("--print=sysroot"))?.trim());
-        Ok(Self {
-            rustc,
-            sysroot,
-            host,
-            release,
-            commit_date,
+        Ok(Probe {
+            tc: Cow::Owned(Self {
+                rustc,
+                sysroot,
+                host,
+                release,
+                commit_date,
+            }),
+            #[cfg(feature = "embedded-clang")]
+            llvm: version_field(&vv, "LLVM version:").into(),
         })
     }
 

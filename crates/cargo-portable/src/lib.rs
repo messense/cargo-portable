@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result};
+use cross_sysroot::{clang::Clang, toolchain::Probe};
 
 pub use cross_sysroot::{self, GlibcVersion, Libc, Sysroot, Target, Toolchain};
 
@@ -120,6 +121,15 @@ impl Tool {
 
 /// Run a wrapper tool using the config written in `config_dir`.
 pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<ExitCode> {
+    dispatch(tool, config_dir, args, false)
+}
+
+fn dispatch(
+    tool: Tool,
+    config_dir: &Path,
+    args: Vec<OsString>,
+    replace_process: bool,
+) -> Result<ExitCode> {
     if tool == Tool::Dlltool {
         return dlltool::run(args);
     }
@@ -137,8 +147,7 @@ pub fn run_tool(tool: Tool, config_dir: &Path, args: Vec<OsString>) -> Result<Ex
         return Ok(child_exit_code(status.code()));
     }
     match tool {
-        Tool::Cc => cc::run(config, args, false),
-        Tool::Cxx => cc::run(config, args, true),
+        Tool::Cc | Tool::Cxx => cc::run(config, args, tool == Tool::Cxx, replace_process),
         Tool::ClangCl => cc::run_clang_cl(&config, args),
         Tool::Ar => archive::ar(&config, args),
         Tool::Ranlib => archive::ranlib(&config, args),
@@ -156,10 +165,6 @@ pub fn run_cc(tc: &Toolchain, target: &Target, args: Vec<OsString>, cxx: bool) -
     run_cc_with_native_prefix(tc, target, args, cxx, None)
 }
 
-fn setup_clang(target: &Target) -> Result<Option<cross_sysroot::clang::Clang>> {
-    cross_sysroot::clang::for_setup(target, warn_fallback)
-}
-
 fn warn_fallback(err: &anyhow::Error, path: &Path) {
     eprintln!(
         "warning: embedded clang unavailable: {err:#}; falling back to {}",
@@ -175,12 +180,17 @@ pub fn run_cc_with_native_prefix(
     cxx: bool,
     prefix: Option<&Path>,
 ) -> Result<ExitCode> {
-    let clang = setup_clang(target)?;
-    let sysroot = cross_sysroot::prepare(tc, target)?;
-    let mut config = wrapper::Config::new(tc, &sysroot, clang.as_ref());
-    config.libstdcxx = Libstdcxx::from_env(target)?;
-    config.native_prefix = prefix.map(resolve_native_prefix).transpose()?;
-    cc::run(config, args, cxx)
+    cc::standalone(Some(tc), target, args, cxx, prefix, false)
+}
+
+/// CLI entry point. Unlike the library API this may replace the process.
+pub fn run_cc_cli(
+    target: &Target,
+    args: Vec<OsString>,
+    cxx: bool,
+    prefix: Option<&Path>,
+) -> Result<ExitCode> {
+    cc::standalone(None, target, args, cxx, prefix, true)
 }
 
 /// Validate and absolutize a prefix as the build wrappers do.
@@ -203,6 +213,15 @@ pub fn resolve_native_prefix(p: &Path) -> Result<PathBuf> {
 /// If the current process was invoked via one of the wrapper links (`cc`,
 /// `c++`, `ar`, `ranlib`), run that tool and return `Ok(Some(code))`.
 pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
+    dispatch_argv0(false)
+}
+
+/// CLI entry point for wrapper links. May replace the process on Unix.
+pub fn run_wrapper_cli() -> Result<Option<ExitCode>> {
+    dispatch_argv0(true)
+}
+
+fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
     let mut args = std::env::args_os();
     let Some(argv0) = args.next() else {
         return Ok(None);
@@ -212,7 +231,13 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
         return Ok(None);
     };
     if let Some(tool) = Tool::from_name(name) {
-        return run_tool(tool, argv0.parent().unwrap(), args.collect()).map(Some);
+        return dispatch(
+            tool,
+            argv0.parent().unwrap(),
+            args.collect(),
+            replace_process,
+        )
+        .map(Some);
     }
     // Tools in <target>/bin may be invoked by bare name through PATH.
     // Resolve the link itself, not its target (the cargo-portable binary).
@@ -230,7 +255,6 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
     };
     #[cfg(target_os = "linux")]
     if matches!(name, "xcrun" | "libtool") {
-        use std::os::unix::process::CommandExt;
         let mut args = args.peekable();
         if name == "xcrun" && args.next_if_eq("libtool").is_none() {
             let args: Vec<_> = args.collect();
@@ -252,8 +276,7 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
             return Ok(Some(ExitCode::SUCCESS));
         }
         if let Some(tool) = cross_sysroot::toolchain::which_versioned("llvm-libtool-darwin") {
-            let err = Command::new(tool).args(args).exec();
-            return Err(err).context("failed to run llvm-libtool-darwin");
+            return run_child(Command::new(tool).args(args), replace_process).map(Some);
         }
         return libtool::run(args.collect()).map(Some);
     }
@@ -267,19 +290,33 @@ pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
         if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
             paths.extend(std::env::split_paths(&existing));
         }
-        let err = Command::new(config.rust_lld.with_file_name("rust-objcopy"))
-            .arg0(name)
+        let mut cmd = Command::new(config.rust_lld.with_file_name("rust-objcopy"));
+        cmd.arg0(name)
             .env("LD_LIBRARY_PATH", std::env::join_paths(paths)?)
-            .args(args)
-            .exec();
-        return Err(err).context("failed to run rust-objcopy as install_name_tool");
+            .args(args);
+        return run_child(&mut cmd, replace_process).map(Some);
     }
     if let Some((_, suffix)) = name.rsplit_once('-')
         && let Some(&(_, tool)) = wrapper::PREFIXED_TOOLS.iter().find(|(n, _)| *n == suffix)
     {
-        return run_tool(tool, &cross_dir()?, args.collect()).map(Some);
+        return dispatch(tool, &cross_dir()?, args.collect(), replace_process).map(Some);
     }
     Ok(None)
+}
+
+fn run_child(cmd: &mut Command, replace_process: bool) -> Result<ExitCode> {
+    if replace_process {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            return Err(cmd.exec())
+                .with_context(|| format!("failed to run {:?}", cmd.get_program()));
+        }
+    }
+    let status = cmd
+        .status()
+        .with_context(|| format!("failed to run {:?}", cmd.get_program()))?;
+    Ok(child_exit_code(status.code()))
 }
 
 /// Parse target specs, expanding `universal2-apple-darwin` into both macOS
@@ -354,6 +391,23 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// Select the same compiler for the wrapper cache key and its config.
+    pub fn detect(targets: &[Target]) -> Result<(Toolchain, Option<Clang>)> {
+        let rust = Toolchain::detect_with_llvm()?;
+        let clang = Self::compiler(&rust, targets)?;
+        Ok((rust.into_toolchain(), clang))
+    }
+
+    fn compiler(rust: &Probe<'_>, targets: &[Target]) -> Result<Option<Clang>> {
+        // Android always uses its NDK, even in a mixed-target invocation.
+        targets
+            .iter()
+            .find(|t| !matches!(t.libc, Libc::Android(_)))
+            .map_or(Ok(None), |t| {
+                cross_sysroot::clang::for_toolchain(t, rust, warn_fallback)
+            })
+    }
+
     /// Prepare sysroots and wrappers under `wrapper_root`, linking to the
     /// current executable.
     pub fn prepare(tc: &Toolchain, targets: &[Target], wrapper_root: &Path) -> Result<Self> {
@@ -367,8 +421,20 @@ impl Setup {
         wrapper_root: &Path,
         prefix: Option<&Path>,
     ) -> Result<Self> {
+        let clang = Self::compiler(&tc.into(), targets)?;
+        Self::prepare_resolved(tc, targets, wrapper_root, prefix, clang)
+    }
+
+    /// Prepare wrappers with the compiler selected by [`Self::detect`].
+    pub fn prepare_resolved(
+        tc: &Toolchain,
+        targets: &[Target],
+        wrapper_root: &Path,
+        prefix: Option<&Path>,
+        clang: Option<Clang>,
+    ) -> Result<Self> {
         let exe = std::env::current_exe().context("cannot locate the cargo-portable executable")?;
-        Self::prepare_tools(tc, targets, wrapper_root, &exe, prefix)
+        Self::prepare_tools(tc, targets, wrapper_root, &exe, prefix, clang)
     }
 
     /// Prepare sysroots and wrappers under `wrapper_root`, linking to `exe`.
@@ -378,7 +444,8 @@ impl Setup {
         wrapper_root: &Path,
         exe: &Path,
     ) -> Result<Self> {
-        Self::prepare_tools(tc, targets, wrapper_root, exe, None)
+        let clang = Self::compiler(&tc.into(), targets)?;
+        Self::prepare_tools(tc, targets, wrapper_root, exe, None, clang)
     }
 
     fn prepare_tools(
@@ -387,6 +454,7 @@ impl Setup {
         wrapper_root: &Path,
         exe: &Path,
         prefix: Option<&Path>,
+        clang: Option<Clang>,
     ) -> Result<Self> {
         anyhow::ensure!(
             prefix.is_none() || targets.len() == 1,
@@ -407,11 +475,6 @@ impl Setup {
             ));
         }
         let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
-        // Android always uses its NDK, even in a mixed-target invocation.
-        let clang = targets
-            .iter()
-            .find(|t| !matches!(t.libc, Libc::Android(_)))
-            .map_or(Ok(None), setup_clang)?;
         // Development builds can share a package version. Identify the driver
         // without reading the entire executable on every Cargo invocation.
         let meta = exe.metadata()?;

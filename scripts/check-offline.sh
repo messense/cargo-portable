@@ -38,6 +38,32 @@ build warm
 "$work/warm/x86_64-unknown-linux-gnu/debug/cpptest" | grep -Fx 'from C++: map=2 caught=1 thread_tls=3 rt=1'
 "$bin" cache list | diff -u "$work/before" -
 
+# A replaced local tarball must not silently reuse its old extraction.
+mkdir "$work/local"
+version=$(sed -n 's/^pub const PACK_VERSION: &str = "\([^"]*\)";$/\1/p' crates/cross-sysroot/src/data.rs)
+asset="cross-sysroot-data-$version-linux.tar.xz"
+archive="$work/local/$asset"
+cp -p "$pack/$asset" "$archive"
+chmod u+w "$archive"
+# Reuse the warmed extraction even if the new digest hint cannot be written.
+chmod a-w "$work/cache/data"
+CARGO_PORTABLE_DATA="$work/local" "$bin" portable prepare --target "$target" --offline
+chmod u+w "$work/cache/data"
+CARGO_PORTABLE_DATA="$work/local" "$bin" portable prepare --target "$target" --offline
+# Corrupt the hints and verify a fresh lookup repairs their receipts.
+for hint in "$work/cache/data"/local-*/metadata.json; do
+    printf broken >"$hint"
+done
+CARGO_PORTABLE_DATA="$work/local" "$bin" portable prepare --target "$target" --offline
+CARGO_PORTABLE_DATA="$pack" "$bin" portable prepare --target "$target" --cxx --offline
+"$bin" cache verify
+printf broken | dd of="$archive" conv=notrunc status=none
+touch -r "$pack/$asset" "$archive"
+if CARGO_PORTABLE_DATA="$work/local" "$bin" portable prepare --target "$target" --offline >"$work/log" 2>&1; then
+    echo 'unexpected cache hit for replaced Linux headers' >&2
+    exit 1
+fi
+
 # A shared cache root can contain unrelated files and links to other caches.
 cache=$("$bin" cache dir)
 [[ $cache == "$work/cache" ]]
