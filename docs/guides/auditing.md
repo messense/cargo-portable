@@ -141,3 +141,34 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 | `subsystem`, `subsystem_version` | Subsystem name and declared `major.minor` string (for example `"console"` and `"6.0"`) |
 | `imports`, `delay_imports` | DLL names in import table order, empty arrays when absent |
 | `runtimes` | Recognized imports from both tables, such as `{"family":"MSVC","library":"VCRUNTIME140.dll"}`; families include `UCRT` (including `api-ms-win-crt-*`), `MSVCRT`, `MSVC`, and `MinGW` |
+
+## Detecting portability regressions between releases
+
+A glibc pin can miss a change in the C++ runtime. For example, `@parcel/watcher-linux-x64-glibc` 2.4.1 and 2.5.0 both require glibc 2.14 and list the same five shared libraries. But 2.5.0 raised the highest `GLIBCXX` requirement from 3.4.19 to 3.4.22 and `CXXABI` from 1.3.5 to 1.3.9. Debian 8's `libstdc++.so.6` provides all the versions the older addon needs and lacks several the newer one needs.
+
+In CI, compare the same ELF executable or shared library from two releases, **previous release first**. This Bash example requires `jq`. Replace the target and paths with yours:
+
+```bash
+set -eo pipefail
+cargo portable audit --json --target x86_64-unknown-linux-gnu.2.28 \
+  previous/app current/app | jq -e '
+  def version: (. // "0") | split(".") | map(tonumber);
+  def minimums:
+    reduce (.requirements[] | .library as $lib |
+      .name | capture("^(?<family>GLIBCXX|CXXABI|GCC)_(?<v>[0-9.]+)$") |
+      {key: ($lib + ":" + .family), v}) as $r
+      ({glibc: .min_glibc};
+       .[$r.key] = ([.[$r.key], $r.v] | max_by(version)));
+
+  if any(.[]; .ok == false) then error(map(.errors[]) | join("; ")) else . end |
+  map(minimums) as [$old, $new] |
+  {added_libraries: (.[1].needed - .[0].needed),
+   raised_minimums: [$new | to_entries[] |
+     select((.value | version) > ($old[.key] | version)) |
+     {runtime: .key, from: $old[.key], to: .value}]}
+'
+```
+
+The job fails if either audit fails. The comparison **reports changes for review**: it compares version components numerically, keeps each library's requirements separate, and reports `from: null` for a new requirement. To fail on any new or higher minimum, add `| .raised_minimums == []` after the output object inside the `jq` filter.
+
+Check whether your oldest supported system supplies the new versions. Review `added_libraries` separately: a wheel can bundle a library under a new hashed name without adding a system dependency. Comparing every imported symbol also creates noise when the symbols change but the runtime minimum stays the same.
