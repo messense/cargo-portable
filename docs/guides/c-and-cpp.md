@@ -56,7 +56,11 @@ For glibc 2.17, conda-forge's GCC 13.4.0 with the 2.17 sysroot works on x86_64 a
 
 ## Header packs and libc++ caching
 
-On the first C or C++ build for a target OS, `cargo-portable` downloads that OS's header pack part once and caches it (about 2 MB for Linux, 0.7 MB for macOS, and 5.5 MB for Windows). C++ builds download only the selected `libc++` sources (about 1 MB). `cargo-portable` compiles `libc++` and `libc++abi` once per target and compiler version and caches the result.
+GitHub release binaries include the Linux (glibc, musl and Linux UAPI) and macOS C header packs on every host. Each pack unpacks into the cache on first use. Other packs download on demand. Source builds, including `cargo install`, download all packs on demand by default.
+
+To embed both packs from a checkout, run `python3 scripts/download-headers.py` with the GitHub CLI installed. Set `CARGO_PORTABLE_HEADER_DIR` to the absolute path of `.cache/headers` and build with `cargo build --release --features embedded-headers`. This feature is independent of `embedded-clang`.
+
+Builds using `libc++` still download the selected sources (about 1 MB). `cargo-portable` compiles `libc++` and `libc++abi` once per target and compiler version and caches the result.
 
 Zig's macOS C headers are a subset of Xcode's SDK. C crates that need extra macOS headers (such as `sys/syscall.h` for jemalloc) require a full macOS SDK in `SDKROOT`. See the [macOS guide](macos.md).
 

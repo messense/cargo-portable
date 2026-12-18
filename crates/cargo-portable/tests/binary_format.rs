@@ -46,6 +46,43 @@ fn cargo_portable_bin() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cargo-portable"))
 }
 
+#[test]
+fn embedded_headers_control_cold_offline_prepare() {
+    for (target, part, header) in [
+        ("x86_64-unknown-linux-gnu", "linux", "generic-glibc/stdio.h"),
+        ("aarch64-apple-darwin", "darwin", "any-darwin-any/stdio.h"),
+    ] {
+        if !target_installed(target) {
+            continue;
+        }
+        let tmp = TempDir::new("offline-headers");
+        let out = Command::new(cargo_portable_bin())
+            .env_remove("CARGO_PORTABLE_DATA")
+            .env_remove("CARGO_PORTABLE_DATA_URL")
+            .env_remove("CARGO_PORTABLE_DATA_UNVERIFIED")
+            .env_remove("SDKROOT")
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .args(["prepare", "--offline", "--target", target])
+            .output()
+            .unwrap();
+        if cfg!(feature = "embedded-headers") {
+            assert!(out.status.success(), "{out:?}");
+            assert!(
+                fs::read_dir(tmp.path().join("data"))
+                    .unwrap()
+                    .any(|entry| { entry.unwrap().path().join("include").join(header).is_file() })
+            );
+        } else {
+            assert!(!out.status.success(), "{out:?}");
+            let missing = format!("missing {} offline", cross_sysroot::data::asset(part));
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(&missing),
+                "{out:?}"
+            );
+        }
+    }
+}
+
 #[cfg(feature = "self-update")]
 #[test]
 fn self_update_requires_an_official_receipt_for_this_copy() {

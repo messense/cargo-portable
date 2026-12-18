@@ -14,6 +14,7 @@ include = ["build.rs", "src/**/*", "data/**/*", "README.md"]
 
 [features]
 embedded-clang = []
+embedded-headers = []
 
 [dependencies]
 anyhow.workspace = true

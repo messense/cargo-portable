@@ -24,7 +24,9 @@ cargo portable build --offline --target aarch64-unknown-linux-gnu.2.17
 
 Cargo's `--offline` and `--frozen` flags disable `cargo-portable` network downloads during setup and inside compiler and linker wrappers.
 
-For standalone subcommands or wrappers exported by `cargo portable env`, set `CARGO_NET_OFFLINE=true`. Local sysroot generation still works offline, so pure Rust builds that need no downloads can start from an empty cache.
+For standalone subcommands or wrappers exported by `cargo portable env`, set `CARGO_NET_OFFLINE=true`. Local sysroot generation still works offline.
+
+GitHub release binaries include [Linux and macOS C headers](c-and-cpp.md#header-packs-and-libc-caching), so builds using those headers can start with an empty `cargo-portable` cache. Source builds omit them by default. Explicit `CARGO_PORTABLE_DATA` and `CARGO_PORTABLE_DATA_URL` settings take precedence. Prepare `libc++` with `--cxx` or provide a full macOS SDK separately if needed.
 
 To warm a cache without network access from pre-downloaded assets, run `cargo portable prepare --offline` with local inputs:
 

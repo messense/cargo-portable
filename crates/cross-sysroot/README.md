@@ -65,6 +65,10 @@ cache directory plus `cargo-portable`.
   packing each OS part, `libcxx`, and `libcxx18`. Because `liblzma` output can vary
   across OS versions, the pinned hashes in `src/data.rs` are generated and
   checked by CI on `ubuntu-24.04` via `scripts/check-header-pack.sh`.
+- **Embedding headers:** GitHub releases enable `embedded-headers`. Set
+  `CARGO_PORTABLE_HEADER_DIR` to the absolute directory containing the pinned
+  `linux.tar.xz` and `darwin.tar.xz` files. `scripts/download-headers.py`
+  downloads and verifies both into `.cache/headers` from a repository checkout.
 - **Upstream Rust changes to watch:** `rust-lang/rust#163942` (moving mingw
   CRT objects into `rust-mingw`), `rust-lang/compiler-team#993` (switching
   `windows-gnu` to UCRT, which affects the `msvcrt` shims and
