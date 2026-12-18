@@ -1,0 +1,68 @@
+name: Android sysroot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: android-pack
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: llvm-tools
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - run: bash scripts/build-android-pack.sh dist
+      - run: cargo build --locked
+      - name: Verify the pinned archive and link all ABIs offline
+        env:
+          CARGO_PORTABLE_ANDROID_BACKEND: portable
+          CARGO_PORTABLE_CACHE_DIR: ${{ runner.temp }}/android-cache
+        run: |
+          cargo fetch --locked --manifest-path tests/fixtures/android/Cargo.toml
+          CARGO_PORTABLE_DATA="$PWD/dist" target/debug/cargo-portable portable prepare --offline --target aarch64-linux-android.21
+          target/debug/cargo-portable portable cache verify
+          CARGO_NET_OFFLINE=true bash scripts/ci-android.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-pack
+          path: dist/*.tar.xz
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-pack
+          path: dist
+      - name: Publish a new Android sysroot release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          src=crates/cross-sysroot/src/android.rs
+          asset=$(sed -n 's/^const ASSET: &str = "\([^"]*\)";$/\1/p' "$src")
+          digest=$(sed -n 's/^const SHA256: &str = "\([^"]*\)";$/\1/p' "$src")
+          echo "$digest  dist/$asset" | sha256sum -c -
+          tag=${asset#cross-sysroot-}
+          tag=${tag%.tar.xz}
+          [[ $tag =~ ^android-[0-9]{8}$ ]]
+          gh release create "$tag" "dist/$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Android sysroot ${tag#android-}" --notes "Link-only AOSP and LLVM sysroot. SHA-256: $digest"

@@ -289,6 +289,7 @@ fn take_stdlib(args: &mut Vec<String>) -> Option<String> {
 
 struct CompileSettings<'a> {
     target: &'a Target,
+    android_root: Option<&'a Path>,
     sdkroot: Option<&'a Path>,
     native_prefix: Option<&'a Path>,
     libstdcxx: Option<&'a crate::Libstdcxx>,
@@ -298,6 +299,7 @@ impl Config {
     fn compile_settings(&self) -> CompileSettings<'_> {
         CompileSettings {
             target: &self.target,
+            android_root: self.sysroot.as_deref().filter(|_| self.portable_android),
             sdkroot: self.sdkroot.as_deref(),
             native_prefix: self.native_prefix.as_deref(),
             libstdcxx: self.libstdcxx.as_ref(),
@@ -325,8 +327,15 @@ pub fn standalone(
             _ => {}
         }
         let sdkroot = crate::wrapper::sdkroot(target);
+        let android_root = match target.libc {
+            Libc::Android(api) if cross_sysroot::android::portable()? => {
+                Some(cross_sysroot::android::portable_root(target, api)?)
+            }
+            _ => None,
+        };
         let settings = CompileSettings {
             target,
+            android_root: android_root.as_deref(),
             sdkroot: sdkroot.as_deref(),
             native_prefix: native_prefix.as_deref(),
             libstdcxx: libstdcxx.as_ref(),
@@ -429,7 +438,7 @@ fn drive_link(
         Ok(resolved.get_or_init(|| clang))
     };
     let settings = config.compile_settings();
-    if matches!(config.target.libc, Libc::Android(_)) {
+    if matches!(config.target.libc, Libc::Android(_)) && !config.portable_android {
         // Keep the NDK driver in charge of CRT objects, unwind and page alignment.
         let mut cmd = compile_command(&settings, compiler()?, cxx)?;
         cmd.args(without_target(&args));
@@ -589,7 +598,11 @@ fn compile_command(config: &CompileSettings<'_>, clang: &Clang, cxx: bool) -> Re
     }
     let mut cmd = if matches!(config.target.libc, Libc::Android(_)) {
         let mut cmd = clang.command();
-        cmd.arg(format!("--target={}", config.target.clang_triple()));
+        if let Some(root) = config.android_root {
+            cmd.args(cross_sysroot::android::portable_flags(config.target, root));
+        } else {
+            cmd.arg(format!("--target={}", config.target.clang_triple()));
+        }
         cmd
     } else {
         clang.compile_command(config.target, cxx && config.libstdcxx.is_none())?
@@ -723,6 +736,10 @@ fn link<'a>(
     // MSVC targets link Microsoft's C++ library, which the objects name.
     let msvc = config.target.libc == Libc::Msvc;
     let libcxx = requests_libcxx(args);
+    anyhow::ensure!(
+        !config.portable_android || !(libcxx || stdcxx),
+        "Android support is limited to Rust and C"
+    );
     if config.libstdcxx.is_some() && libcxx {
         anyhow::bail!("cannot mix libc++ and libstdc++ in one link");
     }
@@ -1076,6 +1093,7 @@ mod tests {
 
         let make_cfg = |spec: &str| Config {
             target: cross_sysroot::Target::parse(spec).unwrap(),
+            portable_android: false,
             sysroot: None,
             native_prefix: None,
             libstdcxx: None,

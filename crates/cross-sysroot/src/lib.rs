@@ -68,6 +68,7 @@ pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
 #[derive(Clone, Debug)]
 pub struct Sysroot {
     pub target: Target,
+    pub portable_android: bool,
     /// Root containing the target Rust libraries, including source builds.
     pub rust_sysroot: PathBuf,
     /// Directory the linker searches (`-L`), or the SDK root on macOS.
@@ -97,6 +98,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             include_str!("rt/personality.rs"),
         )
     };
+    let portable_android = matches!(target.libc, Libc::Android(_)) && android::portable()?;
     let dir = match target.libc {
         Libc::Glibc(v) => {
             let key = format!(
@@ -127,6 +129,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             })?)
         }
         Libc::Wasi => None,
+        Libc::Android(api) if portable_android => Some(android::portable_root(target, api)?),
         Libc::Android(api) => Some(android::locate(api)?),
         // Microsoft's libraries, which cargo-portable never ships.
         Libc::Msvc => Some(msvc_sdk::locate(target)?),
@@ -181,6 +184,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     };
     Ok(Sysroot {
         target: target.clone(),
+        portable_android,
         rust_sysroot: tc.target_root.as_ref().unwrap_or(&tc.sysroot).clone(),
         dir,
     })

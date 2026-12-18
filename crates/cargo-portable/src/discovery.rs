@@ -154,6 +154,10 @@ fn check_baseline(t: &Target) -> Result<()> {
 
 fn check_sdk(t: &Target, report: &mut Report) -> Result<()> {
     match t.libc {
+        Libc::Android(api) if cross_sysroot::android::portable()? => {
+            let status = cross_sysroot::android::portable_status(t, api)?;
+            report.add("ok", "sdk", format!("Portable Android API {api}: {status}"));
+        }
         Libc::Android(_) => {
             let c = clang::find(t)?;
             report.add("ok", "sdk", format!("Android NDK: {} ({})", c.exe.display(), c.version()?));
@@ -218,7 +222,7 @@ fn check_cache(report: &mut Report) -> Result<()> {
 }
 
 fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
-    if matches!(t.libc, Libc::Android(_)) {
+    if matches!(t.libc, Libc::Android(_)) && !cross_sysroot::android::portable()? {
         return Ok(());
     }
     let libstdcxx = cargo_portable::Libstdcxx::from_env(t)?;
@@ -243,6 +247,10 @@ fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
             clang::EMBEDDED_MAJOR
         ),
     };
+    if matches!(t.libc, Libc::Android(_)) {
+        report.add("optional", "clang", format!("C: {description}"));
+        return Ok(());
+    }
     report.add("optional", "clang", format!("C/C++: {description}"));
     if t.libc == Libc::Msvc {
         report.add("optional", "clang", "C++ uses the MSVC SDK");

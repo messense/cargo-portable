@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build JNI shared libraries with a local NDK and inspect them on Linux.
+# Build JNI shared libraries with the selected backend and inspect them on Linux.
 set -euo pipefail
 portable=${CARGO_PORTABLE_BIN:-target/debug/cargo-portable}
 fixture=tests/fixtures/android
@@ -8,13 +8,14 @@ build() {
     "$portable" portable build --locked --manifest-path "$fixture/Cargo.toml" "$@"
 }
 
-TARGET_CFLAGS=-DEXPECTED_API=24 build --target aarch64-linux-android.24 --target armv7-linux-androideabi.24 \
-    --target x86_64-linux-android.24 --target i686-linux-android.24
 check() {
     local so="$CARGO_TARGET_DIR/$1/debug/libandroid_jni.so"
     readelf -h "$so" | grep -F "$2"
     nm -D --defined-only "$so" | grep ' T Java_org_example_Probe_length$'
     readelf -d "$so" | grep -F 'Shared library: [liblog.so]'
+    if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
+        readelf -x .note.android.ident "$so" | grep -F "$(printf '%02x000000' "$api")"
+    fi
     if [[ $1 == aarch64-* || $1 == x86_64-* ]]; then
         readelf -Wl "$so" | awk '$1 == "LOAD" {print $NF}' | (
             count=0
@@ -27,10 +28,19 @@ check() {
         )
     fi
 }
-check aarch64-linux-android AArch64
-check armv7-linux-androideabi ARM
-check x86_64-linux-android 'Advanced Micro Devices X86-64'
-check i686-linux-android 'Intel 80386'
+apis=(24)
+if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
+    apis=({21..37})
+    unset ANDROID_NDK_HOME
+fi
+for api in "${apis[@]}"; do
+    TARGET_CFLAGS=-DEXPECTED_API=$api build --target aarch64-linux-android.$api --target armv7-linux-androideabi.$api \
+        --target x86_64-linux-android.$api --target i686-linux-android.$api
+    check aarch64-linux-android AArch64
+    check armv7-linux-androideabi ARM
+    check x86_64-linux-android 'Advanced Micro Devices X86-64'
+    check i686-linux-android 'Intel 80386'
+done
 
 build --target aarch64-linux-android.30 --features memfd
 nm -D "$CARGO_TARGET_DIR/aarch64-linux-android/debug/libandroid_jni.so" | grep ' U memfd_create@LIBC_R'

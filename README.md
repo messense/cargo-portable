@@ -21,7 +21,7 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 - Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/guides/integration/maturin-and-napi.md).
 - Run cross-builds in CI with the [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) GitHub Action.
 - Warm and verify caches with `cargo portable prepare` and `cargo portable cache` for [offline builds](docs/guides/offline-and-cache.md).
-- Build [iOS ARM64 static libraries](docs/reference/targets.md#ios-static-libraries) without an Apple SDK and [Android JNI shared libraries](docs/reference/targets.md#android-jni-libraries) from Rust and C with a local Android NDK r28 or newer.
+- Build [iOS ARM64 static libraries](docs/reference/targets.md#ios-static-libraries) without an Apple SDK and [Android JNI shared libraries](docs/reference/targets.md#android-jni-libraries) with NDK r28+ or an [experimental NDK-free backend on Linux](docs/reference/targets.md#experimental-android-builds-without-an-ndk).
 
 ## Installation
 
@@ -98,7 +98,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | FreeBSD (`x86_64`, `aarch64`, `i686`) and NetBSD (`x86_64`) | FreeBSD 14+ and NetBSD 10.1+ with optional release suffix |
 | WASI (`wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip1-threads`) | Rust, C, and C++ (`-fno-exceptions`) |
 | [iOS (ARM64 device and simulator)](docs/reference/targets.md#ios-static-libraries) | Separate Rust `staticlib` archives without an Apple SDK; link the app in Xcode |
-| [Android (`aarch64`, `armv7`, `x86_64`, `i686`)](docs/reference/targets.md#android-jni-libraries) | Rust and C JNI `cdylib` builds with `ANDROID_NDK_HOME` and an explicit API level, for example `aarch64-linux-android.24` |
+| [Android (`aarch64`, `armv7`, `x86_64`, `i686`)](docs/reference/targets.md#android-jni-libraries) | Rust and C JNI `cdylib` builds with an explicit API level, for example `aarch64-linux-android.24`. The default backend uses `ANDROID_NDK_HOME`. |
 
 See [Supported targets](docs/reference/targets.md) for the exact triples and default baselines.
 

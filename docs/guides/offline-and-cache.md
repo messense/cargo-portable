@@ -19,6 +19,7 @@ cargo portable build --offline --target aarch64-unknown-linux-gnu.2.17
 - Pass `--cxx` to also compile and cache the matching `libc++` and `libc++abi` with `clang` or `zig`.
 - For Windows MSVC targets, run `cargo portable fetch-msvc-sdk --arch <arch>` and accept the license separately, or set `CARGO_PORTABLE_MSVC_SDK`.
 - For macOS targets, `prepare` uses the built-in stubs. If your build needs a full SDK, fetch it with `cargo portable fetch-macos-sdk` or set `SDKROOT` before building offline.
+- For [portable Android](../reference/targets.md#experimental-android-builds-without-an-ndk), `CARGO_PORTABLE_ANDROID_BACKEND=portable cargo portable prepare --target aarch64-linux-android.21` caches one sysroot covering all four ABIs and API levels 21–37. Install the Rust standard library for each target separately.
 
 ## Offline and frozen builds
 

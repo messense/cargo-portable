@@ -218,6 +218,10 @@ fn target_flags_for(
     codegen: bool,
 ) -> Result<Vec<String>> {
     let libc = match target.libc {
+        Libc::Android(api) if crate::android::portable()? => {
+            let root = crate::android::portable_root(target, api)?;
+            return Ok(crate::android::portable_flags(target, &root));
+        }
         Libc::Android(api) => {
             let root = crate::android::locate(api)?;
             return Ok(vec![
@@ -482,7 +486,9 @@ fn discover(
     _rust: Option<&Probe<'_>>,
     _warn: impl FnOnce(&anyhow::Error, &Path),
 ) -> Result<Option<Clang>> {
-    if let Libc::Android(api) = target.libc {
+    if let Libc::Android(api) = target.libc
+        && !crate::android::portable()?
+    {
         return Clang::new(crate::android::tool(&crate::android::locate(api)?, "clang")).map(Some);
     }
     let cache_version = mode

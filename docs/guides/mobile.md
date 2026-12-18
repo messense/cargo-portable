@@ -4,7 +4,7 @@ Build the Rust library with `cargo-portable`, then let Gradle or Xcode package i
 
 ## Call Rust from Android
 
-Install Android NDK r28 or newer through Android Studio's SDK Manager. In `Cargo.toml`, request a shared library:
+Install Android NDK r28 or newer through Android Studio's SDK Manager, or [build a portable sysroot on Linux](../reference/targets.md#experimental-android-builds-without-an-ndk) and skip the `ANDROID_NDK_HOME` step. In `Cargo.toml`, request a shared library:
 
 ```toml
 [lib]

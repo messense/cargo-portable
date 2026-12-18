@@ -25,6 +25,7 @@ pub(crate) fn sdkroot(target: &Target) -> Option<PathBuf> {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub target: Target,
+    pub portable_android: bool,
     pub sysroot: Option<PathBuf>,
     pub native_prefix: Option<PathBuf>,
     pub libstdcxx: Option<crate::Libstdcxx>,
@@ -46,6 +47,7 @@ impl Config {
     pub fn new(tc: &Toolchain, sysroot: &Sysroot, clang: Option<&Clang>) -> Self {
         Self {
             target: sysroot.target.clone(),
+            portable_android: sysroot.portable_android,
             sdkroot: sdkroot(&sysroot.target),
             native_prefix: None,
             libstdcxx: None,
@@ -72,6 +74,9 @@ impl Config {
             self.rust_sysroot.display(),
             self.rust_lld.display()
         );
+        if self.portable_android {
+            s.push_str("android_backend=portable\n");
+        }
         if let Some(sr) = &self.sysroot {
             s.push_str(&format!("sysroot={}\n", sr.display()));
         }
@@ -125,6 +130,7 @@ impl Config {
         };
         Ok(Self {
             target: Target::parse(&get("target").context("config has no target")?)?,
+            portable_android: get("android_backend").as_deref() == Some("portable"),
             sysroot: get("sysroot").map(PathBuf::from),
             native_prefix: get("native_prefix").map(PathBuf::from),
             libstdcxx: get("libstdcxx").map(|archive| crate::Libstdcxx {

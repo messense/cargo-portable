@@ -55,7 +55,7 @@ fn compiler_builtins(env: &LinkEnv) -> Vec<String> {
         // Only default-library C links reach here (not -nodefaultlibs or -nolibc).
         // Search after user libraries so an actual Rust personality wins.
         if let Some(sr) = env.sysroot
-            && env.target.libc != Libc::Wasi
+            && !matches!(env.target.libc, Libc::Wasi | Libc::Android(_))
         {
             libs.push(path(sr.join("libportable_personality.a")));
         }
@@ -257,7 +257,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
 /// Build the `rust-lld` command line for this link.
 pub fn lld_args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     match env.target.libc {
-        Libc::Android(_) => anyhow::bail!("Android links require the NDK Clang driver"),
+        Libc::Android(api) => android(env, args, api),
         Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) => elf(env, args),
         Libc::Mingw => mingw(env, args),
         Libc::Darwin => darwin(env, args),
@@ -467,6 +467,56 @@ fn filter_atomic(env: &LinkEnv, user: &mut Vec<String>) {
     {
         rename_lib(user, "atomic", None);
     }
+}
+
+fn android(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
+    let root = env.sysroot.context("missing portable Android sysroot")?;
+    let lib = cross_sysroot::android::lib_dir(root, env.target);
+    let platform = lib.join(api.to_string());
+    let (start, libs) = defaults(args);
+    let mut user = Vec::new();
+    let (shared, is_static) = gnu_common(args, &mut user);
+    anyhow::ensure!(
+        shared && !is_static,
+        "portable Android only links shared libraries; use crate-type = [\"cdylib\"] or -shared"
+    );
+    let page = match env.target.arch() {
+        "aarch64" | "x86_64" => 16384,
+        _ => 4096,
+    };
+    let mut out = vec![
+        "-flavor".into(),
+        "gnu".into(),
+        format!("-L{}", platform.display()),
+        format!("-L{}", lib.display()),
+    ];
+    if start {
+        out.push(platform.join("crtbegin_so.o").display().to_string());
+    }
+    out.extend(user);
+    if libs {
+        out.extend(compiler_builtins(env));
+        out.extend(["-lunwind", "-ldl", "-lc", "-lm"].map(String::from));
+    }
+    if start {
+        out.push(platform.join("crtend_so.o").display().to_string());
+    }
+    out.extend(
+        [
+            "--exclude-libs=libunwind.a",
+            "--hash-style=both",
+            "-z",
+            "defs",
+            "-z",
+            "relro",
+            "-z",
+            "now",
+            "-z",
+        ]
+        .map(String::from),
+    );
+    out.push(format!("max-page-size={page}"));
+    Ok(out)
 }
 
 fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {

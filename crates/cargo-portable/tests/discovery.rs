@@ -45,6 +45,75 @@ fn discovery_help_and_invalid_arguments() {
 }
 
 #[test]
+fn android_backend_selection_never_falls_back() {
+    for (backend, target, expected) in [
+        (None, "aarch64-linux-android.21", "ANDROID_NDK_HOME"),
+        (Some("ndk"), "i686-linux-android.24", "ANDROID_NDK_HOME"),
+        (
+            Some("portable"),
+            "x86_64-linux-android.38",
+            "outside portable range",
+        ),
+        (
+            Some("auto"),
+            "aarch64-linux-android.24",
+            "invalid CARGO_PORTABLE_ANDROID_BACKEND",
+        ),
+    ] {
+        let mut cmd = portable();
+        cmd.env_remove("ANDROID_NDK_HOME")
+            .env_remove("CARGO_PORTABLE_ANDROID_BACKEND")
+            .env_remove("CARGO_PORTABLE_ANDROID_SYSROOT");
+        if let Some(name) = backend {
+            cmd.env("CARGO_PORTABLE_ANDROID_BACKEND", name);
+        }
+        let out = cmd
+            .args(["doctor", "--json", "--target", target])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let report = String::from_utf8(out.stdout).unwrap();
+        assert!(report.contains(expected), "{report}");
+    }
+}
+
+#[test]
+fn android_doctor_checks_distribution_without_filling_the_cache() {
+    let dir = std::env::temp_dir().join(format!("portable-android-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cache = dir.join("cache");
+    let mut cmd = portable();
+    cmd.args(["doctor", "--json", "--target", "armv7-linux-androideabi.21"])
+        .env("CARGO_PORTABLE_ANDROID_BACKEND", "portable")
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .env_remove("CARGO_PORTABLE_ANDROID_SYSROOT")
+        .env_remove("CARGO_PORTABLE_DATA")
+        .env_remove("CARGO_NET_OFFLINE");
+    let check = |cmd: &mut Command, expected: &str| {
+        let out = cmd.output().unwrap();
+        let report = String::from_utf8(out.stdout).unwrap();
+        assert!(report.contains(expected), "{report}");
+        assert!(!cache.exists());
+    };
+    check(&mut cmd, "will download on first use");
+    check(
+        cmd.env("CARGO_NET_OFFLINE", "true"),
+        "missing cross-sysroot-android-20261218.tar.xz offline",
+    );
+    std::fs::write(dir.join("cross-sysroot-android-20261218.tar.xz"), "invalid").unwrap();
+    check(
+        cmd.env("CARGO_PORTABLE_DATA", &dir)
+            .env("CARGO_PORTABLE_DATA_UNVERIFIED", "1"),
+        "has sha256",
+    );
+    check(
+        cmd.env("CARGO_PORTABLE_ANDROID_SYSROOT", &dir),
+        "incomplete portable Android sysroot",
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn catalog_survives_missing_compiler() {
     let out = portable()
         .args(["targets", "--json"])

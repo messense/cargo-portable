@@ -19,7 +19,7 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 | `{riscv64gc,loongarch64,powerpc64}-unknown-linux-musl` | Dynamic musl | Rust executables and `cdylib` link dynamically by default. Use `-C target-feature=+crt-static` for static executables. |
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
-| `{aarch64,x86_64,i686}-linux-android.<minSdk>`, `armv7-linux-androideabi.<minSdk>` | Explicit API required | [Rust and C JNI libraries](#android-jni-libraries) with a local NDK r28 or newer. |
+| `{aarch64,x86_64,i686}-linux-android.<minSdk>`, `armv7-linux-androideabi.<minSdk>` | Explicit API required | [Rust and C JNI libraries](#android-jni-libraries) with NDK r28+ or the experimental portable backend. |
 | `universal2-apple-darwin[.<version>]` | macOS 11.0 | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. |
 | `aarch64-apple-ios[.<version>]` | iOS 10.0 | ARM64 device, [Rust static libraries only](#ios-static-libraries). |
 | `aarch64-apple-ios-sim[.<version>]` | iOS 14.0 | ARM64 simulator, [Rust static libraries only](#ios-static-libraries). |
@@ -84,6 +84,24 @@ The library lands in `target/aarch64-linux-android/release/`. Use `--isolated` t
 `cargo-portable` uses the NDK's Clang, archiver, headers and runtime in place. It does not download or redistribute the NDK. The [JNI fixture](https://github.com/messense/cargo-portable/tree/main/tests/fixtures/android) shows how to call C from Rust and link `liblog`. Android support covers Rust and C shared libraries only. C++ runtime selection, CMake integration and app packaging are outside this scope.
 
 NDK r28 and newer align 64-bit ELF load segments for [16 KB pages](https://developer.android.com/guide/practices/page-sizes) by default. Check the other native libraries, APK alignment and runtime page-size assumptions separately.
+
+### Experimental Android builds without an NDK
+
+On Linux, select the portable backend to build without an installed NDK. The first build downloads a single SHA-256-verified sysroot for all four ABIs and API levels. `doctor` reports whether the pack is available without downloading it. Use `prepare` to populate the cache ahead of time.
+
+```sh
+rustup target add aarch64-linux-android
+export CARGO_PORTABLE_ANDROID_BACKEND=portable
+cargo portable doctor --target aarch64-linux-android.21
+cargo portable prepare --target aarch64-linux-android.21
+cargo portable build --release --target aarch64-linux-android.21
+```
+
+The default backend (`ndk`) still uses `ANDROID_NDK_HOME`. Neither backend falls back to the other. For C dependencies, use bundled Clang or set `CLANG` to a system Clang.
+
+For [offline builds](../guides/offline-and-cache.md), put [cross-sysroot-android-20261218.tar.xz](https://github.com/messense/cargo-portable/releases/download/android-20261218/cross-sysroot-android-20261218.tar.xz) in `CARGO_PORTABLE_DATA` and run `prepare --offline`. To use your own unpacked sysroot instead, set `CARGO_PORTABLE_ANDROID_SYSROOT` to its absolute path. From the repository root you can build one with `rustup component add llvm-tools` and `CLANG=clang-20 bash scripts/build-android-sysroot.sh /path/to/new-directory`. Use a new directory when rebuilding so Cargo notices the change.
+
+The portable backend links Rust and C JNI shared libraries for all four ABIs at each API from 21 through 37. This range describes symbol map coverage, not device testing. It includes Bionic headers, JNI, Android logging, startup objects, static LLVM libunwind and link stubs for `libc`, `libm`, `libdl` and `liblog`. **Never package the stubs.** Android supplies those libraries at runtime. Package only your own output and any required third-party dependencies. C++, executables, CMake and other Android platform libraries are outside this first version.
 
 ## iOS static libraries
 

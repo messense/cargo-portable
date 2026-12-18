@@ -1,9 +1,15 @@
-//! Use a local NDK in place. Its Clang driver selects the API-specific
-//! libraries, startup objects, compiler runtime and static unwinder together.
+//! Android toolchains: an installed NDK by default, or a pinned AOSP pack.
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use anyhow::{Context, Result, bail, ensure};
+
+use crate::{cache, data, download};
+
+const ASSET: &str = "cross-sysroot-android-20261218.tar.xz";
+const BASE_URL: &str =
+    "https://github.com/messense/cargo-portable/releases/download/android-20261218";
+const SHA256: &str = "f4e20c7825719e39ca6b5ae36282c61b98c0208ad252855349de30f6523f7aab";
 
 pub const TRIPLES: [&str; 4] = [
     "aarch64-linux-android",
@@ -11,6 +17,155 @@ pub const TRIPLES: [&str; 4] = [
     "x86_64-linux-android",
     "i686-linux-android",
 ];
+
+pub fn portable() -> Result<bool> {
+    match env::var_os("CARGO_PORTABLE_ANDROID_BACKEND").as_deref() {
+        None => Ok(false),
+        Some(name) if name == "ndk" => Ok(false),
+        Some(name) if name == "portable" => Ok(true),
+        Some(name) => {
+            bail!("invalid CARGO_PORTABLE_ANDROID_BACKEND={name:?}; expected ndk or portable")
+        }
+    }
+}
+
+pub fn lib_dir(root: &Path, target: &crate::Target) -> PathBuf {
+    root.join("usr/lib")
+        .join(target.triple.replacen("armv7-", "armv7a-", 1))
+}
+
+fn local_root(api: u32) -> Result<Option<PathBuf>> {
+    ensure!(
+        (21..=37).contains(&api),
+        "Android minSdk {api} outside portable range 21..=37"
+    );
+    env::var_os("CARGO_PORTABLE_ANDROID_SYSROOT")
+        .map(|dir| {
+            ensure!(!dir.is_empty(), "CARGO_PORTABLE_ANDROID_SYSROOT is empty");
+            Ok(std::path::absolute(dir)?)
+        })
+        .transpose()
+}
+
+fn pack_key() -> String {
+    format!("data/android-20261218-{}", &SHA256[..16])
+}
+
+fn local_pack(target: &crate::Target) -> Result<Option<Vec<u8>>> {
+    if let Some(dir) = env::var_os("CARGO_PORTABLE_DATA") {
+        let path = Path::new(&dir).join(ASSET);
+        let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let got = data::hex_sha256(&bytes);
+        ensure!(
+            got == SHA256,
+            "{} has sha256 {got}, expected {SHA256}",
+            path.display()
+        );
+        return Ok(Some(bytes));
+    }
+    ensure!(
+        !download::offline(),
+        "missing {ASSET} offline; run `cargo portable prepare --target {target}` online or set CARGO_PORTABLE_DATA to a directory holding {ASSET}"
+    );
+    Ok(None)
+}
+
+/// Report availability without downloading, unpacking or writing cache files.
+pub fn portable_status(target: &crate::Target, api: u32) -> Result<String> {
+    let root = if let Some(root) = local_root(api)? {
+        root
+    } else {
+        let root = cache::root()?.join(pack_key());
+        if !root.try_exists()? {
+            return Ok(if local_pack(target)?.is_some() {
+                format!("{ASSET} verified locally; will unpack on first use")
+            } else {
+                format!("{ASSET} will download on first use")
+            });
+        }
+        root
+    };
+    check_portable(&root, target, api)?;
+    Ok(root.display().to_string())
+}
+
+pub fn portable_root(target: &crate::Target, api: u32) -> Result<PathBuf> {
+    if let Some(root) = local_root(api)? {
+        check_portable(&root, target, api)?;
+        return Ok(root);
+    }
+    cache::checked_entry(
+        &cache::root()?,
+        &pack_key(),
+        |root| check_portable(root, target, api),
+        |out| {
+            let bytes = match local_pack(target)? {
+                Some(bytes) => bytes,
+                None => {
+                    let mirrors = env::var("CARGO_PORTABLE_DATA_URL").ok();
+                    let urls: Vec<_> = data::parse_base_urls(mirrors.as_deref(), BASE_URL)
+                        .into_iter()
+                        .map(|base| format!("{base}/{ASSET}"))
+                        .collect();
+                    download::fetch_any_verified(&urls, Some(SHA256))
+                    .with_context(|| format!("cannot download {ASSET}; set CARGO_PORTABLE_ANDROID_SYSROOT to a local sysroot built with scripts/build-android-sysroot.sh"))?.1
+                }
+            };
+            download::unpack_tar_xz(&bytes, out, 0, |p| Some(p.to_path_buf()))?;
+            Ok(())
+        },
+    )
+}
+
+fn check_portable(root: &Path, target: &crate::Target, api: u32) -> Result<()> {
+    let lib = lib_dir(root, target);
+    let platform = lib.join(api.to_string());
+    for file in [
+        root.join("android-v1"),
+        root.join("usr/include/jni.h"),
+        root.join("usr/include/android/log.h"),
+        lib.join("libunwind.a"),
+        platform.join("crtbegin_so.o"),
+        platform.join("crtend_so.o"),
+        platform.join("libc.so"),
+        platform.join("libdl.so"),
+        platform.join("libm.so"),
+        platform.join("liblog.so"),
+    ] {
+        ensure!(
+            file.is_file(),
+            "incomplete portable Android sysroot: missing {}",
+            file.display()
+        );
+    }
+    Ok(())
+}
+
+pub fn portable_flags(target: &crate::Target, root: &Path) -> Vec<String> {
+    let mut flags = vec![
+        format!("--target={}", target.clang_triple()),
+        format!("--sysroot={}", root.display()),
+    ];
+    let headers = match target.arch() {
+        "aarch64" => {
+            flags.push("-mno-outline-atomics".into());
+            "arm64"
+        }
+        "armv7" => {
+            flags.extend(["-mfloat-abi=softfp", "-mfpu=vfpv3-d16"].map(String::from));
+            "arm"
+        }
+        "i686" => {
+            flags.push("-mstackrealign".into());
+            "x86"
+        }
+        "x86_64" => "x86",
+        _ => unreachable!(),
+    };
+    flags.push("-idirafter".into());
+    flags.push(format!("{}/usr/include/asm-{headers}", root.display()));
+    flags
+}
 
 /// Locate the host toolchain and check the requested API before Clang can
 /// silently select a different platform for an out-of-range request.

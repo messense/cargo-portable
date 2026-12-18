@@ -94,7 +94,7 @@ See the [GitHub Actions guide](../guides/integration/github-actions.md) for full
 - **C dependencies** can use [bundled Clang](../guides/c-and-cpp.md#bundled-clang) on `x86_64` and `aarch64` GNU/Linux, macOS, and Windows releases. Other hosts and source builds require a stock `clang` binary or `zig` (`zig clang`).
 - **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
 - **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
-- **Android targets** require a local Android NDK r28 or newer pointed to by `ANDROID_NDK_HOME`. See [Android JNI libraries](../reference/targets.md#android-jni-libraries).
+- **Android targets** use a local Android NDK r28 or newer pointed to by `ANDROID_NDK_HOME` by default. On Linux you can also [build a portable Android sysroot](../reference/targets.md#experimental-android-builds-without-an-ndk).
 - **macOS frameworks outside the built-in stubs** require an Apple SDK pointed to by `SDKROOT` or downloaded with `cargo portable fetch-macos-sdk`. See the [macOS guide](../guides/macos.md).
 
 ## Verify the installation

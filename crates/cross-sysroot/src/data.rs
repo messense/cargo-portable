@@ -153,7 +153,7 @@ struct DownloadPlan {
     cache_key: String,
 }
 
-fn parse_base_urls(raw: Option<&str>) -> Vec<String> {
+pub(crate) fn parse_base_urls(raw: Option<&str>, default: &str) -> Vec<String> {
     let mut urls = Vec::new();
     if let Some(raw) = raw {
         for entry in raw.split(',') {
@@ -164,7 +164,7 @@ fn parse_base_urls(raw: Option<&str>) -> Vec<String> {
         }
     }
     if urls.is_empty() {
-        urls.push(BASE_URL.trim_end_matches('/').to_string());
+        urls.push(default.trim_end_matches('/').to_string());
     }
     urls
 }
@@ -181,7 +181,7 @@ fn resolve_download_plan(
     pinned: &str,
 ) -> DownloadPlan {
     let filename = asset(name);
-    let urls: Vec<String> = parse_base_urls(data_url)
+    let urls: Vec<String> = parse_base_urls(data_url, BASE_URL)
         .into_iter()
         .map(|base| format!("{base}/{filename}"))
         .collect();
@@ -297,17 +297,18 @@ mod tests {
 
     #[test]
     fn parse_base_urls_handles_commas_whitespace_and_defaults() {
-        assert_eq!(parse_base_urls(None), vec![BASE_URL]);
-        assert_eq!(parse_base_urls(Some("")), vec![BASE_URL]);
-        assert_eq!(parse_base_urls(Some(" , , \t ")), vec![BASE_URL]);
+        assert_eq!(parse_base_urls(None, BASE_URL), vec![BASE_URL]);
+        assert_eq!(parse_base_urls(Some(""), BASE_URL), vec![BASE_URL]);
+        assert_eq!(parse_base_urls(Some(" , , \t "), BASE_URL), vec![BASE_URL]);
         assert_eq!(
-            parse_base_urls(Some("https://mirror1.example/data/")),
+            parse_base_urls(Some("https://mirror1.example/data/"), BASE_URL),
             vec!["https://mirror1.example/data"]
         );
         assert_eq!(
-            parse_base_urls(Some(
-                " https://mirror1.example/data/ , , https://mirror2.example/data/// , "
-            )),
+            parse_base_urls(
+                Some(" https://mirror1.example/data/ , , https://mirror2.example/data/// , "),
+                BASE_URL
+            ),
             vec![
                 "https://mirror1.example/data",
                 "https://mirror2.example/data",

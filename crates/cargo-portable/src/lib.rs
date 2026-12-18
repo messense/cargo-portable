@@ -134,7 +134,10 @@ fn dispatch(
         return dlltool::run(args);
     }
     let config = wrapper::Config::read(config_dir)?;
-    if matches!(config.target.libc, Libc::Android(_)) && matches!(tool, Tool::Ar | Tool::Ranlib) {
+    if matches!(config.target.libc, Libc::Android(_))
+        && !config.portable_android
+        && matches!(tool, Tool::Ar | Tool::Ranlib)
+    {
         let root = config.sysroot.as_deref().context("missing NDK sysroot")?;
         let name = if tool == Tool::Ar {
             "llvm-ar"
@@ -399,10 +402,12 @@ impl Setup {
     }
 
     fn compiler(rust: &Probe<'_>, targets: &[Target]) -> Result<Option<Clang>> {
-        // Android always uses its NDK, even in a mixed-target invocation.
+        // NDK targets have their own compiler even in a mixed invocation.
+        let portable = targets.iter().any(|t| matches!(t.libc, Libc::Android(_)))
+            && cross_sysroot::android::portable()?;
         targets
             .iter()
-            .find(|t| !matches!(t.libc, Libc::Android(_)))
+            .find(|t| portable || !matches!(t.libc, Libc::Android(_)))
             .map_or(Ok(None), |t| {
                 cross_sysroot::clang::for_toolchain(t, rust, warn_fallback)
             })
@@ -499,7 +504,8 @@ impl Setup {
         );
         for t in targets {
             let sysroot = cross_sysroot::prepare(tc, t)?;
-            let ndk = if matches!(t.libc, Libc::Android(_)) {
+            let android = matches!(t.libc, Libc::Android(_));
+            let ndk = if android && !sysroot.portable_android {
                 let root = sysroot.dir.as_deref().context("missing NDK sysroot")?;
                 let compiler =
                     cross_sysroot::clang::Clang::new(cross_sysroot::android::tool(root, "clang"))?;
@@ -582,7 +588,7 @@ impl Setup {
             // CMake cannot configure for Windows clang without the resource
             // compiler and runtime the file names. A prefix also needs
             // the toolchain file to confine discovery to target roots.
-            if ndk.is_none() && (native_prefix.is_none() || !overridden("CMAKE_TOOLCHAIN_FILE")) {
+            if !android && (native_prefix.is_none() || !overridden("CMAKE_TOOLCHAIN_FILE")) {
                 if t.libc == Libc::Msvc || native_prefix.is_some() {
                     env.push(cmake_var);
                 } else {
@@ -621,7 +627,7 @@ impl Setup {
             env.push((format!("AR_{lower}"), tool_path(Tool::Ar)));
             env.push((format!("RANLIB_{lower}"), tool_path(Tool::Ranlib)));
             // MSVC objects name Microsoft's C++ library themselves.
-            if t.libc != Libc::Msvc && ndk.is_none() {
+            if t.libc != Libc::Msvc && !android {
                 let lib = if config.libstdcxx.is_some() {
                     "stdc++"
                 } else {
