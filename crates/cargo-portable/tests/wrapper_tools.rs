@@ -66,3 +66,39 @@ fn make_tools_avoid_spaces_in_project_path() {
         assert!(Path::new(path).is_file());
     }
 }
+
+#[test]
+fn cross_strip_is_next_to_cc_only_without_user_overrides() {
+    let target = "aarch64-apple-darwin";
+    let project = Project::new(target);
+    let strip = project.0.join("llvm-strip-18");
+    std::os::unix::fs::symlink("/bin/true", &strip).unwrap();
+    let sibling = |env: &str| {
+        let cc = env
+            .lines()
+            .find_map(|s| s.strip_prefix("export CC_aarch64_apple_darwin="))
+            .unwrap();
+        Path::new(cc).with_file_name("strip")
+    };
+    let env = exports(&mut project.env(target));
+    let link = sibling(&env);
+    assert_eq!(fs::read_link(&link).unwrap(), strip);
+    assert!(env.contains(&format!(
+        "export STRIP_aarch64_apple_darwin={}",
+        link.display()
+    )));
+    assert!(!env.contains("export STRIP="));
+    assert!(!env.contains("export TARGET_STRIP="));
+    assert!(!link.parent().unwrap().join("bin/strip").exists());
+    for key in [
+        "STRIP",
+        "TARGET_STRIP",
+        "STRIP_aarch64_apple_darwin",
+        "STRIP_aarch64-apple-darwin",
+    ] {
+        let overridden = exports(project.env(target).env(key, "custom"));
+        assert!(!overridden.contains("STRIP"));
+        assert!(!sibling(&overridden).exists());
+    }
+    assert!(link.exists());
+}

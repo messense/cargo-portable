@@ -511,13 +511,28 @@ impl Setup {
             let mut config = wrapper::Config::new(tc, &sysroot, ndk.as_ref().or(clang.as_ref()));
             config.libstdcxx = Libstdcxx::from_env(t)?;
             config.native_prefix = native_prefix.clone();
+            let overridden = |key| {
+                target_env_keys(key, t, t.triple == tc.host)
+                    .iter()
+                    .any(|k| std::env::var_os(k).is_some())
+            };
+            let cross = t.triple != tc.host && !matches!(t.libc, Libc::Msvc | Libc::Wasi);
+            let strip = if cross && !overridden("STRIP") {
+                cross_sysroot::toolchain::which_versioned("llvm-strip")
+                    .filter(|p| p.is_file())
+                    .map(std::path::absolute)
+                    .transpose()?
+            } else {
+                None
+            };
             // Cargo and cc-rs track the linker and compiler paths, not the
             // adjacent config. Keep previously exported wrappers usable too.
-            let key =
-                cross_sysroot::cache::hash(format!("{driver}\n{}", config.serialize()).as_bytes());
+            let key = cross_sysroot::cache::hash(
+                format!("{driver}\n{strip:?}\n{}", config.serialize()).as_bytes(),
+            );
             let dir = wrapper_root.join(t.spec()).join(key);
             wrapper::create_for_exe(&dir, &config, exe)?;
-            if t.triple != tc.host && !matches!(t.libc, Libc::Msvc | Libc::Wasi) {
+            if cross {
                 let bin = dir.join("bin");
                 wrapper::create_cross_tools(&bin, t, exe)?;
                 if !path_prepend.contains(&bin) {
@@ -533,6 +548,13 @@ impl Setup {
                 ));
             }
             let lower = t.triple.replace('-', "_");
+            // luajit-src looks next to CC before trying the host's strip.
+            // Never expose unprefixed strip on PATH or set a global TARGET_STRIP.
+            if let Some(strip) = strip {
+                let link = dir.join(format!("strip{}", std::env::consts::EXE_SUFFIX));
+                wrapper::link_exe(&strip, &link)?;
+                env.push((format!("STRIP_{lower}"), link.display().to_string()));
+            }
             let sysroot_root = config.sdkroot.as_deref().or(sysroot.dir.as_deref());
             let cmake = dir.join("toolchain.cmake");
             write_cmake_toolchain(&cmake, t, &dir, sysroot_root, native_prefix.as_deref())?;
@@ -543,11 +565,6 @@ impl Setup {
             // CMake cannot configure for Windows clang without the resource
             // compiler and runtime the file names. A prefix also needs
             // the toolchain file to confine discovery to target roots.
-            let overridden = |key| {
-                target_env_keys(key, t, t.triple == tc.host)
-                    .iter()
-                    .any(|k| std::env::var_os(k).is_some())
-            };
             if ndk.is_none() && (native_prefix.is_none() || !overridden("CMAKE_TOOLCHAIN_FILE")) {
                 if t.libc == Libc::Msvc || native_prefix.is_some() {
                     env.push(cmake_var);
