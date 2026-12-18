@@ -168,8 +168,8 @@ fn ver_name(v: GlibcVersion) -> String {
     format!("GLIBC_{v}")
 }
 
-/// Generate the stub assembly for one library, following zig exactly.
-fn stub_asm(abi: &Abilists, syms: &LibSymbols, is_libc: bool, ptr64: bool) -> String {
+/// Generate the stub assembly for one library.
+fn stub_asm(abi: &Abilists, syms: &LibSymbols, ptr64: bool) -> String {
     let word = if ptr64 { ".quad" } else { ".long" };
     let align = if ptr64 { 8 } else { 4 };
     let mut s = String::from(".text\n");
@@ -199,7 +199,7 @@ fn stub_asm(abi: &Abilists, syms: &LibSymbols, is_libc: bool, ptr64: bool) -> St
     // A reference (not a definition): it puts the executable's
     // `_IO_stdin_used` (from Scrt1.o) in its dynamic symbol table, so glibc
     // does not assume the pre-2.1 `FILE` ABI on targets that still have it.
-    if is_libc {
+    if syms.objects.iter().any(|(name, _)| name == "_IO_stdin_") {
         // In .data: in .rodata it would need a text relocation.
         let _ = writeln!(
             s,
@@ -272,7 +272,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         if name == "c" {
             libc_symbols.extend(syms.functions.iter().map(|f| f.0.clone()));
         }
-        let asm = stub_asm(&abi, &syms, name == "c", arch.ptr64);
+        let asm = stub_asm(&abi, &syms, arch.ptr64);
         let soname = if name == "ld" {
             ldso_name.to_string()
         } else {
@@ -608,7 +608,14 @@ mod tests {
         let abi = Abilists::parse(ABILISTS).unwrap();
         let ti = abi.targets.iter().position(|t| *t == arch).unwrap();
         let tv = abi.versions.iter().position(|x| *x == v).unwrap();
-        stub_asm(&abi, &abi.symbols(1, ti, tv).unwrap(), true, true)
+        stub_asm(&abi, &abi.symbols(1, ti, tv).unwrap(), true)
+    }
+
+    #[test]
+    fn only_legacy_stdio_needs_an_export_from_the_executable() {
+        let version = GlibcVersion::new(2, 17, 0);
+        assert!(libc_asm("x86-linux-gnu", version).contains(".globl _IO_stdin_used"));
+        assert!(!libc_asm("x86_64-linux-gnu", version).contains(".globl _IO_stdin_used"));
     }
 
     #[test]
