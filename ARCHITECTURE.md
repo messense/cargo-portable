@@ -254,7 +254,10 @@ and (on NetBSD) `crtendS.o` for `.eh_frame` registration. C compiles receive
 `-fPIE` because clang defaults to non-PIC on BSD while binaries link PIE.
 FreeBSD supplements Zig's lists with `libgeom`, `libkvm`, `libmemstat`,
 `libprocstat`, and `libdevstat` from the FreeBSD public APIs. The linker
-drops `-latomic`. OpenBSD is rejected because rustup ships no standard library
+drops `-latomic`, and the `-lgcc` rustc names on `powerpc64le` FreeBSD, which
+compiler_builtins replaces. FreeBSD's `riscv64gc` and `powerpc64*` ports use
+the source-built std of tier-three Linux targets; on `powerpc64*`, `_start` is
+Rust, as FreeBSD's is C. OpenBSD is rejected because rustup ships no standard library
 for it and its unwinder links `libc++abi`.
 
 ### illumos and Solaris

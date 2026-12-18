@@ -405,7 +405,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let (os_major, _) = target.bsd_version().unwrap();
     let ptr64 = matches!(
         target.arch(),
-        "x86_64" | "aarch64" | "riscv64gc" | "powerpc64" | "sparc64"
+        "x86_64" | "aarch64" | "riscv64gc" | "powerpc64" | "powerpc64le" | "sparc64"
     );
 
     let work_dir = out.join("work");
@@ -594,10 +594,10 @@ fn build_crt(
         "core::arch::global_asm!({:?}, options(raw));\n",
         format!("{start}\n{data}{note}.section .note.GNU-stack,\"\",%progbits\n")
     );
-    let src = if os == Bsd::NetBsd {
-        format!("{NETBSD_START}{asm}")
-    } else {
-        format!("#![no_std]\n{asm}")
+    let src = match (os, target.arch()) {
+        (Bsd::NetBsd, _) => format!("{NETBSD_START}{asm}"),
+        (Bsd::FreeBsd, "powerpc64" | "powerpc64le") => format!("{FREEBSD_PPC64_START}{asm}"),
+        _ => format!("#![no_std]\n{asm}"),
     };
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
     fs::copy(obj, out.join("Scrt1.o"))?;
@@ -622,6 +622,28 @@ fn build_crt(
     }
     Ok(())
 }
+
+/// FreeBSD's lib/csu/powerpc64/crt1_c.c: ld-elf.so.1 passes argc, argv,
+/// env, its object, the cleanup function and ps_strings in registers, and
+/// Rust gives `_start` the ELFv2 entry that sets up the TOC.
+const FREEBSD_PPC64_START: &str = r#"#![no_std]
+type F = unsafe extern "C" fn();
+type Main = unsafe extern "C" fn(i32, *mut *mut u8, *mut *mut u8) -> i32;
+unsafe extern "C" {
+    fn main(argc: i32, argv: *mut *mut u8, env: *mut *mut u8) -> i32;
+    fn __libc_start1(argc: i32, argv: *mut *mut u8, env: *mut *mut u8, cleanup: Option<F>, main: Main) -> !;
+}
+#[unsafe(no_mangle)] pub static mut __ps_strings: *mut u8 = core::ptr::null_mut();
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn _start(argc: i32, argv: *mut *mut u8, env: *mut *mut u8, _obj: *const u8, cleanup: Option<F>, ps_strings: *mut u8) -> ! {
+    unsafe {
+        if !ps_strings.is_null() {
+            __ps_strings = ps_strings;
+        }
+        __libc_start1(argc, argv, env, cleanup, main)
+    }
+}
+"#;
 
 /// NetBSD's crtbegin.c: register the executable's or library's unwind tables
 /// with libgcc_s from an init_array constructor, and deregister them at
@@ -737,6 +759,31 @@ _start:
 .size _start, . - _start
 "#
         }
+        // lib/csu/riscv/crt1_s.S and crt1_c.c, with __start's call to
+        // __libc_start1 inlined.
+        (Bsd::FreeBsd, "riscv64gc") => {
+            r#"
+.text
+.globl _start
+.type _start, %function
+_start:
+    mv a3, a2
+    addi a1, a0, 8
+    ld a0, 0(a0)
+    slli t0, a0, 3
+    add a2, a1, t0
+    addi a2, a2, 8
+    .option push
+    .option norelax
+    lla gp, __global_pointer$
+    .option pop
+    lla a4, main
+    call __libc_start1
+.size _start, . - _start
+"#
+        }
+        // FREEBSD_PPC64_START.
+        (Bsd::FreeBsd, "powerpc64" | "powerpc64le") => "",
         // NetBSD lib/csu/arch/x86_64/crt0.S: ld.elf_so passes the cleanup
         // function in %rdx and ps_strings in %rbx.
         (Bsd::NetBsd, "x86_64") => {

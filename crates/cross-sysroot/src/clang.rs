@@ -689,6 +689,8 @@ fn bsd_arch(arch: &str) -> &str {
     match arch {
         "i686" | "i586" => "x86",
         "riscv64gc" => "riscv64",
+        // FreeBSD's powerpc headers serve both byte orders.
+        "powerpc64le" => "powerpc64",
         a if a.starts_with("arm") => "arm",
         a => a,
     }
