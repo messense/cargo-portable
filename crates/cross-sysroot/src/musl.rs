@@ -1,6 +1,6 @@
 //! musl sysroot. Static links use rustup's self-contained musl as is; this
-//! adds what they lack: on 32-bit x86 and ARM, a `libc_nonshared.a` with the
-//! `__atomic_*` helpers, and on every target a stub `libc.so` for dynamic
+//! adds what they lack: a `libc_nonshared.a` with the `__atomic_*` helpers,
+//! and a stub `libc.so` for dynamic
 //! links (cdylibs, and Rust built with `-C target-feature=-crt-static`). The
 //! stub exports what rustup's `libc.a` defines, so it matches the musl that
 //! rustup ships.
@@ -84,9 +84,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 32-bit targets need the `__atomic_*` helpers, and 32-bit ARM also needs
-/// the weak personality routine glibc's `libc_nonshared.a` has. Elsewhere
-/// the archive is empty, so the link driver can always append it.
+/// Even 64-bit targets need helpers for wide or misaligned atomics.
 fn build_nonshared(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Result<()> {
     let arm = target.arch().starts_with("arm") || target.arch().starts_with("thumb");
     let x86 = matches!(target.arch(), "i686" | "i586");
@@ -96,9 +94,7 @@ fn build_nonshared(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> 
         members.push((format!("{name}.o"), fs::read(&obj)?));
         Ok(())
     };
-    if arm || x86 || matches!(target.arch(), "mips" | "mipsel" | "riscv32gc") {
-        add("atomic", ATOMIC_RT)?;
-    }
+    add("atomic", ATOMIC_RT)?;
     if arm {
         add("eh_personality", glibc::ARM_EH_PERSONALITY)?;
     }

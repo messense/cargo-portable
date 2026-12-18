@@ -1,0 +1,73 @@
+//! Exercise the libcalls emitted by clang, not just their symbol names.
+use cross_sysroot::{Target, Toolchain, clang};
+use std::fs;
+use std::process::Command;
+
+fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
+    let tc = Toolchain::detect().unwrap();
+    for spec in targets {
+        let target = Target::parse(spec).unwrap();
+        if tc.check_target_installed(&target.triple).is_err() || clang::find(&target).is_err() {
+            eprintln!("skipping {spec}: missing target or C compiler");
+            continue;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("portable-{label}-{spec}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.c"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
+            .current_dir(&dir)
+            .args(["cc", "--target", spec, "main.c", "-o", "check.exe"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{spec}: {output:?}");
+        if tc.host == target.triple {
+            let status = Command::new(dir.join("check.exe")).status().unwrap();
+            assert!(status.success(), "{spec}: {status}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn wide_c11_atomics() {
+    check_c(
+        "atomics",
+        &[
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "powerpc64le-unknown-linux-gnu",
+            "powerpc64le-unknown-linux-musl",
+            "riscv64gc-unknown-linux-gnu",
+            "x86_64-unknown-freebsd",
+            "x86_64-unknown-netbsd",
+            "x86_64-pc-windows-gnu",
+            "i686-pc-windows-gnu",
+        ],
+        r#"
+typedef struct { unsigned long long a, b; } frame;
+static _Atomic(frame) last;
+int main(void) {
+    frame x = { 123, 456 }, y = { 789, 987 };
+    __c11_atomic_store(&last, x, 5);
+    frame old = __c11_atomic_load(&last, 5);
+    if (old.a != 123 || old.b != 456) return 1;
+    old = __c11_atomic_exchange(&last, y, 5);
+    if (old.a != 123 || old.b != 456) return 2;
+    if (__c11_atomic_compare_exchange_strong(&last, &old, x, 5, 5)) return 3;
+    if (old.a != 789 || old.b != 987) return 4;
+    if (!__c11_atomic_compare_exchange_strong(&last, &old, x, 5, 5)) return 5;
+#ifdef __SIZEOF_INT128__
+    static _Atomic(unsigned __int128) counter;
+    unsigned __int128 high = (unsigned __int128)1 << 64;
+    __c11_atomic_store(&counter, high - 1, 5);
+    if (__c11_atomic_fetch_add(&counter, 1, 5) != high - 1) return 6;
+    if (__c11_atomic_load(&counter, 5) != high) return 7;
+#endif
+    return 0;
+}
+"#,
+        &["-latomic"],
+    );
+}

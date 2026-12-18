@@ -141,6 +141,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             let key = format!("mingw/{}-{}-{VERSION}", target.triple, tc.release);
             Some(cache::entry(&key, |out| {
                 download::mingw_libs(tc, &target.triple, out)?;
+                runtime_archive(tc, target, out, "atomic", ATOMIC_RT)?;
                 if target.triple == "i686-pc-windows-gnu" {
                     patch_i686_rs_objects(tc, &target.triple, out)?;
                 }
@@ -162,6 +163,26 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
         rust_sysroot: tc.target_root.as_ref().unwrap_or(&tc.sysroot).clone(),
         dir,
     })
+}
+
+/// Keep fallback helpers in lazy archives, separate from user libraries.
+fn runtime_archive(
+    tc: &Toolchain,
+    target: &Target,
+    out: &Path,
+    name: &str,
+    src: &str,
+) -> Result<()> {
+    let work = out.join("work");
+    fs::create_dir_all(&work)?;
+    let obj = tc.compile_obj(&target.triple, src, &work, name)?;
+    ar::write(
+        &out.join(format!("libportable_{name}.a")),
+        &[(format!("{name}.o"), fs::read(obj)?)],
+        ar::Kind::Gnu,
+    )?;
+    fs::remove_dir_all(work)?;
+    Ok(())
 }
 
 /// Zig only ships Version. Clang 20 requires MaximumDeploymentTarget, and
@@ -579,6 +600,16 @@ mod tests {
         "__atomic_fetch_nand_2",
         "__atomic_fetch_nand_4",
         "__atomic_fetch_nand_8",
+        "__atomic_load_16",
+        "__atomic_store_16",
+        "__atomic_exchange_16",
+        "__atomic_compare_exchange_16",
+        "__atomic_fetch_add_16",
+        "__atomic_fetch_sub_16",
+        "__atomic_fetch_and_16",
+        "__atomic_fetch_or_16",
+        "__atomic_fetch_xor_16",
+        "__atomic_fetch_nand_16",
     ];
 
     fn temp_test_dir(name: &str) -> PathBuf {
@@ -619,7 +650,11 @@ mod tests {
     fn atomic_rt_compiles_with_hidden_elf_symbols_and_no_libc_deps() {
         let tc = Toolchain::detect().unwrap();
         let dir = temp_test_dir("atomic-elf");
-        for triple in ["i686-unknown-linux-gnu", "armv5te-unknown-linux-gnueabi"] {
+        for triple in [
+            "x86_64-unknown-linux-gnu",
+            "i686-unknown-linux-gnu",
+            "armv5te-unknown-linux-gnueabi",
+        ] {
             if tc.check_target_installed(triple).is_err() {
                 continue;
             }
@@ -1014,7 +1049,7 @@ int main(void) {
     }
 
     #[test]
-    fn musl_32bit_gets_atomic_nonshared_and_64bit_stays_none() {
+    fn musl_nonshared_has_atomic_helpers_on_both_pointer_widths() {
         let tc = Toolchain::detect().unwrap();
         let t32 = Target::parse("i686-unknown-linux-musl").unwrap();
         if tc.check_target_installed(&t32.triple).is_ok() {
@@ -1040,7 +1075,8 @@ int main(void) {
         let t64 = Target::parse("aarch64-unknown-linux-musl").unwrap();
         if tc.check_target_installed(&t64.triple).is_ok() {
             let dir = prepare(&tc, &t64).unwrap().dir.unwrap();
-            assert!(ar::read(&dir.join("libc_nonshared.a")).unwrap().is_empty());
+            let members = ar::read(&dir.join("libc_nonshared.a")).unwrap();
+            assert!(members.iter().any(|(name, _)| name == "atomic.o"));
         }
     }
 

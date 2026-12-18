@@ -62,6 +62,16 @@ core::arch::global_asm!(
     ".hidden __atomic_fetch_nand_2",
     ".hidden __atomic_fetch_nand_4",
     ".hidden __atomic_fetch_nand_8",
+    ".hidden __atomic_load_16",
+    ".hidden __atomic_store_16",
+    ".hidden __atomic_exchange_16",
+    ".hidden __atomic_compare_exchange_16",
+    ".hidden __atomic_fetch_add_16",
+    ".hidden __atomic_fetch_sub_16",
+    ".hidden __atomic_fetch_and_16",
+    ".hidden __atomic_fetch_or_16",
+    ".hidden __atomic_fetch_xor_16",
+    ".hidden __atomic_fetch_nand_16",
 );
 
 const LOCK_COUNT: usize = 64;
@@ -97,6 +107,8 @@ impl Drop for LockGuard {
     }
 }
 
+// The native matches below cover exactly these sizes. Use unreachable_unchecked
+// for the excluded cases: unreachable! can leave a libcore panic dependency.
 #[inline]
 fn is_lock_free(size: usize, ptr: *const u8) -> bool {
     let supported = match size {
@@ -184,7 +196,7 @@ pub unsafe extern "C" fn __atomic_load(size: usize, src: *const u8, dest: *mut u
                 8 => dest
                     .cast::<u64>()
                     .write_unaligned((&*src.cast::<AtomicU64>()).load(Ordering::SeqCst)),
-                _ => unreachable!(),
+                _ => core::hint::unreachable_unchecked(),
             }
         }
         return;
@@ -206,7 +218,7 @@ pub unsafe extern "C" fn __atomic_store(size: usize, dest: *mut u8, src: *const 
                 #[cfg(target_has_atomic = "64")]
                 8 => (&*dest.cast::<AtomicU64>())
                     .store(src.cast::<u64>().read_unaligned(), Ordering::SeqCst),
-                _ => unreachable!(),
+                _ => core::hint::unreachable_unchecked(),
             }
         }
         return;
@@ -246,7 +258,7 @@ pub unsafe extern "C" fn __atomic_exchange(
                         .swap(val.cast::<u64>().read_unaligned(), Ordering::SeqCst);
                     ret.cast::<u64>().write_unaligned(old);
                 }
-                _ => unreachable!(),
+                _ => core::hint::unreachable_unchecked(),
             }
         }
         return;
@@ -291,7 +303,7 @@ pub unsafe extern "C" fn __atomic_compare_exchange(
                 4 => cas_native!(u32, AtomicU32),
                 #[cfg(target_has_atomic = "64")]
                 8 => cas_native!(u64, AtomicU64),
-                _ => unreachable!(),
+                _ => core::hint::unreachable_unchecked(),
             }
         };
     }
@@ -446,7 +458,6 @@ macro_rules! impl_sized_native {
     };
 }
 
-#[cfg(not(target_has_atomic = "64"))]
 macro_rules! impl_sized_locked {
     (
         $size:literal, $ty:ty,
@@ -623,3 +634,86 @@ impl_sized_locked!(
     __atomic_fetch_xor_8,
     __atomic_fetch_nand_8
 );
+
+// Use the same lock as the generic operations, even on aligned objects.
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+impl_sized_locked!(
+    16,
+    u128,
+    __atomic_load_16,
+    __atomic_store_16,
+    __atomic_exchange_16,
+    __atomic_compare_exchange_16,
+    __atomic_fetch_add_16,
+    __atomic_fetch_sub_16,
+    __atomic_fetch_and_16,
+    __atomic_fetch_or_16,
+    __atomic_fetch_xor_16,
+    __atomic_fetch_nand_16
+);
+
+// LLVM's Win64 libcalls pass i128 in two integer registers and return
+// RDX:RAX. The C ABI instead takes a pointer and returns XMM0. Marshal the
+// value just above the 32-byte shadow space; the ordering arguments are
+// ignored (all operations are SeqCst).
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod win64 {
+    use super::*;
+
+    impl_sized_locked!(
+        16,
+        u128,
+        portable_load,
+        portable_store,
+        portable_exchange,
+        portable_cas,
+        portable_add,
+        portable_sub,
+        portable_and,
+        portable_or,
+        portable_xor,
+        portable_nand
+    );
+
+    core::arch::global_asm!(
+        r#"
+        .text
+        .macro atomic16 name, func, arg=1, result=1
+        .globl __atomic_\name\()_16
+        .seh_proc __atomic_\name\()_16
+        __atomic_\name\()_16:
+            sub rsp, 56
+            .seh_stackalloc 56
+            .seh_endprologue
+            .if \arg == 1
+                mov [rsp+32], rdx
+                mov [rsp+40], r8
+                lea rdx, [rsp+32]
+            .elseif \arg == 2
+                mov [rsp+32], r8
+                mov [rsp+40], r9
+                lea r8, [rsp+32]
+            .endif
+            call \func
+            .if \result
+                movq rax, xmm0
+                psrldq xmm0, 8
+                movq rdx, xmm0
+            .endif
+            add rsp, 56
+            ret
+        .seh_endproc
+        .endm
+        atomic16 load, portable_load, 0
+        atomic16 store, portable_store, 1, 0
+        atomic16 compare_exchange, portable_cas, 2, 0
+        atomic16 exchange, portable_exchange
+        atomic16 fetch_add, portable_add
+        atomic16 fetch_sub, portable_sub
+        atomic16 fetch_and, portable_and
+        atomic16 fetch_or, portable_or
+        atomic16 fetch_xor, portable_xor
+        atomic16 fetch_nand, portable_nand
+    "#
+    );
+}

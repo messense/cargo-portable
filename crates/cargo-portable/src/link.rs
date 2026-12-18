@@ -426,6 +426,40 @@ fn rename_lib(user: &mut Vec<String>, from: &str, to: Option<&str>) {
     }
 }
 
+/// Keep an explicitly supplied libatomic (including native prefixes). With
+/// no such library, let the sysroot's compiler-rt helpers satisfy the calls.
+fn filter_atomic(env: &LinkEnv, user: &mut Vec<String>) {
+    if !user.iter().any(|a| a == "-latomic" || a == "atomic") {
+        return;
+    }
+    let names: &[&str] = if env.target.libc == Libc::Mingw {
+        &[
+            "libatomic.a",
+            "libatomic.dll.a",
+            "atomic.dll.a",
+            "atomic.lib",
+            "libatomic.dll",
+            "atomic.dll",
+        ]
+    } else {
+        &["libatomic.a", "libatomic.so"]
+    };
+    let dirs = user.iter().enumerate().filter_map(|(i, arg)| {
+        let dir = arg.strip_prefix("-L")?;
+        Some(if dir.is_empty() {
+            Path::new(user.get(i + 1)?)
+        } else {
+            Path::new(dir)
+        })
+    });
+    if !dirs
+        .chain(env.extra_lib_dirs.iter().map(PathBuf::as_path))
+        .any(|d| names.iter().any(|n| d.join(n).is_file()))
+    {
+        rename_lib(user, "atomic", None);
+    }
+}
+
 fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     let pie = args.iter().any(|a| a == "-pie" || a == "-static-pie");
@@ -438,15 +472,12 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "-lc++".into());
     rename_lib(&mut user, "stdc++", Some(&runtime));
+    filter_atomic(env, &mut user);
     let relocatable = is_relocatable(&user);
     let mut out = vec!["-flavor".to_string(), "gnu".to_string()];
     let mut tail = Vec::new();
     match env.target.libc {
         Libc::Glibc(_) => {
-            // openssl-sys and similar C builds pass -latomic unconditionally on
-            // 32-bit targets; libc.so groups libc_nonshared.a, which supplies
-            // the __atomic_* compiler-rt helpers.
-            user.retain(|a| a != "-latomic");
             if let Some(sr) = env.sysroot {
                 if !shared {
                     if start {
@@ -496,7 +527,6 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                         | "-lcrypt"
                         | "-lresolv"
                         | "-lxnet"
-                        | "-latomic"
                 )
             });
             // Source-built musl has its own crt and links the system libgcc_s
@@ -553,9 +583,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                 }
                 tail.push("-lc".into());
             }
-            // On 32-bit targets the sysroot's libc_nonshared.a has compiler-rt
-            // __atomic_* helpers (and a weak EH personality on 32-bit ARM).
-            // Append it even with -nodefaultlibs or -shared so rustc links
+            // Append libc_nonshared.a even with -nodefaultlibs or -shared so rustc links
             // resolve __atomic_* while std's personality still wins.
             if !relocatable
                 && let Some(nonshared) = env.sysroot.map(|sr| sr.join("libc_nonshared.a"))
@@ -585,8 +613,6 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
         }
         Libc::Bsd(os, ..) => {
-            // libc.so supplies __atomic_* via libc_nonshared.a.
-            user.retain(|a| a != "-latomic");
             if let Some(sr) = env.sysroot {
                 if !shared {
                     if start {
@@ -739,12 +765,11 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         }
     }
     // MSYS2 names winpthreads libwinpthread; rust-mingw ships it as
-    // libpthread. rust-mingw has no libatomic, which x86 needs only for
-    // 16-byte atomics, so drop it as Linux links do.
+    // libpthread.
     if !env.target.is_gnullvm() {
         rename_lib(&mut user, "winpthread", Some("-lpthread"));
     }
-    rename_lib(&mut user, "atomic", None);
+    filter_atomic(env, &mut user);
     let relocatable = is_relocatable(&user);
     let mut out = vec![
         "-flavor".to_string(),
@@ -826,6 +851,9 @@ fn mingw(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             ]
             .map(String::from),
         );
+    }
+    if !relocatable && let Some(sr) = env.sysroot {
+        out.push(path(sr.join("libportable_atomic.a")));
     }
     Ok(out)
 }
@@ -1618,6 +1646,29 @@ mod tests {
                 "{out:?}"
             );
         }
+    }
+
+    #[test]
+    fn keeps_supplied_latomic() {
+        let dir = std::env::temp_dir().join(format!("cp-atomic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("libatomic.a"), []).unwrap();
+        for spec in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "x86_64-unknown-freebsd",
+            "i686-pc-windows-gnu",
+        ] {
+            let t = Target::parse(spec).unwrap();
+            let mut env = env_for(&t);
+            let out =
+                lld_args(&env, &s(&["x.o", "-L", dir.to_str().unwrap(), "-latomic"])).unwrap();
+            assert!(out.contains(&"-latomic".into()), "{spec}: {out:?}");
+            env.extra_lib_dirs.push(dir.clone());
+            let out = lld_args(&env, &s(&["x.o", "-l", "atomic"])).unwrap();
+            assert!(out.contains(&"atomic".into()), "{spec}: {out:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
