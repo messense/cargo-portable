@@ -8,8 +8,7 @@ GitHub releases unpack Clang and its built-in headers into the `cargo-portable` 
 
 - GNU/Linux and macOS on `x86_64` and `aarch64` use Clang 23 with the selected `rustc` toolchain's shared LLVM 23.1 library. Rustup's Rust 1.99 and 1.100 ship LLVM 23.1. Check `rustc -vV` for the LLVM version on other toolchains. If the library is missing or incompatible, builds fall back to system Clang or Zig.
 - Windows MSVC on `x86_64` and `aarch64` uses standalone Clang 22 with LLVM linked in.
-- Windows `i686` can use the [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) Clang 22 bundle once its verified archive is pinned in the release manifest. It supports x86 and Arm code generation. For other architectures, set `CLANG` to a full Clang installation.
-- All other hosts, including Linux musl, omit Clang. Install Clang or Zig for C and C++ dependencies. This does not affect targeting those platforms from other hosts.
+- All other hosts, including Windows `i686` and Linux musl, omit Clang. Install Clang or Zig for C and C++ dependencies. This does not affect targeting those platforms from other hosts.
 
 Builds warn when they fall back from bundled Clang and name the replacement compiler. `cargo portable doctor` checks the bundled archive and reports its Clang major version and C++ pack without extracting or running the driver.
 

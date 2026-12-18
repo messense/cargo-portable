@@ -154,6 +154,12 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
+      - name: Install NASM for 32-bit aws-lc-sys
+        if: matrix.targets[0] == 'i686-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          choco install nasm -y
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - name: Download and verify Linux and macOS headers
         run: python -I scripts/download-headers.py
       - name: Embed verified Clang on hosts with a pinned bundle
@@ -162,18 +168,13 @@ jobs:
         env:
           TARGET: ${{ matrix.targets[0] }}
         run: |
-          case "$TARGET" in
-            # The new Windows bundle becomes available after the next Clang release.
-            i686-pc-windows-msvc) embedded=$(jq -j --arg archive "clang-$TARGET.tar.xz" '.sha256 | has($archive)' scripts/clang-manifest.json) ;;
-            *-windows-msvc|*-apple-darwin|x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu) embedded=true ;;
-            *) embedded=false ;;
-          esac
-          if [[ $embedded == true ]]; then
+          if [[ $TARGET =~ ^(x86_64|aarch64)-(pc-windows-msvc|apple-darwin|unknown-linux-gnu)$ ]]; then
             bash scripts/download-clang.sh "$TARGET"
+            echo "embedded=true" >> "$GITHUB_OUTPUT"
           else
             sed -i '/^features = /s/"embedded-clang", //' dist-workspace.toml
+            echo "embedded=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "embedded=$embedded" >> "$GITHUB_OUTPUT"
       - name: Build artifacts
         env:
           CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/.cache/clang.tar.xz

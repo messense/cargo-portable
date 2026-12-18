@@ -52,7 +52,6 @@ jobs:
           - {target: x86_64-apple-darwin, runner: macos-15-intel}
           - {target: aarch64-apple-darwin, runner: macos-15}
           - {target: x86_64-pc-windows-msvc, runner: windows-2022}
-          - {target: i686-pc-windows-msvc, runner: windows-2022}
           - {target: aarch64-pc-windows-msvc, runner: windows-2022}
     runs-on: ${{ matrix.runner }}
     env:
@@ -107,14 +106,12 @@ jobs:
             *-windows-msvc)
               machine=AMD64
               if [[ $TARGET == aarch64-* ]]; then machine=ARM64; fi
-              if [[ $TARGET == i686-* ]]; then machine=I386; fi
-              for pe in bin/*; do
-                llvm-readobj --file-headers --coff-imports "$pe" | tr -d '\r' > clang-pe.txt
-                grep -F "Machine: IMAGE_FILE_MACHINE_$machine " clang-pe.txt
-                for dll in $(awk '$1 == "Name:" && tolower($2) ~ /^(vcruntime|msvcp|lib).*\.dll$/ {print $2}' clang-pe.txt); do
-                  test -s "bin/$dll" || { echo "::error::Unbundled runtime $dll"; exit 1; }
-                done
-              done
+              llvm-readobj --file-headers --coff-imports bin/clang.exe > clang-pe.txt
+              grep -F "Machine: IMAGE_FILE_MACHINE_$machine " clang-pe.txt
+              if grep -Ei 'Name: (VCRUNTIME|MSVCP|libLLVM|libclang).*\.dll' clang-pe.txt; then
+                echo '::error::Clang requires an unbundled runtime DLL'
+                exit 1
+              fi
               # Exercise the ARM64 archive on a native runner below.
               if [[ $machine == ARM64 ]]; then exit 0; fi ;;
           esac
@@ -169,8 +166,8 @@ jobs:
           python3 - <<'PY'
           import hashlib, json, os, pathlib, tomllib
           targets = tomllib.loads(pathlib.Path('../dist-workspace.toml').read_text())['dist']['targets']
-          archives = {f'clang-{t}.tar.xz' for t in targets if t.endswith(('-windows-msvc', '-apple-darwin'))
-                      or t in ('aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu')}
+          archives = {f'clang-{t}.tar.xz' for t in targets if t.startswith(('x86_64-', 'aarch64-'))
+                      and t.endswith(('-windows-msvc', '-apple-darwin', '-linux-gnu'))}
           if archives != {p.name for p in pathlib.Path('.').glob('*.tar.xz')}:
               raise SystemExit('Clang archives do not match the supported compiler hosts')
           hashes = {name: hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in sorted(archives)}
