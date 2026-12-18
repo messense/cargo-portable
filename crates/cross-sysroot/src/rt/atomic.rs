@@ -635,6 +635,24 @@ impl_sized_locked!(
     __atomic_fetch_nand_8
 );
 
+// On ARMv5 clang can lower even C11 fetch-add to the older two-argument
+// libcall. Share the lock with __atomic_*; a native fetch_add would recurse.
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "arm",
+    not(target_has_atomic = "64")
+))]
+core::arch::global_asm!(".hidden __sync_fetch_and_add_8");
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "arm",
+    not(target_has_atomic = "64")
+))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __sync_fetch_and_add_8(ptr: *mut u64, val: u64) -> u64 {
+    unsafe { __atomic_fetch_add_8(ptr, val, 5) }
+}
+
 // Use the same lock as the generic operations, even on aligned objects.
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 impl_sized_locked!(

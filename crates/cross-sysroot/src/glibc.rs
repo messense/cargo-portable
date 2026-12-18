@@ -339,13 +339,49 @@ fn build_gcc_s(
     // GCC kept the historical glibc versions of the DWARF registration API
     // on most Linux targets. ARM EHABI has no DWARF frame registry.
     let mut symbols = arch.gcc_s.to_vec();
-    // Clang lowers IBM double-double long double arithmetic to libgcc calls.
+    // Long double uses the x87 extended ABI on x86 and TFmode on these
+    // other targets. s390x introduced its TFmode helpers one release later.
+    match arch.abilists {
+        "x86_64-linux-gnu" | "x86_64-linux-gnux32" | "x86-linux-gnu" => symbols.extend([
+            ("__mulxc3", "GCC_4.0.0"),
+            ("__divxc3", "GCC_4.0.0"),
+            ("__powixf2", "GCC_4.0.0"),
+        ]),
+        "aarch64-linux-gnu"
+        | "aarch64_be-linux-gnu"
+        | "loongarch64-linux-gnu"
+        | "powerpc64le-linux-gnu"
+        | "riscv64-linux-gnu"
+        | "riscv32-linux-gnu"
+        | "s390x-linux-gnu" => {
+            let version = if arch.abilists == "s390x-linux-gnu" {
+                "GCC_4.1.0"
+            } else {
+                "GCC_4.0.0"
+            };
+            symbols.extend([
+                ("__multc3", version),
+                ("__divtc3", version),
+                ("__powitf2", version),
+            ]);
+        }
+        _ => {}
+    }
+    // Clang lowers IBM double-double arithmetic and integer conversions to libgcc calls.
     if arch.abilists == "powerpc64le-linux-gnu" {
         symbols.extend([
             ("__gcc_qadd", "GCC_3.4.4"),
             ("__gcc_qsub", "GCC_3.4.4"),
             ("__gcc_qmul", "GCC_3.4.4"),
             ("__gcc_qdiv", "GCC_3.4.4"),
+            ("__floatditf", "GCC_3.0"),
+            ("__floatunditf", "GCC_4.2.0"),
+            ("__fixtfdi", "GCC_3.0"),
+            ("__fixunstfdi", "GCC_3.0"),
+            ("__floattitf", "GCC_3.0"),
+            ("__floatuntitf", "GCC_4.2.0"),
+            ("__fixtfti", "GCC_3.0"),
+            ("__fixunstfti", "GCC_3.0"),
         ]);
     }
     let frame_version = match arch.abilists {

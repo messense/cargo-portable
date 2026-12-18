@@ -73,6 +73,26 @@ int main(void) {
 }
 
 #[test]
+fn armv5_fetch_add_8() {
+    check_c(
+        "armv5-add",
+        &[
+            "armv5te-unknown-linux-gnueabi",
+            "armv5te-unknown-linux-musleabi",
+        ],
+        r#"
+static _Atomic(unsigned long long) count;
+int main(void) {
+    if (__c11_atomic_fetch_add(&count, 0xffffffffffffffffULL, 5) != 0) return 1;
+    if (__c11_atomic_fetch_add(&count, 10, 5) != 0xffffffffffffffffULL) return 2;
+    return __c11_atomic_fetch_add(&count, 7, 5) != 9;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
 fn powerpc_double_double_arithmetic() {
     check_c(
         "long-double",
@@ -81,7 +101,13 @@ fn powerpc_double_double_arithmetic() {
 int main(void) {
     volatile long double x = 9, y = 3;
     volatile long double result = (x + y) * (x - y) / y;
-    return (double)result != 24;
+    if ((double)result != 24) return 1;
+    volatile long long a = -9007199254740993LL;
+    volatile unsigned long long b = 0xfffffffffffffffdULL;
+    x = a;
+    y = b;
+    if ((long long)x != a) return 2;
+    return (unsigned long long)y != b;
 }
 "#,
         &[],
