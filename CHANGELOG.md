@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.3
+
+- Expand prebuilt GitHub releases from 7 to 24 hosts, adding 32-bit Windows
+  (`i686-pc-windows-msvc`), 8 GNU/Linux hosts (`i686`, `arm` soft and hard
+  float, `armv7`, `loongarch64`, `powerpc64le`, `riscv64gc`, `s390x`), and 8
+  static musl Linux hosts (`aarch64`, `i686`, `arm` and `armv7` hard float,
+  `loongarch64`, `powerpc64`, `powerpc64le`, `riscv64gc`). GNU/Linux release
+  binaries target glibc 2.17 or later, except `riscv64gc` (2.29) and
+  `loongarch64` (2.36). Bundled Clang stays on the six `x86_64` and `aarch64`
+  GNU/Linux, macOS, and Windows releases. The added hosts use external Clang or
+  Zig for C and C++.
+- Reduce startup overhead in C and C++ wrappers and standalone
+  `cargo portable cc` and `cargo portable c++` commands. Standalone commands
+  expand response files before deciding whether to prepare a linker sysroot, so
+  compile-only invocations (`-c`, `-S`, `-E`) skip linker setup and no longer
+  require an installed Rust target. Object-only links resolve Clang only when a
+  dependency needs it. On Unix, single-step compiler invocations replace the
+  process with Clang directly unless they need to inspect macOS SDK diagnostics.
+  Warm invocations reuse cached system Clang versions, automatic G++ paths for
+  `-stdlib=libstdc++`, and local `CARGO_PORTABLE_DATA` extraction hints by file
+  identity, repair invalid metadata under the cache lock, and still work with
+  read-only caches.
+- Fingerprint linker wrappers per target in multi-target builds by passing
+  `-Clinker=<wrapper>` through `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` when no global
+  `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `--config`, or explicit per-target
+  linker override is set. Preserve `build.rustflags` and existing per-target
+  environment flags on each target.
+
 ## 0.7.2
 
 - Embed the Linux and macOS C header packs in GitHub release binaries on every
