@@ -41,6 +41,21 @@ If `audit` can read a requirement but cannot confirm that it is optional, it cou
 
 `audit` also lists imported `GLIBCXX_*`, `CXXABI_*`, and `GCC_*` symbol versions and the libraries that provide them. Those versions do not count toward the glibc pin.
 
+### Auditing musl and BSD binaries
+
+A musl, FreeBSD, NetBSD, or OpenBSD `--target` checks the architecture and the target's standard loader path: `/lib/ld-musl-<arch>.so.1` for musl (for example `/lib/ld-musl-x86_64.so.1`), `/libexec/ld-elf.so.1` for FreeBSD, `/usr/libexec/ld.elf_so` for NetBSD, and `/usr/libexec/ld.so` for OpenBSD. Static binaries and shared libraries can omit the loader.
+
+For FreeBSD, `audit` also lists imported `FBSD_1.x` symbol versions and fails if one is newer than the target release. FreeBSD introduced `FBSD_1.x` in release x+7, so `FBSD_1.7` needs FreeBSD 14.0. Without a release suffix, the check uses the release that builds default to (14.0):
+
+```console
+$ cargo portable audit --target i686-unknown-freebsd.13 target/i686-unknown-freebsd/release/hello
+...
+cargo-portable: error: target/i686-unknown-freebsd/release/hello: needs FreeBSD 14.0, newer than 13.0, for
+__libc_start1@FBSD_1.7 (libc.so.7)
+```
+
+musl, NetBSD, and OpenBSD do not version their C library symbols, so `audit` has no minimum C library version to check for them.
+
 ### Rejecting absolute RPATH entries
 
 Use `--deny-absolute-rpath`, with or without `--target`, to fail on any colon-separated `DT_RPATH` or `DT_RUNPATH` entry starting with `/` (such as `/home/build/lib`). Relative paths and `$ORIGIN/../lib` pass. By default, `audit` never expands path tokens or checks whether directories exist on the host.

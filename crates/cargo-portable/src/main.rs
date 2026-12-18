@@ -187,7 +187,7 @@ universal2-apple-darwin is not supported here.
 
 const AUDIT_USAGE: &str = "\
 Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
-glibc and GLIBCXX, CXXABI and GCC version requirements; Mach-O architecture,
+glibc and GLIBCXX, CXXABI, GCC and FBSD version requirements; Mach-O architecture,
 minimum macOS, dylibs and rpaths per slice; or PE architecture, subsystem,
 declared subsystem version, DLL imports and runtime libraries.
 
@@ -203,7 +203,9 @@ For *-apple-darwin[.<version>], require the requested slice (both for
 universal2) and check its deployment minimum against any explicit version.
 For Linux GNU, check architecture and the target's standard interpreter path,
 and list symbols requiring newer glibc than the target's version (2.17 on
-most targets without a suffix).
+most targets without a suffix). For musl and the BSDs, check architecture and
+the standard interpreter path; for FreeBSD, also list symbols requiring a
+newer release than the target's.
 For Windows, check format and architecture. PE imports do not establish
 a compiler or minimum Windows version. Files are only read, never executed.
 ";
@@ -986,11 +988,10 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
 
 fn check_audit_target(t: &Target) -> Result<()> {
     use cargo_portable::Libc;
-    if !matches!(
-        t.libc,
-        Libc::Glibc(_) | Libc::Darwin | Libc::Mingw | Libc::Msvc
-    ) {
-        bail!("audit --target takes a Linux GNU, macOS or Windows target, not `{t}`");
+    if !t.is_elf() && !matches!(t.libc, Libc::Darwin | Libc::Mingw | Libc::Msvc) {
+        bail!(
+            "audit --target takes a Linux (GNU or musl), BSD, macOS or Windows target, not `{t}`"
+        );
     }
     Ok(())
 }
@@ -2170,6 +2171,28 @@ mod tests {
             ]))
             .is_err()
         );
+    }
+
+    #[test]
+    fn audit_targets_include_musl_and_bsd() {
+        for (target, ok) in [
+            ("x86_64-unknown-linux-gnu.2.17", true),
+            ("x86_64-unknown-linux-musl", true),
+            ("i686-unknown-freebsd.14", true),
+            ("x86_64-unknown-netbsd", true),
+            ("aarch64-apple-darwin", true),
+            ("x86_64-pc-windows-msvc", true),
+            ("aarch64-linux-android.24", false),
+            ("wasm32-wasip1", false),
+        ] {
+            let target = format!("--target={target}");
+            assert_eq!(parse_audit(os(&[&target, "app"])).is_ok(), ok, "{target}");
+            assert_eq!(
+                parse_cargo("build", os(&["--audit", &target])).is_ok(),
+                ok,
+                "{target}"
+            );
+        }
     }
 
     #[test]

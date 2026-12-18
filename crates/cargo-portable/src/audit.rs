@@ -17,7 +17,7 @@ use goblin::elf::{
 };
 use serde_json::{Value, json};
 
-use crate::{GlibcVersion, Libc, Target};
+use crate::{GlibcVersion, Libc, Target, cross_sysroot::Bsd};
 
 /// What `audit` reads from one ELF file.
 #[derive(Debug)]
@@ -35,7 +35,8 @@ pub struct Audit {
     pub runpath: Vec<String>,
     /// Every `GLIBC_*` version the file requires, oldest first.
     pub glibc: Vec<GlibcRequirement>,
-    /// GLIBCXX, CXXABI and GCC requirements, independent of the glibc pin.
+    /// GLIBCXX, CXXABI, GCC and FreeBSD's FBSD_1.x requirements,
+    /// independent of the glibc pin.
     pub runtime: Vec<RuntimeRequirement>,
 }
 
@@ -128,6 +129,7 @@ impl Audit {
                         || name.starts_with("GLIBCXX_")
                         || name.starts_with("CXXABI_")
                         || name.starts_with("GCC_")
+                        || freebsd_release(&name).is_some()
                     {
                         let req = RuntimeRequirement {
                             library: str_at(need.vn_file),
@@ -234,23 +236,57 @@ impl Audit {
         })
     }
 
-    /// Check the file against a `*-linux-gnu*` target: the architecture
-    /// and interpreter must match and no mandatory glibc requirement may exceed the pin.
-    /// Returns the requirements that exceed it.
+    /// Check the file against a Linux or BSD target: the architecture and
+    /// interpreter must match, no FreeBSD symbol version may be newer than
+    /// the release, and no mandatory glibc requirement may exceed the pin.
+    /// Returns the glibc requirements that exceed it.
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
-        let Libc::Glibc(pin) = target.libc else {
-            bail!("ELF audit requires a *-linux-gnu[.<glibc version>] target, not `{target}`");
-        };
+        if !target.is_elf() {
+            bail!("ELF audit requires a Linux or BSD target, not `{target}`");
+        }
         self.check_arch(target)?;
         if self.requires_interpreter || self.interpreter.is_some() {
-            let expected = cross_sysroot::glibc::ldso(target)?;
-            if self.interpreter.as_deref() != Some(expected) {
+            let expected = match target.libc {
+                Libc::Glibc(_) => cross_sysroot::glibc::ldso(target)?.to_owned(),
+                Libc::Bsd(os, ..) => cross_sysroot::bsd::ldso(os).to_owned(),
+                _ => cross_sysroot::musl::ldso(target)?,
+            };
+            if self.interpreter.as_deref() != Some(&*expected) {
                 bail!(
                     "ELF interpreter is {}, expected {expected} for `{target}`",
                     self.interpreter.as_deref().unwrap_or("missing")
                 );
             }
         }
+        if let Libc::Bsd(Bsd::FreeBsd, major, minor) = target.libc {
+            let newer: Vec<_> = self
+                .runtime
+                .iter()
+                .filter(|r| freebsd_release(&r.name).is_some_and(|release| release > major))
+                .collect();
+            if let Some(need) = newer.iter().filter_map(|r| freebsd_release(&r.name)).max() {
+                let details: Vec<_> = newer
+                    .iter()
+                    .flat_map(|r| {
+                        if r.symbols.is_empty() {
+                            vec![format!("{} ({})", r.name, r.library)]
+                        } else {
+                            r.symbols
+                                .iter()
+                                .map(|sym| format!("{sym}@{} ({})", r.name, r.library))
+                                .collect()
+                        }
+                    })
+                    .collect();
+                bail!(
+                    "needs FreeBSD {need}.0, newer than {major}.{minor}, for\n{}",
+                    details.join("\n")
+                );
+            }
+        }
+        let Libc::Glibc(pin) = target.libc else {
+            return Ok(Vec::new());
+        };
         Ok(self
             .glibc
             .iter()
@@ -436,6 +472,15 @@ fn glibc_version(name: &str) -> Option<GlibcVersion> {
     name.strip_prefix("GLIBC_")?.parse().ok()
 }
 
+/// The FreeBSD release that introduced a symbol version: `FBSD_1.x`
+/// first appeared in FreeBSD x+7.
+fn freebsd_release(name: &str) -> Option<u8> {
+    name.strip_prefix("FBSD_1.")?
+        .parse::<u8>()
+        .ok()?
+        .checked_add(7)
+}
+
 /// Rust's `target_arch` for an ELF `e_machine`.
 fn elf_arch(machine: u16, is_64: bool) -> &'static str {
     match machine {
@@ -490,5 +535,13 @@ mod tests {
         );
         assert_eq!(glibc_version("GLIBC_PRIVATE"), None);
         assert_eq!(glibc_version("GCC_3.0"), None);
+    }
+
+    #[test]
+    fn freebsd_version_names() {
+        assert_eq!(freebsd_release("FBSD_1.0"), Some(7));
+        assert_eq!(freebsd_release("FBSD_1.8"), Some(15));
+        assert_eq!(freebsd_release("FBSD_PRIVATE_1.0"), None);
+        assert_eq!(freebsd_release("GLIBC_2.17"), None);
     }
 }

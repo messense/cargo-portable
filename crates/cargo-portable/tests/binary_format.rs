@@ -896,7 +896,8 @@ fn linux_musl_dynamic_defaults_and_static_override() {
         }
         let target = Target::parse(&triple).unwrap();
         let out = Command::new(cargo_portable_bin())
-            .args(["build", "--quiet", "--target", &triple, "--manifest-path"])
+            .args(["build", "--quiet", "--audit", "--target", &triple])
+            .arg("--manifest-path")
             .arg(workspace_root().join("tests/fixtures/rustlib/Cargo.toml"))
             .arg("--target-dir")
             .arg(dir.path())
@@ -927,9 +928,11 @@ fn linux_musl_dynamic_defaults_and_static_override() {
             dir.path(),
             &[("RUSTFLAGS", "-Ctarget-feature=+crt-static")],
         );
-        let elf = Audit::parse(&fs::read(exe).unwrap()).unwrap();
+        let elf = Audit::parse(&fs::read(&exe).unwrap()).unwrap();
         elf.check_arch(&target).unwrap();
         assert!(elf.interpreter.is_none() && elf.needed.is_empty());
+        let (ok, text, stderr) = audit(&triple, &exe);
+        assert!(ok, "{triple}: {text}{stderr}");
     }
 }
 
@@ -1399,6 +1402,68 @@ fn audit_weak_glibc_loader_tables() {
     fs::write(&consumer, fixture(true).0).unwrap();
     let (ok, text, _) = audit(pin, &consumer);
     assert!(!ok && text.contains("copied@GLIBC_2.39"), "{text}");
+}
+
+#[test]
+fn audit_checks_musl_and_bsd_loaders_and_freebsd_versions() {
+    let dir = TempDir::new("audit-elf-targets");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    fs::write(
+        dir.path().join("versions"),
+        "FBSD_1.0 { global: old; }; FBSD_1.8 { global: new; } FBSD_1.0;",
+    )
+    .unwrap();
+    build(
+        "x86_64",
+        "libc.so.7",
+        "int old, new;",
+        &["-shared", "--version-script=versions", "-soname=libc.so.7"],
+    );
+    let app = dir.path().join("app");
+    let link = |loader: &str| {
+        build(
+            "x86_64",
+            "app",
+            "extern int old, new; int _start(void) { return old + new; }",
+            &[&format!("--dynamic-linker={loader}"), "libc.so.7"],
+        );
+    };
+
+    link("/libexec/ld-elf.so.1");
+    let (ok, text, stderr) = audit("x86_64-unknown-freebsd.15", &app);
+    assert!(
+        ok && text.contains("requires:     FBSD_1.8 from libc.so.7"),
+        "{text}{stderr}"
+    );
+    let (ok, _, stderr) = audit("x86_64-unknown-freebsd.14", &app);
+    assert!(
+        !ok && stderr.contains("needs FreeBSD 15.0, newer than 14.0")
+            && stderr.contains("new@FBSD_1.8 (libc.so.7)")
+            && !stderr.contains("FBSD_1.0"),
+        "{stderr}"
+    );
+    for (target, error) in [
+        ("x86_64-unknown-netbsd", "expected /usr/libexec/ld.elf_so"),
+        (
+            "x86_64-unknown-linux-musl",
+            "expected /lib/ld-musl-x86_64.so.1",
+        ),
+        ("aarch64-unknown-freebsd.15", "is aarch64"),
+    ] {
+        let (ok, _, stderr) = audit(target, &app);
+        assert!(!ok && stderr.contains(error), "{target}: {stderr}");
+    }
+
+    link("/lib/ld-musl-x86_64.so.1");
+    let (ok, text, stderr) = audit("x86_64-unknown-linux-musl", &app);
+    assert!(ok, "{text}{stderr}");
+    let (ok, _, stderr) = audit("x86_64-unknown-linux-gnu", &app);
+    assert!(
+        !ok && stderr.contains("expected /lib64/ld-linux-x86-64.so.2"),
+        "{stderr}"
+    );
 }
 
 #[test]

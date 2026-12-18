@@ -244,6 +244,9 @@ fn check(path: &Path, target: &Target) -> Result<()> {
                 );
             }
         }
+        Libc::Musl | Libc::Bsd(..) => {
+            audit::Audit::parse(&bytes)?.check(target)?;
+        }
         Libc::Darwin => {
             let errors = macho::Audit::parse(&bytes)?.errors(Some(target), false);
             if !errors.is_empty() {
