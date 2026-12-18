@@ -1812,13 +1812,16 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         subcommand,
         targets,
         native_prefix,
-        rest,
+        mut rest,
         universal,
         manifest_path,
         user_message_format,
         runner,
     } = args;
     let cmd = subcommand.as_str();
+    if cmd == "install" {
+        build::install_profile(&mut rest, &targets);
+    }
     // Auditing and universal2 share Cargo's artifact stream. Echo only
     // explicitly requested JSON, leaving the default diagnostics on stderr.
     let merge = universal && matches!(cmd, "build" | "b");

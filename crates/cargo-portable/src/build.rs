@@ -1,20 +1,64 @@
 //! Post-process only the artifacts Cargo reported for this invocation.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use cargo_portable::{Libc, Target, UNIVERSAL2, audit, macho, pe};
 use serde_json::Value;
 
+fn deployment_spec(target: &Target) -> String {
+    if target.libc == Libc::Darwin {
+        format!("{}.{}", target.triple, target.macos_deployment_target())
+    } else {
+        target.spec()
+    }
+}
+
+/// Cargo tracks the install profile and bare triple, but not our deployment
+/// pin. Inherit the requested profile under a pin-specific name so Cargo can
+/// still skip identical installs and protect binaries owned by other crates.
+pub fn install_profile(args: &mut Vec<OsString>, targets: &[Target]) {
+    let [target] = targets else { return };
+    let spec = deployment_spec(target);
+    let flags = args.iter().take_while(|a| *a != "--");
+    if spec == target.triple
+        || super::cargo_flag_value(args, "--path").is_some()
+        || flags.clone().any(|a| a == "--list" || a == "--no-track")
+    {
+        return;
+    }
+    let (remove, parent) = if let Some(i) = flags.clone().position(|a| a == "--debug") {
+        (i..i + 1, "dev")
+    } else if let Some((i, arg)) = flags
+        .enumerate()
+        .find(|(_, a)| *a == "--profile" || a.as_encoded_bytes().starts_with(b"--profile="))
+    {
+        let Some(name) = super::cargo_flag_value(args, "--profile").and_then(|s| s.to_str()) else {
+            return;
+        };
+        let count = if arg == "--profile" { 2 } else { 1 };
+        (i..i + count, name)
+    } else {
+        (0..0, "release")
+    };
+    let key = cross_sysroot::cache::hash(format!("{spec}:{parent}").as_bytes());
+    let profile = format!("portable-{key}");
+    let config = format!(
+        "--config=profile.{profile}.inherits={}",
+        Value::from(parent)
+    );
+    args.splice(
+        remove,
+        [format!("--profile={profile}").into(), config.into()],
+    );
+}
+
 pub fn isolated_dir(root: &Path, targets: &[Target]) -> Result<PathBuf> {
     let mut specs = Vec::new();
     for target in targets {
-        let spec = if target.libc == Libc::Darwin {
-            format!("{}.{}", target.triple, target.macos_deployment_target())
-        } else {
-            target.spec()
-        };
+        let spec = deployment_spec(target);
         if !spec
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
@@ -142,24 +186,20 @@ impl Artifacts {
                 ..arm.clone()
             });
         }
-        if self.images.is_empty() {
-            bail!("--audit: Cargo reported no executables or shared libraries");
-        }
+        let mut audited = false;
         let mut failed = 0;
         for path in self.images {
             // Cargo puts each target's outputs under <triple>/<profile>/.
+            // Host dependencies of build scripts can also emit shared
+            // libraries, but their paths have no target component.
             let target = path.ancestors().skip(1).find_map(|dir| {
                 let name = dir.file_name()?.to_str()?;
                 requested.iter().find(|t| t.triple == name)
             });
             let Some(target) = target else {
-                eprintln!(
-                    "cargo-portable: error: cannot determine audit target for {}",
-                    path.display()
-                );
-                failed += 1;
                 continue;
             };
+            audited = true;
             match check(&path, target) {
                 Ok(()) => eprintln!("{:>12} {}: {target}: ok", "Audited", path.display()),
                 Err(err) => {
@@ -170,6 +210,11 @@ impl Artifacts {
                     failed += 1;
                 }
             }
+        }
+        if !audited {
+            bail!(
+                "--audit: Cargo reported no executables or shared libraries for the requested targets"
+            );
         }
         if failed > 0 {
             bail!("deployment audit failed for {failed} artifact(s)");
@@ -214,6 +259,34 @@ fn check(path: &Path, target: &Target) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_profile_tracks_deployment_and_preserves_cargo_options() {
+        let adjust = |spec: &str, flags: &[&str]| {
+            let mut args = flags.iter().map(OsString::from).collect();
+            install_profile(&mut args, &[Target::parse(spec).unwrap()]);
+            args
+        };
+        let mac = "aarch64-apple-darwin.11.0";
+        let default = adjust(mac, &["pkg"]);
+        assert!(
+            default[1]
+                .to_str()
+                .unwrap()
+                .ends_with("inherits=\"release\"")
+        );
+        assert_ne!(default[0], adjust("aarch64-apple-darwin.13.0", &["pkg"])[0]);
+        let debug = adjust(mac, &["--debug", "--force", "pkg"]);
+        assert_ne!(default[0], debug[0]);
+        assert_eq!(debug[0], adjust(mac, &["--profile=dev"])[0]);
+        assert_eq!(&debug[2..], ["--force", "pkg"]);
+        assert_eq!(
+            adjust(mac, &["--profile", "fast"]),
+            adjust(mac, &["--profile=fast"])
+        );
+        assert_eq!(adjust(mac, &["--path", "."]), ["--path", "."]);
+        assert_eq!(adjust("wasm32-wasip1", &["pkg"]), ["pkg"]);
+    }
 
     #[test]
     fn selects_linked_images_and_keeps_archives_for_merging() {
