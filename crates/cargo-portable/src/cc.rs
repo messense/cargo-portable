@@ -870,8 +870,9 @@ fn missing_sdk_header(stderr: &str) -> Option<&str> {
         let header = message.split_once('\'')?.1;
         let (header, _) = header.split_once("' file not found")?;
         let (dir, _) = header.split_once('/')?;
-        (header == "sys/syscall.h" || dir.starts_with(|c: char| c.is_ascii_uppercase()))
-            .then_some(header)
+        (matches!(header, "sys/syscall.h" | "mach/mach_vm.h")
+            || dir.starts_with(|c: char| c.is_ascii_uppercase()))
+        .then_some(header)
     })
 }
 
@@ -1224,6 +1225,10 @@ mod tests {
         assert_eq!(
             missing_sdk_header("x.c:2:10: fatal error: 'sys/syscall.h' file not found"),
             Some("sys/syscall.h")
+        );
+        assert_eq!(
+            missing_sdk_header("x.c:2:10: fatal error: 'mach/mach_vm.h' file not found"),
+            Some("mach/mach_vm.h")
         );
         assert_eq!(
             missing_sdk_header("x.c:2:10: fatal error: 'config.h' file not found"),
