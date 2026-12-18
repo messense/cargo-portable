@@ -987,6 +987,24 @@ fn elf_builder(host: &Path) -> Option<impl Fn(&str, &str, &str, &[&str]) + '_> {
     })
 }
 
+// These fixtures each import from one versioned provider.
+fn version_flags_offset(elf: &goblin::elf::Elf<'_>, version: &str) -> usize {
+    let need = elf.verneed.as_ref().unwrap().iter().next().unwrap();
+    let section = elf
+        .section_headers
+        .iter()
+        .find(|s| s.sh_type == elf::SHT_GNU_VERNEED)
+        .unwrap();
+    let mut offset = section.sh_offset as usize + need.vn_aux as usize;
+    for aux in need.iter() {
+        if elf.dynstrtab.get_at(aux.vna_name) == Some(version) {
+            return offset + std::mem::offset_of!(elf::Vernaux<LittleEndian>, vna_flags);
+        }
+        offset += aux.vna_next as usize;
+    }
+    panic!("missing {version}");
+}
+
 #[test]
 fn audit_weak_glibc_imports() {
     use goblin::elf::{Elf, symver::VER_FLG_WEAK};
@@ -1034,9 +1052,7 @@ fn audit_weak_glibc_imports() {
                 .find(|s| elf.shdr_strtab.get_at(s.sh_name) == Some(name))
                 .unwrap()
         };
-        // One Verneed followed by one Vernaux. Set the flag explicitly so
-        // the test doesn't depend on the linker's weak-node policy.
-        let flags = section(".gnu.version_r").sh_offset as usize + 16 + 4;
+        let flags = version_flags_offset(&elf, version);
         let dynsym = section(".dynsym");
         let versym = section(".gnu.version").sh_offset as usize;
         let versym_size = elf.header.e_shoff as usize
@@ -1058,6 +1074,18 @@ fn audit_weak_glibc_imports() {
         assert_eq!(imports.len(), 2);
         let info = |i: usize| (dynsym.sh_offset + i as u64 * dynsym.sh_entsize) as usize + 4;
         let [first, second] = [info(imports[0]), info(imports[1])];
+        // Linkers differ on whether weak imports produce a weak version need.
+        let original = run(pin);
+        let optional = version == "GLIBC_2.39" && bytes[flags] & VER_FLG_WEAK as u8 != 0;
+        assert_eq!(original["requirements"][0]["optional"], optional);
+        assert_eq!(
+            original["min_glibc"],
+            if optional {
+                Value::Null
+            } else {
+                json!(minimum)
+            }
+        );
         bytes[flags] = VER_FLG_WEAK as u8;
         fs::write(&file, &bytes).unwrap();
         if version == "GLIBC_ABI_DT_RELR" {
@@ -1152,22 +1180,10 @@ fn audit_weak_glibc_loader_tables() {
         if copy {
             assert!(elf.dynrelas.iter().any(|r| r.r_type == elf::R_X86_64_COPY));
         }
-        let need = elf.verneed.as_ref().unwrap().iter().next().unwrap();
-        let section = elf
-            .section_headers
-            .iter()
-            .find(|s| s.sh_type == elf::SHT_GNU_VERNEED)
-            .unwrap();
-        let mut offset = section.sh_offset as usize + need.vn_aux as usize;
-        for aux in need.iter() {
-            if elf.dynstrtab.get_at(aux.vna_name) == Some("GLIBC_2.39") {
-                // Force a weak node even when one of its imports is strong.
-                bytes[offset + 4] = VER_FLG_WEAK as u8;
-                return (bytes, offset + 4);
-            }
-            offset += aux.vna_next as usize;
-        }
-        panic!("missing GLIBC_2.39");
+        // Force a weak node even when one of its imports is strong.
+        let flags = version_flags_offset(&elf, "GLIBC_2.39");
+        bytes[flags] = VER_FLG_WEAK as u8;
+        (bytes, flags)
     };
     let (bytes, flags) = fixture(false);
     fs::write(&consumer, &bytes).unwrap();
@@ -1808,15 +1824,15 @@ fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
             );
             assert!(stderr.contains("@GLIBC_2.34"), "{stderr}");
         }
-        path
+        (path, stderr)
     };
-    let old = build("2.17", true);
+    let (old, _) = build("2.17", true);
     let original = fs::read(&old).unwrap();
-    let new = build("2.34", true);
+    let (new, _) = build("2.34", true);
     assert_ne!(old, new);
     assert_eq!(fs::read(&old).unwrap(), original);
     fs::write(old.with_file_name("unrelated.so"), b"not an ELF").unwrap();
-    assert_eq!(build("2.17", true), old);
+    assert_eq!(build("2.17", true).0, old);
     // Simulate a stale binary in Cargo's cache without changing its fingerprint.
     // On filesystems or Cargo versions that clone or copy the intermediate
     // binary instead of hard-linking it, replace every copy under the profile
@@ -1840,6 +1856,47 @@ fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
     }
     assert!(replace_copies(old.parent().unwrap(), &original, &new) > 0);
     build("2.17", false);
+
+    // The same fresh-artifact path must warn but succeed for an optional excess.
+    let Some(link) = elf_builder(dir.path()) else {
+        return;
+    };
+    fs::write(
+        dir.path().join("versions"),
+        "GLIBC_2.39 { global: recent; };",
+    )
+    .unwrap();
+    link(
+        "x86_64",
+        "provider.so",
+        "int recent;",
+        &["-shared", "--version-script=versions"],
+    );
+    link(
+        "x86_64",
+        "optional",
+        "extern __attribute__((weak)) int recent; int _start(void) { return &recent ? recent : 0; }",
+        &[
+            "--dynamic-linker=/lib64/ld-linux-x86-64.so.2",
+            "provider.so",
+        ],
+    );
+    let optional = dir.path().join("optional");
+    let mut bytes = fs::read(&optional).unwrap();
+    let elf = goblin::elf::Elf::parse(&bytes).unwrap();
+    let flags = version_flags_offset(&elf, "GLIBC_2.39");
+    bytes[flags] = goblin::elf::symver::VER_FLG_WEAK as u8;
+    fs::write(&optional, bytes).unwrap();
+    assert!(replace_copies(old.parent().unwrap(), &fs::read(&new).unwrap(), &optional) > 0);
+    let (_, stderr) = build("2.17", true);
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("cargo-portable: warning:")
+                && line.contains("optional GLIBC_2.39")
+                && line.contains("recent")),
+        "{stderr}"
+    );
 }
 
 #[test]

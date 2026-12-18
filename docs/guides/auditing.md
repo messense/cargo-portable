@@ -33,7 +33,9 @@ cargo-portable: error: target/aarch64-unknown-linux-gnu/release/hello needs a ne
 
 Without a version suffix, `--target` checks against the oldest glibc Rust supports on that architecture, matching builds. Binaries linked with `-z pack-relative-relocs` require `GLIBC_ABI_DT_RELR`, which glibc 2.36 introduced, and `audit` counts that requirement as glibc 2.36.
 
-The minimum glibc version counts only mandatory requirements. `audit` lists a version as optional only when its version need has `VER_FLG_WEAK` and every symbol at that version index is an undefined `STB_WEAK` import. The import list must be complete and nonempty, and the version sections must match the tables the loader uses. Mixed bindings, copy relocations, incomplete information and ABI markers such as `GLIBC_ABI_DT_RELR` remain mandatory.
+The minimum glibc version counts only mandatory requirements. `audit` lists a version as optional only when its version need has `VER_FLG_WEAK` and every symbol at that version index is an undefined `STB_WEAK` import. The import list must be complete and nonempty, and the version sections must match the tables the loader uses. Mixed bindings, copy relocations and ABI markers such as `GLIBC_ABI_DT_RELR` remain mandatory.
+
+If `audit` can read a requirement but cannot confirm that it is optional, it counts the requirement as mandatory. If the version-need chain is truncated or its entry counts and links disagree, `audit` rejects the file even without `--target` because it cannot determine the full set of requirements.
 
 `audit` and `build --audit` warn when an optional version exceeds the pin. That warning alone does not fail the check. For example, a binary can use `pidfd_spawnp@GLIBC_2.39` on newer systems and fall back to another way of spawning processes on glibc 2.38. Missing weak symbols can resolve to NULL. Static inspection cannot tell whether the program checks for NULL or has a safe fallback. Test those code paths on the oldest glibc you support.
 
