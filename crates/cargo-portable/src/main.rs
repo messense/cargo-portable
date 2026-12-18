@@ -9,6 +9,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
+use cross_sysroot::clang::Clang;
 
 mod audit_elf;
 mod build;
@@ -332,7 +333,7 @@ fn main() -> ExitCode {
 }
 
 fn real_main() -> Result<ExitCode> {
-    if let Some(code) = cargo_portable::try_run_from_argv0()? {
+    if let Some(code) = cargo_portable::run_wrapper_cli()? {
         return Ok(code);
     }
 
@@ -443,13 +444,7 @@ fn real_main() -> Result<ExitCode> {
             native_prefix,
             args,
             cxx,
-        } => cargo_portable::run_cc_with_native_prefix(
-            &Toolchain::detect()?,
-            &target,
-            args,
-            cxx,
-            native_prefix.as_deref(),
-        ),
+        } => cargo_portable::run_cc_cli(&target, args, cxx, native_prefix.as_deref()),
         CliAction::CargoPassthrough { subcommand, args } => {
             if matches!(subcommand.as_str(), "build" | "b") {
                 println!(
@@ -1198,11 +1193,8 @@ fn wrapper_root(target: &Path) -> Result<PathBuf> {
 /// config records the toolchain, `SDKROOT` and the clang it runs, so each
 /// combination gets its own directory: a later run with another SDK or
 /// compiler would otherwise rewrite the config an earlier shell still uses.
-fn cache_wrapper_root(tc: &Toolchain, targets: &[Target]) -> Result<PathBuf> {
-    let clang = targets
-        .first()
-        .map_or(Ok(None), |t| cross_sysroot::clang::for_setup(t, |_, _| {}))?;
-    let clang = clang.as_ref().map(|c| {
+fn cache_wrapper_root(tc: &Toolchain, clang: Option<&Clang>) -> Result<PathBuf> {
+    let clang = clang.map(|c| {
         (
             c.exe.as_path(),
             c.version().unwrap_or_default(),
@@ -1277,13 +1269,17 @@ fn in_cargo_project(dir: &Path) -> bool {
 /// crate in `--target-dir`, `CARGO_TARGET_DIR`, the `--path` crate's
 /// workspace or a temporary directory, never in the current project, so
 /// its target directory is no place for the wrappers.
-fn install_wrapper_root(tc: &Toolchain, targets: &[Target], rest: &[OsString]) -> Result<PathBuf> {
+fn install_wrapper_root(
+    tc: &Toolchain,
+    clang: Option<&Clang>,
+    rest: &[OsString],
+) -> Result<PathBuf> {
     let dir = cargo_flag_value(rest, "--target-dir")
         .map(OsStr::to_os_string)
         .or_else(|| std::env::var_os("CARGO_TARGET_DIR"));
     match dir {
         Some(d) => wrapper_root(&std::path::absolute(d)?),
-        None => cache_wrapper_root(tc, targets),
+        None => cache_wrapper_root(tc, clang),
     }
 }
 
@@ -1295,7 +1291,7 @@ fn install_wrapper_root(tc: &Toolchain, targets: &[Target], rest: &[OsString]) -
 /// `CARGO_TARGET_DIR` or else the wrappers in the cache directory.
 fn cargo_dirs(
     tc: &Toolchain,
-    targets: &[Target],
+    clang: Option<&Clang>,
     manifest: Option<&Path>,
     standalone: bool,
     target_dir: Option<&Path>,
@@ -1305,7 +1301,7 @@ fn cargo_dirs(
             return Ok((wrapper_root(&std::path::absolute(d)?)?, None));
         }
         if manifest.is_none() && !in_cargo_project(&std::env::current_dir()?) {
-            return Ok((cache_wrapper_root(tc, targets)?, None));
+            return Ok((cache_wrapper_root(tc, clang)?, None));
         }
     }
     let mut cmd = Command::new(cargo());
@@ -1774,19 +1770,19 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     if let Some(runner) = runner {
         runner.apply(&mut c, &targets[0], &rest)?;
     }
-    let tc = Toolchain::detect()?;
+    let (tc, clang) = Setup::detect(&targets)?;
     let (root, workspace) = if cmd == "install" {
-        (install_wrapper_root(&tc, &targets, &rest)?, None)
+        (install_wrapper_root(&tc, clang.as_ref(), &rest)?, None)
     } else {
         cargo_dirs(
             &tc,
-            &targets,
+            clang.as_ref(),
             manifest_path.as_deref(),
             false,
             build.target_dir.as_deref(),
         )?
     };
-    let mut s = Setup::prepare_with_native_prefix(&tc, &targets, &root, native_prefix.as_deref())?;
+    let mut s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
     // Even on the host triple, Linux C code uses the pack's libc headers.
     let use_pack = |t: &Target| {
         t.triple != tc.host
@@ -1995,9 +1991,9 @@ fn print_env(
     {
         bail!("Android does not support env --cmake; use the NDK's CMake toolchain");
     }
-    let tc = Toolchain::detect()?;
-    let (root, _) = cargo_dirs(&tc, &targets, manifest_path.as_deref(), true, None)?;
-    let s = Setup::prepare_with_native_prefix(&tc, &targets, &root, native_prefix.as_deref())?;
+    let (tc, clang) = Setup::detect(&targets)?;
+    let (root, _) = cargo_dirs(&tc, clang.as_ref(), manifest_path.as_deref(), true, None)?;
+    let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
     let mut vars = s.env_vars();
     if env_flag(std::env::var_os("CARGO_NET_OFFLINE").as_deref()) {
         vars.push(("CARGO_NET_OFFLINE".into(), "true".into()));

@@ -107,6 +107,8 @@ cargo portable c++ --target x86_64-pc-windows-gnullvm hello.cpp -o hello.exe
 cargo portable cc --target aarch64-apple-darwin -c util.c -o util.o
 ```
 
+Compile-only commands such as `-c`, `-S`, and `-E` need the target headers but skip the linker sysroot. You can compile objects before installing the Rust target. Linking still requires the Rust target, and embedded Clang on GNU/Linux and macOS still needs the host Rust toolchain's shared LLVM.
+
 Every argument other than `--target` and optional `--native-prefix` goes directly to the driver, which accepts standard gcc and clang flags (`-c`, `-I`, `-D`, `-L`, `-l`, `-Wl,...`). `universal2-apple-darwin` is not supported here. For build systems that need a compiler executable path, such as CMake or `./configure`, use the `CC_<target>` and `CXX_<target>` wrappers from `cargo portable env`.
 
 ## Embedding Clang from source

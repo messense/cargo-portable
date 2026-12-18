@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
-use cross_sysroot::{Libc, Target};
+use cross_sysroot::{Libc, Target, cache, toolchain};
 
 #[derive(Clone, Debug)]
 pub struct Libstdcxx {
@@ -21,7 +21,58 @@ impl Libstdcxx {
             .transpose()
     }
 
-    pub(crate) fn discover(target: &Target, gxx: &OsStr) -> Result<Self> {
+    /// Unlike CARGO_PORTABLE_GXX, a per-command -stdlib flag isn't known
+    /// during setup. Share the probes across wrappers using the same GCC.
+    pub(crate) fn automatic(target: &Target) -> Result<Self> {
+        let probe = || Self::discover(target, OsStr::new("g++"));
+        let Some(gxx) = toolchain::which("g++") else {
+            return probe();
+        };
+        // PATH lookup can skip non-executable files, unlike `which`.
+        #[cfg(unix)]
+        {
+            use rustix::fs::{Access, access};
+            if gxx.file_name() != Some(OsStr::new("g++")) || access(&gxx, Access::EXEC_OK).is_err()
+            {
+                return probe();
+            }
+        }
+        // GCC search overrides can include relative paths or empty entries.
+        if [
+            "GCC_EXEC_PREFIX",
+            "COMPILER_PATH",
+            "LIBRARY_PATH",
+            "C_INCLUDE_PATH",
+            "GCC_SPECS",
+        ]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some())
+        {
+            return probe();
+        }
+        let Some(id) = cache::compiler_id(&gxx, "g++") else {
+            return probe();
+        };
+        let key = format!("libstdcxx/v2-{}-{id}", target.triple);
+        if let Some((archive, includes)) = cache::read_metadata::<(PathBuf, Vec<PathBuf>)>(&key)
+            && archive.is_file()
+            && Self::has_headers(&includes)
+        {
+            return Ok(Self { archive, includes });
+        }
+        let lib = Self::discover(target, gxx.as_os_str())?;
+        cache::store_metadata(&key, &(&lib.archive, &lib.includes));
+        Ok(lib)
+    }
+
+    fn has_headers(includes: &[PathBuf]) -> bool {
+        includes.iter().any(|p| p.join("vector").is_file())
+            && includes
+                .iter()
+                .any(|p| p.join("bits/c++config.h").is_file())
+    }
+
+    fn discover(target: &Target, gxx: &OsStr) -> Result<Self> {
         ensure!(
             matches!(target.libc, Libc::Glibc(_)),
             "libstdc++ requires a GNU/Linux target, got {target}"
@@ -73,10 +124,7 @@ impl Libstdcxx {
             .filter(|p| p.iter().any(|part| part == "c++"))
             .collect();
         ensure!(
-            includes.iter().any(|p| p.join("vector").is_file())
-                && includes
-                    .iter()
-                    .any(|p| p.join("bits/c++config.h").is_file()),
+            Self::has_headers(&includes),
             "{gxx:?} did not locate libstdc++ headers for {target}"
         );
         Ok(Self { includes, archive })

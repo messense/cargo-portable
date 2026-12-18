@@ -7,8 +7,9 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result};
-use cross_sysroot::Libc;
 use cross_sysroot::clang::Clang;
+use cross_sysroot::toolchain::Probe;
+use cross_sysroot::{Libc, Target, Toolchain};
 
 use crate::link::{self, LinkEnv};
 use crate::wrapper::Config;
@@ -20,6 +21,10 @@ const SOURCE_EXTS: &[&str] = &[
 /// Whether this invocation only compiles, preprocesses or queries, so clang
 /// handles all of it.
 fn is_compile_only(args: &[String]) -> bool {
+    // Let the compiler diagnose a missing input without preparing a linker.
+    if args.is_empty() {
+        return true;
+    }
     // `-v` with inputs, as in CMake's ABI check, still links.
     let inputs = args.iter().any(|a| a == "-" || !a.starts_with('-'));
     args.iter().any(|a| {
@@ -260,7 +265,7 @@ pub fn run_clang_cl(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
             cmd.arg(arg);
         }
     }
-    exec(cmd)
+    crate::run_child(&mut cmd, false)
 }
 
 // Clang would warn about an unused -stdlib with our explicit include paths.
@@ -282,51 +287,157 @@ fn take_stdlib(args: &mut Vec<String>) -> Option<String> {
     stdlib
 }
 
-pub fn run(mut config: Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
-    let mut args = link::expand_response_files(args)?;
-    if matches!(config.target.libc, Libc::Android(_)) {
-        anyhow::ensure!(!cxx, "Android support is limited to Rust and C");
-        // Keep the NDK driver in charge of CRT objects, unwind and page alignment.
-        let mut cmd = config.clang()?.command();
-        cmd.arg(format!("--target={}", config.target.clang_triple()));
-        if let Some(prefix) = &config.native_prefix {
-            cmd.arg("-isystem").arg(prefix.join("include"));
+struct CompileSettings<'a> {
+    target: &'a Target,
+    sdkroot: Option<&'a Path>,
+    native_prefix: Option<&'a Path>,
+    libstdcxx: Option<&'a crate::Libstdcxx>,
+}
+
+impl Config {
+    fn compile_settings(&self) -> CompileSettings<'_> {
+        CompileSettings {
+            target: &self.target,
+            sdkroot: self.sdkroot.as_deref(),
+            native_prefix: self.native_prefix.as_deref(),
+            libstdcxx: self.libstdcxx.as_ref(),
         }
-        cmd.args(without_target(&args));
-        if !is_compile_only(&args) {
-            for dir in config.native_lib_dirs() {
-                cmd.arg("-L").arg(dir);
-            }
-            cmd.arg("-Wl,-z,defs");
-        }
-        return exec(cmd);
     }
-    match take_stdlib(&mut args).as_deref() {
-        Some("libstdc++") if config.libstdcxx.is_none() => {
-            config.libstdcxx = Some(crate::Libstdcxx::discover(&config.target, "g++".as_ref())?);
+}
+
+pub fn standalone(
+    tc: Option<&Toolchain>,
+    target: &Target,
+    args: Vec<OsString>,
+    cxx: bool,
+    prefix: Option<&Path>,
+    replace_process: bool,
+) -> Result<ExitCode> {
+    let mut args = link::expand_response_files(args)?;
+    let mut libstdcxx = crate::Libstdcxx::from_env(target)?;
+    let native_prefix = prefix.map(crate::resolve_native_prefix).transpose()?;
+    normalize(target, &mut args, cxx, &mut libstdcxx)?;
+    let rust = tc.map(Probe::from);
+    if is_compile_only(&args) {
+        match target.libc {
+            Libc::Glibc(_) => cross_sysroot::glibc::check_version(target)?,
+            Libc::Bsd(..) => cross_sysroot::bsd::check_target(target)?,
+            _ => {}
         }
-        Some("libc++") if config.libstdcxx.is_some() => {
+        let sdkroot = crate::wrapper::sdkroot(target);
+        let settings = CompileSettings {
+            target,
+            sdkroot: sdkroot.as_deref(),
+            native_prefix: native_prefix.as_deref(),
+            libstdcxx: libstdcxx.as_ref(),
+        };
+        let clang = cross_sysroot::clang::for_driver(target, rust.as_ref(), crate::warn_fallback)?;
+        return compile(&settings, &clang, &args, cxx, replace_process);
+    }
+    let rust = match rust {
+        Some(rust) => rust,
+        None => Toolchain::detect_with_llvm()?,
+    };
+    let tc = rust.toolchain();
+    let mut config = Config::new(tc, &cross_sysroot::prepare(tc, target)?, None);
+    config.libstdcxx = libstdcxx;
+    config.native_prefix = native_prefix;
+    drive_link(&config, args, cxx, || {
+        cross_sysroot::clang::for_driver(target, Some(&rust), crate::warn_fallback)
+    })
+}
+
+pub fn run(
+    mut config: Config,
+    args: Vec<OsString>,
+    cxx: bool,
+    replace_process: bool,
+) -> Result<ExitCode> {
+    let mut args = link::expand_response_files(args)?;
+    normalize(&config.target, &mut args, cxx, &mut config.libstdcxx)?;
+    if is_compile_only(&args) {
+        return compile(
+            &config.compile_settings(),
+            &config.clang()?,
+            &args,
+            cxx,
+            replace_process,
+        );
+    }
+    drive_link(&config, args, cxx, || config.clang())
+}
+
+fn normalize(
+    target: &Target,
+    args: &mut Vec<String>,
+    cxx: bool,
+    libstdcxx: &mut Option<crate::Libstdcxx>,
+) -> Result<()> {
+    if matches!(target.libc, Libc::Android(_)) {
+        anyhow::ensure!(!cxx, "Android support is limited to Rust and C");
+        return Ok(());
+    }
+    match take_stdlib(args).as_deref() {
+        Some("libstdc++") if libstdcxx.is_none() => {
+            *libstdcxx = Some(crate::Libstdcxx::automatic(target)?);
+        }
+        Some("libc++") if libstdcxx.is_some() => {
             anyhow::bail!("-stdlib=libc++ conflicts with CARGO_PORTABLE_GXX");
         }
         None | Some("libc++" | "libstdc++" | "platform") => {}
         Some(name) => anyhow::bail!("unsupported C++ standard library: {name}"),
     }
-    let config = &config;
-    if config.target.libc == Libc::Darwin {
+    if target.libc == Libc::Darwin {
         // The target triple already includes the pin, environment or arch default.
         // cc-rs can also pass its own, conflicting default (10.7 on Intel).
         args.retain(|a| {
             !a.starts_with("-mmacosx-version-min=") && !a.starts_with("-mmacos-version-min=")
         });
     }
-    if matches!(config.target.libc, Libc::Glibc(_) | Libc::Musl) {
-        defer_host_headers(&mut args);
+    if matches!(target.libc, Libc::Glibc(_) | Libc::Musl) {
+        defer_host_headers(args);
     }
-    if is_compile_only(&args) {
-        let mut cmd = compile_command(config, &config.clang()?, cxx)?;
-        cmd.args(msvc_runtime(config, &args));
+    Ok(())
+}
+
+fn compile(
+    settings: &CompileSettings<'_>,
+    clang: &Clang,
+    args: &[String],
+    cxx: bool,
+    replace_process: bool,
+) -> Result<ExitCode> {
+    let mut cmd = compile_command(settings, clang, cxx)?;
+    cmd.args(msvc_runtime(settings.target, args));
+    cmd.args(without_target(args));
+    exec_compile(cmd, settings, replace_process)
+}
+
+fn drive_link(
+    config: &Config,
+    mut args: Vec<String>,
+    cxx: bool,
+    resolve: impl Fn() -> Result<Clang>,
+) -> Result<ExitCode> {
+    // Object-only links may need neither libc++ nor MinGW's dxguid.
+    let resolved = std::cell::OnceCell::new();
+    let compiler = || -> Result<&Clang> {
+        if let Some(clang) = resolved.get() {
+            return Ok(clang);
+        }
+        let clang = resolve()?;
+        Ok(resolved.get_or_init(|| clang))
+    };
+    let settings = config.compile_settings();
+    if matches!(config.target.libc, Libc::Android(_)) {
+        // Keep the NDK driver in charge of CRT objects, unwind and page alignment.
+        let mut cmd = compile_command(&settings, compiler()?, cxx)?;
         cmd.args(without_target(&args));
-        return exec_compile(cmd, config);
+        for dir in config.native_lib_dirs() {
+            cmd.arg("-L").arg(dir);
+        }
+        cmd.arg("-Wl,-z,defs");
+        return crate::run_child(&mut cmd, false);
     }
     // Keep explicit -L options ahead of the prefix on every driver link.
     args.extend(
@@ -336,11 +447,11 @@ pub fn run(mut config: Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCod
     );
     let srcs = sources(&args);
     if srcs.is_empty() {
-        return link(config, &link_args(args), cxx);
+        return link(config, &link_args(args), cxx, compiler);
     }
     // `cc x.c -o x`, as autoconf and CMake's compiler checks run it: compile
     // each source to a temporary object, then link those with our linker.
-    let clang = config.clang()?;
+    let clang = compiler()?;
     let tmp = std::env::temp_dir().join(format!(
         "cargo-portable-{}-{}",
         std::process::id(),
@@ -363,10 +474,10 @@ pub fn run(mut config: Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCod
                 let Some(&i) = queue.lock().unwrap().next() else {
                     break;
                 };
-                let result = compile_command(config, &clang, cxx).and_then(|mut cmd| {
-                    cmd.args(msvc_runtime(config, &args));
+                let result = compile_command(&settings, clang, cxx).and_then(|mut cmd| {
+                    cmd.args(msvc_runtime(settings.target, &args));
                     cmd.args(&compile).args(["-c", &args[i], "-o", &objects[i]]);
-                    exec_compile(cmd, config)
+                    exec_compile(cmd, &settings, false)
                 });
                 if !matches!(result, Ok(code) if code == ExitCode::SUCCESS) {
                     let _ = failure.set(result);
@@ -398,7 +509,7 @@ pub fn run(mut config: Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCod
         if let Some(result) = failure.into_inner() {
             return result;
         }
-        link(config, &link_args(objects), cxx)
+        link(config, &link_args(objects), cxx, compiler)
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     result
@@ -408,11 +519,11 @@ pub fn run(mut config: Config, args: Vec<OsString>, cxx: bool) -> Result<ExitCod
 /// but Rust links the DLL one (`/MD`) unless `+crt-static` is set, as
 /// cc-rs does for MSVC's `cl.exe`. Callers that choose one themselves,
 /// such as CMake with `--dependent-lib=`, keep theirs.
-fn msvc_runtime(config: &Config, args: &[String]) -> Option<&'static str> {
+fn msvc_runtime(target: &Target, args: &[String]) -> Option<&'static str> {
     let chosen = args
         .iter()
         .any(|a| a.starts_with("-fms-runtime-lib") || a.starts_with("--dependent-lib="));
-    (config.target.libc == Libc::Msvc && !chosen).then(|| {
+    (target.libc == Libc::Msvc && !chosen).then(|| {
         if link::msvc_static_crt(args) {
             "-fms-runtime-lib=static"
         } else {
@@ -467,8 +578,8 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 /// A clang command for the target. With a macOS SDK from `SDKROOT`, the
 /// SDK's frameworks and its own headers (such as `libDER`, which
 /// `Security.h` includes) come after the header pack's.
-fn compile_command(config: &Config, clang: &Clang, cxx: bool) -> Result<Command> {
-    if let Some(sdk) = &config.sdkroot
+fn compile_command(config: &CompileSettings<'_>, clang: &Clang, cxx: bool) -> Result<Command> {
+    if let Some(sdk) = config.sdkroot
         && !sdk.is_dir()
     {
         anyhow::bail!(
@@ -476,17 +587,23 @@ fn compile_command(config: &Config, clang: &Clang, cxx: bool) -> Result<Command>
             sdk.display()
         );
     }
-    let mut cmd = clang.compile_command(&config.target, cxx && config.libstdcxx.is_none())?;
-    if cxx && let Some(lib) = &config.libstdcxx {
+    let mut cmd = if matches!(config.target.libc, Libc::Android(_)) {
+        let mut cmd = clang.command();
+        cmd.arg(format!("--target={}", config.target.clang_triple()));
+        cmd
+    } else {
+        clang.compile_command(config.target, cxx && config.libstdcxx.is_none())?
+    };
+    if cxx && let Some(lib) = config.libstdcxx {
         cmd.arg("-nostdinc++");
         for dir in &lib.includes {
             cmd.arg("-isystem").arg(dir);
         }
     }
-    if let Some(prefix) = &config.native_prefix {
+    if let Some(prefix) = config.native_prefix {
         cmd.arg("-isystem").arg(prefix.join("include"));
     }
-    if let Some(sdk) = &config.sdkroot {
+    if let Some(sdk) = config.sdkroot {
         cmd.arg("-iframework")
             .arg(sdk.join("System/Library/Frameworks"))
             .arg("-idirafter")
@@ -574,7 +691,7 @@ pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     } else {
         None
     };
-    let cmd = build_wasm_ld_command(config, &args, libcxx_dir.as_deref());
+    let mut cmd = build_wasm_ld_command(config, &args, libcxx_dir.as_deref());
     if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
         let rendered: Vec<_> = cmd
             .get_args()
@@ -586,10 +703,15 @@ pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
             rendered.join(" ")
         );
     }
-    exec(cmd)
+    crate::run_child(&mut cmd, false)
 }
 
-fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
+fn link<'a>(
+    config: &Config,
+    args: &[String],
+    cxx: bool,
+    compiler: impl Fn() -> Result<&'a Clang>,
+) -> Result<ExitCode> {
     let mut extra_lib_dirs = Vec::new();
     // ELF links default to libc++ even when build scripts request -lstdc++.
     let elf = matches!(
@@ -605,8 +727,7 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
         anyhow::bail!("cannot mix libc++ and libstdc++ in one link");
     }
     if !msvc && config.libstdcxx.is_none() && (libcxx || cxx || (elf && stdcxx)) {
-        let clang = config.clang()?;
-        extra_lib_dirs.push(cross_sysroot::libcxx::prepare(&clang, &config.target)?);
+        extra_lib_dirs.push(cross_sysroot::libcxx::prepare(compiler()?, &config.target)?);
     }
     let rust_libdir = config.target_libdir();
     let mut env = LinkEnv {
@@ -625,10 +746,8 @@ fn link(config: &Config, args: &[String], cxx: bool) -> Result<ExitCode> {
     if config.target.libc == Libc::Mingw {
         for name in link::missing_libs(&lld_args) {
             if name == "dxguid" {
-                env.late_lib_dirs.push(cross_sysroot::mingw_dxguid(
-                    &config.clang()?,
-                    &config.target,
-                )?);
+                env.late_lib_dirs
+                    .push(cross_sysroot::mingw_dxguid(compiler()?, &config.target)?);
             } else if let Some(dir) =
                 cross_sysroot::mingw_import_lib(&config.rust_lld, &config.target, &name)?
             {
@@ -780,9 +899,13 @@ const MACOS_SDK_HINT: &str = "Set SDKROOT to a full macOS SDK and retry. \
      To download one, run `cargo portable fetch-macos-sdk` and use the path it prints.";
 
 /// With the generated macOS SDK, explain how to get missing SDK headers.
-fn exec_compile(mut cmd: Command, config: &Config) -> Result<ExitCode> {
+fn exec_compile(
+    mut cmd: Command,
+    config: &CompileSettings<'_>,
+    replace_process: bool,
+) -> Result<ExitCode> {
     if config.target.libc != Libc::Darwin || config.sdkroot.is_some() {
-        return exec(cmd);
+        return crate::run_child(&mut cmd, replace_process);
     }
     // Clang colors only diagnostics written to a terminal.
     if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
@@ -836,13 +959,6 @@ fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
             );
         }
     }
-    Ok(crate::child_exit_code(status.code()))
-}
-
-fn exec(mut cmd: Command) -> Result<ExitCode> {
-    let status = cmd
-        .status()
-        .with_context(|| format!("failed to run {:?}", cmd.get_program()))?;
     Ok(crate::child_exit_code(status.code()))
 }
 

@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail};
 
-use crate::{Libc, Target, cache, data, libcxx::Pack};
+use crate::{Libc, Target, cache, data, libcxx::Pack, toolchain::Probe};
 
 /// A clang driver: a stock clang, or zig's bundled one run as `zig clang`.
 pub struct Clang {
@@ -101,6 +101,24 @@ impl Clang {
         let out = crate::toolchain::output(self.command().arg("--version"))?;
         let line = out.lines().next().unwrap_or_default().to_string();
         Ok(self.version.get_or_init(|| line).clone())
+    }
+
+    // Standalone invocations have no wrapper config to carry the version.
+    // Keep discovery and doctor live, and never cache a failed probe.
+    fn cache_version(&self) -> Result<()> {
+        if self.exe.components().count() == 1 {
+            return self.version().map(|_| ());
+        }
+        let Some(id) = cache::compiler_id(&self.exe, "clang") else {
+            return self.version().map(|_| ());
+        };
+        let key = format!("clang/version-v2-{id}");
+        if let Some(version) = cache::read_metadata(&key) {
+            let _ = self.version.set(version);
+        } else {
+            cache::store_metadata(&key, &self.version()?);
+        }
+        Ok(())
     }
 
     /// A clang command for `target` with the header pack's include
@@ -248,34 +266,28 @@ fn target_flags_for(
 // link private to this driver: loader environment variables also affect child
 // tools such as rust-lld, which may need a different library.
 #[cfg(feature = "embedded-clang")]
-fn shared_llvm() -> Result<Option<PathBuf>> {
-    use crate::toolchain::{Toolchain, output};
-
+fn shared_llvm(selected: Option<&Probe<'_>>) -> Result<Option<PathBuf>> {
     if !cfg!(any(
         target_os = "macos",
         all(target_os = "linux", target_env = "gnu")
     )) {
         return Ok(None);
     }
-    let rustc = Toolchain::compiler();
-    let query = |flag: &str| {
-        output(
-            Command::new(&rustc)
-                .env("RUSTUP_AUTO_INSTALL", "0")
-                .arg(flag),
-        )
+    let detected;
+    let rust = match selected {
+        Some(rust) => rust,
+        None => {
+            detected = crate::Toolchain::probe_read_only()?;
+            &detected
+        }
     };
-    let version = query("-vV")?;
-    let llvm = version
-        .lines()
-        .find_map(|line| line.strip_prefix("LLVM version: "))
-        .context(
-            "selected rustc did not report its LLVM version; embedded clang requires LLVM 23.1",
-        )?;
+    let llvm = rust.llvm_version()?.context(
+        "selected rustc did not report its LLVM version; embedded clang requires LLVM 23.1",
+    )?;
     if !llvm.starts_with("23.1.") {
         bail!("selected rustc uses LLVM {llvm}, but embedded clang requires LLVM 23.1");
     }
-    let lib = PathBuf::from(query("--print=sysroot")?.trim()).join("lib");
+    let lib = rust.toolchain().sysroot.join("lib");
     if cfg!(target_os = "macos") {
         let name = "libLLVM.dylib";
         let path = lib.join(name);
@@ -347,7 +359,7 @@ fn check_archive() -> Result<()> {
 /// Extract the bundled driver and builtin headers once per archive and LLVM path.
 #[cfg(feature = "embedded-clang")]
 pub fn embedded() -> Result<PathBuf> {
-    Embedded::detect()?.extract()
+    Ok(Embedded::detect(None)?.extract()?.0)
 }
 
 /// Freeze the cache location and Rust LLVM at setup, even for wrappers
@@ -361,10 +373,10 @@ pub struct Embedded {
 
 #[cfg(feature = "embedded-clang")]
 impl Embedded {
-    fn detect() -> Result<Self> {
+    fn detect(tc: Option<&Probe<'_>>) -> Result<Self> {
         Ok(Self {
             root: cache::root()?,
-            llvm: shared_llvm()?,
+            llvm: shared_llvm(tc)?,
         })
     }
 
@@ -405,7 +417,9 @@ impl Embedded {
         Ok(())
     }
 
-    fn extract(&self) -> Result<PathBuf> {
+    // A freshly published driver has already passed the live loader probe.
+    fn extract(&self) -> Result<(PathBuf, Option<String>)> {
+        let mut fresh = None;
         let dir = cache::checked_entry(
             &self.root,
             &self.key(),
@@ -416,11 +430,13 @@ impl Embedded {
                 if let Some(path) = &self.llvm {
                     std::os::unix::fs::symlink(path, out.join(Self::LLVM))?;
                 }
-                std::fs::write(out.join("version"), probe(&out.join(Self::EXE))?)?;
+                let version = probe(&out.join(Self::EXE))?;
+                std::fs::write(out.join("version"), &version)?;
+                fresh = Some(version);
                 Ok(())
             },
         )?;
-        Ok(dir.join(Self::EXE))
+        Ok((dir.join(Self::EXE), fresh))
     }
 
     /// Old entries predate the version file. Probe those in place.
@@ -430,9 +446,12 @@ impl Embedded {
         on_fallback: impl FnOnce(&anyhow::Error, &Path),
     ) -> Result<Clang> {
         self.extract()
-            .and_then(|exe| {
-                let version = std::fs::read_to_string(self.root.join(self.key()).join("version"))
-                    .or_else(|_| probe(&exe))?;
+            .and_then(|(exe, fresh)| {
+                let version = match fresh {
+                    Some(version) => version,
+                    None => std::fs::read_to_string(self.root.join(self.key()).join("version"))
+                        .or_else(|_| probe(&exe))?,
+                };
                 Ok(Clang::from_parts(exe, None, Some(version)))
             })
             .or_else(|err| fallback(target, err, on_fallback))
@@ -450,22 +469,89 @@ fn probe(exe: &Path) -> Result<String> {
         .to_owned())
 }
 
-fn configured(target: &Target) -> Result<Option<Clang>> {
+#[derive(Clone, Copy, PartialEq)]
+enum Discovery {
+    Inspect,
+    Setup,
+    Execute { cache_version: bool },
+}
+
+fn discover(
+    target: &Target,
+    mode: Discovery,
+    _rust: Option<&Probe<'_>>,
+    _warn: impl FnOnce(&anyhow::Error, &Path),
+) -> Result<Option<Clang>> {
     if let Libc::Android(api) = target.libc {
         return Clang::new(crate::android::tool(&crate::android::locate(api)?, "clang")).map(Some);
     }
-    let Some(value) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) else {
-        return Ok(None);
-    };
-    let mut path = PathBuf::from(value);
-    if path.is_relative() && path.components().count() > 1 {
-        path = std::path::absolute(path)?;
-    }
-    let clang = Clang::new(path.clone()).with_context(|| format!("CLANG={}", path.display()))?;
-    clang
-        .version()
+    let cache_version = mode
+        == Discovery::Execute {
+            cache_version: true,
+        };
+    if let Some(value) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) {
+        let mut path = PathBuf::from(value);
+        if path.is_relative() && path.components().count() > 1 {
+            path = std::path::absolute(path)?;
+        }
+        let clang =
+            Clang::new(path.clone()).with_context(|| format!("CLANG={}", path.display()))?;
+        if cache_version {
+            clang.cache_version()
+        } else {
+            clang.version().map(|_| ())
+        }
         .with_context(|| format!("CLANG={}", path.display()))?;
+        return Ok(Some(clang));
+    }
+    #[cfg(feature = "embedded-clang")]
+    let system = match discover_bundle(mode, _rust) {
+        Ok(result) => return Ok(result),
+        Err(err) => fallback(target, err, _warn),
+    };
+    #[cfg(not(feature = "embedded-clang"))]
+    let system = find_system(target);
+    // Rust-only builds can proceed without an automatically discovered compiler.
+    if mode == Discovery::Setup {
+        return Ok(system.ok());
+    }
+    let clang = system?;
+    if cache_version {
+        // A PATH launcher may compile even when it rejects --version.
+        let _ = clang.cache_version();
+    }
     Ok(Some(clang))
+}
+
+#[cfg(feature = "embedded-clang")]
+fn discover_bundle(mode: Discovery, rust: Option<&Probe<'_>>) -> Result<Option<Clang>> {
+    if mode == Discovery::Inspect {
+        shared_llvm(rust)?;
+        check_archive().context("invalid Clang archive")?;
+        return Ok(None);
+    }
+    let bundle = Embedded::detect(rust)?;
+    if mode == Discovery::Setup {
+        let dir = bundle.root.join(bundle.key());
+        let exe = dir.join(Embedded::EXE);
+        if bundle.check(&dir).is_ok() {
+            probe(&exe)?;
+        }
+        // Keep wrapper keys stable across extraction. Bindgen only needs the major.
+        let mut clang = Clang::from_parts(
+            exe,
+            None,
+            Some(format!("clang version {EMBEDDED_MAJOR} (embedded)")),
+        );
+        clang.embedded = Some(bundle);
+        return Ok(Some(clang));
+    }
+    let (exe, fresh) = bundle.extract()?;
+    let version = match fresh {
+        Some(version) => version,
+        None => probe(&exe)?,
+    };
+    Ok(Some(Clang::from_parts(exe, None, Some(version))))
 }
 
 /// Inspect discovery without extracting the bundled driver. `None` means the
@@ -473,39 +559,39 @@ fn configured(target: &Target) -> Result<Option<Clang>> {
 /// Report why the bundle was skipped when a system compiler is found instead.
 pub fn find_read_only(
     target: &Target,
-    _on_fallback: impl FnOnce(&anyhow::Error),
+    on_fallback: impl FnOnce(&anyhow::Error),
 ) -> Result<Option<Clang>> {
-    if let Some(clang) = configured(target)? {
-        return Ok(Some(clang));
-    }
-    #[cfg(feature = "embedded-clang")]
-    match shared_llvm().and_then(|_| check_archive().context("invalid Clang archive")) {
-        Ok(_) => Ok(None),
-        Err(err) => {
-            let clang = find_system(target)
-                .with_context(|| format!("embedded clang unavailable: {err:#}"))?;
-            _on_fallback(&err);
-            Ok(Some(clang))
-        }
-    }
-    #[cfg(not(feature = "embedded-clang"))]
-    find_system(target).map(Some)
+    discover(target, Discovery::Inspect, None, |err, _| on_fallback(err))
 }
 
 /// Prefer `$CLANG`, then the embedded driver, then system clang or zig.
 pub fn find(target: &Target) -> Result<Clang> {
-    if let Some(clang) = configured(target)? {
-        return Ok(clang);
-    }
-    #[cfg(feature = "embedded-clang")]
-    return embedded()
-        .and_then(|exe| {
-            let version = probe(&exe)?;
-            Ok(Clang::from_parts(exe, None, Some(version)))
-        })
-        .or_else(|err| fallback(target, err, |_, _| {}));
-    #[cfg(not(feature = "embedded-clang"))]
-    find_system(target)
+    discover(
+        target,
+        Discovery::Execute {
+            cache_version: false,
+        },
+        None,
+        |_, _| {},
+    )?
+    .context("missing clang")
+}
+
+/// Standalone commands can reuse the linker probe and cache native versions.
+pub fn for_driver(
+    target: &Target,
+    rust: Option<&Probe<'_>>,
+    on_fallback: impl FnOnce(&anyhow::Error, &Path),
+) -> Result<Clang> {
+    discover(
+        target,
+        Discovery::Execute {
+            cache_version: true,
+        },
+        rust,
+        on_fallback,
+    )?
+    .context("missing clang")
 }
 
 /// A missing compiler is fine for Rust-only builds, but an explicit override
@@ -513,33 +599,18 @@ pub fn find(target: &Target) -> Result<Clang> {
 /// once here so a loader failure does not surprise every compiler wrapper.
 pub fn for_setup(
     target: &Target,
-    _on_fallback: impl FnOnce(&anyhow::Error, &Path),
+    on_fallback: impl FnOnce(&anyhow::Error, &Path),
 ) -> Result<Option<Clang>> {
-    if let Some(clang) = configured(target)? {
-        return Ok(Some(clang));
-    }
-    #[cfg(feature = "embedded-clang")]
-    let compiler = Embedded::detect()
-        .and_then(|bundle| {
-            let dir = bundle.root.join(bundle.key());
-            let exe = dir.join(Embedded::EXE);
-            if bundle.check(&dir).is_ok() {
-                probe(&exe)?;
-            }
-            // Stable across cold and warm builds. Bindgen only needs the major;
-            // libc++ gets the actual version from the extracted driver.
-            let mut clang = Clang::from_parts(
-                exe,
-                None,
-                Some(format!("clang version {EMBEDDED_MAJOR} (embedded)")),
-            );
-            clang.embedded = Some(bundle);
-            Ok(clang)
-        })
-        .or_else(|err| fallback(target, err, _on_fallback));
-    #[cfg(not(feature = "embedded-clang"))]
-    let compiler = find_system(target);
-    Ok(compiler.ok())
+    discover(target, Discovery::Setup, None, on_fallback)
+}
+
+/// Pin the compiler using the Rust installation already selected for linking.
+pub fn for_toolchain(
+    target: &Target,
+    rust: &Probe<'_>,
+    on_fallback: impl FnOnce(&anyhow::Error, &Path),
+) -> Result<Option<Clang>> {
+    discover(target, Discovery::Setup, Some(rust), on_fallback)
 }
 
 #[cfg(feature = "embedded-clang")]

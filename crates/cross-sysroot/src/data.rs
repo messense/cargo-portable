@@ -105,21 +105,7 @@ pub fn part(name: &str) -> Result<PathBuf> {
         if dir.join("parts").join(name).is_file() {
             return Ok(dir);
         }
-        let tarball = dir.join(asset(name));
-        let data = fs::read(&tarball).with_context(|| {
-            format!(
-                "CARGO_PORTABLE_DATA={} holds neither {} nor an unpacked `{name}` part",
-                dir.display(),
-                asset(name)
-            )
-        })?;
-        let hash = hex_sha256(&data);
-        let key = if hash == pinned {
-            resolve_download_plan(None, None, name, pinned).cache_key
-        } else {
-            format!("data/{name}-{}", &hash[..16])
-        };
-        return cache::entry(&key, |out| unpack(&data, name, out));
+        return local_archive(&dir, name, pinned);
     }
     let data_url = std::env::var("CARGO_PORTABLE_DATA_URL").ok();
     #[cfg(feature = "embedded-headers")]
@@ -128,7 +114,7 @@ pub fn part(name: &str) -> Result<PathBuf> {
             .as_deref()
             .is_none_or(|urls| urls.split(',').all(|url| url.trim().is_empty()))
     {
-        let key = resolve_download_plan(None, None, name, pinned).cache_key;
+        let key = format!("data/{}", pinned_basename(name, pinned));
         return cache::entry(&key, |out| {
             anyhow::ensure!(
                 hex_sha256(data) == pinned,
@@ -213,9 +199,53 @@ fn resolve_download_plan(
         DownloadPlan {
             urls,
             expected_sha256: Some(pinned.to_string()),
-            cache_key: format!("data/{PACK_VERSION}-{name}-{}", &pinned[..16]),
+            cache_key: format!("data/{}", pinned_basename(name, pinned)),
         }
     }
+}
+
+fn pinned_basename(name: &str, pinned: &str) -> String {
+    format!("{PACK_VERSION}-{name}-{}", &pinned[..16])
+}
+
+fn valid_hint(basename: &str, name: &str, pinned: &str) -> bool {
+    basename == pinned_basename(name, pinned)
+        || basename
+            .strip_prefix(name)
+            .and_then(|s| s.strip_prefix('-'))
+            .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn local_archive(dir: &Path, name: &str, pinned: &str) -> Result<PathBuf> {
+    let tarball = dir.join(asset(name));
+    let index = cache::file_id(&tarball).map(|id| format!("data/local-v3-{id}"));
+    // A hint can locate an existing extraction, never authorize a new one.
+    if let Some(basename) = index.as_deref().and_then(cache::read_metadata::<String>)
+        && valid_hint(&basename, name, pinned)
+    {
+        let path = cache::root()?.join("data").join(basename);
+        if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Ok(path);
+        }
+    }
+    let data = fs::read(&tarball).with_context(|| {
+        format!(
+            "CARGO_PORTABLE_DATA={} holds neither {} nor an unpacked `{name}` part",
+            dir.display(),
+            asset(name)
+        )
+    })?;
+    let hash = hex_sha256(&data);
+    let basename = if hash == pinned {
+        pinned_basename(name, pinned)
+    } else {
+        format!("{name}-{}", &hash[..16])
+    };
+    let path = cache::entry(&format!("data/{basename}"), |out| unpack(&data, name, out))?;
+    if let Some(index) = index {
+        cache::store_metadata(&index, &basename);
+    }
+    Ok(path)
 }
 
 fn unpack(data: &[u8], name: &str, out: &Path) -> Result<()> {
@@ -246,6 +276,24 @@ pub fn id(dir: &Path, part: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_hint_only_accepts_extraction_basenames_for_this_part() {
+        let (name, pinned) = PARTS[0];
+        let custom = format!("{name}-0123456789abcdef");
+        assert!(valid_hint(&pinned_basename(name, pinned), name, pinned));
+        assert!(valid_hint(&custom, name, pinned));
+        for invalid in [
+            format!("../{custom}"),
+            format!("{custom}/.."),
+            format!("{PACK_VERSION}-{custom}"),
+            format!("{custom}0"),
+            format!("{name}-0123456789abcdeg"),
+            "other-0123456789abcdef".to_string(),
+        ] {
+            assert!(!valid_hint(&invalid, name, pinned), "{invalid}");
+        }
+    }
 
     #[test]
     fn parse_base_urls_handles_commas_whitespace_and_defaults() {

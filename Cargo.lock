@@ -134,6 +134,7 @@ dependencies = [
  "lddtree",
  "lzma-rust2",
  "object",
+ "rustix",
  "self-replace",
  "semver",
  "serde_json",
