@@ -272,6 +272,17 @@ fn stub_asm(
                 ".balign {align}\n.globl __progname\n.globl environ\n{word} __progname\n{word} environ"
             );
         }
+        if kind == Kind::Function && is_libc && os == Bsd::FreeBsd {
+            // snmalloc uses the non-interposed syscalls. FreeBSD 14's
+            // libc/sys/Symbol.map and 15's libsys/syscalls.map (also used
+            // by libc) export these outside Zig's public version series.
+            for sym in ["__sys_writev", "__sys_fsync"] {
+                let _ = writeln!(
+                    s,
+                    ".globl {sym}\n.type {sym}, %function\n.symver {sym}, {sym}@@FBSDprivate_1.0, remove\n{sym}: {word} 0"
+                );
+            }
+        }
         let (ty, def) = match kind {
             Kind::Function => ("%function", None),
             Kind::Object => ("%object", Some(())),
@@ -396,6 +407,10 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             .iter()
             .map(|(a, b)| format!("FBSD_{a}.{b} {{ }};\n"))
             .collect();
+        fs::write(
+            work.join("libc.map"),
+            format!("{map}FBSDprivate_1.0 {{ }};\n"),
+        )?;
         fs::write(work.join("all.map"), map)?;
     }
 
@@ -441,7 +456,8 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             let mut cmd = tc.lld("gnu");
             cmd.args(["-shared", "-z", "noexecstack"]);
             if os == Bsd::FreeBsd {
-                cmd.arg("--version-script").arg(work.join("all.map"));
+                let map = if name == "c" { "libc.map" } else { "all.map" };
+                cmd.arg("--version-script").arg(work.join(map));
             }
             run(cmd
                 .args(["-soname", &soname, "-o"])
@@ -802,6 +818,15 @@ mod tests {
         // FreeBSD 14 is FBSD_1.7: nothing from 15's FBSD_1.8.
         assert!(!asm.contains("FBSD_1.8"));
         assert!(libc_asm("x86_64-unknown-freebsd.15").contains("FBSD_1.8"));
+    }
+
+    #[test]
+    fn freebsd_private_syscalls() {
+        for release in [14, 15] {
+            let asm = libc_asm(&format!("x86_64-unknown-freebsd.{release}"));
+            assert!(asm.contains("__sys_writev@@FBSDprivate_1.0"));
+            assert!(asm.contains("__sys_fsync@@FBSDprivate_1.0"));
+        }
     }
 
     #[test]
