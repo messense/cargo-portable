@@ -955,26 +955,15 @@ fn linux_glibc_headers_interp_verneed_and_build_id() {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn audit_recursive_elf() {
+fn elf_builder(host: &Path) -> Option<impl Fn(&str, &str, &str, &[&str]) + '_> {
     use cargo_portable::{Target, Toolchain, cross_sysroot::clang};
-    use serde_json::{Value, json};
-    use std::os::unix::fs::symlink;
 
-    let pin = "aarch64-unknown-linux-gnu.2.17";
-    let newer = "aarch64-unknown-linux-gnu.2.34";
-    let Ok(cc) = clang::find(&Target::parse(pin).unwrap()) else {
-        eprintln!("skipping recursive ELF audit: no clang or zig");
-        return;
+    let Ok(cc) = clang::find(&Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap()) else {
+        eprintln!("skipping ELF audit: no clang or zig");
+        return None;
     };
     let tools = Toolchain::detect().unwrap();
-    let dir = TempDir::new("audit-recursive");
-    let host = dir.path();
-    let root = host.join("root");
-    fs::create_dir_all(root.join("bin")).unwrap();
-    fs::create_dir_all(root.join("private")).unwrap();
-    let build_for = |arch: &str, output: &str, src: &str, args: &[&str]| {
+    Some(move |arch: &str, output: &str, src: &str, args: &[&str]| {
         fs::write(host.join("input.c"), src).unwrap();
         assert!(
             cc.command()
@@ -995,7 +984,283 @@ fn audit_recursive_elf() {
                 .unwrap()
                 .success()
         );
+    })
+}
+
+#[test]
+fn audit_weak_glibc_imports() {
+    use goblin::elf::{Elf, symver::VER_FLG_WEAK};
+    use serde_json::{Value, json};
+
+    let dir = TempDir::new("audit-weak");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
     };
+    let file = dir.path().join("consumer.so");
+    let pin = "aarch64-unknown-linux-gnu.2.38";
+    let run = |target: &str| {
+        let out = Command::new(cargo_portable_bin())
+            .args(["audit", "--json", "--target", target])
+            .arg(&file)
+            .output()
+            .unwrap();
+        let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reports[0]["ok"], out.status.success());
+        reports[0].clone()
+    };
+    for (version, minimum) in [("GLIBC_2.39", "2.39"), ("GLIBC_ABI_DT_RELR", "2.36")] {
+        fs::write(
+            dir.path().join("versions"),
+            format!("{version} {{ global: a; b; }};"),
+        )
+        .unwrap();
+        build(
+            "aarch64",
+            "provider.so",
+            "int a, b;",
+            &["-shared", "--version-script=versions"],
+        );
+        build(
+            "aarch64",
+            "consumer.so",
+            "extern __attribute__((weak)) int a, b; int f(void) { return a + b; }",
+            &["-shared", "provider.so"],
+        );
+        let mut bytes = fs::read(&file).unwrap();
+        let elf = Elf::parse(&bytes).unwrap();
+        let section = |name| {
+            elf.section_headers
+                .iter()
+                .find(|s| elf.shdr_strtab.get_at(s.sh_name) == Some(name))
+                .unwrap()
+        };
+        // One Verneed followed by one Vernaux. Set the flag explicitly so
+        // the test doesn't depend on the linker's weak-node policy.
+        let flags = section(".gnu.version_r").sh_offset as usize + 16 + 4;
+        let dynsym = section(".dynsym");
+        let versym = section(".gnu.version").sh_offset as usize;
+        let versym_size = elf.header.e_shoff as usize
+            + elf
+                .section_headers
+                .iter()
+                .position(|s| s.sh_offset as usize == versym)
+                .unwrap()
+                * elf.header.e_shentsize as usize
+            + std::mem::offset_of!(elf::SectionHeader64<LittleEndian>, sh_size);
+        let imports: Vec<_> = elf
+            .dynsyms
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                matches!(elf.dynstrtab.get_at(s.st_name), Some("a" | "b")).then_some(i)
+            })
+            .collect();
+        assert_eq!(imports.len(), 2);
+        let info = |i: usize| (dynsym.sh_offset + i as u64 * dynsym.sh_entsize) as usize + 4;
+        let [first, second] = [info(imports[0]), info(imports[1])];
+        bytes[flags] = VER_FLG_WEAK as u8;
+        fs::write(&file, &bytes).unwrap();
+        if version == "GLIBC_ABI_DT_RELR" {
+            let report = run("aarch64-unknown-linux-gnu.2.35");
+            assert_eq!(report["min_glibc"], minimum);
+            assert_eq!(report["ok"], false);
+            continue;
+        }
+        let report = run(pin);
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["min_glibc"], Value::Null);
+        assert_eq!(report["requirements"][0]["optional"], true);
+        assert_eq!(report["requirements"][0]["symbols"], json!(["a", "b"]));
+        assert!(report["warnings"][0].as_str().unwrap().contains("fallback"));
+        assert_eq!(run("aarch64-unknown-linux-gnu.2.39")["warnings"], json!([]));
+        let (ok, text, _) = audit(pin, &file);
+        assert!(
+            ok && text.contains("optional:     GLIBC_2.39 from provider.so: a, b")
+                && text.contains("warning:"),
+            "{text}"
+        );
+
+        for (offset, value) in [
+            (flags, 0),
+            (first, elf::STB_GLOBAL << 4 | elf::STT_OBJECT),
+            (second, elf::STB_HIPROC << 4 | elf::STT_OBJECT),
+            // Truncate .gnu.version before the second import, leaving one weak match.
+            (versym_size, (imports[1] * 2) as u8),
+        ] {
+            let mut mandatory = bytes.clone();
+            mandatory[offset] = value;
+            fs::write(&file, mandatory).unwrap();
+            let report = run(pin);
+            assert_eq!(report["ok"], false);
+            assert_eq!(report["min_glibc"], minimum);
+        }
+        // A weak node with no associated imports is not evidence of optionality.
+        for i in imports {
+            bytes[versym + 2 * i] = 1;
+        }
+        fs::write(&file, bytes).unwrap();
+        assert_eq!(run(pin)["ok"], false);
+    }
+}
+
+#[test]
+fn audit_weak_glibc_loader_tables() {
+    use goblin::elf::{Elf, symver::VER_FLG_WEAK};
+    use serde_json::Value;
+
+    let dir = TempDir::new("audit-loader");
+    let root = dir.path();
+    let Some(build) = elf_builder(root) else {
+        return;
+    };
+    let pin = "x86_64-unknown-linux-gnu.2.38";
+    fs::write(
+        root.join("versions"),
+        "GLIBC_2.38 { global: old; }; GLIBC_2.39 { global: recent; copied; };",
+    )
+    .unwrap();
+    build(
+        "x86_64",
+        "provider.so",
+        "int old, recent, copied;",
+        &["-shared", "--version-script=versions"],
+    );
+    let src = "extern int old; extern __attribute__((weak)) int recent; int _start(void) { return old + recent; }";
+    let consumer = root.join("consumer.so");
+    let fixture = |copy: bool| {
+        if copy {
+            // A direct reference to external data forces a copy relocation in the executable.
+            build(
+                "x86_64",
+                "consumer.so",
+                &format!(r#"{src} __asm__("movl copied(%rip), %eax");"#),
+                &[
+                    "--dynamic-linker=/lib64/ld-linux-x86-64.so.2",
+                    "provider.so",
+                ],
+            );
+        } else {
+            build(
+                "x86_64",
+                "consumer.so",
+                src,
+                &["-shared", "-rpath", "/", "provider.so"],
+            );
+        }
+        let mut bytes = fs::read(&consumer).unwrap();
+        let elf = Elf::parse(&bytes).unwrap();
+        if copy {
+            assert!(elf.dynrelas.iter().any(|r| r.r_type == elf::R_X86_64_COPY));
+        }
+        let need = elf.verneed.as_ref().unwrap().iter().next().unwrap();
+        let section = elf
+            .section_headers
+            .iter()
+            .find(|s| s.sh_type == elf::SHT_GNU_VERNEED)
+            .unwrap();
+        let mut offset = section.sh_offset as usize + need.vn_aux as usize;
+        for aux in need.iter() {
+            if elf.dynstrtab.get_at(aux.vna_name) == Some("GLIBC_2.39") {
+                // Force a weak node even when one of its imports is strong.
+                bytes[offset + 4] = VER_FLG_WEAK as u8;
+                return (bytes, offset + 4);
+            }
+            offset += aux.vna_next as usize;
+        }
+        panic!("missing GLIBC_2.39");
+    };
+    let (bytes, flags) = fixture(false);
+    fs::write(&consumer, &bytes).unwrap();
+    let (ok, text, _) = audit(pin, &consumer);
+    assert!(
+        ok && text.contains("min glibc:    2.38") && text.contains("warning:"),
+        "{text}"
+    );
+    assert!(!audit("x86_64-unknown-linux-gnu.2.37", &consumer).0);
+
+    build(
+        "x86_64",
+        "parent.so",
+        "int parent;",
+        &["-shared", "-rpath", "/", "consumer.so"],
+    );
+    let out = Command::new(cargo_portable_bin())
+        .args([
+            "audit",
+            "--recursive",
+            "--json",
+            "--target",
+            pin,
+            "--sysroot",
+        ])
+        .arg(root)
+        .arg(root.join("parent.so"))
+        .output()
+        .unwrap();
+    let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(out.status.success(), "{reports}");
+    let child = &reports[0]["dependencies"][0];
+    assert_eq!(child["min_glibc"], "2.38");
+    assert!(
+        child["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("GLIBC_2.39")
+    );
+
+    // Leave the section pointing at a stale, same-length copy while the
+    // loader sees a strong node or a strong import at the weak index.
+    let elf = Elf::parse(&bytes).unwrap();
+    let symbol = |name| {
+        elf.dynsyms
+            .iter()
+            .position(|s| elf.dynstrtab.get_at(s.st_name) == Some(name))
+            .unwrap()
+    };
+    for kind in [elf::SHT_GNU_VERNEED, elf::SHT_GNU_VERSYM] {
+        let mut stale = bytes.clone();
+        let (i, section) = elf
+            .section_headers
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.sh_type == kind)
+            .unwrap();
+        let offset = elf.header.e_shoff as usize
+            + i * elf.header.e_shentsize as usize
+            + std::mem::offset_of!(elf::SectionHeader64<LittleEndian>, sh_offset);
+        stale[offset..offset + 8].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        stale.extend_from_slice(&bytes[section.file_range().unwrap()]);
+        if kind == elf::SHT_GNU_VERNEED {
+            stale[flags] = 0;
+        } else {
+            let start = section.sh_offset as usize;
+            stale[start + 2 * symbol("old")] = bytes[start + 2 * symbol("recent")];
+        }
+        fs::write(&consumer, stale).unwrap();
+        let (ok, text, _) = audit(pin, &consumer);
+        assert!(!ok && text.contains("needs glibc 2.39"), "{kind}: {text}");
+    }
+    fs::write(&consumer, fixture(true).0).unwrap();
+    let (ok, text, _) = audit(pin, &consumer);
+    assert!(!ok && text.contains("copied@GLIBC_2.39"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_recursive_elf() {
+    use serde_json::{Value, json};
+    use std::os::unix::fs::symlink;
+
+    let pin = "aarch64-unknown-linux-gnu.2.17";
+    let newer = "aarch64-unknown-linux-gnu.2.34";
+    let dir = TempDir::new("audit-recursive");
+    let host = dir.path();
+    let Some(build_for) = elf_builder(host) else {
+        return;
+    };
+    let root = host.join("root");
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::create_dir_all(root.join("private")).unwrap();
     let build = |output: &str, src: &str, args: &[&str]| build_for("aarch64", output, src, args);
     fs::write(
         host.join("versions"),

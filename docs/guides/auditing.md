@@ -33,6 +33,10 @@ cargo-portable: error: target/aarch64-unknown-linux-gnu/release/hello needs a ne
 
 Without a version suffix, `--target` checks against the oldest glibc Rust supports on that architecture, matching builds. Binaries linked with `-z pack-relative-relocs` require `GLIBC_ABI_DT_RELR`, which glibc 2.36 introduced, and `audit` counts that requirement as glibc 2.36.
 
+The minimum glibc version counts only mandatory requirements. `audit` lists a version as optional only when its version need has `VER_FLG_WEAK` and every symbol at that version index is an undefined `STB_WEAK` import. The import list must be complete and nonempty, and the version sections must match the tables the loader uses. Mixed bindings, copy relocations, incomplete information and ABI markers such as `GLIBC_ABI_DT_RELR` remain mandatory.
+
+`audit` and `build --audit` warn when an optional version exceeds the pin. That warning alone does not fail the check. For example, a binary can use `pidfd_spawnp@GLIBC_2.39` on newer systems and fall back to another way of spawning processes on glibc 2.38. Missing weak symbols can resolve to NULL. Static inspection cannot tell whether the program checks for NULL or has a safe fallback. Test those code paths on the oldest glibc you support.
+
 `audit` also lists imported `GLIBCXX_*`, `CXXABI_*`, and `GCC_*` symbol versions and the libraries that provide them. Those versions do not count toward the glibc pin.
 
 ### Rejecting absolute RPATH entries
@@ -114,7 +118,8 @@ Every entry includes `file`, `ok` (boolean), and `errors` (array of strings, emp
 | `format`, `arch`, `bits`, `endian` | `"elf"`, architecture, `32` or `64`, `"little"` or `"big"` |
 | `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and checked target; each is a string or `null` |
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent |
-| `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.34","symbols":["__libc_start_main"]}`; imported symbols are sorted and may be empty |
+| `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.39","symbols":["pidfd_spawnp"],"optional":true}`; glibc entries include `optional`. Imported symbols are sorted and may be empty. |
+| `warnings` | Optional glibc versions above the pin for this file, as diagnostic strings. Empty without a pin. |
 | `dependencies` | Added with `--recursive`; each entry has the first `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above when parsed |
 
 In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal. A glibc 2.17 executable fails a 2.17 check if one of its libraries imports a `GLIBC_2.34` symbol.

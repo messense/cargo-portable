@@ -6,7 +6,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use anyhow::{Context, Result, bail};
-use goblin::elf::{Elf, header, program_header::PT_INTERP};
+use goblin::elf::{
+    Elf,
+    dynamic::{DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM},
+    header,
+    program_header::{PT_INTERP, PT_LOAD},
+    section_header::{SHT_GNU_VERNEED, SHT_GNU_VERSYM},
+    sym::STB_WEAK,
+    symver::VER_FLG_WEAK,
+};
 use serde_json::{Value, json};
 
 use crate::{GlibcVersion, Libc, Target};
@@ -47,6 +55,8 @@ pub struct GlibcRequirement {
     pub name: String,
     /// The oldest glibc that defines the version.
     pub glibc: GlibcVersion,
+    /// The loader can leave these imports unresolved. Call sites may still need them.
+    pub optional: bool,
     /// Imported symbols bound to the version, sorted.
     pub symbols: Vec<String>,
 }
@@ -79,6 +89,7 @@ impl Audit {
 
         // Join version needs to imported symbols by version index (vna_other).
         let mut by_index = BTreeMap::new();
+        let complete = loader_version_tables_match(&elf);
         if let Some(verneed) = &elf.verneed {
             for need in verneed.iter() {
                 for aux in need.iter() {
@@ -94,25 +105,35 @@ impl Audit {
                             name,
                             symbols: Vec::new(),
                         };
-                        by_index.insert(aux.vna_other & 0x7fff, (glibc, req));
+                        // The loader checks version availability before resolving symbols.
+                        // Weak symbols alone cannot relax a mandatory version check.
+                        let index = aux.vna_other & 0x7fff;
+                        let weak = complete
+                            && index > 1
+                            && aux.vna_flags & VER_FLG_WEAK != 0
+                            && !req.name.starts_with("GLIBC_ABI_");
+                        if by_index.insert(index, (glibc, req, weak)).is_some() {
+                            bail!("ambiguous ELF version need index {index}");
+                        }
                     }
                 }
             }
         }
         if let Some(versym) = &elf.versym {
             for (i, sym) in elf.dynsyms.iter().enumerate() {
-                if sym.st_shndx != 0 {
-                    continue; // defined here, not imported
-                }
                 let Some(v) = versym.get_at(i) else { continue };
-                if let Some((_, req)) = by_index.get_mut(&v.version()) {
-                    req.symbols.push(str_at(sym.st_name));
+                if let Some((_, req, weak)) = by_index.get_mut(&v.version()) {
+                    // A copy relocation defines storage in the executable, but
+                    // the loader still needs the provider's versioned symbol.
+                    let name = str_at(sym.st_name);
+                    *weak &= sym.st_shndx == 0 && sym.st_bind() == STB_WEAK && !name.is_empty();
+                    req.symbols.push(name);
                 }
             }
         }
         let mut glibc = Vec::new();
         let mut runtime = Vec::new();
-        for (version, mut req) in by_index.into_values() {
+        for (version, mut req, weak) in by_index.into_values() {
             req.symbols.sort();
             req.symbols.dedup();
             if let Some(version) = version {
@@ -120,6 +141,7 @@ impl Audit {
                     library: req.library,
                     name: req.name,
                     glibc: version,
+                    optional: weak && !req.symbols.is_empty(),
                     symbols: req.symbols,
                 });
             } else {
@@ -153,9 +175,10 @@ impl Audit {
     }
 
     pub fn json(&self) -> Value {
-        let requirements: Vec<_> = self.glibc.iter().map(|r| (&r.library, &r.name, &r.symbols))
-            .chain(self.runtime.iter().map(|r| (&r.library, &r.name, &r.symbols)))
-            .map(|(library, name, symbols)| json!({"library": library, "name": name, "symbols": symbols}))
+        let requirements: Vec<_> = self.glibc.iter().map(|r| json!({
+            "library": r.library, "name": r.name, "symbols": r.symbols, "optional": r.optional
+        }))
+            .chain(self.runtime.iter().map(|r| json!({"library": r.library, "name": r.name, "symbols": r.symbols})))
             .collect();
         json!({
             "format": "elf", "arch": self.arch, "bits": if self.is_64 {64} else {32},
@@ -171,13 +194,19 @@ impl Audit {
         [("RPATH", &self.rpath), ("RUNPATH", &self.runpath)]
     }
 
-    /// The oldest glibc that has every version the file requires.
+    /// The oldest glibc that has every mandatory version in this file.
     pub fn min_glibc(&self) -> Option<&GlibcRequirement> {
-        self.glibc.last()
+        self.glibc.iter().rfind(|r| !r.optional)
+    }
+
+    pub fn warnings(&self, pin: GlibcVersion) -> impl Iterator<Item = String> + '_ {
+        self.glibc.iter().filter(move |r| r.optional && r.glibc > pin).map(move |r| {
+            format!("optional {} from {} exceeds glibc {pin} ({}); missing symbols may resolve to NULL, fallback safety is unknown", r.name, r.library, r.symbols.join(", "))
+        })
     }
 
     /// Check the file against a `*-linux-gnu*` target: the architecture
-    /// and interpreter must match and no glibc requirement may exceed the pin.
+    /// and interpreter must match and no mandatory glibc requirement may exceed the pin.
     /// Returns the requirements that exceed it.
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
         let Libc::Glibc(pin) = target.libc else {
@@ -193,7 +222,11 @@ impl Audit {
                 );
             }
         }
-        Ok(self.glibc.iter().filter(|r| r.glibc > pin).collect())
+        Ok(self
+            .glibc
+            .iter()
+            .filter(|r| !r.optional && r.glibc > pin)
+            .collect())
     }
 
     /// Check an ELF object independently of its libc version requirements.
@@ -256,13 +289,25 @@ impl fmt::Display for Audit {
         for req in &self.runtime {
             writeln!(f, "  requires:     {} from {}", req.name, req.library)?;
         }
+        for req in self.glibc.iter().filter(|r| r.optional) {
+            writeln!(
+                f,
+                "  optional:     {} from {}: {}",
+                req.name,
+                req.library,
+                req.symbols.join(", ")
+            )?;
+        }
         match self.min_glibc() {
             Some(r) => writeln!(
                 f,
                 "  min glibc:    {} ({} from {})",
                 r.glibc, r.name, r.library
             ),
-            None => writeln!(f, "  min glibc:    none (no GLIBC_* version requirements)"),
+            None => writeln!(
+                f,
+                "  min glibc:    none (no mandatory GLIBC_* version requirements)"
+            ),
         }
     }
 }
@@ -286,6 +331,49 @@ impl fmt::Display for GlibcRequirement {
         }
         Ok(())
     }
+}
+
+// Goblin reads version tables from section headers, but the loader follows
+// dynamic tags. Only relax requirements when both point to the same bytes.
+fn loader_version_tables_match(elf: &Elf<'_>) -> bool {
+    let Some(dynamic) = &elf.dynamic else {
+        return false;
+    };
+    let tag = |kind| {
+        let mut entries = dynamic.dyns.iter().filter(|d| d.d_tag == kind);
+        let value = entries.next()?.d_val;
+        entries.next().is_none().then_some(value)
+    };
+    for (kind, pointer) in [(SHT_GNU_VERSYM, DT_VERSYM), (SHT_GNU_VERNEED, DT_VERNEED)] {
+        let mut sections = elf.section_headers.iter().filter(|s| s.sh_type == kind);
+        let (Some(section), Some(addr)) = (sections.next(), tag(pointer)) else {
+            return false;
+        };
+        if sections.next().is_some() || section.sh_addr != addr {
+            return false;
+        }
+        let mut loads = elf
+            .program_headers
+            .iter()
+            .filter(|p| p.p_type == PT_LOAD && addr >= p.p_vaddr && addr - p.p_vaddr < p.p_memsz);
+        let Some(load) = loads.next() else {
+            return false;
+        };
+        let delta = addr - load.p_vaddr;
+        if loads.next().is_some()
+            || load.p_offset.checked_add(delta) != Some(section.sh_offset)
+            || section.sh_size > load.p_filesz.saturating_sub(delta)
+        {
+            return false;
+        }
+        if kind == SHT_GNU_VERSYM && section.sh_size != elf.dynsyms.len() as u64 * 2 {
+            return false;
+        }
+        if kind == SHT_GNU_VERNEED && tag(DT_VERNEEDNUM) != Some(section.sh_info.into()) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The glibc release a version name implies: `GLIBC_2.17` is 2.17, and

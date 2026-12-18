@@ -130,6 +130,9 @@ fn check(path: &Path, target: &Target) -> Result<()> {
         Libc::Glibc(pin) => {
             let elf = audit::Audit::parse(&bytes)?;
             let exceeding = elf.check(target)?;
+            for warning in elf.warnings(pin) {
+                eprintln!("cargo-portable: warning: {}: {warning}", path.display());
+            }
             if let Some(last) = exceeding.last() {
                 let details = exceeding
                     .iter()

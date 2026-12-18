@@ -9,6 +9,26 @@ use cargo_portable::{Target, audit::Audit};
 use lddtree::{DependencyAnalyzer, RejectionReason};
 use serde_json::{Value, json};
 
+pub fn print_report(path: &str, audit: &Audit, target: Option<&Target>) {
+    print!("{path}:\n{audit}");
+    if let Some(pin) = target.and_then(Target::glibc) {
+        for warning in audit.warnings(pin) {
+            println!("  warning:      {warning}");
+        }
+    }
+}
+
+pub fn json_report(audit: &Audit, target: Option<&Target>) -> Value {
+    let mut report = audit.json();
+    let warnings: Vec<_> = target
+        .and_then(Target::glibc)
+        .into_iter()
+        .flat_map(|pin| audit.warnings(pin))
+        .collect();
+    report["warnings"] = json!(warnings);
+    report
+}
+
 pub fn absolute_paths(audit: &Audit) -> Vec<String> {
     let mut errors = Vec::new();
     for (tag, paths) in audit.search_paths() {
@@ -42,8 +62,11 @@ impl Dependency {
         }
     }
 
-    pub fn json(&self) -> Value {
-        let mut report = self.audit.as_ref().map_or_else(|| json!({}), Audit::json);
+    pub fn json(&self, target: Option<&Target>) -> Value {
+        let mut report = self
+            .audit
+            .as_ref()
+            .map_or_else(|| json!({}), |audit| json_report(audit, target));
         report["chain"] = json!(self.chain);
         report["path"] = json!(self.path);
         report["ok"] = json!(self.errors.is_empty());

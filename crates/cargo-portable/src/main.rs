@@ -1548,7 +1548,7 @@ fn run_audit(
             }
             Binary::Elf(audit) => {
                 if !json {
-                    print!("{path}:\n{audit}");
+                    audit_elf::print_report(&path, &audit, target.as_ref());
                 }
                 let mut errors = Vec::new();
                 if deny_absolute_rpath {
@@ -1568,7 +1568,7 @@ fn run_audit(
                         }
                     }
                 }
-                let mut report = json.then(|| audit.json());
+                let mut report = json.then(|| audit_elf::json_report(&audit, target.as_ref()));
                 if let Some(resolver) = &resolver {
                     if let Some(interpreter) = &audit.interpreter
                         && let Err(e) = resolver.check_interpreter(interpreter)
@@ -1588,11 +1588,15 @@ fn run_audit(
                         let diagnostics = dep.errors.iter().map(|e| format!("{chain}: {e}"));
                         if json {
                             errors.extend(diagnostics);
-                            dependencies.push(dep.json());
+                            dependencies.push(dep.json(target.as_ref()));
                         } else {
                             failed.extend(diagnostics);
                             if let (Some(child), Some(path)) = (dep.audit, dep.path) {
-                                print!("{chain} ({path}):\n{child}");
+                                audit_elf::print_report(
+                                    &format!("{chain} ({path})"),
+                                    &child,
+                                    target.as_ref(),
+                                );
                             }
                         }
                     }
