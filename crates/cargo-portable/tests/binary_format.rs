@@ -1264,6 +1264,71 @@ fn audit_weak_glibc_loader_tables() {
     assert!(!ok && text.contains("copied@GLIBC_2.39"), "{text}");
 }
 
+#[test]
+fn audit_rejects_incomplete_version_needs() {
+    use std::mem::{offset_of, size_of};
+
+    let dir = TempDir::new("audit-truncated");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    fs::write(
+        dir.path().join("versions"),
+        "GLIBC_2.38 { global: old; }; GLIBC_2.39 { global: recent; };",
+    )
+    .unwrap();
+    build(
+        "aarch64",
+        "provider.so",
+        "int old, recent;",
+        &["-shared", "--version-script=versions"],
+    );
+    build(
+        "aarch64",
+        "consumer.so",
+        "extern int old, recent; int f(void) { return old + recent; }",
+        &["-shared", "provider.so"],
+    );
+    let file = dir.path().join("consumer.so");
+    let pin = "aarch64-unknown-linux-gnu.2.39";
+    assert!(audit(pin, &file).0);
+    let bytes = fs::read(&file).unwrap();
+    let elf = goblin::elf::Elf::parse(&bytes).unwrap();
+    let (i, section) = elf
+        .section_headers
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.sh_type == elf::SHT_GNU_VERNEED)
+        .unwrap();
+    let header = elf.header.e_shoff as usize + i * elf.header.e_shentsize as usize;
+    let size = header + offset_of!(elf::SectionHeader64<LittleEndian>, sh_size);
+    let info = header + offset_of!(elf::SectionHeader64<LittleEndian>, sh_info);
+    let need = section.sh_offset as usize;
+    let aux = need + size_of::<elf::Verneed<LittleEndian>>();
+    let next = aux + offset_of!(elf::Vernaux<LittleEndian>, vna_next);
+    let stride = size_of::<elf::Vernaux<LittleEndian>>();
+    // One Verneed with two Vernaux entries. Even a permissive pin must not
+    // turn an incomplete parse into a successful audit.
+    for (offset, value) in [
+        (size, (section.sh_size as usize - stride) as u8), // missing last auxiliary
+        (size, 0),                                         // missing need
+        (info, 2),                                         // missing second need
+        (need + offset_of!(elf::Verneed<LittleEndian>, vn_next), 16),
+        (need + offset_of!(elf::Verneed<LittleEndian>, vn_cnt), 1),
+        (next, 0),           // premature end
+        (next + stride, 16), // unterminated auxiliary chain
+    ] {
+        let mut broken = bytes.clone();
+        broken[offset] = value;
+        fs::write(&file, broken).unwrap();
+        let (ok, text, err) = audit(pin, &file);
+        assert!(
+            !ok && err.contains("ELF version need"),
+            "{offset}: {text}{err}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn audit_recursive_elf() {

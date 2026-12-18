@@ -91,8 +91,37 @@ impl Audit {
         let mut by_index = BTreeMap::new();
         let complete = loader_version_tables_match(&elf);
         if let Some(verneed) = &elf.verneed {
-            for need in verneed.iter() {
-                for aux in need.iter() {
+            // Goblin ends both iterators silently on truncated data. Check the
+            // advertised counts and the terminating links before trusting them.
+            let count = elf
+                .section_headers
+                .iter()
+                .find(|s| s.sh_type == SHT_GNU_VERNEED)
+                .context("missing ELF version need section")?
+                .sh_info;
+            if count == 0
+                || elf
+                    .dynamic
+                    .iter()
+                    .flat_map(|d| &d.dyns)
+                    .any(|d| d.d_tag == DT_VERNEEDNUM && d.d_val != u64::from(count))
+            {
+                bail!("invalid ELF version need count");
+            }
+            let mut needs = verneed.iter();
+            for i in 0..count {
+                let need = needs.next().context("truncated ELF version need chain")?;
+                if (need.vn_next == 0) != (i + 1 == count) || need.vn_cnt == 0 {
+                    bail!("invalid ELF version need chain");
+                }
+                let mut auxiliaries = need.iter();
+                for j in 0..need.vn_cnt {
+                    let aux = auxiliaries
+                        .next()
+                        .context("truncated ELF version need auxiliary chain")?;
+                    if (aux.vna_next == 0) != (j + 1 == need.vn_cnt) {
+                        bail!("invalid ELF version need auxiliary chain");
+                    }
                     let name = str_at(aux.vna_name);
                     let glibc = glibc_version(&name);
                     if glibc.is_some()
