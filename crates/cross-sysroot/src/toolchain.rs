@@ -215,7 +215,9 @@ impl Toolchain {
                 return Ok(RustStd::Install(name.to_owned()));
             }
         }
-        if !(triple.contains("-linux-gnu") || triple.contains("-linux-musl"))
+        if !(triple.contains("-linux-gnu")
+            || triple.contains("-linux-musl")
+            || triple.ends_with("bsd"))
             || !crate::Target::supported_triples().any(|t| t == triple)
         {
             return self

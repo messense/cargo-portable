@@ -584,6 +584,7 @@ fn standalone_compile_validates_abi_before_discovery() {
         ),
         ("x86_64-unknown-netbsd.9", "older than every release"),
         ("x86_64-unknown-freebsd.6", "predates FBSD_1.0"),
+        ("x86_64-unknown-openbsd.7.7", "older than every release"),
     ] {
         let out = Command::new(cargo_portable_bin())
             .env("RUSTC", "missing-rustc")
@@ -1369,6 +1370,33 @@ fn linux_source_std_abis() {
         let elf = Audit::parse(&fs::read(exe).unwrap()).unwrap();
         elf.check_arch(&Target::parse(triple).unwrap()).unwrap();
         assert_eq!(elf.interpreter.as_deref(), Some(interpreter), "{triple}");
+    }
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src"]
+fn openbsd_source_std_elf() {
+    use cargo_portable::{Target, audit::Audit};
+    const PT_OPENBSD_NOBTCFI: u32 = 0x65a3_dbe8;
+    let dir = TempDir::new("openbsd");
+    for triple in [
+        "x86_64-unknown-openbsd",
+        "aarch64-unknown-openbsd",
+        "riscv64gc-unknown-openbsd",
+    ] {
+        let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
+        let audit = Audit::parse(&bytes).unwrap();
+        audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
+        assert_eq!(audit.interpreter.as_deref(), Some("/usr/libexec/ld.so"));
+        assert!(audit.needed.iter().any(|n| n == "libc++abi.so"), "{triple}");
+        let elf = ElfFile64::<LittleEndian>::parse(&*bytes).unwrap();
+        assert_eq!(elf.elf_header().e_ident.os_abi, elf::ELFOSABI_OPENBSD);
+        assert!(
+            elf.elf_program_headers()
+                .iter()
+                .any(|ph| ph.p_type(LittleEndian) == PT_OPENBSD_NOBTCFI),
+            "{triple}"
+        );
     }
 }
 

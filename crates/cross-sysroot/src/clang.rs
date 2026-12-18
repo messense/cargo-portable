@@ -93,6 +93,15 @@ impl Clang {
             .is_some_and(|v| version_supports_no_default_config(&v))
     }
 
+    /// LLVM before 21 crashes lowering OpenBSD's stack guard on AArch64
+    /// (llvm/llvm-project#125416). Apple's version numbers differ.
+    fn crashes_on_openbsd_stack_guard(&self) -> bool {
+        self.version()
+            .ok()
+            .and_then(|v| parse_version(&v))
+            .is_none_or(|(apple, major)| apple || major < 21)
+    }
+
     /// `clang --version`'s first line, for cache keys.
     pub fn version(&self) -> Result<String> {
         if let Some(v) = self.version.get() {
@@ -264,6 +273,10 @@ fn target_flags_for(
             vfs_overlay: vfs_overlay.as_deref(),
             sdkroot,
             no_default_config: clang.is_some_and(Clang::supports_no_default_config),
+            no_stack_protector: codegen
+                && target.bsd() == Some(crate::Bsd::OpenBsd)
+                && target.arch() == "aarch64"
+                && clang.is_some_and(Clang::crashes_on_openbsd_stack_guard),
             codegen,
         },
     ))
@@ -1034,6 +1047,9 @@ struct TargetFlagOptions<'a> {
     vfs_overlay: Option<&'a Path>,
     sdkroot: Option<&'a Path>,
     no_default_config: bool,
+    /// Turn off OpenBSD's default stack protector, which Clang cannot
+    /// compile for every target.
+    no_stack_protector: bool,
     codegen: bool,
 }
 
@@ -1102,7 +1118,12 @@ fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<Stri
         // version 0x600.
         Libc::Mingw if !target.is_gnullvm() => f.push("-D__MSVCRT_VERSION__=0x600".into()),
         // BSD executables link as PIE. Explicit -fPIC still wins.
-        Libc::Bsd(..) => f.push("-fPIE".into()),
+        Libc::Bsd(..) => {
+            f.push("-fPIE".into());
+            if opts.no_stack_protector {
+                f.push("-fno-stack-protector".into());
+            }
+        }
         // GCC on illumos defines it; Clang knows illumos only as Solaris.
         Libc::Solarish(crate::Solarish::Illumos) => f.push("-D__illumos__".into()),
         Libc::Wasi if opts.libcxx.is_some() => f.push("-fno-exceptions".into()),
@@ -1192,6 +1213,7 @@ mod tests {
             vfs_overlay: None,
             sdkroot: None,
             no_default_config: false,
+            no_stack_protector: false,
             codegen: true,
         }
     }

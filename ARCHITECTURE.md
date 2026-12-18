@@ -244,18 +244,31 @@ executables, and replaces `-lgcc_s` with the self-contained `libunwind.a`.
 The output then needs only libc: minimal musl systems have no `libgcc_s`, and
 a wheel repaired on a glibc host would bundle glibc's.
 
-### FreeBSD and NetBSD
+### FreeBSD, NetBSD, and OpenBSD
 
 [`crates/cross-sysroot/src/bsd.rs`](crates/cross-sysroot/src/bsd.rs) parses
-Zig's `freebsd.abilists` and `netbsd.abilists` to generate versioned
-(`FBSD_1.x`) or unversioned stub libraries, `libc_nonshared.a` (with
-`__atomic_*` helpers grouped into `libc.so`), `Scrt1.o`, `crtbeginS.o`,
-and (on NetBSD) `crtendS.o` for `.eh_frame` registration. C compiles receive
-`-fPIE` because clang defaults to non-PIC on BSD while binaries link PIE.
-FreeBSD supplements Zig's lists with `libgeom`, `libkvm`, `libmemstat`,
-`libprocstat`, and `libdevstat` from the FreeBSD public APIs. The linker
-drops `-latomic`. OpenBSD is rejected because rustup ships no standard library
-for it and its unwinder links `libc++abi`.
+Zig's `freebsd.abilists`, `netbsd.abilists`, and `openbsd.abilists` to
+generate versioned (`FBSD_1.x`) or unversioned stub libraries,
+`libc_nonshared.a` (with `__atomic_*` helpers grouped into `libc.so`),
+`Scrt1.o`, `crtbeginS.o`, and (on NetBSD) `crtendS.o` for `.eh_frame`
+registration. C compiles receive `-fPIE` because clang defaults to non-PIC on
+BSD while binaries link PIE. FreeBSD supplements Zig's lists with `libgeom`,
+`libkvm`, `libmemstat`, `libprocstat`, and `libdevstat` from the FreeBSD
+public APIs. The linker drops `-latomic`.
+
+OpenBSD has no rustup standard library, so it uses the source-built std of
+tier-three Linux targets. Zig's lists end at OpenBSD 7.9, and the standard
+library calls `getexecpath` from 8.0, which `bsd/openbsd.rs` adds along with
+8.0's other libc changes. Rust's unwinder links the system `libc++abi.so`,
+which gets a stub with LLVM libunwind's `_Unwind_*` functions, and
+`compiler_builtins` links `libcompiler_rt.a`, which holds the `__atomic_*`
+helpers and `__emutls_get_address` for OpenBSD's emulated TLS
+([`crates/cross-sysroot/src/rt/emutls.rs`](crates/cross-sysroot/src/rt/emutls.rs)).
+`crtbeginS.o` defines the stack protector's `__guard_local`, which ld.so
+randomizes. Links get `-z nobtcfi`, since rustc emits no IBT or BTI landing
+pads, and lose the host's `/usr/lib` that `compiler_builtins` adds. Clang
+before 21 crashes on OpenBSD's stack guard on AArch64, so it compiles there
+with `-fno-stack-protector`.
 
 ### illumos and Solaris
 

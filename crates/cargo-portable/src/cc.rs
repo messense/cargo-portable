@@ -725,14 +725,18 @@ fn compile_command(config: &CompileSettings<'_>, clang: &Clang, cxx: bool) -> Re
     Ok(cmd)
 }
 
-/// Whether a linker argument list references `libc++` or `libc++abi`.
-fn requests_libcxx(args: &[String]) -> bool {
+/// Whether a linker argument list references `libc++` or `libc++abi`. On
+/// OpenBSD, `libc++abi` is the system unwinder that rustc links.
+fn requests_libcxx(args: &[String], target: &Target) -> bool {
+    let abi = target.bsd() != Some(cross_sysroot::Bsd::OpenBsd);
     let mut it = args.iter().map(String::as_str);
     while let Some(a) = it.next() {
-        if matches!(a, "-lc++" | "-lc++abi") {
-            return true;
-        }
-        if a == "-l" && matches!(it.next(), Some("c++" | "c++abi")) {
+        let lib = match a.strip_prefix("-l") {
+            Some("") => it.next().unwrap_or_default(),
+            Some(lib) => lib,
+            None => continue,
+        };
+        if lib == "c++" || (abi && lib == "c++abi") {
             return true;
         }
     }
@@ -798,7 +802,7 @@ fn build_wasm_ld_command(config: &Config, args: &[OsString], libcxx_dir: Option<
 /// reference `-lc++` or `-lc++abi` lazily build and prepend `-L <libcxx_dir>`.
 pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     let expanded = link::expand_response_files(args.clone())?;
-    let libcxx_dir = if requests_libcxx(&expanded) {
+    let libcxx_dir = if requests_libcxx(&expanded, &config.target) {
         let clang = config.clang()?;
         Some(cross_sysroot::libcxx::prepare(&clang, &config.target)?)
     } else {
@@ -833,7 +837,7 @@ fn link<'a>(
         || args.windows(2).any(|w| w[0] == "-l" && w[1] == "stdc++");
     // MSVC targets link Microsoft's C++ library, which the objects name.
     let msvc = config.target.libc == Libc::Msvc;
-    let libcxx = requests_libcxx(args);
+    let libcxx = requests_libcxx(args, &config.target);
     anyhow::ensure!(
         !config.portable_android || !(libcxx || stdcxx),
         "Android support is limited to Rust and C"
@@ -1180,12 +1184,20 @@ mod tests {
 
     #[test]
     fn requests_libcxx_handles_joined_and_split_flags() {
-        assert!(requests_libcxx(&s(&["foo.o", "-lc++", "-lc"])));
-        assert!(requests_libcxx(&s(&["foo.o", "-lc++abi"])));
-        assert!(requests_libcxx(&s(&["foo.o", "-l", "c++", "-l", "c"])));
-        assert!(requests_libcxx(&s(&["foo.o", "-l", "c++abi"])));
-        assert!(!requests_libcxx(&s(&["foo.o", "-lc", "-l", "c", "-lm"])));
-        assert!(!requests_libcxx(&s(&["foo.o", "-l"])));
+        let t = Target::parse("x86_64-unknown-linux-gnu").unwrap();
+        assert!(requests_libcxx(&s(&["foo.o", "-lc++", "-lc"]), &t));
+        assert!(requests_libcxx(&s(&["foo.o", "-lc++abi"]), &t));
+        assert!(requests_libcxx(&s(&["foo.o", "-l", "c++", "-l", "c"]), &t));
+        assert!(requests_libcxx(&s(&["foo.o", "-l", "c++abi"]), &t));
+        assert!(!requests_libcxx(
+            &s(&["foo.o", "-lc", "-l", "c", "-lm"]),
+            &t
+        ));
+        assert!(!requests_libcxx(&s(&["foo.o", "-l"]), &t));
+        // rustc's unwinder on OpenBSD.
+        let obsd = Target::parse("x86_64-unknown-openbsd").unwrap();
+        assert!(!requests_libcxx(&s(&["foo.o", "-lc++abi", "-lc"]), &obsd));
+        assert!(requests_libcxx(&s(&["foo.o", "-lc++", "-lc++abi"]), &obsd));
     }
 
     #[test]

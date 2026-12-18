@@ -73,6 +73,7 @@ static DARWIN_STUBS: &[(&str, &[u8])] = &[
 static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");
 pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
 pub(crate) const ARM_SYNC_RT: &str = include_str!("rt/arm_sync.rs");
+pub(crate) const EMUTLS_RT: &str = include_str!("rt/emutls.rs");
 
 /// A prepared sysroot for one target.
 #[derive(Clone, Debug)]
