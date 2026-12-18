@@ -1,8 +1,3 @@
-linux.tar.xz contains the Linux headers packaged by scripts/build-header-pack.py
-from Zig. They retain their upstream licenses: glibc (LGPL-2.1 or later with
-exceptions), musl (MIT), and Linux UAPI (GPL-2.0 WITH Linux-syscall-note).
-See parts/linux, licenses/ and the individual headers inside the archive.
-
 The Rust bindings and Zig data below share the MIT license printed at the end.
 scripts/update-macos-stubs.py generates these stubs from bindings on crates.io:
 

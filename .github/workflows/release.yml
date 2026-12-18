@@ -118,6 +118,7 @@ jobs:
     container: ${{ matrix.container && matrix.container.image || null }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CARGO_PORTABLE_HEADER_DIR: ${{ github.workspace }}/.cache/headers
       BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
     steps:
       - name: enable windows longpaths
@@ -150,6 +151,8 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
+      - name: Download and verify Linux and macOS headers
+        run: python -I scripts/download-headers.py
       - name: Download and verify embedded Clang
         if: "!endsWith(matrix.targets[0], '-linux-musl')"
         shell: bash
@@ -179,17 +182,20 @@ jobs:
             bash scripts/test-glibc-2.17.sh "target/$TARGET/dist/cargo-portable" --version
           fi
           echo "dist ran successfully"
-      - name: Check for exactly one embedded Clang archive
-        if: "!endsWith(matrix.targets[0], '-linux-musl')"
+      - name: Check for exactly one copy of each embedded archive
         shell: python
         run: |
           from pathlib import Path
           target = "${{ matrix.targets[0] }}"
           exe = "cargo-portable.exe" if "windows" in target else "cargo-portable"
           binary = Path("target", target, "dist", exe).read_bytes()
-          copies = binary.count(Path(".cache/clang.tar.xz").read_bytes())
-          if copies != 1:
-              raise SystemExit(f"Expected one embedded Clang archive, found {copies}")
+          archives = ["headers/linux", "headers/darwin"]
+          if not target.endswith("-linux-musl"):
+              archives.append("clang")
+          for archive in archives:
+              copies = binary.count(Path(f".cache/{archive}.tar.xz").read_bytes())
+              if copies != 1:
+                  raise SystemExit(f"Expected one embedded {archive} archive, found {copies}")
       - name: Smoke test musl host with system Clang
         if: endsWith(matrix.targets[0], '-linux-musl')
         shell: bash
@@ -217,8 +223,8 @@ jobs:
         env:
           CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/.cache/clang.tar.xz
         run: |
-          rustup target add --toolchain 1.100.1 wasm32-wasip1
-          cargo +1.100.1 test --locked -p cargo-portable --features embedded-clang --test binary_format --test discovery -- embedded_clang checks_selected_toolchain
+          rustup target add --toolchain 1.100.1 wasm32-wasip1 aarch64-apple-darwin
+          cargo +1.100.1 test --locked -p cargo-portable --features embedded-clang,embedded-headers --test binary_format --test discovery -- embedded_clang embedded_headers checks_selected_toolchain
       - id: cargo-dist
         name: Post-build
         # We force bash here just because github makes it really hard to get values up

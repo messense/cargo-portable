@@ -47,35 +47,39 @@ fn cargo_portable_bin() -> &'static Path {
 }
 
 #[test]
-fn prepare_linux_headers_offline_from_an_empty_cache() {
-    if !target_installed("x86_64-unknown-linux-gnu") {
-        return;
-    }
-    let tmp = TempDir::new("offline-linux");
-    let out = Command::new(cargo_portable_bin())
-        .env_remove("CARGO_PORTABLE_DATA")
-        .env_remove("CARGO_PORTABLE_DATA_URL")
-        .env_remove("CARGO_PORTABLE_DATA_UNVERIFIED")
-        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
-        .args([
-            "prepare",
-            "--offline",
-            "--target=x86_64-unknown-linux-gnu.2.17",
-        ])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let pack = fs::read_dir(tmp.path().join("data"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|dir| dir.join("parts/linux").is_file())
-        .unwrap();
-    for header in [
-        "generic-glibc/stdio.h",
-        "generic-musl/stdio.h",
-        "any-linux-any/linux/videodev2.h",
+fn embedded_headers_control_cold_offline_prepare() {
+    for (target, part, header) in [
+        ("x86_64-unknown-linux-gnu", "linux", "generic-glibc/stdio.h"),
+        ("aarch64-apple-darwin", "darwin", "any-darwin-any/stdio.h"),
     ] {
-        assert!(pack.join("include").join(header).is_file(), "{header}");
+        if !target_installed(target) {
+            continue;
+        }
+        let tmp = TempDir::new("offline-headers");
+        let out = Command::new(cargo_portable_bin())
+            .env_remove("CARGO_PORTABLE_DATA")
+            .env_remove("CARGO_PORTABLE_DATA_URL")
+            .env_remove("CARGO_PORTABLE_DATA_UNVERIFIED")
+            .env_remove("SDKROOT")
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .args(["prepare", "--offline", "--target", target])
+            .output()
+            .unwrap();
+        if cfg!(feature = "embedded-headers") {
+            assert!(out.status.success(), "{out:?}");
+            assert!(
+                fs::read_dir(tmp.path().join("data"))
+                    .unwrap()
+                    .any(|entry| { entry.unwrap().path().join("include").join(header).is_file() })
+            );
+        } else {
+            assert!(!out.status.success(), "{out:?}");
+            let missing = format!("missing {} offline", cross_sysroot::data::asset(part));
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(&missing),
+                "{out:?}"
+            );
+        }
     }
 }
 

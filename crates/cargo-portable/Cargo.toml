@@ -19,6 +19,7 @@ eula = false
 
 [features]
 embedded-clang = ["cross-sysroot/embedded-clang"]
+embedded-headers = ["cross-sysroot/embedded-headers"]
 self-update = ["dep:dirs", "dep:semver", "dep:tempfile", "dep:ureq", "dep:tar", "dep:lzma-rust2", "dep:zip", "dep:self-replace"]
 
 [dependencies]

@@ -306,10 +306,6 @@ def apply_update(
             check=True,
         )
         parts = parse_sha256sums(target_pack_dir / "SHA256SUMS", pack_version)
-        shutil.copyfile(
-            target_pack_dir / f"cross-sysroot-data-{pack_version}-linux.tar.xz",
-            root / "crates/cross-sysroot/data/linux.tar.xz",
-        )
     finally:
         if tmp_ctx is not None:
             tmp_ctx.cleanup()
