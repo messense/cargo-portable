@@ -1378,6 +1378,7 @@ fn cargo_dirs(
             .map(PathBuf::from)
             .with_context(|| format!("`cargo metadata` printed no {key}"))
     };
+    let target_dir = target_dir.or_else(|| cargo_flag_value(args, "--target-dir").map(Path::new));
     let base = match target_dir {
         Some(path) => std::path::absolute(path)?,
         None => dir("target_directory")?,
@@ -1882,14 +1883,6 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         &mut s.env,
     )?;
 
-    if build.isolated {
-        let dir = build::isolated_dir(&root, &targets)?;
-        // Keep fingerprints and intermediate objects isolated even if Cargo
-        // has a separately configured build.build-dir.
-        c.arg("--target-dir")
-            .arg(&dir)
-            .env("CARGO_BUILD_BUILD_DIR", &dir);
-    }
     // A subcommand cargo installs, such as `nextest run`, takes `--target`
     // only after its own subcommand words.
     let at = if CARGO_COMMANDS.contains(&cmd) {
@@ -1901,7 +1894,13 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     for t in &targets {
         c.args(["--target", &t.triple]);
     }
-    c.args(&rest[at..]);
+    if build.isolated {
+        let dir = build::isolated_dir(&root, &targets)?;
+        c.arg("--target-dir").arg(&dir);
+        build_dir_args(&mut c, &dir, &rest[at..])?;
+    } else {
+        c.args(&rest[at..]);
+    }
     s.apply(&mut c);
     let (status, mut artifacts) = run_with_artifacts(c, user_message_format.is_some())?;
     // Configure scripts can bury the wrapper's stderr in config.log. Check
@@ -1920,6 +1919,20 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         artifacts.audit(&targets, merge)?;
     }
     Ok(cargo_portable::child_exit_code(status.code()))
+}
+
+// A command-line build.build-dir overrides the environment. Keep OUT_DIR and
+// fingerprints under the deployment pin even when a config file sets it.
+fn build_dir_args(cmd: &mut Command, dir: &Path, args: &[OsString]) -> Result<()> {
+    cmd.env("CARGO_BUILD_BUILD_DIR", dir);
+    let end = args.iter().position(|s| s == "--").unwrap_or(args.len());
+    cmd.args(&args[..end]);
+    if cargo_configs(args).next().is_some() {
+        cmd.arg("--config")
+            .arg(format!("build.build-dir={}", serde_json::to_string(dir)?));
+    }
+    cmd.args(&args[end..]);
+    Ok(())
 }
 
 fn capture_artifacts(c: &mut Command, format: Option<&str>, option: &str) -> Result<()> {

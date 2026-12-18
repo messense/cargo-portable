@@ -1964,6 +1964,21 @@ fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
         return;
     }
     let dir = TempDir::new("isolated");
+    let external = Command::new(cargo_portable_bin())
+        .current_dir(dir.path())
+        .args([
+            "build",
+            "--target",
+            triple,
+            "--target-dir=external",
+            "--manifest-path",
+        ])
+        .arg(hello_manifest())
+        .env("CARGO_TARGET_DIR", dir.path().join("unused"))
+        .output()
+        .unwrap();
+    assert!(external.status.success(), "{external:?}");
+    assert!(!dir.path().join("unused").exists());
     let configured = Command::new(cargo_portable_bin())
         .current_dir(dir.path())
         .args([
@@ -1973,12 +1988,15 @@ fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
             triple,
             "--config",
             "build.target-dir='artifacts'",
+            "--config",
+            "build.build-dir='shared'",
             "--manifest-path",
         ])
         .arg(hello_manifest())
         .output()
         .unwrap();
     assert!(configured.status.success(), "{configured:?}");
+    assert!(!dir.path().join("shared").exists());
     assert!(
         dir.path()
             .join("artifacts/cargo-portable/isolated")

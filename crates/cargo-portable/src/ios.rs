@@ -68,10 +68,7 @@ impl Target {
         let tc = Toolchain::detect()?;
         tc.check_target_installed(&self.triple)?;
         let manifest = super::cargo_flag_value(args, "--manifest-path").map(Path::new);
-        let dir = options
-            .target_dir
-            .as_deref()
-            .or_else(|| super::cargo_flag_value(args, "--target-dir").map(Path::new));
+        let dir = options.target_dir.as_deref();
         let (root, _) = super::cargo_dirs(&tc, None, manifest, false, dir, args)?;
         let mut cmd = Command::new(super::cargo());
         cmd.args(["build", "--target", &self.triple])
@@ -85,9 +82,8 @@ impl Target {
         } else {
             root.join(key)
         };
-        cmd.env("CARGO_BUILD_BUILD_DIR", build_dir);
         super::capture_artifacts(&mut cmd, format, "iOS archive validation")?;
-        cmd.args(args);
+        super::build_dir_args(&mut cmd, &build_dir, args)?;
         let (status, artifacts) = super::run_with_artifacts(cmd, format.is_some())?;
         if !status.success() {
             eprintln!("cargo-portable: note: {SDK_HINT}");
