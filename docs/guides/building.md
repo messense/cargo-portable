@@ -66,6 +66,21 @@ The checks match `cargo portable audit --target`: architecture, interpreter path
 
 See [Auditing binaries](auditing.md) for standalone and recursive auditing.
 
+## Embedding Rust dependencies with cargo-auditable
+
+Use [cargo-auditable](https://crates.io/crates/cargo-auditable) to embed the Rust dependency tree in a cross-compiled binary:
+
+```sh
+cargo install cargo-auditable
+cargo portable auditable build --release --target aarch64-unknown-linux-gnu.2.17
+```
+
+To also check the binary's architecture and glibc requirements, run `cargo portable audit` separately. Adding `--audit` to `auditable build` forwards it to `cargo build`, which rejects it. For a binary named `hello`, run:
+
+```sh
+cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unknown-linux-gnu/release/hello
+```
+
 ## Faster linking with mold or wild
 
 Links use `rust-lld` by default. For Linux targets, pass `-fuse-ld=mold` or `-fuse-ld=wild` to link with [mold](https://github.com/rui314/mold) or [wild](https://github.com/davidlattimore/wild) while keeping the same sysroot and glibc pin:
