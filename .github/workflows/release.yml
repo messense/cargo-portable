@@ -145,38 +145,59 @@ jobs:
       - name: Fetch local artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: artifacts-*
+          name: artifacts-plan-dist-manifest
           path: target/distrib/
-          merge-multiple: true
+      - uses: actions/setup-python@v7
+        if: contains(matrix.packages_install, 'cargo-zigbuild')
+        with:
+          python-version: '3.13'
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
+      - name: Install NASM for 32-bit aws-lc-sys
+        if: matrix.targets[0] == 'i686-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          choco install nasm -y
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - name: Download and verify Linux and macOS headers
         run: python -I scripts/download-headers.py
-      - name: Download and verify embedded Clang
-        if: "!endsWith(matrix.targets[0], '-linux-musl')"
+      - name: Embed verified Clang on hosts with a pinned bundle
+        id: compiler
         shell: bash
         env:
           TARGET: ${{ matrix.targets[0] }}
-        run: bash scripts/download-clang.sh "$TARGET"
-      - name: Package musl hosts with external compiler discovery
-        if: endsWith(matrix.targets[0], '-linux-musl')
-        shell: bash
-        run: sed -i '/^features = /s/"embedded-clang", //' dist-workspace.toml
+        run: |
+          if [[ $TARGET =~ ^(x86_64|aarch64)-(pc-windows-msvc|apple-darwin|unknown-linux-gnu)$ ]]; then
+            bash scripts/download-clang.sh "$TARGET"
+            echo "embedded=true" >> "$GITHUB_OUTPUT"
+          else
+            sed -i '/^features = /s/"embedded-clang", //' dist-workspace.toml
+            echo "embedded=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build artifacts
         env:
           CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/.cache/clang.tar.xz
           TARGET: ${{ matrix.targets[0] }}
         shell: bash
         run: |
-          if [[ $TARGET == *-linux-gnu ]]; then
-            cargo build --locked -p cargo-portable
-            wrappers=$(target/debug/cargo-portable env --shell sh --target "$TARGET.2.17")
+          if [[ $TARGET == *-linux-* ]]; then
+            # dist's cargo-zigbuild respects our target-scoped CC and linker.
+            rustup target add "$TARGET"
+            cargo build --locked -p cargo-portable --features embedded-headers
+            wrappers=$(target/debug/cargo-portable env --shell sh --target "$TARGET")
             eval "$wrappers"
           fi
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
-          if [[ $TARGET == *-linux-gnu ]]; then
-            target/debug/cargo-portable audit --target "$TARGET.2.17" "target/$TARGET/dist/cargo-portable"
+          if [[ $TARGET == *-linux-gnu* ]]; then
+            target/debug/cargo-portable audit --target "$TARGET" "target/$TARGET/dist/cargo-portable"
+          elif [[ $TARGET == *-linux-musl* ]]; then
+            if readelf -lW "target/$TARGET/dist/cargo-portable" | grep INTERP; then
+              echo '::error::Expected a static musl executable'
+              exit 1
+            fi
+          fi
+          if [[ $TARGET == *-linux-gnu && $TARGET == '${{ matrix.host }}' ]]; then
             sudo apt-get update
             sudo apt-get install -y rpm2cpio cpio patchelf
             bash scripts/test-glibc-2.17.sh "target/$TARGET/dist/cargo-portable" --version
@@ -190,22 +211,32 @@ jobs:
           exe = "cargo-portable.exe" if "windows" in target else "cargo-portable"
           binary = Path("target", target, "dist", exe).read_bytes()
           archives = ["headers/linux", "headers/darwin"]
-          if not target.endswith("-linux-musl"):
+          if "${{ steps.compiler.outputs.embedded }}" == "true":
               archives.append("clang")
           for archive in archives:
               copies = binary.count(Path(f".cache/{archive}.tar.xz").read_bytes())
               if copies != 1:
                   raise SystemExit(f"Expected one embedded {archive} archive, found {copies}")
-      - name: Smoke test musl host with system Clang
-        if: endsWith(matrix.targets[0], '-linux-musl')
+      - name: Smoke test native host with system Clang
+        if: >-
+          steps.compiler.outputs.embedded == 'false' &&
+          (matrix.targets[0] == 'x86_64-unknown-linux-musl' ||
+           matrix.targets[0] == 'aarch64-unknown-linux-musl' ||
+           matrix.targets[0] == 'i686-pc-windows-msvc')
         shell: bash
         run: |
-          bin=target/${{ matrix.targets[0] }}/dist/cargo-portable
+          target=${{ matrix.targets[0] }}
+          bin=target/$target/dist/cargo-portable
           "$bin" self update --help
-          echo '#include <stddef.h>' | "$bin" cc --target=${{ matrix.targets[0] }} -ffreestanding -x c -c - -o probe.o
+          # Avoid requiring a separately fetched MSVC SDK for the C probe.
+          if [[ $target == i686-pc-windows-msvc ]]; then
+            target=i686-unknown-linux-musl
+            rustup target add "$target"
+          fi
+          echo '#include <stddef.h>' | "$bin" cc --target="$target" -ffreestanding -x c -c - -o probe.o
           test -s probe.o
       - name: Smoke test embedded Clang
-        if: matrix.targets[0] != 'aarch64-pc-windows-msvc' && !endsWith(matrix.targets[0], '-linux-musl')
+        if: steps.compiler.outputs.embedded == 'true' && matrix.targets[0] != 'aarch64-pc-windows-msvc'
         shell: bash
         run: |
           # Keep testing against LLVM 23.1 even after stable moves on.
@@ -242,6 +273,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+          if-no-files-found: error
           path: |
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}

@@ -166,9 +166,10 @@ jobs:
           python3 - <<'PY'
           import hashlib, json, os, pathlib, tomllib
           targets = tomllib.loads(pathlib.Path('../dist-workspace.toml').read_text())['dist']['targets']
-          archives = {f'clang-{target}.tar.xz' for target in targets if not target.endswith('-linux-musl')}
+          archives = {f'clang-{t}.tar.xz' for t in targets if t.startswith(('x86_64-', 'aarch64-'))
+                      and t.endswith(('-windows-msvc', '-apple-darwin', '-linux-gnu'))}
           if archives != {p.name for p in pathlib.Path('.').glob('*.tar.xz')}:
-              raise SystemExit('Clang archives do not match the release targets')
+              raise SystemExit('Clang archives do not match the supported compiler hosts')
           hashes = {name: hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in sorted(archives)}
           manifest = dict(tag=os.environ['TAG'], source=os.environ['GITHUB_SHA'], sha256=hashes)
           pathlib.Path('clang-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')

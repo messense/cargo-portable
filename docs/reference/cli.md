@@ -30,7 +30,7 @@ cargo portable self update [--dry-run] [--version <version>]
 
 ## `cargo portable clang`
 
-Run [bundled Clang](../guides/c-and-cpp.md#bundled-clang) directly, without compiler discovery, sysroot setup, or linker configuration. Requires the `embedded-clang` feature, enabled in GitHub releases except for musl hosts.
+Run [bundled Clang](../guides/c-and-cpp.md#bundled-clang) directly, without compiler discovery, sysroot setup, or linker configuration. Requires the `embedded-clang` feature, enabled in `x86_64` and `aarch64` releases for GNU/Linux, macOS, and Windows.
 
 ```sh
 cargo portable clang [clang args]

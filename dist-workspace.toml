@@ -11,7 +11,32 @@ ci = "github"
 # The installers to generate for each app
 installers = ["shell", "powershell", "msi"]
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-pc-windows-msvc",
+    "i686-pc-windows-msvc",
+    "x86_64-pc-windows-msvc",
+    "aarch64-unknown-linux-gnu",
+    "arm-unknown-linux-gnueabi",
+    "arm-unknown-linux-gnueabihf",
+    "armv7-unknown-linux-gnueabihf",
+    "i686-unknown-linux-gnu",
+    "loongarch64-unknown-linux-gnu",
+    "powerpc64le-unknown-linux-gnu",
+    "riscv64gc-unknown-linux-gnu",
+    "s390x-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-musl",
+    "arm-unknown-linux-musleabihf",
+    "armv7-unknown-linux-musleabihf",
+    "i686-unknown-linux-musl",
+    "loongarch64-unknown-linux-musl",
+    "powerpc64-unknown-linux-musl",
+    "powerpc64le-unknown-linux-musl",
+    "riscv64gc-unknown-linux-musl",
+    "x86_64-unknown-linux-musl",
+]
 # Path that installers should place binaries in
 install-path = "CARGO_HOME"
 # Whether to install an updater program
@@ -23,9 +48,14 @@ allow-dirty = ["ci"]
 
 # The GNU binaries use cargo-portable's sysroot, not the runner's libc.
 [dist.min-glibc-version]
-x86_64-unknown-linux-gnu = "2.17"
-aarch64-unknown-linux-gnu = "2.17"
+"*" = "2.17"
+loongarch64-unknown-linux-gnu = "2.36"
+riscv64gc-unknown-linux-gnu = "2.29"
 
 [dist.github-custom-runners]
-# WiX requires Windows to build the ARM64 MSI installer.
+# WiX requires Windows to build the MSI installers.
 aarch64-pc-windows-msvc = "windows-2022"
+i686-pc-windows-msvc = "windows-2022"
+# Ubuntu 22.04's default Clang predates the LoongArch backend.
+loongarch64-unknown-linux-gnu = "ubuntu-24.04"
+loongarch64-unknown-linux-musl = "ubuntu-24.04"
