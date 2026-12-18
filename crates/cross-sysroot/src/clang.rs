@@ -791,6 +791,12 @@ fn libcxx18_defines(target: &Target) -> Vec<String> {
     if matches!(target.libc, Libc::Musl | Libc::Wasi) {
         d.push("-D_LIBCPP_HAS_MUSL_LIBC".into());
     }
+    if target.libc == Libc::Mingw && !target.is_gnullvm() {
+        // libc++ 18 includes ctype.h before sdkddkver.h. Make the SDK's
+        // Vista constant available to its msvcrt declaration guards when
+        // a caller passes -D_WIN32_WINNT=_WIN32_WINNT_VISTA (RocksDB).
+        d.push("-D_WIN32_WINNT_VISTA=0x0600".into());
+    }
     if target.libc == Libc::Wasi {
         d.push("-D_LIBCPP_HAS_NO_FILESYSTEM".into());
         if !target.is_wasi_threads() {

@@ -157,6 +157,46 @@ pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()>
     if triple == "i686-pc-windows-gnu" {
         i686_crt_objects(triple, out)?;
     }
+    if triple.ends_with("-windows-gnu") {
+        add_memory_import(tc, triple, out)?;
+    }
+    Ok(())
+}
+
+/// Supplement rust-mingw's kernel32 archive with a lazy API-set import, not
+/// an export of kernel32.dll. Only callers of VirtualAlloc2FromApp (such as
+/// snmalloc) acquire the newer Windows requirement. Keep the entry from
+/// mingw-w64's api-ms-win-core-memory-l1-1-6.def here so pure Rust builds
+/// don't need the Windows header pack.
+fn add_memory_import(tc: &Toolchain, triple: &str, out: &Path) -> Result<()> {
+    let (machine, export) = if triple.starts_with("x86_64") {
+        ("/machine:x64", "VirtualAlloc2FromApp")
+    } else {
+        (
+            "/machine:x86",
+            "_VirtualAlloc2FromApp@28==VirtualAlloc2FromApp",
+        )
+    };
+    fs::write(
+        out.join("memory.def"),
+        format!("LIBRARY api-ms-win-core-memory-l1-1-6\nEXPORTS\n{export}\n"),
+    )?;
+    crate::toolchain::run(tc.lld("link").current_dir(out).args([
+        "/lib",
+        machine,
+        "/def:memory.def",
+        "/out:memory.lib",
+    ]))?;
+    crate::toolchain::run(tc.lld("link").current_dir(out).args([
+        "/lib",
+        machine,
+        "/out:kernel32.lib",
+        "libkernel32.a",
+        "memory.lib",
+    ]))?;
+    fs::rename(out.join("kernel32.lib"), out.join("libkernel32.a"))?;
+    fs::remove_file(out.join("memory.lib"))?;
+    fs::remove_file(out.join("memory.def"))?;
     Ok(())
 }
 
