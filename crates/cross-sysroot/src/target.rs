@@ -103,12 +103,18 @@ impl Bsd {
 
     /// The release a target without a version suffix builds for: the
     /// oldest one zig's lists and the Rust standard library both support.
-    fn default_version(self) -> (u8, u8) {
-        match self {
+    fn default_version(self, arch: &str) -> (u8, u8) {
+        self.first_release(arch).unwrap_or(match self {
             Self::FreeBsd => (14, 0),
             Self::NetBsd => (10, 1),
             Self::OpenBsd => (8, 0),
-        }
+        })
+    }
+
+    /// The first release of a port that zig's lists start later than the
+    /// OS's other ports.
+    fn first_release(self, arch: &str) -> Option<(u8, u8)> {
+        (self == Self::NetBsd && arch == "riscv64gc").then_some((11, 0))
     }
 }
 
@@ -861,6 +867,10 @@ impl Target {
                 "aarch64-unknown-freebsd",
                 "i686-unknown-freebsd",
                 "x86_64-unknown-netbsd",
+                "aarch64-unknown-netbsd",
+                "i586-unknown-netbsd",
+                "i686-unknown-netbsd",
+                "riscv64gc-unknown-netbsd",
                 "x86_64-unknown-openbsd",
                 "aarch64-unknown-openbsd",
                 "riscv64gc-unknown-openbsd",
@@ -881,14 +891,20 @@ impl Target {
         };
         let mut macos_version = None;
         let libc = if let Some(os) = Bsd::from_triple(triple) {
+            let arch = triple.split('-').next().unwrap();
             let (major, minor) = match version {
                 Some(v) => {
                     let (a, b) = v.split_once('.').unwrap_or((v, "0"));
                     let bad = || format!("invalid OS version in `{spec}`");
                     (a.parse().with_context(bad)?, b.parse().with_context(bad)?)
                 }
-                None => os.default_version(),
+                None => os.default_version(arch),
             };
+            if let Some((a, b)) = os.first_release(arch)
+                && (major, minor) < (a, b)
+            {
+                bail!("`{spec}`: {triple} requires release {a}.{b} or newer");
+            }
             Libc::Bsd(os, major, minor)
         } else if triple.contains("-linux-gnu") {
             let arch = gnu_arch(triple)?;

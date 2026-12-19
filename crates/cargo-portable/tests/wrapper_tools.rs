@@ -58,12 +58,18 @@ fn exports(cmd: &mut Command) -> String {
 fn make_tools_avoid_spaces_in_project_path() {
     let target = "wasm32-wasip1";
     let project = Project::new(target);
-    let env = exports(&mut project.env(target));
-    for tool in ["CC", "CXX", "AR", "RANLIB"] {
-        let key = format!("export {tool}_wasm32_wasip1=");
-        let path = env.lines().find_map(|s| s.strip_prefix(&key)).unwrap();
-        assert!(!path.contains(' '));
-        assert!(Path::new(path).is_file());
+    for cache in ["cache", "space dir/cache é"] {
+        let mut cmd = project.env(target);
+        cmd.env("CARGO_PORTABLE_CACHE_DIR", project.0.join(cache))
+            .env("TMPDIR", &project.0);
+        let env = exports(&mut cmd);
+        assert_eq!(env, exports(&mut cmd));
+        for tool in ["CC", "CXX", "AR", "RANLIB"] {
+            let key = format!("export {tool}_wasm32_wasip1=");
+            let path = env.lines().find_map(|s| s.strip_prefix(&key)).unwrap();
+            assert!(!path.contains(' '));
+            assert!(Path::new(path).is_file());
+        }
     }
 }
 

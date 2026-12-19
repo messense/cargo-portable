@@ -11,5 +11,6 @@ cc = "1"
 
 [features]
 memfd = []
+configure-probe = []
 
 [workspace]

@@ -50,3 +50,16 @@ if build --target aarch64-linux-android.29 --features memfd >"$CARGO_TARGET_DIR/
     exit 1
 fi
 grep 'undefined symbol: memfd_create' "$CARGO_TARGET_DIR/link.log" || { cat "$CARGO_TARGET_DIR/link.log"; exit 1; }
+
+if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
+    hint='cargo-portable: note: portable Android only links shared libraries'
+    if grep -F "$hint" "$CARGO_TARGET_DIR/link.log"; then
+        echo 'unexpected executable hint for a failed shared link' >&2
+        exit 1
+    fi
+    if build --target aarch64-linux-android.24 --features configure-probe >"$CARGO_TARGET_DIR/probe.log" 2>&1; then
+        echo 'portable Android unexpectedly linked an executable' >&2
+        exit 1
+    fi
+    grep -F "$hint" "$CARGO_TARGET_DIR/probe.log" || { cat "$CARGO_TARGET_DIR/probe.log"; exit 1; }
+fi

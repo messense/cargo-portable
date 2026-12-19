@@ -187,13 +187,13 @@ pub unsafe extern "C" fn __atomic_load(size: usize, src: *const u8, dest: *mut u
     if is_lock_free(size, src) {
         unsafe {
             match size {
-                1 => dest.write((&*src.cast::<AtomicU8>()).load(Ordering::SeqCst)),
+                1 => dest.write(__atomic_load_1(src, _model)),
                 2 => dest
                     .cast::<u16>()
-                    .write_unaligned((&*src.cast::<AtomicU16>()).load(Ordering::SeqCst)),
+                    .write_unaligned(__atomic_load_2(src.cast(), _model)),
                 4 => dest
                     .cast::<u32>()
-                    .write_unaligned((&*src.cast::<AtomicU32>()).load(Ordering::SeqCst)),
+                    .write_unaligned(__atomic_load_4(src.cast(), _model)),
                 #[cfg(target_has_atomic = "64")]
                 8 => dest
                     .cast::<u64>()
@@ -330,6 +330,17 @@ macro_rules! impl_sized_native {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $load(src: *const $ty, _model: i32) -> $ty {
             if is_lock_free($size, src.cast()) {
+                #[cfg(all(
+                    target_os = "linux",
+                    target_arch = "arm",
+                    not(target_has_atomic = "64")
+                ))]
+                return unsafe { armv5::load(src.cast(), $size) as $ty };
+                #[cfg(not(all(
+                    target_os = "linux",
+                    target_arch = "arm",
+                    not(target_has_atomic = "64")
+                )))]
                 return unsafe { (&*src.cast::<$atomic>()).load(Ordering::SeqCst) };
             }
             let _guard = LockGuard::acquire(src as usize);
@@ -646,6 +657,33 @@ impl_sized_locked!(
 ))]
 mod armv5 {
     use super::*;
+
+    // LLVM lowers atomic loads to a compare-and-swap of zero with zero,
+    // which writes to read-only memory on a match. Use one aligned load
+    // between kernel memory barriers, without a racing Rust reference.
+    #[inline]
+    pub(super) unsafe fn load(src: *const u8, size: usize) -> u32 {
+        use core::arch::asm;
+        use core::sync::atomic::fence;
+        let value;
+        fence(Ordering::SeqCst);
+        unsafe {
+            match size {
+                1 => {
+                    asm!("ldrb {}, [{}]", out(reg) value, in(reg) src, options(nostack, readonly, preserves_flags))
+                }
+                2 => {
+                    asm!("ldrh {}, [{}]", out(reg) value, in(reg) src, options(nostack, readonly, preserves_flags))
+                }
+                4 => {
+                    asm!("ldr {}, [{}]", out(reg) value, in(reg) src, options(nostack, readonly, preserves_flags))
+                }
+                _ => core::hint::unreachable_unchecked(),
+            }
+        }
+        fence(Ordering::SeqCst);
+        value
+    }
 
     macro_rules! forward {
         ($sync:ident, $atomic:ident) => {
