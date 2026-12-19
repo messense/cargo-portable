@@ -635,22 +635,61 @@ impl_sized_locked!(
     __atomic_fetch_nand_8
 );
 
-// On ARMv5 clang can lower even C11 fetch-add to the older two-argument
-// libcall. Share the lock with __atomic_*; a native fetch_add would recurse.
+// On ARMv5 clang lowers even C11 operations to legacy __sync libcalls.
+// Share the lock with __atomic_*; native atomic operations would recurse.
 #[cfg(all(
     target_os = "linux",
     target_arch = "arm",
     not(target_has_atomic = "64")
 ))]
-core::arch::global_asm!(".hidden __sync_fetch_and_add_8");
-#[cfg(all(
-    target_os = "linux",
-    target_arch = "arm",
-    not(target_has_atomic = "64")
-))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __sync_fetch_and_add_8(ptr: *mut u64, val: u64) -> u64 {
-    unsafe { __atomic_fetch_add_8(ptr, val, 5) }
+mod armv5 {
+    use super::*;
+
+    macro_rules! forward {
+        ($sync:ident, $atomic:ident) => {
+            core::arch::global_asm!(concat!(".hidden ", stringify!($sync)));
+            #[unsafe(no_mangle)]
+            pub unsafe extern "C" fn $sync(ptr: *mut u64, val: u64) -> u64 {
+                unsafe { $atomic(ptr, val, 5) }
+            }
+        };
+    }
+
+    forward!(__sync_fetch_and_add_8, __atomic_fetch_add_8);
+    forward!(__sync_fetch_and_sub_8, __atomic_fetch_sub_8);
+    forward!(__sync_fetch_and_and_8, __atomic_fetch_and_8);
+    forward!(__sync_fetch_and_or_8, __atomic_fetch_or_8);
+    forward!(__sync_fetch_and_xor_8, __atomic_fetch_xor_8);
+    forward!(__sync_fetch_and_nand_8, __atomic_fetch_nand_8);
+    forward!(__sync_lock_test_and_set_8, __atomic_exchange_8);
+
+    core::arch::global_asm!(".hidden __sync_val_compare_and_swap_8");
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn __sync_val_compare_and_swap_8(
+        ptr: *mut u64,
+        mut expected: u64,
+        desired: u64,
+    ) -> u64 {
+        // On failure the sized helper writes the observed value into expected.
+        unsafe { __atomic_compare_exchange_8(ptr, &mut expected, desired, 5, 5) };
+        expected
+    }
+
+    macro_rules! minmax {
+        ($sync:ident, $op:ident) => {
+            core::arch::global_asm!(concat!(".hidden ", stringify!($sync)));
+            #[unsafe(no_mangle)]
+            pub unsafe extern "C" fn $sync(ptr: *mut u64, val: u64) -> u64 {
+                let _guard = LockGuard::acquire(ptr as usize);
+                let old = u64::from_ne_bytes(unsafe { read_bytes(ptr.cast()) });
+                unsafe { write_bytes(ptr.cast(), old.$op(val).to_ne_bytes()) };
+                old
+            }
+        };
+    }
+
+    minmax!(__sync_fetch_and_umin_8, min);
+    minmax!(__sync_fetch_and_umax_8, max);
 }
 
 // Use the same lock as the generic operations, even on aligned objects.
