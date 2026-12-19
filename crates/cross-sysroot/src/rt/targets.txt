@@ -3,6 +3,7 @@ aarch64-pc-windows-gnullvm clear_cache
 aarch64-unknown-freebsd divtc3 multc3
 aarch64-unknown-linux-musl clear_cache divtc3 multc3
 aarch64_be-unknown-linux-musl clear_cache divtc3 multc3
+arm-linux-androideabi atomic clear_cache truncdfbf2 truncsfbf2
 arm-unknown-linux-gnueabihf truncdfbf2 truncsfbf2
 arm-unknown-linux-musleabi clear_cache
 arm-unknown-linux-musleabihf clear_cache truncdfbf2 truncsfbf2
@@ -37,6 +38,7 @@ riscv64gc-unknown-linux-gnu truncdfbf2 truncsfbf2
 riscv64gc-unknown-linux-musl divtc3 multc3 truncdfbf2 truncsfbf2
 s390x-unknown-linux-gnu clear_cache
 s390x-unknown-linux-musl clear_cache divtc3 multc3
+thumbv7neon-linux-androideabi atomic clear_cache truncdfbf2 truncsfbf2
 thumbv7neon-unknown-linux-gnueabihf truncdfbf2 truncsfbf2
 wasm32-wasip1 atomic divtc3 multc3
 wasm32-wasip1-threads atomic divtc3 multc3
