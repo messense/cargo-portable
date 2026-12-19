@@ -339,6 +339,9 @@ fn build_gcc_s(
     // GCC kept the historical glibc versions of the DWARF registration API
     // on most Linux targets. ARM EHABI has no DWARF frame registry.
     let mut symbols = arch.gcc_s.to_vec();
+    if arch.abilists.starts_with("mips") {
+        symbols.push(("__clear_cache", "GCC_3.0"));
+    }
     // Long double uses the x87 extended ABI on x86 and TFmode on these
     // other targets. s390x introduced its TFmode helpers one release later.
     match arch.abilists {

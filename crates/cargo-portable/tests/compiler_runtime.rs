@@ -7,7 +7,7 @@ fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
     let tc = Toolchain::detect().unwrap();
     for spec in targets {
         let target = Target::parse(spec).unwrap();
-        if tc.check_target_installed(&target.triple).is_err() || clang::find(&target).is_err() {
+        if tc.needs_build_std(&target).is_err() || clang::find(&target).is_err() {
             eprintln!("skipping {spec}: missing target or C compiler");
             continue;
         }
@@ -30,6 +30,22 @@ fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
         }
         fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn jit_clear_cache() {
+    check_c(
+        "clear-cache",
+        &["aarch64-unknown-freebsd", "mipsel-unknown-linux-gnu.2.17"],
+        r#"
+int main(void) {
+    char code[64];
+    __builtin___clear_cache(code, code + sizeof(code));
+    return 0;
+}
+"#,
+        &[],
+    );
 }
 
 #[test]

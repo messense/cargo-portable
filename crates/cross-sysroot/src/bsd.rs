@@ -490,9 +490,19 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     if os != Bsd::OpenBsd {
         jobs.push(Box::new(|| {
             let obj = tc.compile_obj(&target.triple, crate::ATOMIC_RT, work, "atomic")?;
+            let mut members = vec![("atomic.o".into(), fs::read(obj)?)];
+            if os == Bsd::FreeBsd && target.arch() == "aarch64" {
+                let obj = tc.compile_obj(
+                    &target.triple,
+                    include_str!("rt/clear_cache.rs"),
+                    work,
+                    "clear_cache",
+                )?;
+                members.push(("clear_cache.o".into(), fs::read(obj)?));
+            }
             crate::ar::write(
                 &out.join("libc_nonshared.a"),
-                &[("atomic.o".into(), fs::read(obj)?)],
+                &members,
                 crate::ar::Kind::Gnu,
             )
         }));
