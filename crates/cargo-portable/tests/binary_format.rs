@@ -667,6 +667,69 @@ fn standalone_compile_skips_rust_and_tracks_clang_launcher() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("missing-rustc"));
 }
 
+#[test]
+fn compiler_rt_waits_for_objects_and_only_joins_final_links() {
+    let triple = "x86_64-unknown-linux-gnu";
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    if !target_installed(triple) || cross_sysroot::clang::find(&target).is_err() {
+        return;
+    }
+    let tmp = TempDir::new("compiler-rt");
+    let root = tmp.path();
+    let cache = root.join("cache");
+    fs::create_dir(root.join("parts")).unwrap();
+    fs::write(root.join("parts/linux"), []).unwrap();
+    fs::write(
+        root.join("value.c"),
+        r#"
+extern __int128 convert(long double) __asm__("__fixxfti");
+__int128 value(void) { return convert(0x1p70L); }
+"#,
+    )
+    .unwrap();
+    let cc = |args: &[&str]| {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(root)
+            .env("CARGO_PORTABLE_DATA", root)
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .env("CARGO_PORTABLE_VERBOSE", "1")
+            .args(["cc", "--target", triple])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for flag in ["-E", "-M", "-fsyntax-only", "-###"] {
+        cc(&[flag, "-c", "value.c"]);
+    }
+    assert!(!cache.join("compiler-rt").exists());
+    cc(&["-c", "-fPIC", "-D__fixxfti=wrong", "value.c"]);
+    let log = cc(&[
+        "-shared",
+        "-nodefaultlibs",
+        "-Wl,-z,defs",
+        "value.o",
+        "-o",
+        "libvalue.so",
+    ]);
+    assert_eq!(log.matches("libcompiler_rt.a").count(), 1, "{log}");
+    for log in [
+        cc(&["-nostdlib", "-shared", "value.o", "-o", "bare.so"]),
+        cc(&[
+            "-Wl,-r",
+            "-no-pie",
+            "-nostartfiles",
+            "-nodefaultlibs",
+            "value.o",
+            "-o",
+            "partial.o",
+        ]),
+    ] {
+        assert!(!log.contains("libcompiler_rt.a"), "{log}");
+    }
+}
+
 #[cfg(feature = "embedded-clang")]
 #[test]
 fn embedded_clang_waits_for_native_wrappers() {
@@ -723,13 +786,38 @@ fn embedded_clang_waits_for_native_wrappers() {
         );
     }
     let config = cargo_portable::wrapper::Config::read(cc.parent().unwrap()).unwrap();
-    let exe = config.clang.unwrap().0;
+    let (exe, _, version) = config.clang.unwrap();
+    let runtime =
+        cross_sysroot::compiler_rt::cached(&cache, &config.target, Some((&exe, &version))).unwrap();
+    assert!(!tmp.path().join("other/compiler-rt").exists());
     assert!(exe.is_file() && exe.starts_with(cache.join("clang")));
     let marker = exe.with_file_name("reuse-marker");
     fs::write(&marker, []).unwrap();
     assert_eq!(env.output().unwrap().stdout, stdout.as_bytes());
     assert!(compile(4).wait().unwrap().success());
     assert!(marker.exists(), "warm wrapper replaced the cache entry");
+    fs::remove_file(&exe).unwrap();
+    let out = Command::new(&cc)
+        .current_dir(tmp.path())
+        .env("CARGO_PORTABLE_VERBOSE", "1")
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path().join("other"))
+        .env("PATH", "")
+        .args([
+            "-nodefaultlibs",
+            "-nostartfiles",
+            "-Wl,--no-entry",
+            "0.o",
+            "-o",
+            "out.wasm",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(runtime.to_str().unwrap()),
+        "{out:?}"
+    );
+    assert!(!exe.exists(), "link re-extracted the driver");
 }
 
 #[cfg(feature = "embedded-clang")]
@@ -4507,7 +4595,8 @@ esac
         .env("PATH", root)
         .env("CARGO_PORTABLE_DATA", root)
         .env("CARGO_PORTABLE_CACHE_DIR", root.join("cache"))
-        .args(["-stdlib=libstdc++", "-c", "test.cpp"]);
+        // This probe tests g++ discovery. /usr/bin/true cannot produce objects.
+        .args(["-stdlib=libstdc++", "-fsyntax-only", "test.cpp"]);
     assert!(
         cmd.env("MACHINE", "x86_64-linux-gnu")
             .status()
