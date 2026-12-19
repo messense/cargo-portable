@@ -146,7 +146,14 @@ pub fn portable_flags(target: &crate::Target, root: &Path) -> Vec<String> {
         format!("--target={}", target.clang_triple()),
         format!("--sysroot={}", root.display()),
     ];
-    let headers = match target.arch() {
+    let headers = add_abi_flags(&mut flags, target);
+    flags.push("-idirafter".into());
+    flags.push(format!("{}/usr/include/asm-{headers}", root.display()));
+    flags
+}
+
+pub(crate) fn add_abi_flags(flags: &mut Vec<String>, target: &crate::Target) -> &'static str {
+    match target.arch() {
         "aarch64" => {
             flags.push("-mno-outline-atomics".into());
             "arm64"
@@ -161,10 +168,7 @@ pub fn portable_flags(target: &crate::Target, root: &Path) -> Vec<String> {
         }
         "x86_64" => "x86",
         _ => unreachable!(),
-    };
-    flags.push("-idirafter".into());
-    flags.push(format!("{}/usr/include/asm-{headers}", root.display()));
-    flags
+    }
 }
 
 /// Locate the host toolchain and check the requested API before Clang can

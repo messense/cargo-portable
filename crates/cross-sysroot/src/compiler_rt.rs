@@ -1,0 +1,178 @@
+//! Supplemental LLVM builtins. Only native compilation may populate the cache;
+//! the final linker can use an existing archive without resolving a driver.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::{Libc, Target, VERSION, android, ar, cache, clang, clang::Clang, toolchain};
+
+const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
+const TARGETS: &str = include_str!("rt/targets.txt");
+const ARCHIVE: &str = "libcompiler_rt.a";
+
+fn sources(target: &Target) -> Option<&'static str> {
+    TARGETS.lines().find_map(|line| {
+        let (triple, names) = line.split_once(' ')?;
+        (triple == target.triple).then_some(names)
+    })
+}
+
+/// Wrapper setup pins the driver path and version, even before extraction.
+/// Standalone cc has no wrapper file, so remember its last successful choice.
+fn selection(target: &Target) -> String {
+    let driver = std::env::var_os("CLANG").unwrap_or_default();
+    format!(
+        "compiler-rt/driver-{}-{VERSION}-{}",
+        target.spec(),
+        cache::hash(driver.as_encoded_bytes())
+    )
+}
+
+fn identity((exe, version): (&Path, &str)) -> String {
+    cache::hash_parts([
+        exe.as_os_str().as_encoded_bytes(),
+        b"\0",
+        version.as_bytes(),
+    ])
+}
+
+fn key(target: &Target, id: &str) -> String {
+    format!("compiler-rt/{}-{VERSION}-{id}", target.spec())
+}
+
+/// No discovery, subprocesses or cache writes, including on a cold link.
+pub fn cached(root: &Path, target: &Target, pinned: Option<(&Path, &str)>) -> Option<PathBuf> {
+    sources(target)?;
+    let id = match pinned {
+        Some(driver) => identity(driver),
+        None => cache::read_metadata::<String>(&selection(target))
+            .filter(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))?,
+    };
+    let path = root.join(key(target, &id)).join(ARCHIVE);
+    path.is_file().then_some(path)
+}
+
+/// Build once under the cache publication lock, even for parallel cc jobs.
+pub fn prepare(
+    root: &Path,
+    target: &Target,
+    pinned: Option<(&Path, &str)>,
+    clang: &Clang,
+) -> Result<()> {
+    let Some(names) = sources(target) else {
+        return Ok(());
+    };
+    let version = clang.version().unwrap_or_default();
+    let id = identity(pinned.unwrap_or((&clang.exe, &version)));
+    let key = key(target, &id);
+    cache::checked_entry(
+        root,
+        &key,
+        |dir| {
+            anyhow::ensure!(dir.join(ARCHIVE).is_file(), "missing {ARCHIVE}");
+            Ok(())
+        },
+        |dir| build(dir, target, clang, names, &version),
+    )
+    .with_context(|| format!("building compiler-rt for {target}"))?;
+    if pinned.is_none() {
+        let driver = selection(target);
+        if cache::read_metadata::<String>(&driver).as_ref() != Some(&id) {
+            cache::store_metadata(&driver, &id);
+        }
+    }
+    Ok(())
+}
+
+fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str) -> Result<()> {
+    let src = dir.join("builtins");
+    for &(name, bytes) in FILES {
+        let path = src.join(name);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, bytes)?;
+    }
+    // Never inherit project flags (notably LTO, sanitizers or -march=native).
+    let mut flags = vec![format!("--target={}", target.clang_triple())];
+    if clang.supports_no_default_config() {
+        flags.push("--no-default-config".into());
+    }
+    clang::add_abi_flags(&mut flags, target, true);
+    if matches!(target.libc, Libc::Android(_)) {
+        android::add_abi_flags(&mut flags, target);
+    }
+    if !matches!(target.libc, Libc::Mingw | Libc::Wasi) {
+        flags.push("-fPIC".into());
+    }
+    if target.triple.ends_with("eabihf") {
+        flags.push("-DCOMPILER_RT_ARMHF_TARGET".into());
+    }
+    if target.arch() == "x86_64" {
+        flags.push("-DCOMPILER_RT_HAS_FLOAT16".into());
+    }
+    let major = clang::parse_version(version).map_or(0, |(_, major)| major);
+    let mut members = Vec::new();
+    let obj = src.join("temp.o");
+    for name in names.split_whitespace() {
+        if (name.ends_with("bf2") && major < 18) || (name.contains("hf") && major < 15) {
+            continue;
+        }
+        let mut cmd = clang.command();
+        cmd.args(&flags)
+            .args([
+                "-O2",
+                "-ffreestanding",
+                "-fno-stack-protector",
+                "-fvisibility=hidden",
+                "-nostdlibinc",
+                "-DNDEBUG",
+            ])
+            .arg("-I")
+            .arg(src.join("include"))
+            .arg("-I")
+            .arg(&src);
+        if let Some(headers) = &clang.zig_builtins {
+            cmd.arg("-isystem").arg(headers);
+        }
+        toolchain::run(
+            cmd.arg("-c")
+                .arg(src.join(format!("{name}.c")))
+                .arg("-o")
+                .arg(&obj),
+        )?;
+        members.push((
+            format!("{}.o", name.rsplit('/').next().unwrap()),
+            fs::read(&obj)?,
+        ));
+        fs::remove_file(&obj)?;
+    }
+    fs::remove_dir_all(src)?;
+    let kind = if target.libc == Libc::Darwin {
+        ar::Kind::Darwin
+    } else {
+        ar::Kind::Gnu
+    };
+    ar::write(&dir.join(ARCHIVE), &members, kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_has_unique_targets_and_embedded_sources() {
+        let mut triples = std::collections::HashSet::new();
+        for line in TARGETS.lines() {
+            let (triple, names) = line.split_once(' ').unwrap();
+            assert!(triples.insert(triple));
+            assert!(Target::supported_triples().any(|t| t == triple), "{triple}");
+            for name in names.split_whitespace() {
+                assert!(
+                    FILES.iter().any(|(file, _)| *file == format!("{name}.c")),
+                    "{name}"
+                );
+            }
+        }
+    }
+}
