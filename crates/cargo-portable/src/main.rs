@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
+use cargo_config::CargoConfig;
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 use cross_sysroot::clang::Clang;
 
 mod audit_elf;
 mod build;
+mod cargo_config;
 mod config;
 mod discovery;
 mod ios;
@@ -461,7 +463,13 @@ fn real_main() -> Result<ExitCode> {
             native_prefix,
             args,
             cxx,
-        } => cargo_portable::run_cc_cli(&target, args, cxx, native_prefix.as_deref()),
+        } => {
+            // Leave probing to the driver: compile-only invocations may not need Rust.
+            let config = CargoConfig::current()?;
+            // SAFETY: CLI startup is still single-threaded.
+            unsafe { std::env::set_var("RUSTC", config.rustc) };
+            cargo_portable::run_cc_cli(&target, args, cxx, native_prefix.as_deref())
+        }
         CliAction::CargoPassthrough { subcommand, args } => {
             if matches!(subcommand.as_str(), "build" | "b") {
                 println!(
@@ -1425,8 +1433,21 @@ fn json_string(json: &str) -> Option<(String, &str)> {
     None
 }
 
+fn cargo_config(cmd: &str, args: &[OsString]) -> Result<CargoConfig> {
+    let project = if cmd == "install" {
+        cargo_flag_value(args, "--path").map(Path::new)
+    } else {
+        Some(Path::new("."))
+    };
+    CargoConfig::load(project, cargo_configs(args))
+}
+
+fn configured_toolchain() -> Result<Toolchain> {
+    Ok(Toolchain::probe_compiler(CargoConfig::current()?.rustc)?.into_toolchain())
+}
+
 fn run_prepare(targets: Vec<Target>, cxx: bool) -> Result<ExitCode> {
-    let tc = Toolchain::detect()?;
+    let tc = configured_toolchain()?;
     for target in targets {
         let sr = cross_sysroot::prepare(&tc, &target)?;
         anyhow::ensure!(
@@ -1491,14 +1512,18 @@ fn run_cache(command: CacheCommand) -> Result<ExitCode> {
 }
 
 fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
-    let tc = Toolchain::detect()?;
+    let tc = configured_toolchain()?;
     for t in targets {
         let sr = cross_sysroot::prepare(&tc, &t)?;
         match sr.dir {
             Some(d) => println!("{}", d.display()),
             None => println!(
                 "{}",
-                tc.target_libdir(&t.triple).join("self-contained").display()
+                sr.rust_sysroot
+                    .join("lib/rustlib")
+                    .join(&t.triple)
+                    .join("lib/self-contained")
+                    .display()
             ),
         }
     }
@@ -1808,7 +1833,9 @@ fn run_cargo(args: CargoArgs, config: &config::Config) -> Result<ExitCode> {
         let option = if build.audit { "--audit" } else { UNIVERSAL2 };
         capture_artifacts(&mut c, user_message_format.as_deref(), option)?;
     }
-    let (tc, clang) = Setup::detect(&targets)?;
+    let compiler = cargo_config(cmd, &rest)?;
+    let (tc, clang) =
+        Setup::detect_with_probe(&targets, Toolchain::probe_compiler(compiler.rustc)?)?;
     if let Some(runner) = runner
         && !config.has_runner(&tc.rustc, &targets[0].triple)?
     {
@@ -2119,7 +2146,8 @@ fn print_env(
     {
         bail!("Android does not support env --cmake; use the NDK's CMake toolchain");
     }
-    let (tc, clang) = Setup::detect(&targets)?;
+    let config = CargoConfig::current()?;
+    let (tc, clang) = Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc)?)?;
     let (root, _) = cargo_dirs(
         &tc,
         clang.as_ref(),

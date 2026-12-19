@@ -1,16 +1,10 @@
 # First steps
 
-This guide walks through installing a Rust target, checking your host environment, running a cross-compilation build, and auditing the binary.
+This guide walks through checking your host environment, running a cross-compilation build, and auditing the binary.
 
-## Add a Rust target
+## Choose a Rust target
 
-Install the Rust standard library for the target triple without any version suffix:
-
-```sh
-rustup target add aarch64-unknown-linux-gnu
-```
-
-Rustup installs targets per toolchain. If your project pins a toolchain in `rust-toolchain.toml`, run `rustup target add` inside the project directory.
+Pass the target directly to `cargo portable`. If the selected rustup toolchain publishes the target but it isn't installed, cargo-portable runs `rustup target add` on first use. The target stays installed for that toolchain, including when you use plain Cargo.
 
 ## Check prerequisites with doctor
 
@@ -48,7 +42,7 @@ cargo portable targets --json
 
 `targets` lists supported mappings even when the active Rust toolchain lacks the standard library. **Installed** means Rust has the target library directory, not that all SDKs or native tools are ready.
 
-JSON output returns an array of objects with `target`, `installed` (boolean, or `null` if `rustc` could not be queried), and `mappings`. Each mapping has `rust`, `clang`, and `baseline` (a string or `null`). `universal2-apple-darwin` has two mappings and requires both macOS Rust targets installed.
+JSON output returns an array of objects with `target`, `installed` (boolean, or `null` if `rustc` could not be queried), and `mappings`. Each mapping has `rust`, `clang`, and `baseline` (a string or `null`). `universal2-apple-darwin` has two mappings. Use `doctor` to see which targets cargo-portable would install. Neither command installs targets.
 
 Neither `targets` nor `doctor` builds the project, prepares a sysroot, writes to the cache, or downloads assets. The cache check inspects directory metadata without a write test. A later build can still download assets such as MinGW libraries or C headers.
 

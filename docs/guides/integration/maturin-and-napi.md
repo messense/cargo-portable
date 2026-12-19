@@ -17,6 +17,8 @@ eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 cargo build --release --target aarch64-unknown-linux-gnu
 ```
 
+`env` runs `rustup target add` for missing published targets before printing the environment variables.
+
 The wrappers keep the compiler selected at setup. After changing `CLANG`, switching Rust toolchains, or cleaning the cache, rerun `cargo portable env` in a fresh shell and evaluate its output before rebuilding. Changing `CLANG` alone does not invalidate Cargo's native build outputs.
 
 Supported shell formats are `sh` (default), `fish`, and `powershell` (`pwsh`).
@@ -39,7 +41,6 @@ cargo portable sysroot --target aarch64-unknown-linux-gnu.2.17
 Build a `manylinux2014` (`glibc 2.17`) wheel for `aarch64` from any host:
 
 ```sh
-rustup target add aarch64-unknown-linux-gnu
 eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 maturin build --release --target aarch64-unknown-linux-gnu --compatibility manylinux2014
 ```
@@ -49,7 +50,6 @@ maturin build --release --target aarch64-unknown-linux-gnu --compatibility manyl
 On static-default musl targets such as `x86_64`, disable static CRT linking so `rustc` emits a `cdylib`. The [dynamic-default targets](../../reference/targets.md#dynamic-musl-targets) (`riscv64gc`, `loongarch64`, `powerpc64`) already use this mode. Dynamic links use `libc.musl-<arch>.so.1` and executables load `/lib/ld-musl-<arch>.so.1`. The unwinder still links statically, so wheels need no bundled `libgcc_s`:
 
 ```sh
-rustup target add x86_64-unknown-linux-musl
 eval "$(cargo portable env --target x86_64-unknown-linux-musl)"
 RUSTFLAGS="-C target-feature=-crt-static" \
   maturin build --release --target x86_64-unknown-linux-musl --compatibility musllinux_1_2
@@ -62,7 +62,6 @@ Linking a shared library through `cargo portable cc -shared` also links musl dyn
 Pass the glibc version suffix to `cargo portable env` and pass the plain Rust triple to `napi build`. The `napi` CLI invokes `cargo metadata` directly, so setting `CARGO=cargo-portable` alone does not strip a version suffix there:
 
 ```sh
-rustup target add aarch64-unknown-linux-gnu
 eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 napi build --platform --release --target aarch64-unknown-linux-gnu
 ```
@@ -70,7 +69,6 @@ napi build --platform --release --target aarch64-unknown-linux-gnu
 For static-default musl targets, disable static CRT linking so `rustc` can build the addon `cdylib`:
 
 ```sh
-rustup target add x86_64-unknown-linux-musl
 eval "$(cargo portable env --target x86_64-unknown-linux-musl)"
 RUSTFLAGS="-C target-feature=-crt-static" \
   napi build --platform --release --target x86_64-unknown-linux-musl

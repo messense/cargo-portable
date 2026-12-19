@@ -29,7 +29,6 @@ Set the NDK path to your installed version. Replace `.24` with the app's `minSdk
 
 ```sh
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-rustup target add aarch64-linux-android x86_64-linux-android
 cargo portable doctor --target aarch64-linux-android.24
 cargo portable build --release --target aarch64-linux-android.24
 cargo portable build --release --target x86_64-linux-android.24
@@ -65,7 +64,6 @@ pub extern "C" fn probe_answer() -> i32 {
 Build each platform separately, using a deployment target no higher than the app's minimum iOS version:
 
 ```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 cargo portable build --lib --release --target aarch64-apple-ios.15.0
 cargo portable build --lib --release --target aarch64-apple-ios-sim.15.0
 ```

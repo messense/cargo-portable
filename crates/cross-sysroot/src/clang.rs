@@ -567,7 +567,16 @@ pub fn find_read_only(
     target: &Target,
     on_fallback: impl FnOnce(&anyhow::Error),
 ) -> Result<Option<Clang>> {
-    discover(target, Discovery::Inspect, None, |err, _| on_fallback(err))
+    find_read_only_with_probe(target, None, on_fallback)
+}
+
+/// Inspect the bundle against the same Rust installation as the other checks.
+pub fn find_read_only_with_probe(
+    target: &Target,
+    rust: Option<&Probe<'_>>,
+    on_fallback: impl FnOnce(&anyhow::Error),
+) -> Result<Option<Clang>> {
+    discover(target, Discovery::Inspect, rust, |err, _| on_fallback(err))
 }
 
 /// Prefer `$CLANG`, then the embedded driver, then system clang or zig.

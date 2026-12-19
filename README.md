@@ -8,9 +8,10 @@
 Cross-compile Rust projects to Linux, macOS, Windows, FreeBSD, NetBSD, WASI, iOS, and Android without Docker, `gcc`, or preinstalled cross-compiler sysroots. Most pure Rust targets need only `rustup`. See [Prerequisites](docs/getting-started/installation.md#prerequisites) for C and C++, Windows MSVC, macOS SDK, and Android NDK requirements.
 
 ```sh
-rustup target add aarch64-unknown-linux-gnu
 cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
+
+If a published target is missing, cargo-portable runs `rustup target add` for the selected toolchain. The target stays installed for plain Cargo too. Use `--offline` to prevent automatic installation.
 
 ## Highlights
 

@@ -8,6 +8,13 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+/// How to supply the standard library, determined without installing it.
+pub enum RustStd {
+    Installed,
+    Install(String),
+    Build,
+}
+
 #[derive(Clone, Debug)]
 pub struct Toolchain {
     pub rustc: PathBuf,
@@ -90,8 +97,11 @@ impl Toolchain {
         Ok(Self::probe_read_only()?.into_toolchain())
     }
 
-    pub(crate) fn probe_read_only() -> Result<Probe<'static>> {
-        let rustc = Self::compiler();
+    pub fn probe_read_only() -> Result<Probe<'static>> {
+        Self::probe_compiler(Self::compiler())
+    }
+
+    pub fn probe_compiler(rustc: PathBuf) -> Result<Probe<'static>> {
         Self::probe(rustc, |path| {
             let mut cmd = Command::new(path);
             cmd.env("RUSTUP_AUTO_INSTALL", "0");
@@ -155,16 +165,14 @@ impl Toolchain {
     /// Check the active distribution without installing components or writing
     /// to the cache. A missing installed component is not a tier-three target.
     pub fn needs_build_std(&self, target: &crate::Target) -> Result<bool> {
-        let triple = &target.triple;
+        Ok(matches!(self.rust_std(&target.triple)?, RustStd::Build))
+    }
+
+    pub fn rust_std(&self, triple: &str) -> Result<RustStd> {
         if self.target_libdir(triple).is_dir() {
-            return Ok(false);
+            return Ok(RustStd::Installed);
         }
         let rustlib = self.sysroot.join("lib/rustlib");
-        if !matches!(target.libc, crate::Libc::Glibc(_) | crate::Libc::Musl)
-            || !crate::Target::supported_triples().any(|t| t == triple)
-        {
-            return self.check_target_installed(triple).map(|()| false);
-        }
         // Consult the selected toolchain, not rustup's default channel. A
         // custom compiler without distribution metadata can still build std.
         let manifest = rustlib.join("multirust-channel-manifest.toml");
@@ -176,13 +184,43 @@ impl Toolchain {
                 .and_then(|p| p.get("target"))
                 .context("missing rust-std targets in rustup channel manifest")?;
             if targets
-                .get(triple.as_str())
+                .get(triple)
                 .and_then(|t| t.get("available"))
                 .and_then(toml::Value::as_bool)
                 == Some(true)
             {
-                return self.check_target_installed(triple).map(|()| false);
+                anyhow::ensure!(
+                    !crate::download::offline(),
+                    "rust-std for {triple} is missing offline; run `rustup target add {triple}` online first"
+                );
+                // A copied sysroot can have the same manifest and directory
+                // name as a managed toolchain. Never modify the latter for it.
+                let name = self
+                    .sysroot
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .context("invalid Rust sysroot")?;
+                let compiler = output(Command::new("rustup").env("RUSTUP_AUTO_INSTALL", "0")
+                    .args(["which", "--toolchain", name, "rustc"]))
+                    .with_context(|| format!("cannot locate rustup toolchain for {}; run `rustup target add {triple}` manually", self.sysroot.display()))?;
+                let root = Path::new(compiler.trim())
+                    .ancestors()
+                    .nth(2)
+                    .context("invalid rustup compiler path")?;
+                anyhow::ensure!(
+                    root.canonicalize()? == self.sysroot.canonicalize()?,
+                    "rustup toolchain {name} does not match {}; install {triple} manually",
+                    self.sysroot.display()
+                );
+                return Ok(RustStd::Install(name.to_owned()));
             }
+        }
+        if !(triple.contains("-linux-gnu") || triple.contains("-linux-musl"))
+            || !crate::Target::supported_triples().any(|t| t == triple)
+        {
+            return self
+                .check_target_installed(triple)
+                .map(|()| RustStd::Installed);
         }
         let targets = output(
             Command::new(&self.rustc)
@@ -206,11 +244,26 @@ impl Toolchain {
                 .unwrap_or_default()
                 .to_string_lossy()
         );
-        Ok(true)
+        Ok(RustStd::Build)
+    }
+
+    pub fn prepare_std(&self, triple: &str) -> Result<PathBuf> {
+        match self.rust_std(triple)? {
+            RustStd::Installed => {}
+            RustStd::Install(name) => {
+                eprintln!("cargo-portable: installing {triple} for {name} with rustup");
+                run(Command::new("rustup")
+                    .env("RUSTUP_AUTO_INSTALL", "0")
+                    .args(["target", "add", "--toolchain", &name, triple]))?;
+                self.check_target_installed(triple)?;
+            }
+            RustStd::Build => return self.build_std(triple),
+        }
+        Ok(self.target_root.as_ref().unwrap_or(&self.sysroot).clone())
     }
 
     /// Sysroot generation itself needs core before the user's Cargo can run.
-    pub(crate) fn build_std(&self, triple: &str) -> Result<PathBuf> {
+    fn build_std(&self, triple: &str) -> Result<PathBuf> {
         let id = crate::cache::hash(output(Command::new(&self.rustc).arg("-vV"))?.as_bytes());
         crate::cache::entry(&format!("rust-std/{triple}-{id}-v2"), |out| {
             eprintln!("cargo-portable: building std for {triple}");

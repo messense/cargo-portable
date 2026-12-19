@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail, ensure};
-use cargo_portable::{Libc, Target, Toolchain, UNIVERSAL2, expand_targets};
+use cargo_portable::{Libc, Target, UNIVERSAL2, expand_targets};
+use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
@@ -52,7 +53,7 @@ fn baseline(t: &Target) -> Option<String> {
 }
 
 pub fn list(json: bool) -> Result<ExitCode> {
-    let tc = Toolchain::detect_read_only();
+    let tc = super::configured_toolchain();
     if let Err(e) = &tc {
         eprintln!("Rust installation status unknown: {e:#}");
     }
@@ -221,7 +222,7 @@ fn check_cache(report: &mut Report) -> Result<()> {
     bail!("no accessible parent for {}", root.display())
 }
 
-fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
+fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Report) -> Result<()> {
     if matches!(t.libc, Libc::Android(_)) && !cross_sysroot::android::portable()? {
         return Ok(());
     }
@@ -233,7 +234,7 @@ fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
             format!("C++ runtime: {}", lib.archive.display()),
         );
     }
-    let compiler = clang::find_read_only(t, |err| {
+    let compiler = clang::find_read_only_with_probe(t, rust, |err| {
         report.add(
             "warning",
             "clang",
@@ -319,8 +320,10 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
             "--native-prefix requires a single build target; check each architecture separately",
         );
     }
-    let tc = Toolchain::detect_read_only();
-    match &tc {
+    let rust = super::CargoConfig::current()
+        .and_then(|config| toolchain::Toolchain::probe_compiler(config.rustc));
+    let tc = rust.as_ref().map(|probe| probe.toolchain());
+    match tc {
         Ok(tc) => {
             report.add(
                 "ok",
@@ -370,16 +373,18 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
         }
         if let Ok(tc) = &tc {
             let lib = tc.target_libdir(&t.triple);
-            let installed = tc.needs_build_std(t).and_then(|source| {
-                if source && t.libc == Libc::Musl {
+            let installed = tc.rust_std(&t.triple).and_then(|source| {
+                if matches!(source, RustStd::Build) && t.libc == Libc::Musl {
                     for tool in ["sh", "make", "ar", "ranlib"] {
                         ensure!(
                             toolchain::which(tool).is_some(),
                             "building musl requires {tool}"
                         );
                     }
-                    clang::find_read_only(t, |_| {})?;
-                } else if matches!(t.libc, Libc::Musl | Libc::Wasi) {
+                    clang::find_read_only_with_probe(t, rust.as_ref().ok(), |_| {})?;
+                } else if matches!(source, RustStd::Installed)
+                    && matches!(t.libc, Libc::Musl | Libc::Wasi)
+                {
                     ensure!(
                         lib.join("self-contained/libc.a").is_file(),
                         "missing self-contained/libc.a; reinstall the {} Rust target",
@@ -389,12 +394,20 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
                 Ok(source)
             });
             match installed {
-                Ok(true) => report.add(
+                Ok(RustStd::Install(name)) => report.add(
+                    "info",
+                    "rust-std",
+                    format!(
+                        "Will run `rustup target add {} --toolchain {name}`",
+                        t.triple
+                    ),
+                ),
+                Ok(RustStd::Build) => report.add(
                     "ok",
                     "rust-std",
                     "No prebuilt std; using nightly build-std with rust-src",
                 ),
-                Ok(false) => report.add(
+                Ok(RustStd::Installed) => report.add(
                     "ok",
                     "rust-std",
                     format!("Rust standard library: {}", lib.display()),
@@ -404,7 +417,7 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
         }
         let sdk = check_sdk(t, &mut report);
         report.required("sdk", sdk);
-        if let Err(e) = check_clang(t, &mut report) {
+        if let Err(e) = check_clang(t, rust.as_ref().ok(), &mut report) {
             report.add(
                 "optional",
                 "clang",

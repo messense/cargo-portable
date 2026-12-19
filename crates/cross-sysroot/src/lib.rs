@@ -79,10 +79,11 @@ pub struct Sysroot {
 
 /// Prepare (or reuse from the cache) the sysroot for `target`.
 pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
+    let rust_sysroot = tc.prepare_std(&target.triple)?;
     let local;
-    let tc = if tc.needs_build_std(target)? {
+    let tc = if rust_sysroot != tc.sysroot {
         local = Toolchain {
-            target_root: Some(tc.build_std(&target.triple)?),
+            target_root: Some(rust_sysroot.clone()),
             ..tc.clone()
         };
         &local
@@ -185,7 +186,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     Ok(Sysroot {
         target: target.clone(),
         portable_android,
-        rust_sysroot: tc.target_root.as_ref().unwrap_or(&tc.sysroot).clone(),
+        rust_sysroot,
         dir,
     })
 }
