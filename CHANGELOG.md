@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - Support `x86_64-unknown-illumos` and `x86_64-pc-solaris` for Rust and C
   builds against the illumos sysroot headers and unversioned link stubs,
