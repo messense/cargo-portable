@@ -118,6 +118,30 @@ int main(void) {
 }
 
 #[test]
+fn generic_arm_uses_rusts_v6_baseline() {
+    check_c(
+        "armv6",
+        &[
+            "arm-unknown-linux-gnueabi",
+            "arm-unknown-linux-musleabi",
+            "arm-unknown-linux-gnueabihf",
+            "arm-unknown-linux-musleabihf",
+        ],
+        r#"
+#if __ARM_ARCH != 6
+#error expected ARMv6
+#endif
+static unsigned long long count;
+int main(void) {
+    if (__atomic_fetch_xor(&count, 1ULL << 41, 5) != 0) return 1;
+    return __sync_val_compare_and_swap(&count, 0, 1) != 1ULL << 41;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
 fn armv5_fetch_add_8() {
     check_c(
         "armv5-add",
