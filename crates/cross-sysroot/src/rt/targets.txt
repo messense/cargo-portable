@@ -1,0 +1,51 @@
+aarch64-linux-android atomic clear_cache divtc3 multc3
+aarch64-pc-windows-gnullvm clear_cache
+aarch64-unknown-freebsd divtc3 multc3
+aarch64-unknown-linux-musl clear_cache divtc3 multc3
+aarch64_be-unknown-linux-musl clear_cache divtc3 multc3
+arm-unknown-linux-gnueabihf truncdfbf2 truncsfbf2
+arm-unknown-linux-musleabi clear_cache
+arm-unknown-linux-musleabihf clear_cache truncdfbf2 truncsfbf2
+armv5te-unknown-linux-musleabi clear_cache
+armv7-linux-androideabi atomic clear_cache truncdfbf2 truncsfbf2
+armv7-unknown-linux-gnueabihf truncdfbf2 truncsfbf2
+armv7-unknown-linux-musleabi clear_cache
+armv7-unknown-linux-musleabihf clear_cache truncdfbf2 truncsfbf2
+i586-unknown-linux-musl divxc3 mulxc3 powixf2
+i686-linux-android atomic truncdfbf2 truncsfbf2
+i686-unknown-freebsd divxc3 mulxc3 powixf2
+i686-unknown-linux-musl divxc3 mulxc3 powixf2
+loongarch64-unknown-linux-gnu clear_cache
+loongarch64-unknown-linux-musl clear_cache divtc3 multc3
+mips-unknown-linux-musl clear_cache
+mips64-openwrt-linux-musl clear_cache divtc3 multc3
+mips64-unknown-linux-gnuabi64 divtc3 multc3
+mips64-unknown-linux-muslabi64 clear_cache divtc3 multc3
+mips64el-unknown-linux-gnuabi64 divtc3 multc3
+mips64el-unknown-linux-muslabi64 clear_cache divtc3 multc3
+mipsel-unknown-linux-musl clear_cache
+mipsisa64r6-unknown-linux-gnuabi64 divtc3 multc3
+mipsisa64r6el-unknown-linux-gnuabi64 divtc3 multc3
+powerpc-unknown-linux-gnu clear_cache ppc/divtc3 ppc/fixtfdi ppc/fixunstfdi ppc/floatditf ppc/floatunditf ppc/gcc_qadd ppc/gcc_qdiv ppc/gcc_qmul ppc/gcc_qsub ppc/multc3
+powerpc64-unknown-linux-musl clear_cache
+powerpc64le-unknown-linux-gnu clear_cache
+powerpc64le-unknown-linux-musl clear_cache
+riscv32gc-unknown-linux-gnu truncdfbf2 truncsfbf2
+riscv32gc-unknown-linux-musl truncdfbf2 truncsfbf2
+riscv64a23-unknown-linux-gnu truncdfbf2 truncsfbf2
+riscv64gc-unknown-linux-gnu truncdfbf2 truncsfbf2
+riscv64gc-unknown-linux-musl divtc3 multc3 truncdfbf2 truncsfbf2
+s390x-unknown-linux-gnu clear_cache
+s390x-unknown-linux-musl clear_cache divtc3 multc3
+thumbv7neon-unknown-linux-gnueabihf truncdfbf2 truncsfbf2
+wasm32-wasip1 atomic divtc3 multc3
+wasm32-wasip1-threads atomic divtc3 multc3
+wasm32-wasip2 atomic divtc3 multc3
+x86_64-apple-darwin extendhfxf2 truncdfbf2 truncsfbf2 truncxfhf2
+x86_64-linux-android atomic divtc3 multc3 truncdfbf2 truncsfbf2
+x86_64-pc-windows-gnullvm divxc3 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf mulxc3 powixf2 truncdfbf2 truncsfbf2 truncxfhf2
+x86_64-unknown-freebsd divxc3 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf mulxc3 powixf2 truncdfbf2 truncsfbf2 truncxfhf2
+x86_64-unknown-linux-gnu extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf truncdfbf2 truncsfbf2 truncxfhf2
+x86_64-unknown-linux-gnux32 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf truncdfbf2 truncsfbf2 truncxfhf2
+x86_64-unknown-linux-musl divxc3 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf mulxc3 powixf2 truncdfbf2 truncsfbf2 truncxfhf2
+x86_64-unknown-netbsd extendhfxf2 truncdfbf2 truncsfbf2 truncxfhf2
