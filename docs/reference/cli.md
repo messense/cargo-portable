@@ -162,7 +162,7 @@ cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <ro
 
 | Option | Description |
 | --- | --- |
-| `--target <spec>` | Validate architecture, interpreter and glibc version (ELF), architecture slices and deployment minimum (Mach-O), or format and architecture (PE). Takes Linux GNU, musl, BSD, macOS, and Windows targets. |
+| `--target <spec>` | Validate architecture, interpreter and glibc version (ELF), architecture slices and deployment minimum (Mach-O), or format and architecture (PE). Takes Linux GNU, musl, BSD, illumos, Solaris, macOS, and Windows targets. |
 | `--deny-absolute-rpath` | Fail if any ELF `DT_RPATH`/`DT_RUNPATH` or Mach-O `LC_RPATH` entry starts with `/`. No effect on PE. |
 | `--recursive` | Check the ELF interpreter and traverse `DT_NEEDED` libraries breadth-first inside `--sysroot`. Requires `--sysroot` and a Linux GNU `--target`. |
 | `--sysroot <root>` | Staged target root filesystem containing real runtime libraries for `--recursive`. |
@@ -210,3 +210,11 @@ cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version 
 | `--crt-version <ver>` | Pin the Visual C++ runtime version (default `14.51`). |
 | `--sdk-version <ver>` | Pin the Windows SDK version (default latest). |
 | `--list` | List available CRT and SDK versions without downloading. |
+
+## `cargo portable --licenses`
+
+Print third-party license notices bundled in the `cargo-portable` binary. Every build includes notices for vendored ABI data and the LLVM `compiler-rt` ports. Official release binaries built with the `embedded-notices` feature also include the licenses and source links for their Rust dependencies, generated at release time for each target.
+
+```sh
+cargo portable --licenses
+```

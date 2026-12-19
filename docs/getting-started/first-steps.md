@@ -4,7 +4,7 @@ This guide walks through checking your host environment, running a cross-compila
 
 ## Choose a Rust target
 
-Pass the target directly to `cargo portable`. If the selected rustup toolchain publishes the target but it isn't installed, cargo-portable runs `rustup target add` on first use. The target stays installed for that toolchain, including when you use plain Cargo.
+Pass the target directly to `cargo portable`. If the selected rustup toolchain publishes the target but it is not installed, `cargo-portable` runs `rustup target add` on first use. The target stays installed for that toolchain, including when you use plain Cargo. Pass `--offline`, or set `CARGO_NET_OFFLINE=true`, to prevent automatic installation.
 
 ## Check prerequisites with doctor
 

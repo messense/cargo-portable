@@ -1,5 +1,78 @@
 # Changelog
 
+## Unreleased
+
+- Support `x86_64-unknown-illumos` and `x86_64-pc-solaris` for Rust and C
+  builds against the illumos sysroot headers and unversioned link stubs,
+  including `audit` and `build --audit` checks for architecture and
+  `/usr/lib/amd64/ld.so.1`. C++ is not supported on these targets.
+- Support `powerpc-unknown-linux-gnu[.<glibc>]` (glibc 2.17 to 2.43) with
+  secure-PLT C compilation, ELF auditing, and `qemu-ppc` runner support.
+- Add 23 Linux targets, including `x86_64-unknown-linux-gnux32`,
+  `i586-unknown-linux-musl`, soft-float ARM musl
+  (`{arm,armv5te,armv7}-unknown-linux-musleabi`), and tier-3 glibc and musl
+  targets (`aarch64_be`, MIPS, MIPS Release 6, `mips64-openwrt-linux-musl`,
+  `riscv32gc`, and `s390x` musl). On nightly with `rust-src`, build and cache
+  missing tier-3 standard libraries through `-Zbuild-std`, keeping them visible
+  to `cargo doc` and multi-target builds and resolving unwinder references in
+  source-built musl links.
+- Add an experimental NDK-free Android backend on Linux
+  (`CARGO_PORTABLE_ANDROID_BACKEND=portable`) using a pinned, SHA-256-verified
+  AOSP sysroot for all four Android ABIs across API levels 21 through 37, with
+  `CARGO_PORTABLE_ANDROID_SYSROOT` and `CARGO_PORTABLE_DATA` offline support.
+  The `ndk` backend remains the default.
+- Automatically run `rustup target add` when the selected rustup toolchain
+  publishes a missing standard library. Offline and frozen builds refuse
+  missing downloads, and `cargo portable doctor` reports what would be
+  installed without modifying the toolchain.
+- Add `cargo portable nm` to inspect ELF, Mach-O, and COFF objects and static
+  archives without host binutils, and expose target-prefixed `nm` wrappers
+  (`NM_<target>`, `CMAKE_NM`) for Autoconf and CMake. Also expose versioned
+  LLVM `strip` beside cross-compilers, `llvm-mt` for MSVC manifests, and
+  `install_name_tool` for Darwin targets on Windows.
+- Add `cargo portable --licenses` to print bundled notices for vendored ABI
+  data and LLVM `compiler-rt` ports, plus release-time Rust dependency
+  licenses and source links in official binaries (`embedded-notices`). Switch
+  header pack releases to `YYYYMMDD` tags and include upstream Darwin and Linux
+  license texts.
+- Extend `cargo portable audit --target` and `build --audit` to musl, FreeBSD,
+  NetBSD, OpenBSD, illumos, and Solaris targets (checking architecture, loader
+  paths, and `FBSD_1.x` symbol versions on FreeBSD), and audit target artifacts
+  only.
+- Check each consumer's mandatory ELF symbol version needs against resolved
+  providers during `audit --recursive --sysroot`. Distinguish optional weak
+  `GLIBC_*` imports from mandatory deployment requirements, verify `PT_DYNAMIC`
+  bounds before relaxing glibc checks, and reject truncated or inconsistent
+  ELF version-need tables.
+- Vendor a freestanding LLVM `compiler-rt` subset built per target under the
+  sysroot cache lock on native compilation and linked lazily last, and add
+  `cargo portable prepare --compiler-rt` to prebuild builtins for links with
+  prebuilt native inputs.
+- Fix native runtime and ABI gaps across targets: ARMv6 baseline and Thumb
+  helpers on 32-bit ARM glibc, `__sync_*` and 64-bit atomic helpers on 32-bit
+  ARM and ARMv5, wide atomics across ELF and MinGW (honoring supplied
+  `libatomic`), `__clear_cache` on AArch64 FreeBSD and MIPS glibc,
+  extended-precision complex and PowerPC/x87 math helpers, freestanding
+  `size_t` for Apple Clang targeting musl, MinGW Vista locale guards and lazy
+  `VirtualAlloc2FromApp` API-set imports, `FBSDprivate_1.0` versions on
+  FreeBSD `writev` and `fsync` stubs, `_IO_stdin_used` gating on legacy glibc
+  stdio targets, and `compiler_builtins` unwind resolution on default C links.
+- Warn about ambient host compiler, library, `pkg-config`, and CMake search
+  paths in `cargo portable doctor`, and fingerprint `--native-prefix` contents
+  in the shared wrapper key so header and library changes trigger rebuilds.
+- Fix Cargo configuration and driver edge cases: apply `net.offline` before
+  preparing targets and wrappers, respect external and `--config` target
+  directories, keep `--isolated` and `cargo install` outputs keyed by
+  deployment pin, resolve Cargo includes and flags from the invocation
+  directory, link doctests with the target wrapper, reject conflicting
+  deployment pins consistently, pair `universal2-apple-darwin` slices by Cargo
+  target, keep Make compiler paths space-free, track per-input `-x` languages
+  and driver-derived depfile names in `cc` and `c++`, surface missing offline
+  headers hidden by `configure`, and point missing `mach/mach_vm.h` errors to
+  a full macOS SDK.
+- Document `cargo-auditable` cross-compilation, CI ELF runtime comparisons, and
+  `cargo portable --licenses`, and streamline `README.md`.
+
 ## 0.7.3
 
 - Expand prebuilt GitHub releases from 7 to 24 hosts, adding 32-bit Windows

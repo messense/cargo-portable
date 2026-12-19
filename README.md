@@ -5,28 +5,24 @@
 [![docs.rs](https://docs.rs/cargo-portable/badge.svg)](https://docs.rs/cargo-portable/)
 [![User Guide](https://img.shields.io/badge/user%20guide-netlify-00C7B7?logo=netlify)](https://cargo-portable.netlify.app/)
 
-Cross-compile Rust projects to Linux, macOS, Windows, FreeBSD, NetBSD, illumos, Solaris, WASI, iOS, and Android without Docker, `gcc`, or preinstalled cross-compiler sysroots. Most pure Rust targets need only `rustup`. See [Prerequisites](docs/getting-started/installation.md#prerequisites) for C and C++, Windows MSVC, macOS SDK, and Android NDK requirements.
+Cross-compile portable Rust binaries without Docker, `gcc`, or preinstalled cross-compiler sysroots. Most pure Rust targets need only `rustup`, and `cargo-portable` installs missing published targets automatically.
 
 ```sh
 cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
-If a published target is missing, cargo-portable runs `rustup target add` for the selected toolchain. The target stays installed for plain Cargo too. Use `--offline` to prevent automatic installation.
-
 ## Highlights
 
-- Cross-compile to Linux (glibc 2.17 to 2.44 and static or dynamic musl), [macOS](docs/guides/macos.md) (`x86_64`, `aarch64`, and `universal2` with built-in framework stubs), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md) with Microsoft's CRT and Windows SDK), FreeBSD, NetBSD, illumos, Solaris, and WASI.
-- Pin minimum OS runtimes per build (`aarch64-unknown-linux-gnu.2.17`, `aarch64-apple-darwin.13.0`, `x86_64-unknown-freebsd.15`) and keep versioned outputs separate with `--isolated`.
-- Build [C and C++ crates](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled Clang, system Clang or Zig, cached header packs, and `libc++` (or optional static GNU `libstdc++`).
-- [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, recursive sysroot dependencies, and RPATH policies.
+- Cross-compile to Linux (glibc and musl), [macOS](docs/guides/macos.md) (including `universal2`), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md)), FreeBSD, NetBSD, illumos, Solaris, WASI, [iOS, and Android](docs/guides/mobile.md).
+- Pin minimum OS versions per build, such as `aarch64-unknown-linux-gnu.2.17`, `aarch64-apple-darwin.13.0`, or `x86_64-unknown-freebsd.15`.
+- Build [C and C++ dependencies](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled Clang, system Clang, or Zig.
+- [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, runtime dependencies, and RPATH policies.
 - Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/guides/integration/maturin-and-napi.md).
-- Run cross-builds in CI with the [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) GitHub Action.
-- Warm and verify caches with `cargo portable prepare` and `cargo portable cache` for [offline builds](docs/guides/offline-and-cache.md).
-- Build [iOS ARM64 static libraries](docs/reference/targets.md#ios-static-libraries) without an Apple SDK and [Android JNI shared libraries](docs/reference/targets.md#android-jni-libraries) with NDK r28+ or an [experimental NDK-free backend on Linux](docs/reference/targets.md#experimental-android-builds-without-an-ndk).
+- Warm and verify caches with `cargo portable prepare` and `cargo portable cache` for [offline builds](docs/guides/offline-and-cache.md) and CI.
 
 ## Installation
 
-Install a prebuilt binary from [GitHub releases](https://github.com/messense/cargo-portable/releases). See [host architectures](docs/getting-started/installation.md#standalone-installers) for Linux, macOS, and Windows:
+Install a prebuilt binary from [GitHub releases](https://github.com/messense/cargo-portable/releases) or build from source:
 
 ```sh
 # Linux and macOS
@@ -42,8 +38,6 @@ cargo binstall cargo-portable
 cargo install cargo-portable
 ```
 
-If you used the shell or PowerShell installer, run [`cargo portable self update`](docs/getting-started/installation.md#updating-cargo-portable) to update.
-
 For GitHub Actions, use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable):
 
 ```yaml
@@ -56,7 +50,7 @@ For GitHub Actions, use [`messense/setup-cargo-portable`](https://github.com/mes
 - run: cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
-See the [installation guide](docs/getting-started/installation.md) and [GitHub Actions guide](docs/guides/integration/github-actions.md) for details.
+See the [installation guide](docs/getting-started/installation.md) for host architectures, [prerequisites](docs/getting-started/installation.md#prerequisites), and [`cargo portable self update`](docs/getting-started/installation.md#updating-cargo-portable), or the [GitHub Actions guide](docs/guides/integration/github-actions.md) for CI workflows.
 
 ## Quick start
 
@@ -88,38 +82,33 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 
 ## Supported targets
 
-| Target family | Notes |
+| Platform | Support |
 | --- | --- |
-| Linux glibc (`x86_64`, `aarch64`, `armv7`, `arm`, `thumbv7neon`, `armv5te`, `i686`, `i586`, `powerpc`, `powerpc64le`, `s390x`, `riscv64gc`, `riscv64a23`, `loongarch64`) | Pin any glibc version from 2.17 to 2.44 (2.29+ on `riscv64gc`, 2.36+ on `loongarch64`, 2.39+ on `riscv64a23`, up to 2.43 on `powerpc`) |
-| Linux musl (`x86_64`, `aarch64`, `i686`, `powerpc64le`, `arm`, `armv7`) | Static by default; shared libraries and `-C target-feature=-crt-static` link dynamically |
-| Linux musl (`riscv64gc`, `loongarch64`, big-endian `powerpc64`) | Dynamic by default, including `cdylib`; use `-C target-feature=+crt-static` for static executables |
-| macOS (`x86_64`, `aarch64`, `universal2`) | Deployment version suffix, built-in framework stubs; set `SDKROOT` or run `fetch-macos-sdk` for a full SDK |
-| Windows GNU / gnullvm (`x86_64`, `i686`, `aarch64`) | Cached MinGW import libraries and built-in `dlltool` for raw-dylib imports |
-| Windows MSVC (`x86_64`, `aarch64`, `i686`) | Uses `fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK` with `clang-cl` and `lld-link` |
-| FreeBSD (`x86_64`, `aarch64`, `i686`) and NetBSD (`x86_64`) | FreeBSD 14+ and NetBSD 10.1+ with optional release suffix |
-| illumos and Solaris (`x86_64`) | Linked against the illumos sysroot's libraries; C only |
-| WASI (`wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip1-threads`) | Rust, C, and C++ (`-fno-exceptions`) |
-| [iOS (ARM64 device and simulator)](docs/reference/targets.md#ios-static-libraries) | Separate Rust `staticlib` archives without an Apple SDK; link the app in Xcode |
-| [Android (`aarch64`, `armv7`, `x86_64`, `i686`)](docs/reference/targets.md#android-jni-libraries) | Rust and C JNI `cdylib` builds with an explicit API level, for example `aarch64-linux-android.24`. The default backend uses `ANDROID_NDK_HOME`. |
+| Linux (glibc) | Pin glibc from 2.17 to 2.44 across x86, ARM, RISC-V, PowerPC, s390x, LoongArch, and MIPS |
+| Linux (musl) | Static and dynamic linking, including `cdylib` |
+| [macOS](docs/guides/macos.md) | `x86_64`, `aarch64`, and `universal2` with built-in framework stubs or a full SDK |
+| Windows | `gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md) |
+| FreeBSD and NetBSD | FreeBSD 14+ and NetBSD 10.1+ with optional release pinning |
+| illumos and Solaris | `x86_64` Rust and C targets (no C++) |
+| WASI | `wasm32-wasip1`, `wasm32-wasip2`, and `wasm32-wasip1-threads` |
+| [Android and iOS](docs/guides/mobile.md) | Android JNI `cdylib` and SDK-free iOS ARM64 `staticlib` |
 
-See [Supported targets](docs/reference/targets.md) for the exact triples and default baselines.
+See [Supported targets](docs/reference/targets.md) for the exact triples, per-architecture baselines, source-built std targets, and SDK requirements.
 
 ## Compared with other tools
 
 | | cargo-portable | [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) | [cargo-xwin](https://github.com/rust-cross/cargo-xwin) | [cross](https://github.com/cross-rs/cross) |
 | --- | --- | --- | --- | --- |
-| Needs | `rustup`; [bundled or external Clang](docs/guides/c-and-cpp.md) or Zig for C/C++ | `zig` | LLVM (`lld-link`, `clang-cl`) | Docker or Podman |
-| Linker | `rust-lld` (or `mold`/`wild` on Linux) | zig's `lld` | `lld-link` | Each target's `gcc` |
+| Needs | `rustup` (plus [Clang or Zig](docs/guides/c-and-cpp.md) for C and C++) | `zig` | LLVM (`lld-link`, `clang-cl`) | Docker or Podman |
+| Linker | `rust-lld` (`mold` or `wild` on Linux) | zig's `lld` | `lld-link` | Each target's `gcc` |
 | glibc version | Any from 2.17, per build | Any from 2.17, per build | Not applicable | The image's glibc |
-| C/C++ | `clang` + header pack; `libc++` (optional static `libstdc++` on Linux, MSVC STL on MSVC) | `zig cc`; `libc++` | `clang-cl` + MSVC SDK; MSVC STL | `gcc`; `libstdc++` |
-| Targets | glibc, musl, macOS, Windows (`gnu`/`gnullvm`/`msvc`), FreeBSD, NetBSD, illumos, Solaris, WASI, iOS (`staticlib`), Android (NDK) | glibc, musl, macOS, Windows (`gnu`) | Windows (`msvc`) | Most Rust targets, with `cross test` under QEMU |
+| C and C++ | `clang` and header packs; `libc++`, optional `libstdc++`, or MSVC STL | `zig cc`; `libc++` | `clang-cl` and MSVC SDK; MSVC STL | `gcc`; `libstdc++` |
+| Targets | Linux, macOS, Windows (`gnu`, `gnullvm`, `msvc`), BSD, illumos, Solaris, WASI, iOS, Android | Linux, macOS, Windows (`gnu`) | Windows (`msvc`) | Most Rust targets, with `cross test` under QEMU |
 
 ## How it works
 
-`cargo-portable` uses `rustc` (`--emit=obj` with `global_asm!`) as the cross-assembler and `rust-lld` as the linker, generating versioned glibc and BSD stub libraries and minimal startup objects on demand and caching them per target. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design, platform details, header pack layout, and testing setup.
+`cargo-portable` uses `rustc` (`--emit=obj` with `global_asm!`) as a cross-assembler and `rust-lld` as the linker. It generates target stub libraries and minimal startup objects on demand and caches them per target. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 
 ## License
 
-MIT. Vendored ABI data files keep their upstream licenses (see [crates/cross-sysroot/data/LICENSES](crates/cross-sysroot/data/LICENSES)), and the compiler-rt ports in `crates/cross-sysroot/src/rt` keep LLVM's `Apache-2.0 WITH LLVM-exception` license.
-
-Run `cargo portable --licenses` to read both sets of notices. Official binaries also show the licenses and source links for their Rust dependencies, generated at release time for each target.
+MIT. Vendored ABI data files keep their upstream licenses (see [crates/cross-sysroot/data/LICENSES](crates/cross-sysroot/data/LICENSES)), and `crates/cross-sysroot/src/rt` keeps LLVM's `Apache-2.0 WITH LLVM-exception` license. Run `cargo portable --licenses` to view bundled third-party notices.
