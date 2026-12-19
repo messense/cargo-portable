@@ -43,6 +43,7 @@ fn rustup_installs_only_for_the_selected_compiler() {
         'which --toolchain pinned rustc') echo "$MANAGED/bin/rustc";;
         'target add --toolchain pinned wasm32-wasip1')
             echo "$*" >> installs
+            sleep 0.3
             mkdir -p "$MANAGED/lib/rustlib/wasm32-wasip1/lib/self-contained";;
         *) exit 1;;
     esac"#,
@@ -91,7 +92,10 @@ fn rustup_installs_only_for_the_selected_compiler() {
     assert!(run("doctor", false, &root, true).contains("Will run `rustup target add"));
     let installs = dir.join("installs");
     assert!(!installs.exists());
-    run("sysroot", false, &root, true);
+    std::thread::scope(|scope| {
+        scope.spawn(|| run("sysroot", false, &root, true));
+        run("sysroot", false, &root, true);
+    });
     run("sysroot", true, &root, true);
     assert_eq!(
         fs::read_to_string(installs).unwrap(),

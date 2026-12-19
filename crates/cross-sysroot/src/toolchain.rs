@@ -248,14 +248,28 @@ impl Toolchain {
     }
 
     pub fn prepare_std(&self, triple: &str) -> Result<PathBuf> {
+        // All targets share rustup's component records, even when callers
+        // use different cargo-portable caches.
+        let lock_path = self.sysroot.join("lib/rustlib/.cargo-portable.lock");
         match self.rust_std(triple)? {
-            RustStd::Installed => {}
+            RustStd::Installed => {
+                // rustup creates the lib directory before it finishes copying.
+                if lock_path.try_exists()? {
+                    let lock = fs::File::open(lock_path)?;
+                    lock.lock_shared()?;
+                    self.check_target_installed(triple)?;
+                }
+            }
             RustStd::Install(name) => {
-                eprintln!("cargo-portable: installing {triple} for {name} with rustup");
-                run(Command::new("rustup")
-                    .env("RUSTUP_AUTO_INSTALL", "0")
-                    .args(["target", "add", "--toolchain", &name, triple]))?;
-                self.check_target_installed(triple)?;
+                let lock = fs::File::create(lock_path)?;
+                lock.lock()?;
+                if !self.target_libdir(triple).is_dir() {
+                    eprintln!("cargo-portable: installing {triple} for {name} with rustup");
+                    run(Command::new("rustup")
+                        .env("RUSTUP_AUTO_INSTALL", "0")
+                        .args(["target", "add", "--toolchain", &name, triple]))?;
+                    self.check_target_installed(triple)?;
+                }
             }
             RustStd::Build => return self.build_std(triple),
         }
