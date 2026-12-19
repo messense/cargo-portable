@@ -55,8 +55,8 @@ def publish(version, directory):
         zig = re.search(r'pub const ZIG_VERSION: &str = "([^"]+)";', data.read_text(encoding="utf-8"))[1]
         notes = (
             f"C/C++ header pack {version}, built by `scripts/build-header-pack.py`: "
-            f"one part per OS and libc++ from Zig {zig}, "
-            f"plus libc++ 18 from Zig 0.13.0.\n\n```\n{sums.read_text()}```"
+            f"OS headers and libc++ from Zig {zig}, libc++ 18 from Zig 0.13.0, "
+            f"and illumos headers from the illumos project’s sysroot.\n\n```\n{sums.read_text()}```"
         )
         # Reserve the complete set of hashes before uploading any parts.
         subprocess.run([

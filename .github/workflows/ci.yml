@@ -23,7 +23,7 @@ env:
   # The header pack is built from this zig release (the -zig hosts install
   # it from PyPI); keep both in sync with crates/cross-sysroot/src/data.rs.
   ZIG_VERSION: 0.17.1
-  PACK_VERSION: "2026-12-19"
+  PACK_VERSION: "20261219"
 
 jobs:
   docs:

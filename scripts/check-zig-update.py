@@ -269,7 +269,7 @@ def apply_update(
         return {**status, "applied": False}
 
     version = status["latest_version"]
-    pack_version = datetime.now(timezone.utc).date().isoformat()
+    pack_version = datetime.now(timezone.utc).strftime("%Y%m%d")
     zig_sha256 = status["shasum"]
     libcxx_sha256 = fetch_libcxx_zig_sha256(version)
 
@@ -438,7 +438,7 @@ class CheckZigUpdateTests(unittest.TestCase):
                 shutil.copy2(self.REPO_ROOT / rel, dst)
 
             new_ver = "0.18.0"
-            new_pack = "2026-12-19"
+            new_pack = "20261219"
             zig_sha = "1" * 64
             libcxx_sha = "2" * 64
             parts = [
@@ -450,6 +450,8 @@ class CheckZigUpdateTests(unittest.TestCase):
                 ("netbsd", "f" * 64),
                 ("openbsd", "0" * 64),
                 ("libcxx", "9" * 64),
+                ("libcxx18", "8" * 64),
+                ("illumos", "7" * 64),
             ]
 
             for _ in range(2):

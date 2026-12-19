@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the cross-sysroot header pack from pinned zig releases.
+"""Build the cross-sysroot header pack from pinned Zig and illumos releases.
 
 The pack is split into parts, so a build downloads only what its target
 needs: one part per OS with its C headers (and, for Windows, mingw-w64's
@@ -8,9 +8,10 @@ the libc++/libc++abi sources and the lists of files zig compiles for them.
 Every part unpacks into the same layout and carries its upstream licenses
 and a `parts/<part>` file naming the pack version. The zig binary is never
 run: only files from its lib/ directory, and libcxx.zig from its
-source, are read.
+source, are read. Zig has no illumos headers: that part comes from the
+illumos project's sysroot archive.
 
-usage: scripts/build-header-pack.py [--allow-unpinned] [--zig-version VERSION] YYYY-MM-DD <output dir>
+usage: scripts/build-header-pack.py [--allow-unpinned] [--zig-version VERSION] YYYYMMDD <output dir>
 The pack date is independent of the Zig version pinned in data.rs.
 Writes <output dir>/cross-sysroot-data-<pack version>-<part>.tar.xz for each
 part and SHA256SUMS, and prints the sha256 of each part.
@@ -22,7 +23,7 @@ ubuntu-24.04 (Python's lzma output can vary across liblzma versions).
 """
 
 import argparse
-from datetime import date
+from datetime import datetime
 import hashlib
 import io
 import lzma
@@ -37,6 +38,19 @@ import urllib.request
 ZIG_MIRROR_SOURCE = "github-messense-cargo-portable"
 LIBCXX_ZIG_URL = "https://codeberg.org/ziglang/zig/raw/tag/{v}/src/libs/libcxx.zig"
 LIBCXX18_ZIG_URL = "https://raw.githubusercontent.com/ziglang/zig/0.13.0/src/libcxx.zig"
+
+# The illumos sysroot and the CDDL text of the illumos-gate commit it was built from.
+ILLUMOS_SYSROOT = "20210501-e0b4275f34-v0"
+ILLUMOS_SYSROOT_URL = (
+    f"https://github.com/illumos/sysroot/releases/download/{ILLUMOS_SYSROOT}/"
+    f"illumos-sysroot-i386-{ILLUMOS_SYSROOT}.tar.gz"
+)
+ILLUMOS_SYSROOT_SHA256 = "28d8f4f6d84331ff1e99ac3d68b917cf8174897a5c00171c5e493253eb1587f6"
+ILLUMOS_LICENSE_URL = (
+    "https://raw.githubusercontent.com/illumos/illumos-gate/"
+    "2ed5ea5a06df7f669d20d88729c625981a0de7bc/usr/src/OPENSOLARIS.LICENSE"
+)
+ILLUMOS_LICENSE_SHA256 = "1ffb70c33c4f79f04e947facc5c7851f289609256aacb47fc115f700427d9520"
 
 # Pinned sha256s of upstream inputs per Zig release, so pack rebuilds never
 # silently consume modified or floating upstream files. 0.16.0 supplies the
@@ -351,14 +365,43 @@ def libcxx18_part(pack_version):
     return part
 
 
+def illumos_part(pack_version):
+    """The headers of the illumos sysroot, for illumos and Solaris targets."""
+    data = fetch(ILLUMOS_SYSROOT_URL, ILLUMOS_SYSROOT_SHA256)
+    part = {"licenses/illumos.txt": fetch(ILLUMOS_LICENSE_URL, ILLUMOS_LICENSE_SHA256)}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+        for m in t.getmembers():
+            if m.name.startswith("usr/include/") and (m.isfile() or m.issym()):
+                # extractfile follows the few symlinks (iso/*_iso.h).
+                part["include/illumos/" + m.name[len("usr/include/"):]] = t.extractfile(m).read()
+    part["parts/illumos"] = f"""\
+data-{pack_version}
+This part of the cargo-portable header pack holds the C headers of the
+illumos sysroot {ILLUMOS_SYSROOT}
+({ILLUMOS_SYSROOT_URL}),
+written by scripts/build-header-pack.py in
+https://github.com/messense/cargo-portable. Each file keeps its upstream
+license, in the licenses/ directory:
+
+  include/illumos                                   illumos (CDDL-1.0 and others; see illumos.txt and the headers)
+""".encode()
+    return part
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--allow-unpinned", action="store_true")
     parser.add_argument("--zig-version", help="override data.rs when updating Zig")
-    parser.add_argument("pack_version", type=date.fromisoformat, metavar="YYYY-MM-DD")
+    parser.add_argument("pack_version", metavar="YYYYMMDD")
     parser.add_argument("out_dir")
     args = parser.parse_args()
-    pack_version, out_dir = args.pack_version.isoformat(), args.out_dir
+    pack_version, out_dir = args.pack_version, args.out_dir
+    try:
+        if len(pack_version) != 8:
+            raise ValueError
+        datetime.strptime(pack_version, "%Y%m%d")
+    except ValueError:
+        parser.error("expected a pack date in YYYYMMDD format")
     allow_unpinned = args.allow_unpinned
     version = args.zig_version
     if not version:
@@ -416,6 +459,7 @@ def main():
             v=pack_version, zig=version, files=notice, licenses="licenses"
         ).encode()
     parts["libcxx18"] = libcxx18_part(pack_version)
+    parts["illumos"] = illumos_part(pack_version)
 
     os.makedirs(out_dir, exist_ok=True)
     sums = []
