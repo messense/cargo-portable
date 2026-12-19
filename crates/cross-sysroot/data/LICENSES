@@ -1,3 +1,21 @@
+objc2-facts.json.xz records live symbol resolution, using identifiers from
+objc2 0.3.2 (7b1abfd750a2cacaea71d6a56ecfb83cb7de560b), objc2-generated
+(4c2d6fb86d17ed4b4b7e68e80994788b60521987), objc2-exception-helper 0.1.1
+and the imports below. The bindings originate in Apple SDKs; see
+https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
+Copyright 2026 Mads Marquart (MIT)
+
+Additional candidate identifiers:
+core-graphics 0.23.2: Copyright (c) 2012-2013 Mozilla Foundation (MIT)
+metal 0.31.0: Copyright (c) 2010 The Rust Project Developers (MIT)
+winit 0.30.13 and tao 0.34.8: Apache-2.0, see objc2-APACHE.txt
+
+macos-consumers.json.xz combines the curated declarations below with
+compatibility evidence from strong imports in the published applications
+listed in scripts/macos-consumers.txt. The corresponding index records the
+SHA-256 of that manifest and the live facts used to check the imports.
+No application binaries or historical runtime indexes are included.
+
 The Rust bindings and Zig data below share the MIT license printed at the end.
 scripts/update-macos-stubs.py generates these stubs from bindings on crates.io:
 

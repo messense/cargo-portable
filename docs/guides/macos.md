@@ -32,7 +32,21 @@ cargo portable build --release --target universal2-apple-darwin
 
 ## Built-in framework stubs
 
-Darwin targets use a generated SDK by default, even on macOS hosts. In addition to `libSystem`, the generated SDK includes link stubs for selected APIs in:
+With `SDKROOT` unset, cargo-portable generates a link-only SDK, even on macOS hosts. The default ARM and Universal2 builds include Metal and WebKit without raising the minimum above macOS 11.0. No extra download or Python installation is needed.
+
+| Deployment target | Frameworks | Source |
+| --- | ---: | --- |
+| Before 11.0 (including unpinned Intel) | 12 | Curated declarations |
+| 11.x | 51 | Curated declarations and published application imports |
+| 12.x–13.x | 52 | Same, with additional imports |
+| 14.0–15.8.3 | 53 | Same, with additional imports |
+| 15.8.4 and later | 152 | Live macOS observations |
+
+For older systems, cargo-portable supplements curated declarations with strong imports from published binaries targeting your minimum or earlier. It checks the exact symbol, framework path and architecture against later live observations. This is inferred compatibility: a binary's deployment target does not prove that it ran on that release. The stubs cover selected APIs only. For example, Core Audio process taps require 14.2 or later.
+
+When live observations are available, cargo-portable selects the latest measured release at or below your deployment target. For example, 26.0 uses the 15.8.4 observations, while 26.7.3 uses the 26.7.3 observations. Neither source guarantees public API support or availability on untested builds.
+
+The curated set covers selected APIs in:
 
 - AppKit
 - AudioToolbox
@@ -51,13 +65,11 @@ Darwin targets use a generated SDK by default, even on macOS hosts. In addition 
 
 These stubs allow crates such as `ctrlc`, `notify`, `rustls-native-certs`, `cpal`, `font-kit`, and `rfd` to link without Xcode. macOS provides the implementations at runtime.
 
-The deployment target controls which APIs the stubs expose. `kIOMainPortDefault` and `SecTrustCopyCertificateChain` require macOS 12.0. Core Audio process taps require macOS 14.2.
-
 For Intel targets below macOS 11.0, the built-in linker weakly loads `UniformTypeIdentifiers` when a dependency such as `rfd` requests the framework without importing symbols. This lets the app launch when the framework is absent. Guard dynamic uses of `UTType` at runtime, including filtered save dialogs that rely on it. For direct imports or unguarded use, build with `--target x86_64-apple-darwin.11.0` or later.
 
 ## Using a full macOS SDK
 
-If a build requires missing symbols, other frameworks such as Metal, framework headers such as `Cocoa/Cocoa.h`, or extra C headers not included in Zig's subset (such as `sys/syscall.h` for jemalloc), point `SDKROOT` to a full macOS SDK. When a compile or link fails because of a missing SDK symbol or header, `cargo-portable` ends its error output with a note suggesting `SDKROOT`.
+If a build requires missing symbols or frameworks, framework headers such as `Cocoa/Cocoa.h`, or extra C headers not included in Zig's subset (such as `sys/syscall.h` for jemalloc), point `SDKROOT` to a full macOS SDK. When a compile or link fails because of a missing SDK symbol or header, `cargo-portable` ends its error output with a note suggesting `SDKROOT`.
 
 On macOS with Xcode or Command Line Tools installed:
 

@@ -3893,6 +3893,8 @@ fn macos_default_frameworks_follow_the_deployment_target() {
             .collect::<Vec<_>>()
     };
     let intel = roots(&mut sysroot("x86_64-apple-darwin")).remove(0);
+    let metal = "System/Library/Frameworks/Metal.framework/Metal.tbd";
+    assert!(!intel.join(metal).exists());
     for (framework, symbol) in [
         ("CoreAudio", "_AudioHardwareDestroyProcessTap"),
         ("IOKit", "_kIOMainPortDefault"),
@@ -3913,6 +3915,11 @@ fn macos_default_frameworks_follow_the_deployment_target() {
     assert_eq!(
         roots(&mut sysroot("universal2-apple-darwin")),
         [big_sur.clone(), big_sur.clone()]
+    );
+    assert!(
+        fs::read_to_string(big_sur.join(metal))
+            .unwrap()
+            .contains("_MTLCopyAllDevices")
     );
     let io = "System/Library/Frameworks/IOKit.framework/IOKit.tbd";
     assert!(
@@ -3939,17 +3946,37 @@ fn macos_default_frameworks_follow_the_deployment_target() {
             .unwrap()
             .contains("_AudioHardwareCreateProcessTap")
     );
+    let earlier = roots(&mut sysroot("aarch64-apple-darwin.15.8.3")).remove(0);
+    assert_eq!(earlier, taps);
+    assert!(earlier.join("licenses/macos-consumers.json").exists());
+    let sequoia = roots(&mut sysroot("aarch64-apple-darwin.15.8.4")).remove(0);
+    assert!(sequoia.join("licenses/objc2-profiles.json").exists());
+    let tahoe = roots(&mut sysroot("aarch64-apple-darwin.26.7.3")).remove(0);
+    let before = fs::read_to_string(sequoia.join(metal)).unwrap();
+    let after = fs::read_to_string(tahoe.join(metal)).unwrap();
+    assert!(before.contains("_MTLCopyAllDevices"));
+    let class = "MTL4AccelerationStructureBoundingBoxGeometryDescriptor";
+    assert!(!before.contains(class));
+    assert!(after.contains(class));
     let security = fs::read_to_string(
-        monterey.join("System/Library/Frameworks/Security.framework/Security.tbd"),
+        sequoia.join("System/Library/Frameworks/Security.framework/Security.tbd"),
     )
     .unwrap();
     let (shared, arm) = security.split_once("targets: [ arm64-macos ]").unwrap();
-    assert!(shared.contains("_SecTrustCopyCertificateChain"));
     assert!(!shared.contains("_SecCertificateCopyPublicKey$LEGACYMAC"));
     assert!(arm.contains("_SecCertificateCopyPublicKey$LEGACYMAC"));
+    let colorsync = sequoia.join("System/Library/Frameworks/ColorSync.framework");
     assert_eq!(
-        roots(sysroot("x86_64-apple-darwin").env("MACOSX_DEPLOYMENT_TARGET", "14.2")),
-        [taps]
+        fs::read(colorsync.join("ColorSync.tbd")).unwrap(),
+        fs::read(colorsync.join("Versions/A/ColorSync.tbd")).unwrap()
+    );
+    assert_eq!(
+        roots(&mut sysroot("universal2-apple-darwin.15.8.4")),
+        [sequoia.clone(), sequoia.clone()]
+    );
+    assert_eq!(
+        roots(sysroot("x86_64-apple-darwin").env("MACOSX_DEPLOYMENT_TARGET", "26.7.2")),
+        [sequoia]
     );
     assert_eq!(
         roots(sysroot("aarch64-apple-darwin").env("SDKROOT", &intel)),

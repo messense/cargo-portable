@@ -27,6 +27,7 @@ rustc-ice-*.txt
 #.idea/
 
 # CI scratch directories
+/scripts/__pycache__/
 /.cache/
 /binaries/
 /site/
