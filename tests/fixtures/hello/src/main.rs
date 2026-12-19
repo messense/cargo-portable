@@ -52,6 +52,16 @@ fn main() {
     }
     #[cfg(target_os = "macos")]
     macos_frameworks();
+    // The libc crate links these XPG7 names only on Solaris.
+    #[cfg(target_os = "solaris")]
+    {
+        unsafe extern "C" {
+            fn __confstr_xpg7(name: i32, buf: *mut u8, len: usize) -> usize;
+            fn __pthread_kill_xpg7(thread: u32, sig: i32) -> i32;
+            fn __strftime_xpg7(buf: *mut u8, len: usize, fmt: *const u8, tm: *const std::ffi::c_void) -> usize;
+        }
+        std::hint::black_box((__confstr_xpg7 as *const (), __pthread_kill_xpg7 as *const (), __strftime_xpg7 as *const ()));
+    }
     let h = std::thread::spawn(|| std::env::args().count());
     let n = h.join().unwrap();
     #[cfg(target_os = "freebsd")]

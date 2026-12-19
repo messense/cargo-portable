@@ -16,6 +16,7 @@ pub mod libcxx;
 pub mod macos_sdk;
 pub mod msvc_sdk;
 pub mod musl;
+pub mod solarish;
 pub mod target;
 pub mod toolchain;
 
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-pub use target::{Bsd, GlibcVersion, Libc, Target};
+pub use target::{Bsd, GlibcVersion, Libc, Solarish, Target};
 pub use toolchain::Toolchain;
 
 /// Third-party notices for the ABI data and compiler-rt ports embedded in the CLI.
@@ -152,6 +153,17 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
             );
             Some(cache::entry(&key, |out| {
                 bsd::build(tc, target, out)?;
+                personality(out)
+            })?)
+        }
+        Libc::Solarish(_) => {
+            let key = format!(
+                "illumos/{}-{VERSION}-{}",
+                target.triple,
+                cache::hash(solarish::SYMBOLS.as_bytes())
+            );
+            Some(cache::entry(&key, |out| {
+                solarish::build(tc, target, out)?;
                 personality(out)
             })?)
         }
