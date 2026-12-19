@@ -648,8 +648,8 @@ unsafe extern "C" {
 
 /// A weak `rust_eh_personality` that fails (`_URC_FAILURE`), for 32-bit ARM
 /// C programs linked without std, whose compiler_builtins unwind tables
-/// name it.
-pub(crate) const ARM_EH_PERSONALITY: &str = "#![no_std]\ncore::arch::global_asm!(\".syntax unified\\n.weak rust_eh_personality\\n.hidden rust_eh_personality\\n.type rust_eh_personality,%function\\nrust_eh_personality:\\n  mov r0, #9\\n  bx lr\\n\", options(raw));\n";
+/// name it. ARM code even on Thumb targets, like `__aeabi_read_tp`.
+pub(crate) const ARM_EH_PERSONALITY: &str = "#![no_std]\ncore::arch::global_asm!(\".syntax unified\\n.arm\\n.weak rust_eh_personality\\n.hidden rust_eh_personality\\n.type rust_eh_personality,%function\\nrust_eh_personality:\\n  mov r0, #9\\n  bx lr\\n\", options(raw));\n";
 
 /// The dynamic linker path executables for `target` request.
 pub fn ldso(target: &Target) -> Result<&'static str> {

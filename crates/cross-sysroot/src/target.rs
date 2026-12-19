@@ -394,9 +394,11 @@ const GCC_S_ARM: &[(&str, &str)] = &[
 ];
 
 // __aeabi_read_tp normally comes from libgcc.a; compiler_builtins lacks it.
+// `.arm` because Thumb targets otherwise assemble Thumb code under a symbol
+// marked as ARM, which callers enter in the wrong state.
 const ARM_NONSHARED: &[(&str, &str)] = &[(
     "__aeabi_read_tp",
-    ".text\n.globl __aeabi_read_tp\n.hidden __aeabi_read_tp\n.type __aeabi_read_tp,%function\n__aeabi_read_tp:\n    mrc p15, 0, r0, c13, c0, 3\n    bx lr\n",
+    ".arm\n.text\n.globl __aeabi_read_tp\n.hidden __aeabi_read_tp\n.type __aeabi_read_tp,%function\n__aeabi_read_tp:\n    mrc p15, 0, r0, c13, c0, 3\n    bx lr\n",
 )];
 
 // ARMv5 has no TPIDRURO; ask the kernel helper at 0xffff0fe0, as glibc does.
