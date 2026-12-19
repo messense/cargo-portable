@@ -1,12 +1,43 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
 
-- Respect the macOS deployment target for the renamed IOKit main port,
-  `SecTrustCopyCertificateChain` and Core Audio process taps.
-- Keep `rfd` linking on the default Intel macOS target without requiring
-  `UniformTypeIdentifiers` at launch. Direct imports now suggest targeting
-  macOS 11.0 or later.
+- Add 10 tier-3 BSD targets on nightly with `rust-src` via source-built `std`:
+  OpenBSD (`x86_64`, `aarch64`, `riscv64gc`, defaulting to OpenBSD 8.0 with
+  emulated TLS, `libc++abi.so` unwind stubs, and `-z nobtcfi`), FreeBSD
+  (`riscv64gc`, `powerpc64`, `powerpc64le`), and NetBSD (`aarch64`, `i586`,
+  `i686`, and `riscv64gc`, defaulting to NetBSD 11.0 on `riscv64gc`).
+- Support linking dynamic PIE executables with the portable Android backend
+  using the updated `android-20261219` sysroot pack (`crtbegin_dynamic.o`,
+  `crtend_android.o`, and Bionic's dynamic linker), enabling CLI binaries and
+  configure link probes without the NDK.
+- Support `arm-linux-androideabi` and `thumbv7neon-linux-androideabi` across
+  both the NDK and portable Android backends, mapping both to the armeabi-v7a
+  toolchain and libraries (with `-mfpu=neon` for `thumbv7neon`).
+- Build and cache LLVM's profile runtime (`libprofiler-rt.a` and
+  `profiler_builtins`) automatically when `-C profile-generate` or
+  `-C instrument-coverage` is used on ELF targets whose rustup `std` omits it
+  (glibc, musl, FreeBSD, NetBSD, illumos, and Solaris), passing `-Lcrate=` in
+  both builds and `cargo portable env`.
+- Respect the macOS deployment target in built-in framework stubs for
+  `kIOMainPortDefault`, `SecTrustCopyCertificateChain`, and Core Audio process
+  taps, supply missing `libobjc` exports, and keep `rfd` linking on the default
+  Intel macOS target without requiring `UniformTypeIdentifiers` at launch
+  (direct imports now suggest targeting macOS 11.0 or later).
+- Run legacy `.ctors` and `.dtors` tables in `rust-lld` glibc links through
+  dedicated `crtbeginS.o`/`crtendS.o` objects, fixing profile generation and
+  sanitizer constructors on targets such as `s390x-unknown-linux-gnu` while
+  keeping `mold` and `wild` links unchanged.
+- Fix source-built `std` with `lto = "fat"` (`-Cembed-bitcode=yes`), C-only
+  links pulling individual `compiler_builtins` helpers (`codegen-units`), and
+  duplicate `--sysroot` flags when running `cargo portable build` inside
+  `cargo portable env`.
+- Fix `cargo portable build --audit` panicking on `x86_64-unknown-illumos` and
+  `x86_64-pc-solaris`, and drop unsupported `--noexecstack` assembler flags on
+  illumos and Solaris.
+- Fix ARMv5 read-only atomic loads to prefer sync helpers, drop missing
+  `-latomic` requests on portable Android, and keep Make wrapper paths usable
+  when both the project and cache directories contain spaces.
 
 ## 0.8.0
 
