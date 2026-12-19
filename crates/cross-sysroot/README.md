@@ -60,12 +60,12 @@ cache directory plus `cargo-portable`.
   (moved from GitHub to Codeberg) from upstream glibc `.abilist` and BSD
   symbol lists; if a new glibc release ships before Zig updates, regenerate
   `abilists` directly with `libc-abi-tools`.
-- **Rebuilding header packs:** `scripts/build-header-pack.py YYYY-MM-DD dist`
-  uses the pinned `PACK_VERSION` date for the `data-YYYY-MM-DD` release and
+- **Rebuilding header packs:** `scripts/build-header-pack.py YYYYMMDD dist`
+  uses the pinned `PACK_VERSION` date for the `data-YYYYMMDD` release and
   reads `ZIG_VERSION` separately from `src/data.rs`. For a new pack, use a
   fresh UTC date. Rebuilds must reuse the original date. The script verifies the
-  upstream Zig tarballs and `libcxx.zig` files against `UPSTREAM_SHA256` before
-  packing each OS part, `libcxx`, and `libcxx18`. Because `liblzma` output can vary
+  upstream Zig tarballs and `libcxx.zig` files against `UPSTREAM_SHA256` and
+  checks separate pins for the illumos sysroot and CDDL license. Because `liblzma` output can vary
   across OS versions, the pinned hashes in `src/data.rs` are generated and
   checked by CI on `ubuntu-24.04` via `scripts/check-header-pack.sh`.
 - **Embedding headers:** GitHub releases enable `embedded-headers`. Set
