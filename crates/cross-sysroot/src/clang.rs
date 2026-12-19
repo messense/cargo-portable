@@ -1146,6 +1146,9 @@ fn version_supports_no_default_config(line: &str) -> bool {
 
 pub(crate) fn linux_abi_flags(target: &Target) -> &'static [&'static str] {
     match target.arch() {
+        // Rust's generic ARM baseline is v6. Clang defaults to v5 for
+        // soft float (emitting legacy 64-bit sync calls) and v7 for hard float.
+        "arm" => &["-march=armv6"],
         "mipsisa32r6" | "mipsisa32r6el" => &["-march=mips32r6", "-mnan=2008"],
         "mipsisa64r6" | "mipsisa64r6el" => &["-march=mips64r6", "-mnan=2008"],
         "mips" | "mipsel" if target.libc == Libc::Musl => &["-march=mips32r2", "-msoft-float"],
