@@ -1,12 +1,12 @@
 --- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos ]
-install-name: '/usr/lib/libiconv.2.dylib'
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+install-name:    '/usr/lib/libiconv.2.dylib'
+current-version: 7
+compatibility-version: 7
 exports:
-  - targets: [ x86_64-macos, arm64-macos ]
-    symbols: [ _iconv,
-               _iconv_close,
-               _iconv_open,
-               _iconvctl,
-               _iconvlist ]
+  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:          [ ___iconv, ___iconv_free_list, ___iconv_get_list, __libiconv_version, _iconv,
+                     _iconv_canonicalize, _iconv_close, _iconv_open, _iconv_open_into, _iconvctl, _iconvlist,
+                     _libcharset_set_relocation_prefix, _libiconv_set_relocation_prefix, _locale_charset ]
 ...

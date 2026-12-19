@@ -48,31 +48,29 @@ pub const VERSION: &str = concat!(
 
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
 static DARWIN_ADDITIONS: &[u8] = include_bytes!("../data/macos-additions.json");
-static DARWIN_STUBS: &[(&str, &[u8])] = &[
-    ("AppKit", include_bytes!("../data/AppKit.tbd")),
-    ("AudioToolbox", include_bytes!("../data/AudioToolbox.tbd")),
-    ("CoreAudio", include_bytes!("../data/CoreAudio.tbd")),
-    (
-        "CoreFoundation",
-        include_bytes!("../data/CoreFoundation.tbd"),
-    ),
-    ("CoreGraphics", include_bytes!("../data/CoreGraphics.tbd")),
-    ("CoreServices", include_bytes!("../data/CoreServices.tbd")),
-    ("CoreText", include_bytes!("../data/CoreText.tbd")),
-    ("Foundation", include_bytes!("../data/Foundation.tbd")),
-    ("IOKit", include_bytes!("../data/IOKit.tbd")),
-    ("OpenDirectory", include_bytes!("../data/OpenDirectory.tbd")),
-    ("Security", include_bytes!("../data/Security.tbd")),
-    (
-        "SystemConfiguration",
-        include_bytes!("../data/SystemConfiguration.tbd"),
-    ),
-    (
-        "UniformTypeIdentifiers",
-        include_bytes!("../data/UniformTypeIdentifiers.tbd"),
-    ),
-    ("libiconv", include_bytes!("../data/libiconv.tbd")),
-    ("libobjc", include_bytes!("../data/libobjc.tbd")),
+macro_rules! darwin_stubs {
+    ($($name:literal)*) => {
+        &[$(($name, include_bytes!(concat!("../data/", $name, ".tbd")))),*]
+    };
+}
+// scripts/update-macos-stubs.py writes these and checks this list.
+static DARWIN_STUBS: &[(&str, &[u8])] = darwin_stubs![
+    "AVFoundation" "AppKit" "ApplicationServices" "AudioToolbox" "Carbon" "Cocoa"
+    "CoreAudio" "CoreFoundation" "CoreGraphics" "CoreMedia" "CoreServices" "CoreText"
+    "CoreVideo" "DiskArbitration" "Foundation" "IOKit" "ImageIO" "Metal" "MetalKit"
+    "OpenDirectory" "OpenGL" "QuartzCore" "Security" "SystemConfiguration"
+    "UniformTypeIdentifiers" "Vision" "WebKit"
+    "libarchive" "libbz2" "libcurl" "libedit" "libexpat" "libexslt" "libffi" "libform"
+    "libiconv" "liblzma" "libmenu" "libncurses" "libobjc" "libpam" "libpanel" "libpcap"
+    "libresolv" "libsqlite3" "libutil" "libxml2" "libxslt" "libz"
+];
+/// More `usr/lib` names for the stubs above, as in the Open SDK.
+static DARWIN_LIB_ALIASES: &[(&str, &str)] = &[
+    ("libcurses", "libncurses"),
+    ("libedit.2", "libedit"),
+    ("libedit.3.0", "libedit"),
+    ("libreadline", "libedit"),
+    ("libtermcap", "libncurses"),
 ];
 static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");
 pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
@@ -285,7 +283,14 @@ fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersio
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
     fs::write(lib.join("libSystem.tbd"), tbd)?;
-    for alias in ["libc", "libm", "libpthread", "libdl", "libresolv"] {
+    for alias in [
+        "libc",
+        "libm",
+        "libpthread",
+        "libdl",
+        "libinfo",
+        "librpcsvc",
+    ] {
         fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
     let additions: BTreeMap<&str, BTreeMap<&str, &str>> = serde_json::from_slice(DARWIN_ADDITIONS)?;
@@ -303,24 +308,44 @@ fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersio
             out.join(format!("System/Library/Frameworks/{name}.framework"))
         };
         fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{name}.tbd"));
+        let mut stub = std::str::from_utf8(data)?.to_owned();
         if let Some(symbols) = additions.get(name) {
-            // The generator puts shared exports first, before any architecture-specific group.
-            let (head, tail) = std::str::from_utf8(data)?
-                .split_once("symbols: [ ")
-                .context("missing shared exports")?;
-            let mut stub = format!("{head}symbols: [ ");
-            for (symbol, since) in symbols {
-                if minimum >= since.parse::<MacosVersion>()? {
-                    stub.push_str(symbol);
-                    stub.push_str(", ");
+            let mut since = Vec::new();
+            for (&symbol, version) in symbols {
+                if minimum >= version.parse::<MacosVersion>()? {
+                    since.push(symbol);
                 }
             }
-            stub.push_str(tail);
-            fs::write(path, stub)?;
-        } else {
-            fs::write(path, data)?;
+            if !since.is_empty() {
+                let targets = stub
+                    .lines()
+                    .find_map(|line| line.strip_prefix("targets:"))
+                    .context("missing targets")?
+                    .trim()
+                    .to_owned();
+                let block = format!(
+                    "\nexports:\n  - targets: {targets}\n    symbols: [ {} ]\n",
+                    since.join(", ")
+                );
+                anyhow::ensure!(stub.contains("\nexports:\n"), "{name}.tbd has no exports");
+                stub = stub.replacen("\nexports:\n", &block, 1);
+            }
         }
+        fs::write(dir.join(format!("{name}.tbd")), &stub)?;
+        // rust-lld finds a re-exported library, such as Cocoa's AppKit, at its
+        // install name with a .tbd extension under the SDK.
+        let install = stub
+            .lines()
+            .find_map(|line| line.strip_prefix("install-name:"))
+            .with_context(|| format!("{name}.tbd has no install-name"))?;
+        let mut path = out.join(install.trim().trim_matches('\'').trim_start_matches('/'));
+        path.set_extension("tbd");
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, &stub)?;
+    }
+    for &(alias, name) in DARWIN_LIB_ALIASES {
+        let &(_, data) = DARWIN_STUBS.iter().find(|&&(n, _)| n == name).unwrap();
+        fs::write(lib.join(format!("{alias}.tbd")), data)?;
     }
     fs::write(out.join("SDKSettings.json"), settings)?;
     Ok(())
