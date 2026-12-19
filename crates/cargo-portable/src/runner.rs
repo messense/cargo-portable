@@ -1,10 +1,9 @@
 //! Supply a target runner to Cargo, which owns executable selection and argv.
 
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use cross_sysroot::{Libc, Target, glibc, musl};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,17 +50,8 @@ impl Runner {
         Ok(Self { program, runtime })
     }
 
-    pub(super) fn apply(
-        self,
-        cargo: &mut Command,
-        target: &Target,
-        args: &[OsString],
-    ) -> Result<()> {
+    pub(super) fn apply(self, cargo: &mut Command, target: &Target) -> Result<()> {
         let triple = &target.triple;
-        let config = cargo_config2::Config::load()?;
-        if config.runner(triple.as_str())?.is_some() || config_runner(&config, args, triple)? {
-            return Ok(());
-        }
         if let Some(root) = self.runtime {
             let root = std::path::absolute(root)?;
             let interpreter = match target.libc {
@@ -87,43 +77,6 @@ impl Runner {
         cargo.env(format!("CARGO_TARGET_{key}_RUNNER"), self.program);
         Ok(())
     }
-}
-
-// cargo-config2 reads Cargo's environment and discovered files, but not
-// --config. Only runners matching this target take precedence over --runner.
-fn config_runner(config: &cargo_config2::Config, args: &[OsString], triple: &str) -> Result<bool> {
-    let mut predicates = Vec::new();
-    for value in super::cargo_configs(args) {
-        for (key, target) in super::read_config(value)?.target {
-            if target.runner.is_none() {
-                continue;
-            }
-            if key == triple {
-                return Ok(true);
-            }
-            if key.starts_with("cfg(") {
-                predicates.push(key.parse::<cargo_platform::Platform>()?);
-            }
-        }
-    }
-    if predicates.is_empty() {
-        return Ok(false);
-    }
-    let out = Command::from(config.rustc())
-        .args(["--print=cfg", "--target", triple])
-        .output()
-        .context("failed to query runner target cfg")?;
-    if !out.status.success() {
-        bail!(
-            "rustc --print=cfg failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    let cfg = String::from_utf8(out.stdout)?
-        .lines()
-        .map(str::parse)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(predicates.iter().any(|p| p.matches(triple, &cfg)))
 }
 
 #[cfg(test)]

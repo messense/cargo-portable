@@ -96,7 +96,24 @@ fn install_rebuilds_for_stricter_pin_without_force() {
         "[package]\nname='pin-test'\nversion='1.0.0'\n",
     )
     .unwrap();
-    fs::write(package.join("src/main.rs"), "fn main() {}").unwrap();
+    // Non-path installs read Cargo home, not the caller's project flags.
+    fs::create_dir(project.0.join(".cargo")).unwrap();
+    fs::create_dir(project.0.join("home")).unwrap();
+    fs::write(
+        project.0.join(".cargo/config.toml"),
+        "[build]\nrustflags=['--cfg','local_project']",
+    )
+    .unwrap();
+    fs::write(
+        project.0.join("home/config.toml"),
+        "[build]\nrustflags=['--cfg','cargo_home']",
+    )
+    .unwrap();
+    fs::write(
+        package.join("src/main.rs"),
+        "const _: () = assert!(cfg!(cargo_home) && !cfg!(local_project)); fn main() {}",
+    )
+    .unwrap();
     for args in [
         ["init", "-q"].as_slice(),
         &["add", "."],
@@ -130,6 +147,8 @@ fn install_rebuilds_for_stricter_pin_without_force() {
                 target,
             ])
             .env("CARGO_HOME", project.0.join("home"))
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .output()
             .unwrap();
         assert!(

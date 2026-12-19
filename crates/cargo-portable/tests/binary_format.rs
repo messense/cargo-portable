@@ -55,7 +55,8 @@ fn offline_config_applies_before_header_downloads() {
     let tmp = TempDir::new("offline-config");
     let dir = tmp.path();
     fs::create_dir(dir.join(".cargo")).unwrap();
-    fs::write(dir.join(".cargo/config.toml"), "[net]\noffline = true\n").unwrap();
+    fs::write(dir.join(".cargo/config.toml"), "include=['policy.toml']\n").unwrap();
+    fs::write(dir.join(".cargo/policy.toml"), "[net]\noffline = true\n").unwrap();
     let command = || {
         let mut cmd = Command::new(cargo_portable_bin());
         cmd.current_dir(dir)
@@ -1831,8 +1832,9 @@ fn doctests_use_the_pinned_linker_and_invocation_config() {
     fs::create_dir(dir.join(".cargo")).unwrap();
     fs::create_dir_all(dir.join("nested/.cargo")).unwrap();
     fs::create_dir(dir.join("nested/src")).unwrap();
+    fs::write(dir.join(".cargo/config.toml"), "include=['release.toml']\n").unwrap();
     fs::write(
-        dir.join(".cargo/config.toml"),
+        dir.join(".cargo/release.toml"),
         "[build]\nrustflags=['--cfg','production']\nrustdocflags=['--cfg','docs_enabled']\n",
     )
     .unwrap();
@@ -1848,7 +1850,7 @@ fn doctests_use_the_pinned_linker_and_invocation_config() {
     .unwrap();
     fs::write(dir.join("nested/src/lib.rs"), r#"
 #![allow(unexpected_cfgs)]
-#[cfg(all(not(doc), any(not(production), preview)))]
+#[cfg(all(not(doc), any(not(production), not(from_cli), not(from_env), preview)))]
 compile_error!("wrong config");
 #[cfg(all(doc, not(docs_enabled)))]
 compile_error!("lost rustdoc flags");
@@ -1866,6 +1868,8 @@ pub fn example() {}
             "--target",
             spec,
             "--doc",
+            "--config",
+            "build.rustflags=['--cfg','from_cli']",
             "--manifest-path",
             "nested/Cargo.toml",
         ])
@@ -1873,12 +1877,65 @@ pub fn example() {}
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTDOCFLAGS")
         .env_remove("CARGO_ENCODED_RUSTDOCFLAGS")
+        .env("CARGO_BUILD_RUSTFLAGS", "--cfg from_env")
         .env("SAVE_TEST", &saved)
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let (ok, stdout, stderr) = audit(spec, &saved);
     assert!(ok, "{stdout}{stderr}");
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+fn host_build_scripts_keep_the_host_linker() {
+    // gettid is available to modern hosts, but not in the 2.17 sysroot.
+    let glibc = Command::new("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output()
+        .unwrap();
+    if String::from_utf8_lossy(&glibc.stdout).trim() < "glibc 2.30" {
+        return;
+    }
+    let tmp = TempDir::new("host-linker");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='host-linker'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+    fs::write(
+        dir.join("build.rs"),
+        r#"
+        unsafe extern "C" { fn gettid() -> i32; }
+        fn main() {
+            assert!(unsafe { gettid() } > 0);
+        }
+    "#,
+    )
+    .unwrap();
+    let arm = "aarch64-unknown-linux-gnu";
+    for args in [
+        &["build", "--config", "net.offline=true"][..],
+        &["test", "--no-run", "--target", arm],
+    ] {
+        if args.contains(&arm) && !target_installed(arm) {
+            continue;
+        }
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(dir)
+            .args(args)
+            .args(["--target", "x86_64-unknown-linux-gnu.2.17"])
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTDOCFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTDOCFLAGS")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
 }
 
 #[test]

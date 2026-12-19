@@ -13,6 +13,7 @@ use cross_sysroot::clang::Clang;
 
 mod audit_elf;
 mod build;
+mod config;
 mod discovery;
 mod ios;
 mod runner;
@@ -368,14 +369,15 @@ fn real_main() -> Result<ExitCode> {
         args.remove(i);
     }
     let action = parse_cli(args)?;
+    let config = match &action {
+        CliAction::Cargo(args) => config::Config::load(&args.subcommand, &args.rest)?,
+        _ if native && offline_flag.is_none() => config::Config::load("", &[])?,
+        _ => config::Config::default(),
+    };
     let offline = if offline_flag.is_some() {
         Some(true)
-    } else if let CliAction::Cargo(args) = &action {
-        configured_offline(&args.rest)?
-    } else if native {
-        configured_offline(&[])?
     } else {
-        None
+        config.offline()
     };
     if let Some(offline) = offline {
         // SAFETY: startup is still single-threaded. Cargo metadata, build
@@ -476,7 +478,7 @@ fn real_main() -> Result<ExitCode> {
             rest,
             user_message_format,
         } => target.build(build, &rest, user_message_format.as_deref()),
-        CliAction::Cargo(args) => run_cargo(args),
+        CliAction::Cargo(args) => run_cargo(args, &config),
     }
 }
 
@@ -1268,33 +1270,6 @@ fn cargo_configs(args: &[OsString]) -> impl Iterator<Item = &OsStr> {
     })
 }
 
-fn read_config(value: &OsStr) -> Result<cargo_config2::de::Config> {
-    if Path::new(value).is_file() {
-        Ok(cargo_config2::de::Config::load_file(value)?)
-    } else {
-        Ok(toml::from_str(
-            value.to_str().context("non-UTF-8 --config")?,
-        )?)
-    }
-}
-
-// Cargo applies command-line overrides last, above the environment and files.
-fn configured_offline(args: &[OsString]) -> Result<Option<bool>> {
-    let mut override_value = None;
-    for value in cargo_configs(args) {
-        if let Some(setting) = read_config(value)?.net.offline {
-            override_value = Some(setting.val);
-        }
-    }
-    if override_value.is_some() || std::env::var_os("CARGO_NET_OFFLINE").is_some() {
-        return Ok(override_value);
-    }
-    Ok(cargo_config2::de::Config::load()?
-        .net
-        .offline
-        .map(|v| v.val))
-}
-
 /// The value of a cargo flag such as `--target-dir`, in either form, before
 /// any `--`.
 fn cargo_flag_value<'a>(args: &'a [OsString], flag: &str) -> Option<&'a OsStr> {
@@ -1806,7 +1781,7 @@ fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> 
     Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
 }
 
-fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
+fn run_cargo(args: CargoArgs, config: &config::Config) -> Result<ExitCode> {
     let CargoArgs {
         build,
         subcommand,
@@ -1831,10 +1806,12 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
         let option = if build.audit { "--audit" } else { UNIVERSAL2 };
         capture_artifacts(&mut c, user_message_format.as_deref(), option)?;
     }
-    if let Some(runner) = runner {
-        runner.apply(&mut c, &targets[0], &rest)?;
-    }
     let (tc, clang) = Setup::detect(&targets)?;
+    if let Some(runner) = runner
+        && !config.has_runner(&tc.rustc, &targets[0].triple)?
+    {
+        runner.apply(&mut c, &targets[0])?;
+    }
     let (root, workspace) = if cmd == "install" {
         (install_wrapper_root(&tc, clang.as_ref(), &rest)?, None)
     } else {
@@ -1881,7 +1858,7 @@ fn run_cargo(args: CargoArgs) -> Result<ExitCode> {
     linker_in_rustflags(
         &tc,
         &targets,
-        &rest,
+        config,
         matches!(cmd, "test" | "t"),
         &mut s.env,
     )?;
@@ -1982,37 +1959,23 @@ fn external_words(rest: &[OsString]) -> usize {
 /// and reruns every build script. With `--target`, rustflags reach only
 /// target artifacts and key their build script OUT_DIRs. This also keeps
 /// CMake from reconfiguring a previous compiler's build tree and losing
-/// its cross settings. Keep the linker variable when cargo-config2 can't
-/// see CLI overrides, or global rustflags would mask per-target flags.
+/// its cross settings. Global flags mask per-target flags in multi builds.
 fn linker_in_rustflags(
     tc: &Toolchain,
     targets: &[Target],
-    rest: &[OsString],
+    config: &config::Config,
     test: bool,
     env: &mut Vec<(String, String)>,
 ) -> Result<()> {
     let multi = targets.len() > 1;
-    let user_config = cargo_configs(rest).next().is_some();
-    if user_config
-        || multi
-            && (test
-                || std::env::var_os("RUSTFLAGS").is_some()
-                || std::env::var_os("CARGO_ENCODED_RUSTFLAGS").is_some())
+    if multi
+        && (std::env::var_os("RUSTFLAGS").is_some()
+            || std::env::var_os("CARGO_ENCODED_RUSTFLAGS").is_some()
+            || test
+                && (std::env::var_os("RUSTDOCFLAGS").is_some()
+                    || std::env::var_os("CARGO_ENCODED_RUSTDOCFLAGS").is_some()))
     {
         return Ok(());
-    }
-    // --manifest-path never changes where Cargo discovers configuration.
-    let dir = std::env::current_dir()?;
-    let options = || cargo_config2::ResolveOptions::default().host_triple(tc.host.clone());
-    let mut config = cargo_config2::Config::load_with_options(&dir, options())
-        .context("failed to read the cargo config")?;
-    // Cargo appends target env flags to target config but drops build.rustflags.
-    // Resolve without that fallback to tell which targets need it copied.
-    let mut build_flags = cargo_config2::Flags::default();
-    if multi && let Some(flags) = config.build.rustflags.take() {
-        build_flags = flags;
-        let vars = std::env::vars_os().chain([("CARGO_BUILD_RUSTFLAGS".into(), OsString::new())]);
-        config = cargo_config2::Config::load_with_options(dir, options().env(vars))?;
     }
     for t in targets {
         let prefix = format!(
@@ -2028,45 +1991,44 @@ fn linker_in_rustflags(
         let Some((name, linker)) = env.iter_mut().find(|(k, _)| *k == key) else {
             continue;
         };
-        let user = config.rustflags(t.triple.as_str())?.unwrap_or_default();
+        let cfgs = config.matching_cfgs(&tc.rustc, &t.triple, &["rustflags", "rustdocflags"])?;
+        let Some(user) = config.user_flags(&t.triple, &cfgs, &prefix, "rustflags", multi) else {
+            continue;
+        };
         let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
         flags.flags.extend(sysroot);
-        if !multi {
-            // Doctests link through rustdoc, which doesn't read RUSTFLAGS.
+        // Doctests link through rustdoc, which doesn't read RUSTFLAGS.
+        let doc = if test {
+            let Some(user) = config.user_flags(&t.triple, &cfgs, &prefix, "rustdocflags", multi)
+            else {
+                continue;
+            };
             let mut doc = flags.clone();
-            flags.flags.extend(user.flags);
-            *name = "CARGO_ENCODED_RUSTFLAGS".into();
-            *linker = flags.encode()?;
-            if test {
-                doc.flags.extend(
-                    config
-                        .rustdocflags(t.triple.as_str())?
-                        .unwrap_or_default()
-                        .flags,
-                );
-                env.push(("CARGO_ENCODED_RUSTDOCFLAGS".into(), doc.encode()?));
-            }
-            continue;
-        }
-        // A linker from target config would precede (and lose to) ours.
-        if user
-            .flags
-            .iter()
-            .any(|f| f.starts_with("-Clinker=") || f.starts_with("linker="))
-        {
-            continue;
-        }
-        if user.flags.is_empty() {
-            flags.flags.extend_from_slice(&build_flags.flags);
-        } else if let Ok(existing) = std::env::var(&target_key) {
-            flags
-                .flags
-                .extend(cargo_config2::Flags::from_space_separated(&existing).flags);
-        }
-        // Unlike encoded flags, target variables cannot quote paths with spaces.
-        if let Ok(value) = flags.encode_space_separated() {
+            doc.flags.extend(user.flags);
+            Some(doc)
+        } else {
+            None
+        };
+        flags.flags.extend(user.flags);
+        if multi {
+            // Unlike encoded flags, target variables cannot quote paths with spaces.
+            let Ok(value) = flags.encode_space_separated() else {
+                continue;
+            };
+            let Ok(doc) = doc.map(|d| d.encode_space_separated()).transpose() else {
+                continue;
+            };
             *name = target_key;
             *linker = value;
+            if let Some(doc) = doc {
+                env.push((format!("{prefix}_RUSTDOCFLAGS"), doc));
+            }
+        } else {
+            *name = "CARGO_ENCODED_RUSTFLAGS".into();
+            *linker = flags.encode()?;
+            if let Some(doc) = doc {
+                env.push(("CARGO_ENCODED_RUSTDOCFLAGS".into(), doc.encode()?));
+            }
         }
     }
     Ok(())
@@ -2946,7 +2908,7 @@ mod tests {
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
             "/wrap/cc".into(),
         )];
-        linker_in_rustflags(&tc, &[target], &[], false, &mut env).unwrap();
+        linker_in_rustflags(&tc, &[target], &config::Config::default(), false, &mut env).unwrap();
         assert!(
             !env.iter()
                 .any(|(k, _)| k == "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER")
@@ -2963,7 +2925,7 @@ mod tests {
             "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER".into(),
             "/cross/cc".into(),
         )];
-        linker_in_rustflags(&tc, &[cross], &[], true, &mut env).unwrap();
+        linker_in_rustflags(&tc, &[cross], &config::Config::default(), true, &mut env).unwrap();
         assert!(env.iter().any(|(k, v)| k == "CARGO_ENCODED_RUSTFLAGS" && v.starts_with("-Clinker=/cross/cc")));
         assert!(
             env.iter()
