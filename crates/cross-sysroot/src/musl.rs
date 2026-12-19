@@ -95,6 +95,9 @@ fn build_nonshared(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> 
         Ok(())
     };
     add("atomic", ATOMIC_RT)?;
+    if x86 || matches!(target.arch(), "x86_64" | "aarch64") {
+        add("long_double", include_str!("rt/long_double.rs"))?;
+    }
     if arm {
         add("eh_personality", glibc::ARM_EH_PERSONALITY)?;
     }

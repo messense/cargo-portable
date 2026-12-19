@@ -22,7 +22,9 @@ fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
             .output()
             .unwrap();
         assert!(output.status.success(), "{spec}: {output:?}");
-        if tc.host == target.triple {
+        // Static musl executables also run on the corresponding glibc host.
+        if tc.host == target.triple || tc.host.replace("-linux-gnu", "-linux-musl") == target.triple
+        {
             let status = Command::new(dir.join("check.exe")).status().unwrap();
             assert!(status.success(), "{spec}: {status}");
         }
@@ -108,6 +110,53 @@ int main(void) {
     y = b;
     if ((long long)x != a) return 2;
     return (unsigned long long)y != b;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn long_double_complex_and_integer_powers() {
+    check_c(
+        "complex-powi",
+        &[
+            "x86_64-unknown-linux-gnu.2.17",
+            "x86_64-unknown-linux-musl",
+            "i686-unknown-linux-gnu",
+            "i686-unknown-linux-musl",
+            "aarch64-unknown-linux-gnu",
+            "aarch64-unknown-linux-musl",
+            "powerpc64le-unknown-linux-gnu",
+            "loongarch64-unknown-linux-gnu",
+            "riscv64gc-unknown-linux-gnu",
+            "s390x-unknown-linux-gnu",
+        ],
+        r#"
+typedef long double real;
+typedef _Complex long double pair;
+// Clang can inline the finite fast path. Also exercise the helper directly.
+extern pair multiply(real, real, real, real)
+#if defined(__i386__) || defined(__x86_64__)
+    __asm__("__mulxc3");
+#else
+    __asm__("__multc3");
+#endif
+int main(void) {
+    volatile pair a = 9 + 7i, b = 7 + 9i;
+    pair product = a * b;
+    if (__real__ product != 0 || __imag__ product != 130) return 1;
+    product = multiply(2, 3, 5, 7);
+    if (__real__ product != -11 || __imag__ product != 29) return 2;
+    product = multiply(__builtin_infl(), __builtin_nanl(""), 1, 2);
+    if (__real__ product != __builtin_infl() || __imag__ product != __builtin_infl()) return 3;
+    product = multiply(1 + 0x1p-60L, 1, 1, 1);
+    if (__real__ product != 0x1p-60L) return 7;
+    volatile int n = 7, zero = 0, min = -2147483647 - 1;
+    if (__builtin_powil(9, n) != 4782969) return 4;
+    if (__builtin_powil(-2, -n) != -0.0078125L) return 5;
+    if (__builtin_powil(0, zero) != 1) return 6;
+    return __builtin_powil(-1, min) != 1;
 }
 "#,
         &[],
