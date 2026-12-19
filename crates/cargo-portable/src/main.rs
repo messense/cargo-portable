@@ -1856,13 +1856,7 @@ fn run_cargo(args: CargoArgs, config: &config::Config) -> Result<ExitCode> {
         }
         None => {}
     }
-    linker_in_rustflags(
-        &tc,
-        &targets,
-        config,
-        matches!(cmd, "test" | "t"),
-        &mut s.env,
-    )?;
+    linker_in_rustflags(&tc, &targets, config, cmd, &mut s.env)?;
 
     // A subcommand cargo installs, such as `nextest run`, takes `--target`
     // only after its own subcommand words.
@@ -1965,9 +1959,10 @@ fn linker_in_rustflags(
     tc: &Toolchain,
     targets: &[Target],
     config: &config::Config,
-    test: bool,
+    cmd: &str,
     env: &mut Vec<(String, String)>,
 ) -> Result<()> {
+    let test = matches!(cmd, "test" | "t");
     let multi = targets.len() > 1;
     if multi
         && (std::env::var_os("RUSTFLAGS").is_some()
@@ -1997,19 +1992,30 @@ fn linker_in_rustflags(
             continue;
         };
         let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
-        flags.flags.extend(sysroot);
-        // Doctests link through rustdoc, which doesn't read RUSTFLAGS.
-        let doc = if test {
+        // Rustdoc doesn't read RUSTFLAGS. Doctests need the linker too.
+        let doc = if test || (cmd == "doc" && sysroot.is_some()) {
             let Some(user) = config.user_flags(&t.triple, &cfgs, &prefix, "rustdocflags", multi)
             else {
                 continue;
             };
-            let mut doc = flags.clone();
+            let mut doc = if test {
+                flags.clone()
+            } else {
+                cargo_config2::Flags::default()
+            };
+            if !user
+                .flags
+                .iter()
+                .any(|f| f == "--sysroot" || f.starts_with("--sysroot="))
+            {
+                doc.flags.extend(sysroot.clone());
+            }
             doc.flags.extend(user.flags);
             Some(doc)
         } else {
             None
         };
+        flags.flags.extend(sysroot);
         flags.flags.extend(user.flags);
         if multi {
             // Unlike encoded flags, target variables cannot quote paths with spaces.
@@ -2931,7 +2937,14 @@ mod tests {
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER".into(),
             "/wrap/cc".into(),
         )];
-        linker_in_rustflags(&tc, &[target], &config::Config::default(), false, &mut env).unwrap();
+        linker_in_rustflags(
+            &tc,
+            &[target],
+            &config::Config::default(),
+            "build",
+            &mut env,
+        )
+        .unwrap();
         assert!(
             !env.iter()
                 .any(|(k, _)| k == "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER")
@@ -2948,7 +2961,7 @@ mod tests {
             "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER".into(),
             "/cross/cc".into(),
         )];
-        linker_in_rustflags(&tc, &[cross], &config::Config::default(), true, &mut env).unwrap();
+        linker_in_rustflags(&tc, &[cross], &config::Config::default(), "test", &mut env).unwrap();
         assert!(env.iter().any(|(k, v)| k == "CARGO_ENCODED_RUSTFLAGS" && v.starts_with("-Clinker=/cross/cc")));
         assert!(
             env.iter()

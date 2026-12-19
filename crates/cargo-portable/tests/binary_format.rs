@@ -845,6 +845,35 @@ fn unquote_sh_value(raw: &str) -> String {
 }
 
 #[test]
+#[ignore = "requires nightly with rust-src"]
+fn source_std_doc_preserves_rustdocflags() {
+    let dir = TempDir::new("source-doc");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\n[package]\nname='manual'\nversion='0.1.0'\nedition='2021'\n[lib]\npath='lib.rs'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("lib.rs"),
+        "#[cfg(not(docs_enabled))] compile_error!(\"lost rustdoc flags\");\npub fn name() -> String { String::new() }",
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(dir.path())
+        .args([
+            "doc",
+            "--no-deps",
+            "--target",
+            "riscv32gc-unknown-linux-gnu",
+        ])
+        .env_remove("CARGO_ENCODED_RUSTDOCFLAGS")
+        .env("RUSTDOCFLAGS", "--cfg docs_enabled")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
 #[ignore = "requires nightly with rust-src, clang, make and network access for musl"]
 fn linux_source_std_abis() {
     use cargo_portable::{Target, audit::Audit};
