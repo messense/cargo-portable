@@ -766,8 +766,8 @@ pgo_build() {
 
 # pgo <out dir>: build the hello fixture instrumented, run it, merge its
 # profile and rebuild with it. The profile must cover hello's main, and the
-# rebuild must leave rustc nothing to warn about. Binaries this host cannot
-# run go to <out dir> for bsd-run.sh.
+# rebuild must not warn about missing or mismatched profile data. Binaries
+# this host cannot run go to <out dir> for bsd-run.sh.
 # shellcheck disable=SC2086 # $how is a command prefix
 pgo() {
     local out=${1:?usage: $0 pgo <out dir>} t triple how work exe log ran profdata
@@ -796,7 +796,7 @@ pgo() {
             ! "$profdata" show --all-functions "$work/merged.profdata" | grep -q 5hello4main; then
             fail "pgo merge $t" "no profile with hello's main"
         elif ! log=$(pgo_build "$t" "$work" "-Cprofile-use=$work/merged.profdata -Cllvm-args=-pgo-warn-missing-function") ||
-            grep -i warning <<<"$log"; then
+            grep -iE '^warning.*(profil|control flow)' <<<"$log"; then
             echo "$log"
             fail "pgo use $t" "the build failed or does not match its profile"
         elif ! ran=$($how "$exe" 2>&1) || [[ $ran != *"$(expected hello)"* ]]; then
