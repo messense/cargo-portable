@@ -236,7 +236,7 @@ def update_licenses(path: Path, zig_version: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def update_ci_yml(path: Path, zig_version: str, pack_version: str) -> None:
+def update_ci_yml(path: Path, zig_version: str) -> None:
     if not path.is_file():
         return
     text = path.read_text(encoding="utf-8")
@@ -247,13 +247,6 @@ def update_ci_yml(path: Path, zig_version: str, pack_version: str) -> None:
         rf"\g<1>{zig_version}",
         text,
         "ZIG_VERSION in ci.yml",
-        flags=re.M,
-    )
-    text = _sub_once(
-        r"^(\s+PACK_VERSION:\s+)\S+$",
-        rf'\g<1>"{pack_version}"',
-        text,
-        "PACK_VERSION in ci.yml",
         flags=re.M,
     )
     path.write_text(text, encoding="utf-8")
@@ -320,7 +313,7 @@ def apply_update(
         parts,
     )
     update_licenses(root / "crates/cross-sysroot/data/LICENSES", version)
-    update_ci_yml(root / ".github/workflows/ci.yml", version, pack_version)
+    update_ci_yml(root / ".github/workflows/ci.yml", version)
 
     return {
         **status,
@@ -462,7 +455,7 @@ class CheckZigUpdateTests(unittest.TestCase):
                     tmp_root / "crates/cross-sysroot/src/data.rs", new_ver, new_pack, parts
                 )
                 update_licenses(tmp_root / "crates/cross-sysroot/data/LICENSES", new_ver)
-                update_ci_yml(tmp_root / ".github/workflows/ci.yml", new_ver, new_pack)
+                update_ci_yml(tmp_root / ".github/workflows/ci.yml", new_ver)
 
             # Verify build-header-pack.py UPSTREAM_SHA256 parses cleanly and has new_ver.
             bhp_text = (tmp_root / "scripts/build-header-pack.py").read_text(encoding="utf-8")
@@ -504,7 +497,6 @@ class CheckZigUpdateTests(unittest.TestCase):
 
             ci_text = (tmp_root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
             self.assertIn(f"  ZIG_VERSION: {new_ver}\n", ci_text)
-            self.assertIn(f'  PACK_VERSION: "{new_pack}"\n', ci_text)
 
     def test_build_header_pack_mirror_urls_and_checksum_fallback(self):
         spec = importlib.util.spec_from_file_location(

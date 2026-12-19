@@ -393,8 +393,12 @@ verifying each upstream Zig tarball and `libcxx.zig` against
 Each part is published on GitHub Releases (`data-YYYYMMDD`) and checked against
 the sha256 pins in
 [`crates/cross-sysroot/src/data.rs`](crates/cross-sysroot/src/data.rs).
-GitHub releases enable `embedded-headers` and use `scripts/download-headers.py`
-to verify and stage the Linux and Darwin tarballs before compilation. Neither
+Pull requests build and verify the pack on Ubuntu 24.04 before running workspace
+tests and packaging binaries. The Release workflow stages the PR's Linux and
+Darwin tarballs with `scripts/download-headers.py` and uses the local libc++
+sources for the cold C++ smoke test. Tag builds still fetch published assets,
+so publish the pack before merging a change to its pins. Both paths verify the
+Linux and Darwin hashes before compiling with `embedded-headers`. Neither
 archive is in the source crates. On first use, each embedded pack unpacks into
 the same cache entry as a verified download. Explicit local data and mirror
 settings take precedence. Other parts still download on demand.

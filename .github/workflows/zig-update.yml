@@ -36,14 +36,7 @@ jobs:
           set -euo pipefail
           status=$(python3 -I scripts/check-zig-update.py --check)
           echo "$status"
-          python3 -c '
-          import json, os, sys
-          data = json.loads(sys.argv[1])
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"update_available={str(data[\"update_available\"]).lower()}\n")
-              out.write(f"current_version={data[\"current_version\"]}\n")
-              out.write(f"latest_version={data[\"latest_version\"]}\n")
-          ' "$status"
+          jq -r '"update_available=\(.update_available)", "current_version=\(.current_version)", "latest_version=\(.latest_version)"' <<< "$status" >> "$GITHUB_OUTPUT"
 
       - name: Apply Zig update
         if: steps.check.outputs.update_available == 'true'
@@ -56,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           scripts/check-header-pack.sh dist
-          cargo test --workspace --locked
+          CARGO_PORTABLE_DATA="$PWD/dist" cargo test --workspace --locked
 
       - name: Open pull request
         if: steps.check.outputs.update_available == 'true'
@@ -97,7 +90,7 @@ jobs:
           - Pinned upstream \`zig\` and \`libcxx.zig\` SHA-256 digests in \`scripts/build-header-pack.py\`
           - Refreshed vendored ABI data and \`crates/cross-sysroot/data/LICENSES\` via \`scripts/update-data.sh\`
           - Updated \`ZIG_VERSION\`, \`PACK_VERSION\`, \`BASE_URL\`, and \`PARTS\` in \`crates/cross-sysroot/src/data.rs\`
-          - Synced \`ZIG_VERSION\` and \`PACK_VERSION\` in \`.github/workflows/ci.yml\`
+          - Synced \`ZIG_VERSION\` in \`.github/workflows/ci.yml\`
 
           ## Before merging
           1. Review the diff and verify all CI checks pass.

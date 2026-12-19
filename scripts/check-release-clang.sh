@@ -8,7 +8,7 @@ bin=$work/cargo-portable
 cmp crates/cross-sysroot/data/LICENSES "$work/LICENSES"
 cmp crates/cross-sysroot/src/rt/LICENSE.TXT "$work/LICENSE.TXT"
 "$bin" --licenses | cmp - <(cat "$work/LICENSES"; echo; cat "$work/LICENSE.TXT"; xz -dc "$CARGO_PORTABLE_RUST_NOTICES")
-unset CLANG RUSTC CARGO_PORTABLE_DATA CARGO_PORTABLE_CLANG_ARCHIVE
+unset CLANG RUSTC CARGO_PORTABLE_CLANG_ARCHIVE
 export CARGO_PORTABLE_CACHE_DIR="$work/cache"
 triple=x86_64-unknown-linux-gnu
 target=$triple.2.17
@@ -18,7 +18,11 @@ rustc -vV
 for pass in cold offline; do
     export CARGO_TARGET_DIR="$work/$pass"
     args=()
-    if [[ $pass == offline ]]; then args+=(--offline); fi
+    if [[ $pass == offline ]]; then
+        # PRs supply the unpublished libc++ sources only for the cold build.
+        unset CARGO_PORTABLE_DATA
+        args+=(--offline)
+    fi
     "$bin" build --locked --audit --target "$target" "${args[@]}" \
         --manifest-path tests/fixtures/cpptest/Cargo.toml
     compiler=$(sed -n 's/^clang=//p' "$CARGO_TARGET_DIR"/cargo-portable/"$target"/*/config)
