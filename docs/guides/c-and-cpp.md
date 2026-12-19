@@ -101,6 +101,8 @@ With `--native-prefix`, the target's `pkg-config` searches `lib/pkgconfig`, `lib
 - **bindgen**: build commands automatically export `BINDGEN_EXTRA_CLANG_ARGS_<target>` for cross targets and for glibc or musl on the host triple when `Cargo.lock` lists `bindgen`, the lockfile is missing, or you pass `--features`, `-F`, or `--all-features`. Override this automatic detection with `CARGO_PORTABLE_BINDGEN=1` (always export) or `CARGO_PORTABLE_BINDGEN=0` (never export). For `cargo portable env`, pass `--bindgen`.
 - **Autotools**: for projects that run `configure --host=$TARGET`, cross builds and `cargo portable env` (except MSVC and WASI) prepend target-prefixed tools such as `aarch64-unknown-linux-gnu-gcc` to `PATH`. Those wrappers use `cargo-portable`'s pinned sysroot instead of any pre-installed cross toolchain, while unprefixed commands such as `gcc` still target the host.
 
+For example, when building jemalloc for macOS from Linux, `configure` finds `aarch64-apple-darwin-nm` or `x86_64-apple-darwin-nm` and can read Mach-O symbols without installing LLVM tools. You still need a [full macOS SDK](macos.md) for the headers. Build scripts can use `NM_<target>` (replace hyphens with underscores), and CMake toolchain files set `CMAKE_NM`. The wrappers use the same [symbol reader as `cargo portable nm`](../reference/cli.md#cargo-portable-nm). They do not replace the host's `nm`.
+
 ## Compiling C and C++ without Cargo
 
 `cargo portable cc` and `cargo portable c++` invoke the same driver, sysroot, headers, `libc++`, and `rust-lld` link step that Cargo builds use, for one `--target`:

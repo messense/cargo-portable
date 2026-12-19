@@ -13,7 +13,7 @@ The workspace has two crates:
   macOS `.tbd` SDK, MinGW import libraries), discovers `clang` / `zig`,
   loads target headers, and builds `libc++`/`libc++abi`.
 - [`crates/cargo-portable`](crates/cargo-portable): CLI (`cargo portable`)
-  and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`, `wasm-ld`),
+  and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`, `nm`, `wasm-ld`),
   plus universal2 Mach-O merging via `fat-macho` and `cargo portable audit`,
   which reads ELF symbol version requirements with `goblin`.
 
@@ -26,11 +26,11 @@ rebuild native objects even when both compilers use the same libc++ pack.
 Each directory contains:
 
 - Links to the `cargo-portable`
-  executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `wasm-ld`, `lld-link`,
+  executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `nm`, `wasm-ld`, `lld-link`,
   and `pkg-config`. Unix prefers symlinks. On filesystems that reject them,
   and on Windows, setup tries hard links and then copies.
 - For cross targets except MSVC and WASI, a `bin/` subdirectory containing
-  `<triple>-gcc`, `-cc`, `-g++`, `-c++`, `-ar` and `-ranlib` for Autoconf.
+  `<triple>-gcc`, `-cc`, `-g++`, `-c++`, `-ar`, `-ranlib` and `-nm` for Autoconf.
   Prepending this subdirectory to `PATH` makes target-prefixed tools use
   `cargo-portable`'s pinned sysroot instead of any pre-installed cross
   toolchain, while unprefixed host compilers such as `gcc` stay untouched.
@@ -115,7 +115,7 @@ only to target artifacts, so host artifacts stay cached. Cargo also gives
 each set of rustflags its own build script output directory, keeping CMake
 from reusing another compiler's configuration.
 
-### Driver translation (`cc`, `c++`, `ar`, `ranlib`)
+### Driver translation (`cc`, `c++`, `ar`, `ranlib`, `nm`)
 
 - **Compile-only invocations** (`-c`, `-E`, `-S`, `-M`, `-MM`, `-fsyntax-only`,
   `--version`, `-dumpmachine`, `-dumpversion`, `-print-*`, `-v` with no
@@ -171,6 +171,9 @@ from reusing another compiler's configuration.
 - **`ar` and `ranlib`** are implemented in pure Rust using
   `ar_archive_writer` and `object`, supporting `@rsp` files and rejecting
   non-basename extraction paths on `ar x`.
+- **`nm`** uses `object` to read ELF, Mach-O and COFF symbols directly,
+  including archive members. Autoconf can inspect foreign objects even
+  when the host's `nm` cannot read their format.
 
 ## Sysroot generation by platform
 

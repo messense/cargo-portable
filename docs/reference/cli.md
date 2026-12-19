@@ -36,6 +36,29 @@ Run [bundled Clang](../guides/c-and-cpp.md#bundled-clang) directly, without comp
 cargo portable clang [clang args]
 ```
 
+## `cargo portable nm`
+
+List symbols in ELF, Mach-O and COFF objects or static archives. The command detects the format from the file, so it needs no `--target`, SDK or external `nm`.
+
+Use `llvm-nm` for LLVM bitcode. `cargo portable nm` exits with an error if it encounters bitcode, including inside an archive.
+
+```sh
+cargo portable nm -g --defined-only libexample.a
+cargo portable nm -u example.o
+```
+
+By default, symbols are sorted by name. Each line shows the hexadecimal value, type letter and original symbol name, including any platform prefix. Undefined symbols have no value. For Mach-O, `-u` alone prints names only.
+
+| Option | Effect |
+| --- | --- |
+| `-a` | Include debug and section symbols. |
+| `-g` | Show only external symbols. |
+| `-u`, `--undefined-only` | Show only undefined symbols. |
+| `--defined-only` | Show only definitions. |
+| `-n`, `-p` | Sort by address or preserve symbol table order, respectively. |
+| `-A` | Prefix each line with the file and, for archives, member name. |
+| `-P` | Print `name type value size` with hexadecimal numbers. |
+
 ## `cargo portable targets`
 
 List supported Rust-to-clang target mappings and whether the active Rust toolchain has each target's standard library installed.

@@ -1,5 +1,5 @@
 //! Per-target wrapper directories. Each holds links to this executable named
-//! `cc`, `c++`, `ar` and `ranlib`, plus a `config` file that tells the driver
+//! `cc`, `c++`, `ar`, `ranlib` and `nm`, plus a `config` file that tells the driver
 //! which target it serves, so the wrappers work from plain cargo, CI scripts
 //! and maturin without any environment of their own.
 
@@ -220,6 +220,7 @@ pub(crate) const PREFIXED_TOOLS: &[(&str, Tool)] = &[
     ("c++", Tool::Cxx),
     ("ar", Tool::Ar),
     ("ranlib", Tool::Ranlib),
+    ("nm", Tool::Nm),
 ];
 
 /// Keep these names separate so PATH never exposes the unprefixed compilers.

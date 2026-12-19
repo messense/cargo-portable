@@ -12,6 +12,10 @@ use cross_sysroot::{Libc, ar};
 
 use crate::wrapper::Config;
 
+pub(crate) fn is_bitcode(data: &[u8]) -> bool {
+    data.starts_with(b"BC\xc0\xde") || data.starts_with(b"\xde\xc0\x17\x0b")
+}
+
 fn kind(config: &Config) -> ar::Kind {
     match config.target.libc {
         Libc::Darwin => ar::Kind::Darwin,

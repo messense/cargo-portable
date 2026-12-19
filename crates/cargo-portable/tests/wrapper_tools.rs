@@ -68,6 +68,62 @@ fn make_tools_avoid_spaces_in_project_path() {
 }
 
 #[test]
+fn cross_nm_is_target_scoped_and_available_to_autoconf() {
+    let target = "x86_64-apple-darwin";
+    let project = Project::new(target);
+    let env = exports(&mut project.env(target));
+    let nm = env
+        .lines()
+        .find_map(|s| s.strip_prefix("export NM_x86_64_apple_darwin="))
+        .unwrap();
+    assert!(!env.contains("export NM="));
+    let bin = Path::new(nm).parent().unwrap().join("bin");
+    assert!(!bin.join("nm").exists());
+    let version = exports(
+        Command::new(format!("{target}-nm"))
+            .env("PATH", &bin)
+            .arg("--version"),
+    );
+    assert_eq!(version, exports(Command::new(nm).arg("--version")));
+    assert!(version.starts_with("cargo-portable nm "));
+    let keys = [
+        "NM_x86_64-apple-darwin",
+        "NM_x86_64_apple_darwin",
+        "TARGET_NM",
+        "NM",
+    ];
+    for key in keys {
+        assert!(!exports(project.env(target).env(key, "custom")).contains("export NM_"));
+    }
+    if Command::new("cmake").arg("--version").output().is_err() {
+        return;
+    }
+    let script = project.0.join("check.cmake");
+    fs::write(
+        &script,
+        "include(\"${toolchain}\")\nmessage(STATUS \"nm=${CMAKE_NM}\")\n",
+    )
+    .unwrap();
+    let toolchain = bin.parent().unwrap().join("toolchain.cmake");
+    for i in 0..keys.len() {
+        let mut cmd = Command::new("cmake");
+        cmd.arg(format!("-Dtoolchain={}", toolchain.display()))
+            .arg("-P")
+            .arg(&script);
+        for key in &keys[..i] {
+            cmd.env_remove(key);
+        }
+        for key in &keys[i..] {
+            cmd.env(key, format!("/custom/{key}"));
+        }
+        assert_eq!(
+            exports(&mut cmd).trim(),
+            format!("-- nm=/custom/{}", keys[i])
+        );
+    }
+}
+
+#[test]
 fn cross_strip_is_next_to_cc_only_without_user_overrides() {
     let target = "aarch64-apple-darwin";
     let project = Project::new(target);

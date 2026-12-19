@@ -172,7 +172,7 @@ impl Builder {
     }
 
     fn member(&mut self, name: String, data: Vec<u8>) -> Result<()> {
-        if data.starts_with(b"BC\xc0\xde") || data.starts_with(b"\xde\xc0\x17\x0b") {
+        if crate::archive::is_bitcode(&data) {
             bail!("{name}: install llvm-libtool-darwin for LLVM bitcode");
         }
         let file = object::File::parse(data.as_slice())

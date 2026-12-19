@@ -1,6 +1,6 @@
 //! `cargo portable`: cross-compile portable Rust binaries without Docker,
 //! `gcc`, or preinstalled cross-compiler sysroots. The same executable is the
-//! `cc`, `c++`, `ar`, and `ranlib` driver, chosen by the name it is invoked as.
+//! `cc`, `c++`, `ar`, `ranlib`, and `nm` driver, chosen by its invocation name.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
@@ -38,6 +38,7 @@ usage:
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> --target <target> [--native-prefix <dir>] [clang/gcc args]
   cargo portable clang [clang args] (with the embedded-clang feature)
+  cargo portable nm [options] <file>...
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
 
 Without --target, Cargo subcommands run without cross-compilation setup.
@@ -251,6 +252,7 @@ enum CliAction {
     },
     #[cfg(feature = "embedded-clang")]
     Clang(Vec<OsString>),
+    Nm(Vec<OsString>),
     Targets {
         json: bool,
     },
@@ -408,6 +410,7 @@ fn real_main() -> Result<ExitCode> {
                 Ok(cargo_portable::child_exit_code(status.code()))
             }
         }
+        CliAction::Nm(args) => cargo_portable::nm::run(args),
         CliAction::UsageError => {
             eprint!("{USAGE}");
             Ok(ExitCode::FAILURE)
@@ -535,6 +538,7 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         },
         "sysroot" | "doctor" | "prepare" => parse_target_args(&cmd, args),
         "audit" => parse_audit(args),
+        "nm" => Ok(CliAction::Nm(args)),
         "fetch-macos-sdk" => parse_fetch_macos_sdk(args),
         "fetch-msvc-sdk" => parse_fetch_msvc_sdk(args),
         "env" => parse_env(args),
@@ -579,6 +583,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         "prepare" => Ok(CliAction::Help(PREPARE_USAGE)),
         "cache" => Ok(CliAction::Help(CACHE_USAGE)),
         "audit" => Ok(CliAction::Help(AUDIT_USAGE)),
+        "nm" => Ok(CliAction::Nm(vec!["--help".into()])),
         "fetch-macos-sdk" => Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE)),
         "fetch-msvc-sdk" => Ok(CliAction::Help(FETCH_MSVC_SDK_USAGE)),
         "cc" | "c++" => Ok(CliAction::Help(CC_USAGE)),

@@ -1,5 +1,5 @@
 //! Library API for `cargo-portable`: prepare cross-compilation sysroots and
-//! wrapper executables (`cc`, `c++`, `ar`, `ranlib`), run them when invoked
+//! wrapper executables (`cc`, `c++`, `ar`, `ranlib`, `nm`), run them when invoked
 //! under those names, and merge universal2 macOS artifacts.
 
 mod archive;
@@ -12,6 +12,7 @@ mod libtool;
 mod link;
 pub mod macho;
 mod native_prefix;
+pub mod nm;
 pub mod pe;
 mod pkg_config;
 pub mod wrapper;
@@ -49,6 +50,7 @@ pub enum Tool {
     ClangCl,
     Ar,
     Ranlib,
+    Nm,
     WasmLd,
     /// `lld-link`, the linker rustc runs for `*-pc-windows-msvc`. rustc
     /// passes it link.exe-style arguments, as the name tells it to.
@@ -63,12 +65,13 @@ pub enum Tool {
 
 impl Tool {
     /// The tools in each target's wrapper directory.
-    pub const ALL: [Tool; 8] = [
+    pub const ALL: [Tool; 9] = [
         Tool::Cc,
         Tool::Cxx,
         Tool::ClangCl,
         Tool::Ar,
         Tool::Ranlib,
+        Tool::Nm,
         Tool::WasmLd,
         Tool::LldLink,
         Tool::PkgConfig,
@@ -81,6 +84,7 @@ impl Tool {
             Self::ClangCl => "clang-cl",
             Self::Ar => "ar",
             Self::Ranlib => "ranlib",
+            Self::Nm => "nm",
             Self::WasmLd => "wasm-ld",
             Self::LldLink => "lld-link",
             Self::PkgConfig => "pkg-config",
@@ -95,6 +99,7 @@ impl Tool {
             "clang-cl" => Some(Self::ClangCl),
             "ar" => Some(Self::Ar),
             "ranlib" => Some(Self::Ranlib),
+            "nm" => Some(Self::Nm),
             "wasm-ld" => Some(Self::WasmLd),
             "lld-link" => Some(Self::LldLink),
             "pkg-config" => Some(Self::PkgConfig),
@@ -155,6 +160,7 @@ fn dispatch(
         Tool::ClangCl => cc::run_clang_cl(&config, args),
         Tool::Ar => archive::ar(&config, args),
         Tool::Ranlib => archive::ranlib(&config, args),
+        Tool::Nm => nm::run(args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),
         Tool::LldLink => cc::run_lld_link(&config, args),
         Tool::PkgConfig => pkg_config::run(&config, args),
@@ -215,7 +221,7 @@ pub fn resolve_native_prefix(p: &Path) -> Result<PathBuf> {
 }
 
 /// If the current process was invoked via one of the wrapper links (`cc`,
-/// `c++`, `ar`, `ranlib`), run that tool and return `Ok(Some(code))`.
+/// `c++`, `ar`, `ranlib`, `nm`), run that tool and return `Ok(Some(code))`.
 pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
     dispatch_argv0(false)
 }
@@ -581,6 +587,7 @@ impl Setup {
             write_cmake_toolchain(
                 &cmake,
                 t,
+                t.triple == tc.host,
                 &dir,
                 sysroot_root,
                 native_prefix.as_deref(),
@@ -631,6 +638,9 @@ impl Setup {
             env.push((format!("CXX_{lower}"), tool_path(cxx)));
             env.push((format!("AR_{lower}"), tool_path(Tool::Ar)));
             env.push((format!("RANLIB_{lower}"), tool_path(Tool::Ranlib)));
+            if t.libc != Libc::Wasi && !overridden("NM") {
+                env.push((format!("NM_{lower}"), tool_path(Tool::Nm)));
+            }
             // MSVC objects name Microsoft's C++ library themselves.
             if t.libc != Libc::Msvc && !android {
                 let lib = if config.libstdcxx.is_some() {
@@ -865,6 +875,7 @@ fn pkg_config_env_for_target(
 fn write_cmake_toolchain(
     path: &Path,
     target: &Target,
+    native: bool,
     dir: &Path,
     root: Option<&Path>,
     native_prefix: Option<&Path>,
@@ -932,6 +943,20 @@ fn write_cmake_toolchain(
         tool(Tool::Ranlib),
         root,
     );
+    if target.libc != Libc::Wasi {
+        let keys = target_env_keys("NM", target, native).join(" ");
+        text.push_str(&format!(
+            r#"foreach(_nm_key {keys})
+  if(DEFINED ENV{{${{_nm_key}}}})
+    set(CMAKE_NM "$ENV{{${{_nm_key}}}}" CACHE FILEPATH "Target nm")
+    break()
+  endif()
+endforeach()
+set(CMAKE_NM "{}" CACHE FILEPATH "Target nm")
+"#,
+            tool(Tool::Nm)
+        ));
+    }
     if let Some(prefix) = native_prefix {
         let prefix = cmake_path(prefix).replace('$', "\\$");
         text.push_str(&format!(
@@ -1157,7 +1182,7 @@ mod tests {
         for (spec, system, proc) in cases {
             let t = Target::parse(spec).unwrap();
             let tc = dir.join(format!("{spec}.cmake"));
-            write_cmake_toolchain(&tc, &t, &dir, Some(&dir), None, None).unwrap();
+            write_cmake_toolchain(&tc, &t, false, &dir, Some(&dir), None, None).unwrap();
             let text = std::fs::read_to_string(&tc).unwrap();
             assert!(
                 text.contains(&format!("set(CMAKE_SYSTEM_NAME {system})\n")),
