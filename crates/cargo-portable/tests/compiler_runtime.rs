@@ -207,6 +207,7 @@ fn long_double_complex_and_integer_powers() {
             "i686-unknown-linux-musl",
             "aarch64-unknown-linux-gnu",
             "aarch64-unknown-linux-musl",
+            "powerpc-unknown-linux-gnu.2.17",
             "powerpc64le-unknown-linux-gnu",
             "loongarch64-unknown-linux-gnu",
             "riscv64gc-unknown-linux-gnu",
