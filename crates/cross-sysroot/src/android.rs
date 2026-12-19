@@ -52,6 +52,17 @@ pub fn linker(target: &crate::Target) -> &'static str {
     }
 }
 
+/// Ask the NDK driver for its target-specific compiler-rt archive.
+pub fn ndk_builtins(clang: &crate::clang::Clang, target: &crate::Target) -> Result<PathBuf> {
+    let path = crate::toolchain::output(
+        clang
+            .command()
+            .arg(format!("--target={}", target.clang_triple()))
+            .arg("--print-libgcc-file-name"),
+    )?;
+    Ok(PathBuf::from(path.trim_end()))
+}
+
 fn local_root(api: u32) -> Result<Option<PathBuf>> {
     ensure!(
         (21..=37).contains(&api),

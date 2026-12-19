@@ -545,6 +545,19 @@ fn drive_link(
         // Keep the NDK driver in charge of CRT objects, unwind and page alignment.
         let mut cmd = compile_command(&settings, compiler()?, cxx)?;
         cmd.args(without_target(&args));
+        // rustc's -nodefaultlibs omits NDK helpers needed by native objects.
+        // Keep Rust's builtins first and let the archive fill only missing symbols.
+        if args.iter().any(|a| a == "-nodefaultlibs")
+            && !args.iter().any(|a| a == "-nostdlib")
+            && args
+                .iter()
+                .any(|a| link::is_compiler_builtins(Path::new(a)))
+        {
+            cmd.arg(cross_sysroot::android::ndk_builtins(
+                compiler()?,
+                &config.target,
+            )?);
+        }
         for dir in config.native_lib_dirs() {
             cmd.arg("-L").arg(dir);
         }
