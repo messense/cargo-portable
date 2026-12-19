@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Generate macOS link stubs from pinned Rust crates and common CLI imports."""
+"""Copy the macOS framework and /usr/lib link stubs from a pinned osxcross
+Open SDK release and add the imports it lacks."""
 
+import fnmatch
 import hashlib
 import io
 import json
@@ -9,237 +11,185 @@ import re
 import tarfile
 import urllib.request
 
-DATA = Path(__file__).resolve().parents[1] / "crates/cross-sysroot/data"
-TARGETS = "x86_64-macos, arm64-macos"
-LICENSES = (DATA / "LICENSES").read_text(encoding="utf-8")
-ADDITIONS = {}
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "crates/cross-sysroot/data"
+LIB_RS = ROOT / "crates/cross-sysroot/src/lib.rs"
+
+RELEASE = "232a9d8"
+SDK = "MacOSX26.5"
+SHA256 = "e05e37e1f41d77b72fd74ad2ed952439b1f15e2fca50abe3cb943e90348fbff2"
+URL = (
+    "https://github.com/tpoechtrager/osxcross-open-sdk/releases/download/"
+    f"{RELEASE}/{SDK}-open-sdk-{RELEASE}.tar.xz"
+)
+FRAMEWORK = re.compile(r"System/Library/Frameworks/(\w+)\.framework/Versions/[A-Z]/\1\.tbd")
+LIB = re.compile(r"usr/lib/(lib[\w+]+)[\w.]*\.tbd")
+# libSystem stays zig's; C++ links use cargo-portable's own libc++.
+SKIP_LIBS = {"libSystem", "libc++", "libc++abi"}
+
+# Imports the Open SDK does not list. It has no Objective-C classes; crates
+# and C code that reference them statically need these.
+EXTRA = {
+    "AppKit": {
+        # AppKit re-exports CoreGraphics through ApplicationServices, so rfd
+        # links CGShieldingWindowLevel with AppKit alone.
+        "symbols": "CGShieldingWindowLevel",
+        "classes": """NSApplication NSWindow NSView NSScreen NSColor NSImage NSFont NSMenu
+        NSMenuItem NSEvent NSPasteboard NSWorkspace NSRunningApplication NSCursor NSAlert
+        NSButton""",
+    },
+    "CoreFoundation": {"symbols": "CFURLEnumeratorGetSourceDidChange"},
+    # font-kit's private smoothing call and a core-graphics binding.
+    "CoreGraphics": {"symbols": "CGContextSetFontSmoothingStyle kCGWindowWorkspace"},
+    "Foundation": {
+        "classes": """NSArray NSMutableArray NSData NSMutableData NSDate NSDictionary
+        NSMutableDictionary NSError NSException NSFileManager NSFileHandle NSBundle
+        NSNotificationCenter NSNumber NSNull NSObject NSProcessInfo NSRunLoop NSSet
+        NSMutableSet NSString NSMutableString NSThread NSTimer NSURL NSURLRequest
+        NSURLSession NSUserDefaults NSValue NSAutoreleasePool""",
+    },
+    # sysinfo's sensor readings use these private HID functions.
+    "IOKit": {
+        "symbols": """IOHIDEventGetFloatValue IOHIDEventSystemClientCopyServices
+        IOHIDEventSystemClientCreate IOHIDEventSystemClientSetMatching
+        IOHIDServiceClientCopyEvent IOHIDServiceClientCopyProperty""",
+    },
+    # The C header renames it to $LEGACYMAC on arm64, but security-framework-sys
+    # links the plain name, which arm64 macOS also exports.
+    "Security": {"arm64": "SecCertificateCopyPublicKey"},
+    "UniformTypeIdentifiers": {"classes": "UTType"},
+    "libobjc": {"symbols": "objc_retainAutoreleaseReturnValue"},
+}
+
+# Exports newer than the default deployment targets. lib.rs adds them back,
+# from macos-additions.json, only when the minimum is at least this version.
+GATED = {
+    "CoreAudio": {"AudioHardwareCreateProcessTap": "14.2", "AudioHardwareDestroyProcessTap": "14.2"},
+    "IOKit": {"kIOMainPortDefault": "12.0"},
+    "Security": {"SecTrustCopyCertificateChain": "12.0"},
+}
 
 
-def bindings(framework, crate, sha256, *, versioned=None):
-    name, version = crate.rsplit("-", 1)
-    url = f"https://static.crates.io/crates/{name}/{crate}.crate"
-    with urllib.request.urlopen(url, timeout=30) as response:
-        data = response.read()
-    if hashlib.sha256(data).hexdigest() != sha256:
-        raise SystemExit(f"unexpected checksum for {crate}")
-
-    symbols = set()
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        for member in archive:
-            if not member.name.startswith(f"{crate}/src/") or not member.name.endswith(".rs"):
-                continue
-            source = archive.extractfile(member).read().decode()
-            for block in re.findall(r'^(?:unsafe )?extern "C" \{\n(.*?)^\}', source, re.M | re.S):
-                # core-text leaves some of its declarations private. Elsewhere a
-                # private one can belong to another framework.
-                visibility = "(?:pub )?" if framework == "CoreText" else "pub "
-                symbols.update(re.findall(rf"^    {visibility}(?:fn|static) (\w+)", block, re.M))
-                if versioned is not None:
-                    for major, symbol in re.findall(
-                        r'#\[cfg\(any\(feature = "macos-(\d+)", not\(target_os = "macos"\)\)\)\]'
-                        r'\s+pub (?:fn|static) (\w+)', block
-                    ):
-                        versioned.setdefault(f"{major}.0", set()).add(symbol)
-                        symbols.remove(symbol)
-            if framework == "Security":
-                # key.rs declares algorithm constants through the names! macro.
-                symbols.update(re.findall(r"=> (kSecKeyAlgorithm\w+)", source))
-        license_file = "LICENSE" if name == "fsevent-sys" else "LICENSE-MIT"
-        license_text = archive.extractfile(f"{crate}/{license_file}").read().decode()
-    if not symbols:
-        raise SystemExit(f"no foreign declarations in {crate}")
-    # The crates wrap the same MIT terms differently. Stop on new terms or attribution.
-    notice, _, terms = license_text.removeprefix("The MIT License (MIT)").strip().partition("\n\n")
-    attribution = f"{framework}.tbd ({name} {version})\n{notice}\n"
-    if (
-        attribution not in LICENSES
-        or terms.split() != LICENSES.split("The MIT License (Expat)\n")[-1].split()
-    ):
-        raise SystemExit(f"review {crate}'s license and update {DATA / 'LICENSES'}")
-    return symbols
+def flow(key, items):
+    """A tbd v4 flow list, wrapped like the Open SDK's own."""
+    lines, line = [], ""
+    for item in items:
+        if line and len(line) + len(item) > 96:
+            lines.append(line.rstrip())
+            line = ""
+        line += item + ", "
+    lines.append(line.removesuffix(", "))
+    return f"    {key + ':':<17}[ " + "\n                     ".join(lines) + " ]\n"
 
 
-def write_stub(name, symbols, *, x86=(), arm=(), classes=(), versioned=None):
-    version = "C" if name in ("Foundation", "AppKit") else "A"
-    path = f"/System/Library/Frameworks/{name}.framework/Versions/{version}/{name}"
-    if name == "libobjc":
-        path = "/usr/lib/libobjc.A.dylib"
-    elif name == "libiconv":
-        path = "/usr/lib/libiconv.2.dylib"
-    lines = [
-        "--- !tapi-tbd",
-        "tbd-version: 4",
-        f"targets: [ {TARGETS} ]",
-        f"install-name: '{path}'",
-        "exports:",
+def exported_targets(text, item):
+    found = set()
+    for block in text.split("\n  - targets:")[1:]:
+        if re.search(rf"(?<![\w$]){re.escape(item)}(?![\w$])", block):
+            found.update(t.strip() for t in block[block.index("[") + 1 : block.index("]")].split(","))
+    return found
+
+
+def remove_gated(name, text):
+    gated = {"_" + symbol for symbol in GATED.get(name, {})}
+    found = set()
+
+    def rewrite(match):
+        items = [s.strip() for s in match.group(1).split(",")]
+        kept = [s for s in items if s not in gated]
+        if kept == items:
+            return match.group(0)
+        found.update(set(items) - set(kept))
+        if not kept:
+            raise SystemExit(f"{name}: removing {gated} empties a symbols list")
+        return flow("symbols", kept).removeprefix("    ").rstrip("\n")
+
+    text = re.sub(r"symbols:\s*\[(.*?)\]", rewrite, text, flags=re.S)
+    if missing := gated - found:
+        raise SystemExit(f"{name}: the Open SDK no longer lists {', '.join(sorted(missing))}")
+    return text
+
+
+def add_exports(name, text):
+    extra = EXTRA.get(name, {})
+    targets = re.search(r"^targets:\s*\[(.*?)\]", text, re.M).group(1).split(",")
+    targets = [t.strip() for t in targets]
+    blocks = [
+        (targets, ["_" + s for s in extra.get("symbols", "").split()], extra.get("classes", "").split()),
+        ([t for t in targets if t.startswith("arm64")], ["_" + s for s in extra.get("arm64", "").split()], []),
     ]
-    for target, names in [(TARGETS, symbols), ("x86_64-macos", x86), ("arm64-macos", arm)]:
-        if names:
-            lines.append(f"  - targets: [ {target} ]")
-            exports = ",\n               ".join("_" + sym for sym in sorted(names))
-            lines.append(f"    symbols: [ {exports} ]")
-            if target == TARGETS and classes:
-                lines.append("    objc-classes: [ " + ", ".join(sorted(classes)) + " ]")
-    # The linker reads these files verbatim for pre-11 deployment targets.
-    if versioned:
-        ADDITIONS[name] = {"_" + symbol: minimum for minimum, names in versioned.items()
-                           for symbol in names}
-    (DATA / f"{name}.tbd").write_bytes(("\n".join(lines) + "\n...\n").encode())
-    print(name, len(symbols) + len(x86) + len(arm), "symbols", len(classes), "classes")
+    out = ""
+    for block_targets, symbols, classes in blocks:
+        for item in symbols + classes:
+            if exported_targets(text, item) & set(block_targets):
+                raise SystemExit(f"{name}: the Open SDK now has {item}; remove it from EXTRA")
+        if symbols or classes:
+            out += f"  - {'targets:':<17}[ {', '.join(block_targets)} ]\n"
+            if symbols:
+                out += flow("symbols", sorted(symbols))
+            if classes:
+                out += flow("objc-classes", sorted(classes))
+    if not out:
+        return text
+    if text.count("\nexports:\n") != 1:
+        raise SystemExit(f"{name}: expected one exports section")
+    return text.replace("\nexports:\n", "\nexports:\n" + out, 1)
 
 
-core = bindings(
-    "CoreFoundation",
-    "core-foundation-sys-0.8.7",
-    "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b",
-)
-core.add("kCFURLVolumeAvailableCapacityForImportantUsageKey")
-write_stub("CoreFoundation", core)
-write_stub(
-    "SystemConfiguration",
-    bindings(
-        "SystemConfiguration",
-        "system-configuration-sys-0.6.0",
-        "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4",
-    ),
-)
-write_stub(
-    "CoreServices",
-    bindings(
-        "CoreServices",
-        "fsevent-sys-5.2.0",
-        "e90520699e70a2008360ae6259fa3474a8c14fcf2e6b067c71b58eb6b1f53625",
-    ),
-)
-security_versions = {}
-security = bindings(
-    "Security",
-    "security-framework-sys-2.17.0",
-    "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3",
-    versioned=security_versions,
-)
-write_stub("Security", security, arm=["SecCertificateCopyPublicKey$LEGACYMAC"], versioned=security_versions)
-iokit = bindings(
-    "IOKit", "io-kit-sys-0.5.0", "06d3a048d09fbb6597dbf7c69f40d14df4a49487db1487191618c893fc3b1c26"
-)
-# sysinfo also imports these HID functions directly for sensor readings.
-iokit.update(
-    """IOHIDServiceClientCopyProperty IOHIDEventSystemClientCopyServices
-    IOHIDEventSystemClientSetMatching IOHIDEventSystemClientCreate
-    IOHIDEventGetFloatValue IOHIDServiceClientCopyEvent""".split()
-)
-# IOKitUser's IOKitLib.h declares the renamed main port on macOS 12.
-write_stub("IOKit", iokit, versioned={"12.0": ["kIOMainPortDefault"]})
+with urllib.request.urlopen(URL, timeout=60) as response:
+    tarball = response.read()
+if hashlib.sha256(tarball).hexdigest() != SHA256:
+    raise SystemExit(f"unexpected checksum for {URL}")
 
-# Small hand-maintained subsets for libgit2, sysinfo and Objective-C clients.
-# AppKit re-exports CoreGraphics through ApplicationServices, so rfd links
-# CGShieldingWindowLevel with AppKit alone; listing it here binds it the same way.
-write_stub("libiconv", "iconv iconv_open iconv_close iconvctl iconvlist".split())
-write_stub(
-    "AppKit",
-    """
-    NSApp NSApplicationMain NSBeep NSAppKitVersionNumber NSPasteboardTypeString
-    NSPasteboardTypeFileURL NSPasteboardTypePNG NSPasteboardTypeHTML NSPasteboardTypeURL
-    NSApplicationDidFinishLaunchingNotification NSApplicationWillTerminateNotification
-    CGShieldingWindowLevel""".split(),
-    classes="""NSApplication NSWindow NSView NSScreen NSColor NSImage NSFont NSMenu NSMenuItem
-    NSEvent NSPasteboard NSWorkspace NSRunningApplication NSCursor NSAlert NSButton""".split(),
-)
-write_stub(
-    "CoreText",
-    bindings(
-        "CoreText",
-        "core-text-22.0.0",
-        "333dab512ce710ca2d08574c373d246dbeac8b22769e47da4c0e72730ce442b7",
-    ),
-)
-graphics = bindings(
-    "CoreGraphics",
-    "core-graphics-0.25.0",
-    "064badf302c3194842cf2c5d61f56cc88e54a759313879cdf03abdd27d0c3b97",
-)
-# Imports of screen and input crates, core-graphics 0.23 (font-kit) and rfd.
-graphics.update(
-    """
-    CGMainDisplayID CGDisplayBounds CGDisplayPixelsWide CGDisplayPixelsHigh CGDisplayScreenSize
-    CGGetActiveDisplayList CGGetOnlineDisplayList CGDisplayIsMain CGDisplayIsBuiltin
-    CGEventCreate CGEventGetLocation CGEventPost CGEventCreateKeyboardEvent CGEventCreateMouseEvent
-    CGColorSpaceCreateDeviceRGB CGColorSpaceCreateDeviceGray CGColorSpaceRelease
-    CGImageGetWidth CGImageGetHeight CGImageRelease CGImageRetain CGImageGetDataProvider
-    CGDataProviderCopyData CGDataProviderRelease CGColorSpaceCreateWithName kCGColorSpaceSRGB
-    CGRectZero CGPointZero CGSizeZero CGRectContainsPoint CGRectIntersectsRect
-    CGContextSetFontSmoothingStyle CGShieldingWindowLevel""".split()
-)
-write_stub("CoreGraphics", graphics)
-# cpal and coreaudio-rs, through objc2-core-audio and objc2-audio-toolbox.
-write_stub(
-    "CoreAudio",
-    """
-    AudioObjectGetPropertyData AudioObjectGetPropertyDataSize AudioObjectSetPropertyData
-    AudioObjectHasProperty AudioObjectIsPropertySettable AudioObjectAddPropertyListener
-    AudioObjectRemovePropertyListener AudioHardwareCreateAggregateDevice
-    AudioHardwareDestroyAggregateDevice""".split(),
-    # https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps
-    versioned={"14.2": ["AudioHardwareCreateProcessTap", "AudioHardwareDestroyProcessTap"]},
-)
-write_stub(
-    "AudioToolbox",
-    """
-    AudioComponentFindNext AudioComponentInstanceNew AudioComponentInstanceDispose
-    AudioComponentCopyName AudioComponentGetDescription AudioUnitInitialize
-    AudioUnitUninitialize AudioUnitGetProperty AudioUnitSetProperty AudioUnitRender
-    AudioOutputUnitStart AudioOutputUnitStop""".split(),
-)
-# rfd's file dialogs, through objc2-uniform-type-identifiers.
-write_stub(
-    "UniformTypeIdentifiers",
-    """
-    UTTypeItem UTTypeContent UTTypeData UTTypeDirectory UTTypeFolder UTTypeText
-    UTTypePlainText UTTypeUTF8PlainText UTTypeURL UTTypeFileURL UTTypeJSON UTTypePDF
-    UTTypeImage UTTypePNG UTTypeJPEG UTTypeAudio UTTypeMovie UTTypeApplication
-    UTTypeExecutable""".split(),
-    classes=["UTType"],
-)
-write_stub(
-    "OpenDirectory",
-    """
-    ODNodeCreateWithName ODQueryCreateWithNode ODQueryCopyResults ODRecordCopyValues
-    kODAttributeTypePrimaryGroupID kODAttributeTypeRecordName kODAttributeTypeUniqueID
-    kODRecordTypeUsers kODSessionDefault""".split(),
-)
-write_stub(
-    "Foundation",
-    """
-    NSClassFromString NSStringFromClass NSSelectorFromString NSStringFromSelector
-    NSHomeDirectory NSTemporaryDirectory NSUserName NSFullUserName NSLog
-    NSSearchPathForDirectoriesInDomains NSDefaultRunLoopMode NSRunLoopCommonModes
-    NSFileSize NSFileModificationDate NSUnderlyingErrorKey NSLocalizedDescriptionKey
-    NSCocoaErrorDomain NSURLErrorDomain NSFoundationVersionNumber""".split(),
-    classes="""NSArray NSMutableArray NSData NSMutableData NSDate NSDictionary
-    NSMutableDictionary NSError NSException NSFileManager NSFileHandle NSBundle
-    NSNotificationCenter NSNumber NSNull NSObject NSProcessInfo NSRunLoop NSSet
-    NSMutableSet NSString NSMutableString NSThread NSTimer NSURL NSURLRequest
-    NSURLSession NSUserDefaults NSValue NSAutoreleasePool""".split(),
-)
-write_stub(
-    "libobjc",
-    """
-    objc_getClass objc_getMetaClass objc_getProtocol objc_lookUpClass objc_getClassList
-    objc_allocateClassPair objc_registerClassPair objc_disposeClassPair objc_msgSend
-    objc_msgSendSuper objc_msgSendSuper2 objc_retain objc_release objc_autorelease
-    objc_autoreleasePoolPush objc_autoreleasePoolPop objc_retainAutoreleasedReturnValue
-    objc_retainAutorelease objc_retainAutoreleaseReturnValue objc_autoreleaseReturnValue
-    objc_retainBlock objc_alloc objc_allocWithZone objc_alloc_init objc_storeStrong
-    objc_initWeak objc_loadWeakRetained objc_destroyWeak objc_storeWeak objc_copyWeak
-    objc_moveWeak objc_sync_enter objc_sync_exit objc_exception_throw objc_begin_catch
-    objc_end_catch objc_exception_rethrow __objc_personality_v0 objc_setAssociatedObject
-    objc_getAssociatedObject sel_registerName sel_getName sel_isEqual object_getClass
-    object_getClassName object_setClass class_addMethod class_addIvar class_addProtocol
-    class_getSuperclass class_getName class_getInstanceSize class_getInstanceVariable
-    class_getInstanceMethod class_getClassMethod class_respondsToSelector class_isMetaClass
-    class_conformsToProtocol class_getMethodImplementation ivar_getOffset method_getImplementation
-    method_getName method_getTypeEncoding method_getNumberOfArguments protocol_getName
-    protocol_copyMethodDescriptionList method_setImplementation OBJC_EHTYPE_id""".split(),
-    x86="objc_msgSend_stret objc_msgSendSuper_stret objc_msgSendSuper2_stret objc_msgSend_fpret".split(),
-)
-(DATA / "macos-additions.json").write_text(json.dumps(ADDITIONS, sort_keys=True, indent=2) + "\n")
+stubs = {}
+with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:xz") as archive:
+    prefix = f"{SDK}.sdk/"
+    meta = json.load(archive.extractfile(prefix + "OpenSDK.json"))
+    license_text = archive.extractfile(prefix + "usr/share/licenses/open-sdk/own-files-0BSD/LICENSE.txt")
+    license_text = license_text.read().decode()
+    links = {}
+    for member in archive:
+        path = member.name.removeprefix(prefix)
+        match = FRAMEWORK.fullmatch(path) or LIB.fullmatch(path)
+        name = match.group(1) if match else None
+        if member.issym() and path.startswith("usr/lib/"):
+            # Names such as libcurses.tbd -> libncurses.5.4.tbd.
+            links[path.removeprefix("usr/lib/").removesuffix(".tbd")] = LIB.fullmatch("usr/lib/" + member.linkname)
+        if not member.isfile() or not name or name in SKIP_LIBS:
+            continue
+        if name in stubs:
+            raise SystemExit(f"two stubs named {name}")
+        # Only the files the generator wrote are 0BSD; the rest keep their projects' licenses.
+        if not any(fnmatch.fnmatchcase(path, own) for own in meta["own_files"]):
+            raise SystemExit(f"{path} is not one of the Open SDK's own (0BSD) files")
+        stubs[name] = archive.extractfile(member).read().decode()
+
+# lib.rs writes each stub as <name>.tbd and at its install name; these are the
+# Open SDK's other names for a stub.
+aliases = {}
+for alias, target in links.items():
+    if target and target.group(1) in stubs:
+        name = target.group(1)
+        install = re.search(r"^install-name:\s*'(.*)'", stubs[name], re.M).group(1)
+        if alias not in (name, Path(install).stem):
+            aliases[alias] = name
+
+if " ".join(license_text.split()) not in " ".join((DATA / "LICENSES").read_text().split()):
+    raise SystemExit(f"the Open SDK's 0BSD terms changed; update {DATA / 'LICENSES'}")
+if unknown := set(EXTRA) - set(stubs):
+    raise SystemExit(f"EXTRA names stubs the Open SDK lacks: {', '.join(sorted(unknown))}")
+lib_rs = LIB_RS.read_text()
+embedded = re.search(r"= darwin_stubs!\[(.*?)\];", lib_rs, re.S)
+embedded = set(re.findall(r'"([\w+]+)"', embedded.group(1)))
+if embedded != set(stubs):
+    raise SystemExit(f"make DARWIN_STUBS in {LIB_RS} embed exactly: {', '.join(sorted(stubs))}")
+listed = re.search(r"DARWIN_LIB_ALIASES: .*? = &\[(.*?)\];", lib_rs, re.S)
+listed = dict(re.findall(r'\("([\w.+]+)", "([\w+]+)"\)', listed.group(1)))
+if listed != aliases:
+    raise SystemExit(f"make DARWIN_LIB_ALIASES in {LIB_RS} exactly: {sorted(aliases.items())}")
+
+for name, text in sorted(stubs.items()):
+    (DATA / f"{name}.tbd").write_bytes(add_exports(name, remove_gated(name, text)).encode())
+    print(name)
+additions = {name: {"_" + s: v for s, v in symbols.items()} for name, symbols in GATED.items()}
+(DATA / "macos-additions.json").write_text(json.dumps(additions, indent=2, sort_keys=True) + "\n")
