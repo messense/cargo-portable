@@ -34,7 +34,15 @@ EOF
 done
 export CMAKE_PREFIX_PATH=$host HOST_PKG_CONFIG_PATH=$host/lib64/pkgconfig
 export CMAKE_LIBRARY_PATH=$host/lib64
-touch "$host/include/host-only.h"
+mkdir -p "$host/share/HostOnly" "$host/usr/include"
+echo 'message(FATAL_ERROR "Loaded host package")' > "$host/share/HostOnly/HostOnlyConfig.cmake"
+cp "$host/lib64/pkgconfig/probe.pc" "$host/lib64/pkgconfig/host-only.pc"
+echo '#define HOST_ONLY 1' > "$host/usr/include/host-only.h"
+cp "$host/usr/include/host-only.h" "$host/include/"
+cp "$host/usr/include/host-only.h" "$host/usr/include/generator-only.h"
+echo '#include <generator-only.h>
+#include <probe.h>
+int main(void) { return probe_v1() != HOST_ONLY; }' > host.c
 mkdir -p "$prefix/share/Probe" config
 echo 'set(PROBE 5)' > "$prefix/share/Probe/ProbeConfig.cmake"
 cat > config/CMakeLists.txt <<'EOF'
@@ -61,7 +69,11 @@ fn main() {
     // No tracking of prefix files by Cargo itself, even inside the project.
     println!("cargo:rerun-if-changed=build.rs");
     std::fs::write("ran", "").unwrap();
+    // Host build tools still need their own include paths and libraries.
     use std::process::Command;
+    assert!(Command::new("cc").args(["host.c", "-Ihost/include", "-Lhost/lib64", "-lprobe", "-o", "generator"])
+        .status().unwrap().success());
+    assert!(Command::new("./generator").status().unwrap().success());
     // Do not let pkg-config supply -L: exercise the Rust linker independently.
     let lib = pkg_config::Config::new().cargo_metadata(false).probe("probe").unwrap();
     println!("cargo:rustc-env=PC_VERSION={}", lib.version);
@@ -88,7 +100,7 @@ fn main() {
 EOF
 build() {
     rm -f ran
-    cargo portable build --target "$target" --native-prefix 'arm deps'
+    C_INCLUDE_PATH="$host/usr/include" cargo portable build --target "$target" --native-prefix 'arm deps'
     if [[ $1 == fresh ]]; then
         [[ ! -e ran ]]
     else
@@ -138,6 +150,7 @@ cmake_minimum_required(VERSION 3.16)
 project(consumer C)
 find_path(headers probe.h REQUIRED)
 find_library(lib probe REQUIRED)
+find_package(HostOnly CONFIG QUIET)
 find_path(leak host-only.h)
 if(leak OR NOT headers STREQUAL "${CMAKE_SOURCE_DIR}/arm deps/include" OR
    NOT lib STREQUAL "${CMAKE_SOURCE_DIR}/arm deps/lib64/libprobe.a")
@@ -164,11 +177,53 @@ if grep -Eq '^export (PKG_CONFIG_LIBDIR|CMAKE_TOOLCHAIN_FILE|BINDGEN_EXTRA_CLANG
 fi
 eval "$vars"
 [[ $BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu == *"$prefix/include"* ]]
+pkg=$PKG_CONFIG_aarch64_unknown_linux_gnu
+if "$pkg" --exists host-only 2>pkg.err; then
+    echo 'Target pkg-config searched the host by default' >&2
+    exit 1
+fi
+# Ambient PKG_CONFIG_PATH still wins over the default target LIBDIR.
+PKG_CONFIG_PATH=$HOST_PKG_CONFIG_PATH "$pkg" --exists host-only
+[[ $(PKG_CONFIG_PATH=$HOST_PKG_CONFIG_PATH "$pkg" --modversion probe) == 1 ]]
+[[ $(PKG_CONFIG_PATH=$HOST_PKG_CONFIG_PATH PKG_CONFIG_PATH_aarch64_unknown_linux_gnu= \
+    "$pkg" --modversion probe) == 6 ]]
 [[ $(PKG_CONFIG_PATH_aarch64_unknown_linux_gnu=$HOST_PKG_CONFIG_PATH \
-    "$PKG_CONFIG_aarch64_unknown_linux_gnu" --modversion probe) == 1 ]]
+    "$pkg" --modversion probe) == 1 ]]
+
+# Characterize the current compiler boundary, including intentional overrides.
+cc=$CC_aarch64_unknown_linux_gnu
+cat > search.c <<'EOF'
+#ifndef __aarch64__
+#error wrong target
+#endif
+#include <probe.h>
+#if __has_include(<host-only.h>)
+#include <host-only.h>
+#else
+#define HOST_ONLY 0
+#endif
+_Static_assert(PROBE_VERSION == VERSION && HOST_ONLY == LEAK, "unexpected search order");
+EOF
+"$cc" -c search.c -DVERSION=9 -DLEAK=0
+"$cc" --sysroot="$host" -c search.c -DVERSION=9 -DLEAK=0
+"$cc" -I"$host/include" -c search.c -DVERSION=1 -DLEAK=1
+CPATH=$host/include "$cc" -c search.c -DVERSION=1 -DLEAK=1
+C_INCLUDE_PATH=$host/include "$cc" -c search.c -DVERSION=9 -DLEAK=1
+LIBRARY_PATH=$host/lib64 "$cc" main.c -lprobe -o linked
+if "$cc" main.c -L"$host/lib64" -lprobe -o wrong 2>link.err; then
+    echo 'Explicit -L did not select the incompatible host library' >&2
+    exit 1
+fi
+grep -Fq "$host/lib64/libprobe.a" link.err || { cat link.err >&2; exit 1; }
+warnings=$(CPATH=$host/include C_INCLUDE_PATH=$host/include LIBRARY_PATH=$host/lib64 \
+    PKG_CONFIG_PATH=$HOST_PKG_CONFIG_PATH cargo portable doctor --target "$target")
+for key in CPATH C_INCLUDE_PATH LIBRARY_PATH PKG_CONFIG_PATH CMAKE_PREFIX_PATH CMAKE_LIBRARY_PATH; do
+    grep -F "[warning] $key " <<< "$warnings" | grep -F "unset $key "
+done
 cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_gnu"
 cmake --build build
 [[ $(PKG_CONFIG_PATH=$HOST_PKG_CONFIG_PATH pkg-config --modversion probe) == 1 ]]
 if command -v qemu-aarch64 && [[ -d /usr/aarch64-linux-gnu ]]; then
+    qemu-aarch64 -L /usr/aarch64-linux-gnu linked
     qemu-aarch64 -L /usr/aarch64-linux-gnu build/consumer
 fi
