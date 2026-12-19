@@ -33,7 +33,7 @@ usage:
   cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
   cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
-  cargo portable prepare --target <spec> [--target <spec> ...] [--cxx] [--offline]
+  cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
   cargo portable cache <dir|list|verify|clean>
   cargo portable self update [--dry-run] [--version <version>]
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
@@ -94,10 +94,10 @@ header pack flags for bindgen
 ";
 
 const PREPARE_USAGE: &str = "\
-Warm sysroots and C headers, optionally building the C++ runtime too
+Warm sysroots and C headers, optionally building compiler builtins or the C++ runtime
 
 usage:
-  cargo portable prepare --target <spec> [--target <spec> ...] [--cxx] [--offline]
+  cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
 
 Install Rust targets first. For MSVC, run fetch-msvc-sdk separately.
 ";
@@ -246,6 +246,7 @@ enum CliAction {
     Version,
     Prepare {
         targets: Vec<Target>,
+        compiler_rt: bool,
         cxx: bool,
     },
     Cache(CacheCommand),
@@ -444,7 +445,11 @@ fn real_main() -> Result<ExitCode> {
             project,
         } => discovery::doctor(&targets, json, project.as_ref()),
         CliAction::Sysroot { targets } => run_sysroot(targets),
-        CliAction::Prepare { targets, cxx } => run_prepare(targets, cxx),
+        CliAction::Prepare {
+            targets,
+            compiler_rt,
+            cxx,
+        } => run_prepare(targets, compiler_rt, cxx),
         CliAction::Cache(command) => run_cache(command),
         CliAction::Audit {
             target,
@@ -657,6 +662,7 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
         _ => SYSROOT_USAGE,
     };
     let mut cxx = false;
+    let mut compiler_rt = false;
     let mut json = false;
     let mut project = false;
     let mut options = discovery::Project::default();
@@ -667,6 +673,8 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
             return Ok(CliAction::Help(usage));
         } else if cmd == "prepare" && a == "--cxx" {
             cxx = true;
+        } else if cmd == "prepare" && a == "--compiler-rt" {
+            compiler_rt = true;
         } else if cmd == "doctor" && a == "--json" {
             json = true;
         } else if cmd == "doctor" && a == "--project" {
@@ -708,7 +716,11 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
                 }
             }
         }
-        return Ok(CliAction::Prepare { targets, cxx });
+        return Ok(CliAction::Prepare {
+            targets,
+            compiler_rt,
+            cxx,
+        });
     }
     if cmd == "doctor" && specs.len() != 1 {
         bail!("pass exactly one --target to doctor");
@@ -1464,7 +1476,7 @@ fn configured_toolchain() -> Result<Toolchain> {
     Ok(Toolchain::probe_compiler(CargoConfig::current()?.rustc)?.into_toolchain())
 }
 
-fn run_prepare(targets: Vec<Target>, cxx: bool) -> Result<ExitCode> {
+fn run_prepare(targets: Vec<Target>, compiler_rt: bool, cxx: bool) -> Result<ExitCode> {
     let tc = configured_toolchain()?;
     for target in targets {
         let sr = cross_sysroot::prepare(&tc, &target)?;
@@ -1474,6 +1486,9 @@ fn run_prepare(targets: Vec<Target>, cxx: bool) -> Result<ExitCode> {
         );
         cross_sysroot::clang::bindgen_args(&target, None, sr.dir.as_deref())
             .with_context(|| format!("preparing headers for {target}"))?;
+        if compiler_rt {
+            cross_sysroot::compiler_rt::warm(&tc, &target)?;
+        }
         if cxx
             && cargo_portable::Libstdcxx::from_env(&target)?.is_none()
             && target.libc != cross_sysroot::Libc::Msvc
@@ -2700,6 +2715,7 @@ mod tests {
             "portable",
             "prepare",
             "--cxx",
+            "--compiler-rt",
             "--target",
             UNIVERSAL2,
             "--target=x86_64-apple-darwin",
@@ -2711,6 +2727,7 @@ mod tests {
                     Target::parse("aarch64-apple-darwin").unwrap(),
                     Target::parse("x86_64-apple-darwin").unwrap()
                 ],
+                compiler_rt: true,
                 cxx: true
             }
         );

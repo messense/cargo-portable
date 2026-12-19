@@ -78,11 +78,43 @@ pub fn prepare(
     )
     .with_context(|| format!("building compiler-rt for {target}"))?;
     if pinned.is_none() {
-        let driver = selection(target);
-        if cache::read_metadata::<String>(&driver).as_ref() != Some(&id) {
-            cache::store_metadata(&driver, &id);
-        }
+        remember(target, &id);
     }
+    Ok(())
+}
+
+fn remember(target: &Target, id: &str) {
+    let driver = selection(target);
+    if cache::read_metadata::<String>(&driver).as_deref() != Some(id) {
+        cache::store_metadata(&driver, &id);
+    }
+}
+
+/// Warm both generated wrappers and standalone links for prebuilt native inputs.
+pub fn warm(tc: &crate::Toolchain, target: &Target) -> Result<()> {
+    if sources(target).is_none()
+        || (matches!(target.libc, Libc::Android(_)) && !android::portable()?)
+    {
+        return Ok(());
+    }
+    let root = cache::root()?;
+    let driver = clang::for_toolchain(target, &tc.into(), |_, _| {})?
+        .context("preparing compiler-rt needs clang or zig")?;
+    let version = driver.version()?;
+    let pinned = (driver.exe.as_path(), version.as_str());
+    if cached(&root, target, Some(pinned)).is_none() {
+        #[cfg(feature = "embedded-clang")]
+        let resolved = driver
+            .embedded
+            .as_ref()
+            .map(|bundle| bundle.resolve(target, |_, _| {}))
+            .transpose()?;
+        let cc = &driver;
+        #[cfg(feature = "embedded-clang")]
+        let cc = resolved.as_ref().unwrap_or(cc);
+        prepare(&root, target, Some(pinned), cc)?;
+    }
+    remember(target, &identity(pinned));
     Ok(())
 }
 

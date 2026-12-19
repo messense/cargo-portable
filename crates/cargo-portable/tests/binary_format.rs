@@ -705,15 +705,27 @@ __int128 value(void) { return convert(0x1p70L); }
     }
     assert!(!cache.join("compiler-rt").exists());
     cc(&["-c", "-fPIC", "-D__fixxfti=wrong", "value.c"]);
-    let log = cc(&[
+    let link = [
         "-shared",
         "-nodefaultlibs",
         "-Wl,-z,defs",
         "value.o",
         "-o",
         "libvalue.so",
-    ]);
+    ];
+    let log = cc(&link);
     assert_eq!(log.matches("libcompiler_rt.a").count(), 1, "{log}");
+    // Simulate Cargo retaining the object after a cache clean.
+    fs::remove_dir_all(cache.join("compiler-rt")).unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(root)
+        .env("CARGO_PORTABLE_DATA", root)
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args(["prepare", "--offline", "--compiler-rt", "--target", triple])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(cc(&link).contains("libcompiler_rt.a"));
     for log in [
         cc(&["-nostdlib", "-shared", "value.o", "-o", "bare.so"]),
         cc(&[

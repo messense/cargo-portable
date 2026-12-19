@@ -121,14 +121,21 @@ cargo portable sysroot --target <target>
 Warm sysroots, `rust-mingw` (where needed), and C header packs for offline or cached builds.
 
 ```text
-cargo portable prepare --target <spec> [--target <spec> ...] [--cxx] [--offline]
+cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
 ```
 
 | Option | Description |
 | --- | --- |
 | `--target <spec>` | Target spec to prepare. Repeat for multiple targets. |
+| `--compiler-rt` | Build supplemental LLVM builtins from bundled sources with Clang or Zig on targets that need them. |
 | `--cxx` | Also download `libc++` sources and build `libc++` and `libc++abi` for each target. |
 | `--offline` | Prepare using [local inputs](../guides/offline-and-cache.md#offline-and-frozen-builds) only (`CARGO_PORTABLE_DATA`, `CARGO_PORTABLE_RUST_MINGW`, `CARGO_PORTABLE_I686_RUST_STD`) without network requests. |
+
+The first native object compilation normally builds these helpers automatically.
+Final links only look in the cache, so pure Rust builds don't need Clang.
+Use `--compiler-rt` if you link prebuilt C or C++ objects without compiling
+any sources, or if you cleared the cache while Cargo kept the native objects.
+Use the same target spec and compiler selection as the build.
 
 ## `cargo portable cache`
 
