@@ -237,6 +237,74 @@ esac
         true,
     );
     assert!(good.contains("glibc 2.28") && good.contains("[optional]") && good.contains("CLANG"));
+    let mut paths = portable();
+    paths
+        .current_dir(&dir)
+        .args(["doctor", "--json", "--target=aarch64-unknown-linux-gnu"])
+        .env("RUSTC", &rustc)
+        .env("CLANG", dir.join("missing-clang"))
+        .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"))
+        .env("CMAKE_LIBRARY_PATH", "")
+        .env("HOST_PKG_CONFIG_PATH", "/host");
+    let variables = [
+        "CPATH",
+        "C_INCLUDE_PATH",
+        "CPLUS_INCLUDE_PATH",
+        "OBJC_INCLUDE_PATH",
+        "LIBRARY_PATH",
+        "COMPILER_PATH",
+        "GCC_EXEC_PREFIX",
+        "CMAKE_INCLUDE_PATH",
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_LIBDIR",
+        "PKG_CONFIG_SYSROOT_DIR",
+        "CMAKE_PREFIX_PATH",
+    ];
+    for key in variables {
+        paths
+            .env(key, "/host")
+            .env_remove(format!("{key}_aarch64_unknown_linux_gnu"))
+            .env_remove(format!("{key}_aarch64-unknown-linux-gnu"))
+            .env_remove(format!("TARGET_{key}"));
+    }
+    let warnings = |cmd: &mut Command| {
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["ok"], true);
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["check"] == "host-search-path")
+            .map(|r| {
+                assert_eq!(r["level"], "warning");
+                r["message"].as_str().unwrap().to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let ambient = warnings(&mut paths);
+    for key in variables {
+        assert!(
+            ambient.iter().any(|m| m.contains(&format!("unset {key} "))),
+            "{key}: {ambient:?}"
+        );
+    }
+    assert!(!ambient.iter().any(|m| m.contains("CMAKE_LIBRARY_PATH")));
+    let scoped = warnings(
+        paths
+            .env("PKG_CONFIG_PATH_aarch64_unknown_linux_gnu", "")
+            .env("PKG_CONFIG_LIBDIR_aarch64-unknown-linux-gnu", "/target")
+            .env("TARGET_PKG_CONFIG_SYSROOT_DIR", "/target")
+            .env("TARGET_CMAKE_PREFIX_PATH", "/target")
+            .env("TARGET_CPATH", "/target"),
+    );
+    assert!(scoped.iter().any(|m| m.starts_with("CPATH ")));
+    assert!(
+        !scoped
+            .iter()
+            .any(|m| m.starts_with("PKG_CONFIG_") || m.starts_with("CMAKE_PREFIX_PATH"))
+    );
     #[cfg(all(
         feature = "embedded-clang",
         any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))

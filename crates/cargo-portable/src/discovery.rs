@@ -264,6 +264,49 @@ fn check_clang(t: &Target, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
+fn check_search_paths(t: &Target, native: bool, report: &mut Report) {
+    for (key, resource) in [
+        ("CPATH", "headers"),
+        ("C_INCLUDE_PATH", "C headers"),
+        ("CPLUS_INCLUDE_PATH", "C++ headers"),
+        ("OBJC_INCLUDE_PATH", "Objective-C headers"),
+        ("OBJCPLUS_INCLUDE_PATH", "Objective-C++ headers"),
+        ("LIBRARY_PATH", "libraries"),
+        ("COMPILER_PATH", "compiler tools"),
+        ("GCC_EXEC_PREFIX", "compiler tools and headers"),
+        ("PKG_CONFIG_PATH", "pkg-config packages"),
+        ("PKG_CONFIG_LIBDIR", "pkg-config packages"),
+        ("PKG_CONFIG_SYSROOT_DIR", "pkg-config headers and libraries"),
+        ("CMAKE_PREFIX_PATH", "CMake packages"),
+        ("CMAKE_INCLUDE_PATH", "CMake headers"),
+        ("CMAKE_LIBRARY_PATH", "CMake libraries"),
+    ] {
+        if std::env::var_os(key).is_none_or(|v| v.is_empty()) {
+            continue;
+        }
+        // Only these settings go through pkg-config-rs or cmake-rs. Clang
+        // reads CPATH directly, even if CPATH_<target> is also set.
+        let remedy = if key.starts_with("PKG_CONFIG_") || key == "CMAKE_PREFIX_PATH" {
+            let keys = cargo_portable::target_env_keys(key, t, native);
+            if keys[..3].iter().any(|k| std::env::var_os(k).is_some()) {
+                continue;
+            }
+            format!("set {} for target dependencies", keys[1])
+        } else if matches!(key, "COMPILER_PATH" | "GCC_EXEC_PREFIX") {
+            "select the compiler with CLANG if needed".to_owned()
+        } else {
+            "use --native-prefix for target headers and libraries".to_owned()
+        };
+        report.add(
+            "warning",
+            "host-search-path",
+            format!(
+                "{key} may expose host {resource} to {t}; unset {key} for this build and {remedy}"
+            ),
+        );
+    }
+}
+
 pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Result<ExitCode> {
     let mut report = Report {
         checks: json.then(Vec::new),
@@ -368,8 +411,14 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
                 format!("{e:#}; for native dependencies set CLANG to a working clang or zig"),
             );
         }
+        let native = tc.as_ref().is_ok_and(|tc| tc.host == t.triple);
+        if !native
+            || matches!(t.libc, Libc::Glibc(_))
+            || project.is_some_and(|p| p.prefix.is_some())
+        {
+            check_search_paths(t, native, &mut report);
+        }
         if let Some(project) = project {
-            let native = tc.as_ref().is_ok_and(|tc| tc.host == t.triple);
             project.check(t, native, &mut report);
         }
     }

@@ -52,6 +52,8 @@ cargo portable targets [--json]
 
 Check host tools, Rust target installation, deployment baselines, SDKs, cache directory metadata, and optional project metadata without preparing a sysroot or downloading assets. Exits nonzero on blockers.
 
+`host-search-path` warnings flag global compiler, library, pkg-config, and CMake search paths that may expose host dependencies to target builds. For example, Clang can find host headers via `CPATH` even with `--native-prefix`. Unset it for the build. For pkg-config and `CMAKE_PREFIX_PATH`, prefer target-specific variables such as `PKG_CONFIG_PATH_aarch64_unknown_linux_gnu`. These warnings do not change the environment or imply that a tool actually used a host file.
+
 If the selected Rust toolchain lacks a compatible shared LLVM library, `doctor` explains why it falls back to system Clang or Zig. This warning does not block builds. Setting `CLANG` explicitly bypasses the bundled compiler check.
 
 ```text
