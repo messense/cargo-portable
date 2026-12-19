@@ -633,14 +633,6 @@ fn drive_link(
         if let Some(result) = failure.into_inner() {
             return result;
         }
-        // Only report a compiled probe, not cc-rs's input-free `cc -?`
-        // compiler detection or a Rust binary link with its own diagnostic.
-        if config.portable_android
-            && !args.iter().any(|a| a == "-shared")
-            && let Some(dir) = std::env::var_os("CARGO_PORTABLE_ANDROID_PROBES")
-        {
-            let _ = std::fs::File::create_new(Path::new(&dir).join("executable"));
-        }
         link(config, &link_args(objects), cxx, compiler)
     })();
     let _ = std::fs::remove_dir_all(&tmp);

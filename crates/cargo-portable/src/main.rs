@@ -1948,26 +1948,7 @@ fn run_cargo(args: CargoArgs, config: &config::Config) -> Result<ExitCode> {
         c.args(&rest[at..]);
     }
     s.apply(&mut c);
-    // Autoconf redirects the compiler's stderr to config.log. Report a rejected
-    // executable probe only if this Cargo invocation actually encountered one.
-    let probes = if targets
-        .iter()
-        .any(|t| matches!(t.libc, cross_sysroot::Libc::Android(_)))
-        && cross_sysroot::android::portable()?
-    {
-        let dir = tempfile::tempdir()?;
-        c.env("CARGO_PORTABLE_ANDROID_PROBES", dir.path());
-        Some(dir)
-    } else {
-        None
-    };
     let (status, mut artifacts) = run_with_artifacts(c, user_message_format.is_some())?;
-    if !status.success() && probes.is_some_and(|dir| dir.path().join("executable").exists()) {
-        eprintln!(
-            "cargo-portable: note: portable Android only links shared libraries. A native build tried to link an executable. \
-             For configure checks that need executables, set CARGO_PORTABLE_ANDROID_BACKEND=ndk and point ANDROID_NDK_HOME at your NDK."
-        );
-    }
     // Configure scripts can bury the wrapper's stderr in config.log. Check
     // headers only on failure so pure Rust builds still work with a cold cache.
     if !status.success()

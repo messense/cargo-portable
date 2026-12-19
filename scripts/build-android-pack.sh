@@ -12,7 +12,7 @@ echo "83a92a934761cf91fa33bcc198319ab71c70c4fbc68e77e60fcbc7caa6e2d368  $work/cl
 tar xJf "$work/clang.tar.xz" -C "$work"
 ln -s "$(rustc --print sysroot)/lib/libLLVM.so.23.1-rust-1.100.1-stable" "$work/lib/libLLVM.so.23.1"
 LD_LIBRARY_PATH="$work/lib" CLANG="$work/bin/clang" bash scripts/build-android-sysroot.sh "$work/sysroot"
-asset=cross-sysroot-android-20261218.tar.xz
+asset=cross-sysroot-android-20261219.tar.xz
 tar -C "$work/sysroot" --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     --mode='u=rwX,go=rX' -cf - LICENSE.libunwind NOTICE.bionic NOTICE.libnativehelper SOURCES android-v1 bionic-crt-sources usr \
     | xz -T1 -6 > "$work/$asset"

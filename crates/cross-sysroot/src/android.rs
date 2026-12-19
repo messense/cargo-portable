@@ -6,10 +6,10 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::{cache, data, download};
 
-const ASSET: &str = "cross-sysroot-android-20261218.tar.xz";
+const ASSET: &str = "cross-sysroot-android-20261219.tar.xz";
 const BASE_URL: &str =
-    "https://github.com/messense/cargo-portable/releases/download/android-20261218";
-const SHA256: &str = "f4e20c7825719e39ca6b5ae36282c61b98c0208ad252855349de30f6523f7aab";
+    "https://github.com/messense/cargo-portable/releases/download/android-20261219";
+const SHA256: &str = "d8a572a70b74785e93045aad95b52551d2def822f744c3e6c938b2176d20509a";
 
 pub const TRIPLES: [&str; 4] = [
     "aarch64-linux-android",
@@ -34,6 +34,14 @@ pub fn lib_dir(root: &Path, target: &crate::Target) -> PathBuf {
         .join(target.triple.replacen("armv7-", "armv7a-", 1))
 }
 
+/// Bionic's dynamic linker, the executable interpreter.
+pub fn linker(target: &crate::Target) -> &'static str {
+    match target.arch() {
+        "aarch64" | "x86_64" => "/system/bin/linker64",
+        _ => "/system/bin/linker",
+    }
+}
+
 fn local_root(api: u32) -> Result<Option<PathBuf>> {
     ensure!(
         (21..=37).contains(&api),
@@ -48,7 +56,7 @@ fn local_root(api: u32) -> Result<Option<PathBuf>> {
 }
 
 fn pack_key() -> String {
-    format!("data/android-20261218-{}", &SHA256[..16])
+    format!("data/android-20261219-{}", &SHA256[..16])
 }
 
 fn local_pack(target: &crate::Target) -> Result<Option<Vec<u8>>> {
@@ -127,6 +135,8 @@ fn check_portable(root: &Path, target: &crate::Target, api: u32) -> Result<()> {
         lib.join("libunwind.a"),
         platform.join("crtbegin_so.o"),
         platform.join("crtend_so.o"),
+        platform.join("crtbegin_dynamic.o"),
+        platform.join("crtend_android.o"),
         platform.join("libc.so"),
         platform.join("libdl.so"),
         platform.join("libm.so"),

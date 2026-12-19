@@ -98,9 +98,9 @@ fn android_doctor_checks_distribution_without_filling_the_cache() {
     check(&mut cmd, "will download on first use");
     check(
         cmd.env("CARGO_NET_OFFLINE", "true"),
-        "missing cross-sysroot-android-20261218.tar.xz offline",
+        "missing cross-sysroot-android-20261219.tar.xz offline",
     );
-    std::fs::write(dir.join("cross-sysroot-android-20261218.tar.xz"), "invalid").unwrap();
+    std::fs::write(dir.join("cross-sysroot-android-20261219.tar.xz"), "invalid").unwrap();
     check(
         cmd.env("CARGO_PORTABLE_DATA", &dir)
             .env("CARGO_PORTABLE_DATA_UNVERIFIED", "1"),
