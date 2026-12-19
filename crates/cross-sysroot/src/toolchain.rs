@@ -287,13 +287,16 @@ impl Toolchain {
     /// Sysroot generation itself needs core before the user's Cargo can run.
     fn build_std(&self, triple: &str) -> Result<PathBuf> {
         let id = crate::cache::hash(output(Command::new(&self.rustc).arg("-vV"))?.as_bytes());
-        crate::cache::entry(&format!("rust-std/{triple}-{id}-v2"), |out| {
+        crate::cache::entry(&format!("rust-std/{triple}-{id}-v3"), |out| {
             eprintln!("cargo-portable: building std for {triple}");
             let work = out.join("work");
             fs::create_dir(&work)?;
+            // Like rustup's std: bitcode for LTO builds, and compiler_builtins
+            // with one object per intrinsic, since C-only links pull single
+            // helpers out of it without std.
             fs::write(
                 work.join("Cargo.toml"),
-                "[workspace]\n[package]\nname='portable_std'\nversion='0.0.0'\nedition='2021'\n[lib]\npath='lib.rs'\n[profile.dev]\ndebug=0\n",
+                "cargo-features=['profile-rustflags']\n[workspace]\n[package]\nname='portable_std'\nversion='0.0.0'\nedition='2021'\n[lib]\npath='lib.rs'\n[profile.dev]\ndebug=0\nrustflags=['-Cembed-bitcode=yes']\n[profile.dev.package.compiler_builtins]\ncodegen-units=10000\nrustflags=['-Cembed-bitcode=yes']\n",
             )?;
             fs::write(work.join("lib.rs"), "")?;
             // LLVM's MIPS32r6 backend traps emitting unoptimized core.

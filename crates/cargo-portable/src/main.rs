@@ -2164,7 +2164,11 @@ fn linker_in_rustflags(
         } else {
             None
         };
-        flags.flags.extend(sysroot);
+        // An environment from `cargo portable env` already has the sysroot,
+        // and rustc rejects a second one.
+        if !has_sysroot(&user) {
+            flags.flags.extend(sysroot);
+        }
         flags.flags.extend(user.flags);
         if multi {
             // Unlike encoded flags, target variables cannot quote paths with spaces.
@@ -3121,6 +3125,55 @@ mod tests {
             env.iter()
                 .any(|(k, v)| k == "CARGO_ENCODED_RUSTDOCFLAGS"
                     && v.starts_with("-Clinker=/cross/cc"))
+        );
+    }
+
+    #[test]
+    fn linker_in_rustflags_passes_source_std_sysroot_once() {
+        if ["CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some())
+        {
+            return;
+        }
+        let tc = Toolchain {
+            rustc: PathBuf::from("rustc"),
+            sysroot: PathBuf::from("/rust"),
+            target_root: None,
+            host: "x86_64-unknown-linux-gnu".into(),
+            release: "1.100.0-nightly".into(),
+            commit_date: None,
+        };
+        // What `eval "$(cargo portable env)"` leaves for the next build.
+        let config = config::Config::load(
+            "build",
+            &[
+                "--config".into(),
+                r#"target.aarch64_be-unknown-linux-gnu.rustflags=["--sysroot=/std","-Copt-level=1"]"#
+                    .into(),
+            ],
+        )
+        .unwrap();
+        let target = Target::parse("aarch64_be-unknown-linux-gnu").unwrap();
+        let mut env = vec![
+            (
+                "CARGO_TARGET_AARCH64_BE_UNKNOWN_LINUX_GNU_LINKER".into(),
+                "/wrap/cc".into(),
+            ),
+            (
+                "CARGO_TARGET_AARCH64_BE_UNKNOWN_LINUX_GNU_RUSTFLAGS".into(),
+                "--sysroot=/std".into(),
+            ),
+        ];
+        linker_in_rustflags(&tc, &[target], &config, "build", &mut env).unwrap();
+        let rf = env
+            .iter()
+            .find_map(|(k, v)| (k == "CARGO_ENCODED_RUSTFLAGS").then_some(v.as_str()))
+            .unwrap();
+        let parts: Vec<&str> = rf.split('\x1f').collect();
+        assert_eq!(
+            parts,
+            ["-Clinker=/wrap/cc", "--sysroot=/std", "-Copt-level=1"]
         );
     }
 
