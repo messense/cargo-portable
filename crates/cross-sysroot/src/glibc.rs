@@ -540,9 +540,16 @@ fn lld_crt(tc: &Toolchain, target: &Target, work: &Path, out: &Path, ptr64: bool
     let src = format!(
         r#"#![no_std]
 core::arch::global_asm!({:?}, options(raw));
+// Each DSO must use its own callbacks and tables even under RTLD_GLOBAL.
+core::arch::global_asm!(
+    ".hidden {{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}",
+    sym ctors, sym dtors, sym CTOR_LIST, sym DTOR_LIST, sym INIT, sym FINI,
+);
 type F = unsafe extern "C" fn();
+const WORD: usize = core::mem::size_of::<F>();
 unsafe extern "C" {{
     static __CTOR_END__: usize;
+    static __DTOR_END__: usize;
 }}
 #[used]
 #[unsafe(link_section = ".ctors")]
@@ -550,28 +557,31 @@ static mut CTOR_LIST: usize = usize::MAX;
 #[used]
 #[unsafe(link_section = ".dtors")]
 static mut DTOR_LIST: usize = usize::MAX;
+// The linker joins separate input sections, not an array in either sentinel's
+// allocation. Read each slot by address and skip zero-filled alignment gaps.
+unsafe fn call(addr: usize) {{
+    if let Some(f) = core::ptr::read_volatile(addr as *const Option<F>) {{
+        f();
+    }}
+}}
 // Constructors run from the last to the first, destructors the other way.
 extern "C" fn ctors() {{
     unsafe {{
-        let mut p = &raw const __CTOR_END__;
-        loop {{
-            p = p.wrapping_sub(1);
-            match p.read_volatile() {{
-                usize::MAX => break,
-                f => core::mem::transmute::<usize, F>(f)(),
-            }}
+        let start = &raw const CTOR_LIST as usize + WORD;
+        let mut p = &raw const __CTOR_END__ as usize;
+        while p > start {{
+            p -= WORD;
+            call(p);
         }}
     }}
 }}
 extern "C" fn dtors() {{
     unsafe {{
-        let mut p = &raw const DTOR_LIST;
-        loop {{
-            p = p.wrapping_add(1);
-            match p.read_volatile() {{
-                0 => break,
-                f => core::mem::transmute::<usize, F>(f)(),
-            }}
+        let mut p = &raw const DTOR_LIST as usize + WORD;
+        let end = &raw const __DTOR_END__ as usize;
+        while p < end {{
+            call(p);
+            p += WORD;
         }}
     }}
 }}
@@ -589,7 +599,9 @@ static FINI: extern "C" fn() = dtors;
     let word = if ptr64 { ".quad" } else { ".long" };
     let size = if ptr64 { 8 } else { 4 };
     let end = format!(
-        ".section .ctors,\"aw\",%progbits\n.balign {size}\n.globl __CTOR_END__\n.hidden __CTOR_END__\n__CTOR_END__: {word} 0\n.section .dtors,\"aw\",%progbits\n.balign {size}\n{word} 0\n.section .note.GNU-stack,\"\",%progbits\n"
+        ".section .ctors,\"aw\",%progbits\n.balign {size}\n.globl __CTOR_END__\n.hidden __CTOR_END__\n__CTOR_END__: {word} 0\n\
+         .section .dtors,\"aw\",%progbits\n.balign {size}\n.globl __DTOR_END__\n.hidden __DTOR_END__\n__DTOR_END__: {word} 0\n\
+         .section .note.GNU-stack,\"\",%progbits\n"
     );
     let obj = tc.assemble(&target.triple, &end, work, "lld_crtendS")?;
     fs::copy(obj, dir.join("crtendS.o"))?;
