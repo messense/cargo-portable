@@ -389,7 +389,7 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
 `.tar.xz` parts (`linux`, `darwin`, `windows`, `wasi`, `freebsd`, `netbsd`,
 `openbsd`, `libcxx`, and `libcxx18`) from pinned Zig releases without executing `zig`,
 verifying each upstream Zig tarball and `libcxx.zig` against
-`UPSTREAM_SHA256`. Each part is published on GitHub Releases (`data-<ver>`) and checked against
+`UPSTREAM_SHA256`. Each part is published on GitHub Releases (`data-YYYY-MM-DD`) and checked against
 the sha256 pins in
 [`crates/cross-sysroot/src/data.rs`](crates/cross-sysroot/src/data.rs).
 GitHub releases enable `embedded-headers` and use `scripts/download-headers.py`

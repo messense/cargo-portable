@@ -2,3 +2,6 @@
 # the vendored data byte-for-byte.
 * text=auto eol=lf
 crates/cross-sysroot/data/** -text
+scripts/licenses/** -text
+# The kernel exception ends with an empty line upstream.
+scripts/licenses/linux-syscall-note.txt whitespace=-blank-at-eof

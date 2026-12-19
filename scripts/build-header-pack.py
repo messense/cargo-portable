@@ -10,8 +10,8 @@ and a `parts/<part>` file naming the pack version. The zig binary is never
 run: only files from its lib/ directory, and libcxx.zig from its
 source, are read.
 
-usage: scripts/build-header-pack.py [--allow-unpinned] <pack version> <output dir>
-The pack version is the zig version, a dash and a revision (0.17.1-3).
+usage: scripts/build-header-pack.py [--allow-unpinned] [--zig-version VERSION] YYYY-MM-DD <output dir>
+The pack date is independent of the Zig version pinned in data.rs.
 Writes <output dir>/cross-sysroot-data-<pack version>-<part>.tar.xz for each
 part and SHA256SUMS, and prints the sha256 of each part.
 Set ZIG_MIRRORS to a comma-separated list of Zig mirror base URLs to try before
@@ -21,10 +21,13 @@ Pinned output sha256s in crates/cross-sysroot/src/data.rs are generated on
 ubuntu-24.04 (Python's lzma output can vary across liblzma versions).
 """
 
+import argparse
+from datetime import date
 import hashlib
 import io
 import lzma
 import os
+from pathlib import Path
 import re
 import sys
 import tarfile
@@ -82,12 +85,30 @@ LICENSES = [
     ("zig.txt", "../LICENSE", None),
 ]
 
+# Zig retains header notices but omits these full license texts. Vendored
+# verbatim except for APSL 2.0 (the <pre> text without HTML indentation).
+EXTRA_LICENSES = {
+    "linux": {
+        "lgpl-2.1.txt": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt",
+        "gpl-2.0.txt": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt",
+        "linux-syscall-note.txt": "https://github.com/torvalds/linux/blob/v6.18/LICENSES/exceptions/Linux-syscall-note",
+    },
+    "darwin": {
+        "apsl-2.0.txt": "https://opensource.apple.com/apsl/",
+        "apsl-1.1.txt": "https://github.com/apple-oss-distributions/xnu/blob/xnu-123.5/APPLE_LICENSE",
+        "apache-2.0.txt": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    },
+}
+
 NOTICES = {
     "linux": """\
-  include/*-linux-gnu, generic-glibc, *-linux-any   glibc (LGPL-2.1+ with exceptions) and Linux UAPI headers (GPL-2.0 WITH Linux-syscall-note)
+  include/*-linux-gnu, generic-glibc                glibc (LGPL-2.1+ with exceptions)
+  include/*-linux-any                              Linux UAPI (GPL-2.0 WITH Linux-syscall-note and others; see the headers)
   include/*-linux-musl, generic-musl                musl (MIT)
 """,
-    "darwin": "  include/any-darwin-any                            Apple (APSL-2.0 and BSD; see the headers)\n",
+    "darwin": """\
+  include/any-darwin-any                            Apple (APSL-2.0, APSL-1.1, Apache-2.0, BSD and others; see the headers)
+""",
     "windows": "  include/any-windows-any, mingw                    mingw-w64 (public domain, ZPL and others; see mingw-w64.txt)\n",
     "wasi": "  include/generic-musl                              musl (MIT)\n  include/wasm-wasi-musl                            wasi-libc (MIT, Apache-2.0 WITH LLVM-exception; see wasi-libc.txt)\n",
     "freebsd": "  include/*-freebsd-*, generic-freebsd               FreeBSD (BSD-2-Clause and others; see freebsd.txt)\n",
@@ -97,7 +118,7 @@ NOTICES = {
 }
 
 NOTICE = """\
-zig-{v}
+data-{v}
 This part of the cargo-portable header pack is built from zig {zig}'s lib/
 directory by scripts/build-header-pack.py in
 https://github.com/messense/cargo-portable. Each file keeps its upstream
@@ -331,17 +352,18 @@ def libcxx18_part(pack_version):
 
 
 def main():
-    args = sys.argv[1:]
-    allow_unpinned = False
-    if args and args[0] == "--allow-unpinned":
-        allow_unpinned = True
-        args = args[1:]
-    if len(args) != 2:
-        raise SystemExit(
-            "usage: scripts/build-header-pack.py [--allow-unpinned] <pack version> <output dir>"
-        )
-    pack_version, out_dir = args
-    version = re.fullmatch(r"(.+)-\d+", pack_version).group(1)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--allow-unpinned", action="store_true")
+    parser.add_argument("--zig-version", help="override data.rs when updating Zig")
+    parser.add_argument("pack_version", type=date.fromisoformat, metavar="YYYY-MM-DD")
+    parser.add_argument("out_dir")
+    args = parser.parse_args()
+    pack_version, out_dir = args.pack_version.isoformat(), args.out_dir
+    allow_unpinned = args.allow_unpinned
+    version = args.zig_version
+    if not version:
+        data = Path(__file__).resolve().parents[1] / "crates/cross-sysroot/src/data.rs"
+        version = re.search(r'pub const ZIG_VERSION: &str = "([^"]+)";', data.read_text(encoding="utf-8"))[1]
     pins = UPSTREAM_SHA256.get(version, {})
     zig_bytes = fetch_any(zig_urls(version), pins.get("zig"), allow_unpinned)
     zig = tarfile.open(fileobj=io.BytesIO(zig_bytes), mode="r:xz")
@@ -385,6 +407,11 @@ def main():
         for part in wanted or parts:
             parts[part]["licenses/" + dest] = licenses[dest]
     for part, notice in NOTICES.items():
+        if part in EXTRA_LICENSES:
+            notice += "\nLicense texts supplied separately from Zig:\n"
+            for name, url in EXTRA_LICENSES[part].items():
+                parts[part]["licenses/" + name] = (Path(__file__).parent / "licenses" / name).read_bytes()
+                notice += f"  {name}  {url}\n"
         parts[part][f"parts/{part}"] = NOTICE.format(
             v=pack_version, zig=version, files=notice, licenses="licenses"
         ).encode()
