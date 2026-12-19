@@ -179,7 +179,6 @@ exports:
                _SecTransformGetTypeID,
                _SecTransformSetAttribute,
                _SecTrustCopyAnchorCertificates,
-               _SecTrustCopyCertificateChain,
                _SecTrustCopyPublicKey,
                _SecTrustCreateWithCertificates,
                _SecTrustEvaluate,

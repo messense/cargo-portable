@@ -1250,6 +1250,35 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         .sdkroot
         .or(env.sysroot)
         .context("no macOS SDK: set SDKROOT")?;
+    // objc2 (e.g. via rfd) requests the framework even for dynamic class
+    // lookup. Before Big Sur, load it if present without resolving any APIs.
+    if env.sdkroot.is_none()
+        && user.iter().any(|a| a == "UniformTypeIdentifiers")
+        && sdk.join(cross_sysroot::DARWIN_WEAK_UTI).is_file()
+        && !user.iter().enumerate().any(|(i, arg)| {
+            let dir = match arg.as_str() {
+                "-F" => user.get(i + 1).map(String::as_str),
+                _ => arg.strip_prefix("-F"),
+            };
+            dir.is_some_and(|d| {
+                Path::new(d)
+                    .join("UniformTypeIdentifiers.framework")
+                    .is_dir()
+            })
+        })
+    {
+        for i in 1..user.len() {
+            if user[i] == "UniformTypeIdentifiers"
+                && matches!(user[i - 1].as_str(), "-framework" | "-weak_framework")
+            {
+                user[i - 1] = "-weak_library".into();
+                user[i] = sdk
+                    .join(cross_sysroot::DARWIN_WEAK_UTI)
+                    .display()
+                    .to_string();
+            }
+        }
+    }
     let sdk_version = cross_sysroot::darwin_sdk_version(sdk).unwrap_or_else(|_| min.clone());
     let mut out: Vec<String> = [
         "-flavor",

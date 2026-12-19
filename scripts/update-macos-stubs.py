@@ -3,6 +3,7 @@
 
 import hashlib
 import io
+import json
 from pathlib import Path
 import re
 import tarfile
@@ -11,9 +12,10 @@ import urllib.request
 DATA = Path(__file__).resolve().parents[1] / "crates/cross-sysroot/data"
 TARGETS = "x86_64-macos, arm64-macos"
 LICENSES = (DATA / "LICENSES").read_text(encoding="utf-8")
+ADDITIONS = {}
 
 
-def bindings(framework, crate, sha256):
+def bindings(framework, crate, sha256, *, versioned=None):
     name, version = crate.rsplit("-", 1)
     url = f"https://static.crates.io/crates/{name}/{crate}.crate"
     with urllib.request.urlopen(url, timeout=30) as response:
@@ -32,6 +34,13 @@ def bindings(framework, crate, sha256):
                 # private one can belong to another framework.
                 visibility = "(?:pub )?" if framework == "CoreText" else "pub "
                 symbols.update(re.findall(rf"^    {visibility}(?:fn|static) (\w+)", block, re.M))
+                if versioned is not None:
+                    for major, symbol in re.findall(
+                        r'#\[cfg\(any\(feature = "macos-(\d+)", not\(target_os = "macos"\)\)\)\]'
+                        r'\s+pub (?:fn|static) (\w+)', block
+                    ):
+                        versioned.setdefault(f"{major}.0", set()).add(symbol)
+                        symbols.remove(symbol)
             if framework == "Security":
                 # key.rs declares algorithm constants through the names! macro.
                 symbols.update(re.findall(r"=> (kSecKeyAlgorithm\w+)", source))
@@ -50,7 +59,7 @@ def bindings(framework, crate, sha256):
     return symbols
 
 
-def write_stub(name, symbols, *, x86=(), arm=(), classes=()):
+def write_stub(name, symbols, *, x86=(), arm=(), classes=(), versioned=None):
     version = "C" if name in ("Foundation", "AppKit") else "A"
     path = f"/System/Library/Frameworks/{name}.framework/Versions/{version}/{name}"
     if name == "libobjc":
@@ -71,6 +80,10 @@ def write_stub(name, symbols, *, x86=(), arm=(), classes=()):
             lines.append(f"    symbols: [ {exports} ]")
             if target == TARGETS and classes:
                 lines.append("    objc-classes: [ " + ", ".join(sorted(classes)) + " ]")
+    # The linker reads these files verbatim for pre-11 deployment targets.
+    if versioned:
+        ADDITIONS[name] = {"_" + symbol: minimum for minimum, names in versioned.items()
+                           for symbol in names}
     (DATA / f"{name}.tbd").write_bytes(("\n".join(lines) + "\n...\n").encode())
     print(name, len(symbols) + len(x86) + len(arm), "symbols", len(classes), "classes")
 
@@ -98,23 +111,25 @@ write_stub(
         "e90520699e70a2008360ae6259fa3474a8c14fcf2e6b067c71b58eb6b1f53625",
     ),
 )
+security_versions = {}
 security = bindings(
     "Security",
     "security-framework-sys-2.17.0",
     "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3",
+    versioned=security_versions,
 )
-write_stub("Security", security, arm=["SecCertificateCopyPublicKey$LEGACYMAC"])
+write_stub("Security", security, arm=["SecCertificateCopyPublicKey$LEGACYMAC"], versioned=security_versions)
 iokit = bindings(
     "IOKit", "io-kit-sys-0.5.0", "06d3a048d09fbb6597dbf7c69f40d14df4a49487db1487191618c893fc3b1c26"
 )
-iokit.add("kIOMainPortDefault")
 # sysinfo also imports these HID functions directly for sensor readings.
 iokit.update(
     """IOHIDServiceClientCopyProperty IOHIDEventSystemClientCopyServices
     IOHIDEventSystemClientSetMatching IOHIDEventSystemClientCreate
     IOHIDEventGetFloatValue IOHIDServiceClientCopyEvent""".split()
 )
-write_stub("IOKit", iokit)
+# IOKitUser's IOKitLib.h declares the renamed main port on macOS 12.
+write_stub("IOKit", iokit, versioned={"12.0": ["kIOMainPortDefault"]})
 
 # Small hand-maintained subsets for libgit2, sysinfo and Objective-C clients.
 # AppKit re-exports CoreGraphics through ApplicationServices, so rfd links
@@ -163,8 +178,9 @@ write_stub(
     AudioObjectGetPropertyData AudioObjectGetPropertyDataSize AudioObjectSetPropertyData
     AudioObjectHasProperty AudioObjectIsPropertySettable AudioObjectAddPropertyListener
     AudioObjectRemovePropertyListener AudioHardwareCreateAggregateDevice
-    AudioHardwareDestroyAggregateDevice AudioHardwareCreateProcessTap
-    AudioHardwareDestroyProcessTap""".split(),
+    AudioHardwareDestroyAggregateDevice""".split(),
+    # https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps
+    versioned={"14.2": ["AudioHardwareCreateProcessTap", "AudioHardwareDestroyProcessTap"]},
 )
 write_stub(
     "AudioToolbox",
@@ -222,6 +238,8 @@ write_stub(
     class_getSuperclass class_getName class_getInstanceSize class_getInstanceVariable
     class_getInstanceMethod class_getClassMethod class_respondsToSelector class_isMetaClass
     class_conformsToProtocol class_getMethodImplementation ivar_getOffset method_getImplementation
-    method_getName method_getTypeEncoding method_getNumberOfArguments protocol_getName""".split(),
+    method_getName method_getTypeEncoding method_getNumberOfArguments protocol_getName
+    protocol_copyMethodDescriptionList method_setImplementation OBJC_EHTYPE_id""".split(),
     x86="objc_msgSend_stret objc_msgSendSuper_stret objc_msgSendSuper2_stret objc_msgSend_fpret".split(),
 )
+(DATA / "macos-additions.json").write_text(json.dumps(ADDITIONS, sort_keys=True, indent=2) + "\n")

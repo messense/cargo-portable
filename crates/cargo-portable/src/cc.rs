@@ -1096,10 +1096,30 @@ fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
             && config.sdkroot.is_none()
             && is_macos_sdk_error(&stderr)
         {
-            eprintln!(
-                "cargo-portable: note: the default macOS SDK provides libSystem and a subset of common framework APIs. \
-                 {MACOS_SDK_HINT}"
-            );
+            let min = config.target.macos_deployment_target();
+            if config
+                .sysroot
+                .as_ref()
+                .is_some_and(|root| root.join(cross_sysroot::DARWIN_WEAK_UTI).is_file())
+                && stderr.lines().any(|line| {
+                    line.contains("undefined symbol: _UTType")
+                        || line.ends_with("undefined symbol: _OBJC_CLASS_$_UTType")
+                        || line.ends_with("undefined symbol: _OBJC_METACLASS_$_UTType")
+                        || line
+                            .ends_with("framework not found for -framework UniformTypeIdentifiers")
+                })
+            {
+                eprintln!(
+                    "cargo-portable: note: UniformTypeIdentifiers requires macOS 11.0 or later. \
+                    If you can drop support for macOS {min}, use `--target x86_64-apple-darwin.11.0`; \
+                    otherwise avoid direct imports from this framework."
+                );
+            } else {
+                eprintln!(
+                    "cargo-portable: note: the default macOS SDK provides a subset of framework APIs for macOS {min}. \
+                     If the API requires a newer macOS release, raise the deployment target. {MACOS_SDK_HINT}"
+                );
+            }
         }
         if matches!(config.target.libc, Libc::Glibc(_)) && is_static_glibc_error(&stderr) {
             eprintln!(

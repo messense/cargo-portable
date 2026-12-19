@@ -1,0 +1,12 @@
+{
+  "CoreAudio": {
+    "_AudioHardwareCreateProcessTap": "14.2",
+    "_AudioHardwareDestroyProcessTap": "14.2"
+  },
+  "IOKit": {
+    "_kIOMainPortDefault": "12.0"
+  },
+  "Security": {
+    "_SecTrustCopyCertificateChain": "12.0"
+  }
+}
