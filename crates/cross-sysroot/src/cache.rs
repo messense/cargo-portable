@@ -178,6 +178,7 @@ pub fn entries() -> Result<Vec<Entry>> {
     );
     let mut namespaces = vec![
         "clang",
+        "compiler-rt",
         "data",
         "glibc",
         "musl",

@@ -8,6 +8,7 @@ pub mod ar;
 pub mod bsd;
 pub mod cache;
 pub mod clang;
+pub mod compiler_rt;
 pub mod data;
 pub mod download;
 pub mod glibc;

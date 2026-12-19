@@ -4,7 +4,7 @@
 use std::hash::{DefaultHasher, Hasher};
 use std::path::Path;
 
-fn hash_dir(dir: &Path, h: &mut DefaultHasher) {
+fn hash_dir(dir: &Path, h: &mut DefaultHasher, builtins: &mut String) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -12,8 +12,15 @@ fn hash_dir(dir: &Path, h: &mut DefaultHasher) {
     entries.sort();
     for p in entries {
         if p.is_dir() {
-            hash_dir(&p, h);
+            hash_dir(&p, h, builtins);
         } else {
+            if let Ok(name) = p.strip_prefix("src/rt/builtins") {
+                let name = name.to_str().unwrap().replace('\\', "/");
+                builtins.push_str(&format!(
+                    "({name:?}, include_bytes!({:?})),\n",
+                    p.canonicalize().unwrap()
+                ));
+            }
             h.write(p.strip_prefix("src").unwrap().to_string_lossy().as_bytes());
             h.write(&std::fs::read(&p).unwrap());
         }
@@ -37,6 +44,9 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src");
     let mut h = DefaultHasher::new();
-    hash_dir(Path::new("src"), &mut h);
+    let mut builtins = String::from("&[\n");
+    hash_dir(Path::new("src"), &mut h, &mut builtins);
+    let out = std::env::var_os("OUT_DIR").unwrap();
+    std::fs::write(Path::new(&out).join("builtins.rs"), builtins + "]").unwrap();
     println!("cargo:rustc-env=CROSS_SYSROOT_SRC_HASH={:016x}", h.finish());
 }

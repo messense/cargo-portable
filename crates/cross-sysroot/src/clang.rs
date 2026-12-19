@@ -84,7 +84,7 @@ impl Clang {
     /// Whether this clang driver supports `--no-default-config`: stock Clang 16+,
     /// Apple Clang 15+, or `zig clang`. Returns `false` when the version line
     /// cannot be parsed so unknown drivers stay safe.
-    fn supports_no_default_config(&self) -> bool {
+    pub(crate) fn supports_no_default_config(&self) -> bool {
         if self.zig_builtins.is_some() {
             return true;
         }
@@ -1089,6 +1089,22 @@ fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<Stri
             sdk.join("usr/include").display().to_string(),
         ]);
     }
+    add_abi_flags(&mut f, target, opts.codegen);
+    match target.libc {
+        Libc::Glibc(v) => f.push(format!("-D__GLIBC_MINOR__={}", v.minor)),
+        // zig's mingw headers default to UCRT, which gnullvm links; Rust's
+        // windows-gnu links the system msvcrt.dll, which these headers call
+        // version 0x600.
+        Libc::Mingw if !target.is_gnullvm() => f.push("-D__MSVCRT_VERSION__=0x600".into()),
+        // BSD executables link as PIE. Explicit -fPIC still wins.
+        Libc::Bsd(..) => f.push("-fPIE".into()),
+        Libc::Wasi if opts.libcxx.is_some() => f.push("-fno-exceptions".into()),
+        _ => {}
+    }
+    f
+}
+
+pub(crate) fn add_abi_flags(f: &mut Vec<String>, target: &Target, codegen: bool) {
     f.extend(linux_abi_flags(target).iter().map(|s| s.to_string()));
     if matches!(target.arch(), "riscv64gc" | "riscv64a23") {
         let march = if target.arch() == "riscv64a23" {
@@ -1098,48 +1114,23 @@ fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<Stri
         };
         f.push(format!("-march={march}"));
         f.push("-mabi=lp64d".into());
-        if opts.codegen {
+        if codegen {
             f.push("-mllvm".into());
             f.push("-enable-machine-outliner=never".into());
         }
     }
     match target.libc {
-        Libc::Glibc(v) => f.push(format!("-D__GLIBC_MINOR__={}", v.minor)),
-        // zig's mingw headers default to UCRT, which gnullvm links; Rust's
-        // windows-gnu links the system msvcrt.dll, which these headers call
-        // version 0x600.
-        Libc::Mingw => {
-            if !target.is_gnullvm() {
-                f.push("-D__MSVCRT_VERSION__=0x600".into());
-            }
-            if opts.codegen {
-                // GNU-driver equivalent of /Brepro: zeroes COFF timestamps in .o files.
-                f.push("-mno-incremental-linker-compatible".into());
-            }
-        }
-        // clang compiles for the BSDs without PIC unless told, but their
-        // executables link as PIE, as rustc's do. -fPIC, which shared
-        // libraries need, still wins when given.
-        // Clang's spelling of /Brepro, as for MinGW.
-        Libc::Msvc if opts.codegen => f.push("-mno-incremental-linker-compatible".into()),
-        Libc::Bsd(..) => f.push("-fPIE".into()),
-        Libc::Wasi => {
-            if opts.libcxx.is_some() {
-                f.push("-fno-exceptions".into());
-            }
-            if target.is_wasi_threads() {
-                f.extend(
-                    ["-pthread", "-matomics", "-mbulk-memory", "-D_REENTRANT"].map(String::from),
-                );
-            }
+        // GNU-driver equivalent of /Brepro: zero COFF timestamps.
+        Libc::Mingw | Libc::Msvc if codegen => f.push("-mno-incremental-linker-compatible".into()),
+        Libc::Wasi if target.is_wasi_threads() => {
+            f.extend(["-pthread", "-matomics", "-mbulk-memory", "-D_REENTRANT"].map(String::from));
         }
         _ => {}
     }
-    f
 }
 
 /// `(is Apple clang, major version)` from `clang --version`'s first line.
-fn parse_version(line: &str) -> Option<(bool, u32)> {
+pub(crate) fn parse_version(line: &str) -> Option<(bool, u32)> {
     let rest = line.split("clang version ").nth(1)?;
     let major = rest.split(['.', ' ']).next()?.parse().ok()?;
     Some((line.contains("Apple"), major))
