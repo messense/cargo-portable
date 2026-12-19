@@ -226,7 +226,7 @@ impl Artifacts {
 fn check(path: &Path, target: &Target) -> Result<()> {
     let bytes = std::fs::read(path)?;
     match target.libc {
-        Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) => {
+        Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Solarish(_) => {
             let elf = audit::Audit::parse(&bytes)?;
             let exceeding = elf.check(target)?;
             for warning in elf.warnings(target) {

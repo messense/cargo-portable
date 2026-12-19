@@ -1451,7 +1451,6 @@ fn linux_powerpc_glibc_interpreter_and_arch() {
 
 #[test]
 fn illumos_and_solaris_link_against_illumos_stubs() {
-    use cargo_portable::{Target, audit::Audit};
     use goblin::elf::dynamic::{DT_GNU_HASH, DT_HASH};
 
     let dir = TempDir::new("solarish");
@@ -1463,11 +1462,18 @@ fn illumos_and_solaris_link_against_illumos_stubs() {
             eprintln!("skipping {triple}: rustup target is not installed");
             continue;
         }
-        let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
-        Audit::parse(&bytes)
-            .unwrap()
-            .check(&Target::parse(triple).unwrap())
+        let out = Command::new(cargo_portable_bin())
+            .args(["build", "--quiet", "--audit", "--target", triple])
+            .arg("--manifest-path")
+            .arg(hello_manifest())
+            .arg("--target-dir")
+            .arg(dir.path())
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .output()
             .unwrap();
+        assert!(out.status.success(), "{triple}: {out:?}");
+        let bytes = fs::read(dir.path().join(triple).join("debug/hello")).unwrap();
         let elf = goblin::elf::Elf::parse(&bytes).unwrap();
         assert_eq!(elf.interpreter, Some("/usr/lib/amd64/ld.so.1"), "{triple}");
         assert!(
