@@ -4682,6 +4682,78 @@ esac
     assert!(String::from_utf8_lossy(&out.stderr).contains("targets aarch64-linux-gnu"));
 }
 
+/// A second globally loaded DSO must run its own CRT callbacks, not the first one's.
+#[test]
+fn glibc_legacy_ctors_and_dtors_are_local_to_each_dso() {
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        || !target_installed("x86_64-unknown-linux-gnu")
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(spec).unwrap()).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("glibc-ctors");
+    let cc = |args: &[&str]| {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .args(["cc", "--target", spec])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    fs::write(
+        tmp.path().join("lib.c"),
+        r#"
+        #include <stdio.h>
+        static void first(void) { puts(NAME "1"); }
+        static void second(void) { puts(NAME "2"); }
+        // Force padding after each pointer-sized CRT sentinel.
+        static void (*ctors[])(void) __attribute__((used, aligned(16), section(".ctors"))) = {first, second};
+        static void (*dtors[])(void) __attribute__((used, aligned(16), section(".dtors"))) = {first, second};
+        "#,
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        cc(&[
+            "-shared",
+            "-fPIC",
+            &format!("-DNAME=\"{name}\""),
+            "lib.c",
+            "-o",
+            &format!("{name}.so"),
+        ]);
+    }
+    fs::write(
+        tmp.path().join("main.c"),
+        r#"
+        #include <dlfcn.h>
+        #include <stdio.h>
+        int main(void) {
+            void *a = dlopen("./a.so", RTLD_NOW | RTLD_GLOBAL);
+            void *b = dlopen("./b.so", RTLD_NOW | RTLD_GLOBAL);
+            puts("loaded");
+            return !a || !b || dlclose(b) || dlclose(a);
+        }
+        "#,
+    )
+    .unwrap();
+    cc(&["main.c", "-ldl", "-o", "main"]);
+    let out = Command::new(tmp.path().join("main"))
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "a2\na1\nb2\nb1\nloaded\nb1\nb2\na1\na2\n"
+    );
+}
+
 /// `-Clink-arg=-fuse-ld=mold` (or wild, or `--ld-path=`) links with that linker instead of
 /// rust-lld, with the same glibc 2.17 pin, and the binary runs.
 #[test]

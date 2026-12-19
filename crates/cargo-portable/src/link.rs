@@ -562,6 +562,9 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let mut tail = Vec::new();
     match env.target.libc {
         Libc::Glibc(_) => {
+            // rust-lld, unlike GNU ld, mold and wild, leaves .ctors and .dtors
+            // out of .init_array and .fini_array, so its crtbeginS.o runs them.
+            let lld = matches!(select_linker(env.target, args).0, Linker::RustLld);
             if let Some(sr) = env.sysroot {
                 if !shared {
                     if start {
@@ -581,7 +584,8 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                 }
                 // __dso_handle, needed by atexit and Rust's thread-local destructors.
                 if start {
-                    out.push(path(sr.join("crtbeginS.o")));
+                    let crt = if lld { sr.join("lld") } else { sr.to_owned() };
+                    out.push(path(crt.join("crtbeginS.o")));
                 }
                 out.push(format!("-L{}", sr.display()));
             }
@@ -595,6 +599,12 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                 }
                 tail.extend(["-lgcc_s", "--no-as-needed", "-lc"].map(String::from));
                 tail.extend(compiler_builtins(env));
+            }
+            if let Some(sr) = env.sysroot
+                && lld
+                && start
+            {
+                tail.push(path(sr.join("lld").join("crtendS.o")));
             }
         }
         Libc::Musl => {
@@ -1415,7 +1425,7 @@ mod tests {
                 "gnu",
                 "/sr/Scrt1.o",
                 "--dynamic-linker=/lib/ld-linux-aarch64.so.1",
-                "/sr/crtbeginS.o",
+                "/sr/lld/crtbeginS.o",
                 "-L/sr",
                 "--build-id=sha1",
                 "--eh-frame-hdr",
@@ -1426,9 +1436,13 @@ mod tests {
                 "-lc",
                 "-pie",
                 "-o",
-                "out"
+                "out",
+                "/sr/lld/crtendS.o"
             ])
         );
+        let out = lld_args(&env, &s(&["x.o", "-fuse-ld=mold", "-nodefaultlibs"])).unwrap();
+        assert!(out.contains(&"/sr/crtbeginS.o".into()));
+        assert!(!out.iter().any(|a| a.contains("crtendS")));
         let out = lld_args(&env, &s(&["-shared", "x.o", "-nodefaultlibs"])).unwrap();
         assert!(
             !out.iter()

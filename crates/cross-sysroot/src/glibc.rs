@@ -443,8 +443,8 @@ pub(crate) fn gcc_stub(
 }
 
 /// `Scrt1.o` (`_start`, `_IO_stdin_used`, the ABI note and, before 2.34,
-/// `__libc_csu_init`) and `crtbeginS.o` (a hidden `__dso_handle`, which
-/// executables and shared libraries both need).
+/// `__libc_csu_init`), `crtbeginS.o` (a hidden `__dso_handle`, which
+/// executables and shared libraries both need) and the rust-lld crt objects.
 fn build_crt(
     tc: &Toolchain,
     target: &Target,
@@ -502,7 +502,16 @@ pub unsafe extern "C" fn __libc_csu_init(c: i32, v: *const *const u8, e: *const 
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
     fs::copy(obj, out.join("Scrt1.o"))?;
 
-    crtbegin(tc, target, work, out, arch.ptr64)
+    crtbegin(tc, target, work, out, arch.ptr64)?;
+    lld_crt(tc, target, work, out, arch.ptr64)
+}
+
+fn dso_handle(ptr64: bool) -> String {
+    let word = if ptr64 { ".quad" } else { ".long" };
+    let size = if ptr64 { 8 } else { 4 };
+    format!(
+        ".data\n.balign {size}\n.globl __dso_handle\n.hidden __dso_handle\n.type __dso_handle, %object\n.size __dso_handle, {size}\n__dso_handle: {word} __dso_handle\n.section .note.GNU-stack,\"\",%progbits\n"
+    )
 }
 
 pub(crate) fn crtbegin(
@@ -512,13 +521,90 @@ pub(crate) fn crtbegin(
     out: &Path,
     ptr64: bool,
 ) -> Result<()> {
+    let obj = tc.assemble(&target.triple, &dso_handle(ptr64), work, "crtbeginS")?;
+    fs::copy(obj, out.join("crtbeginS.o"))?;
+    Ok(())
+}
+
+/// `lld/crtbeginS.o` and `lld/crtendS.o`, for rust-lld links. GCCs built
+/// without `--enable-initfini-array` register constructors in `.ctors` and
+/// destructors in `.dtors`, rustup's s390x profiler and sanitizer runtimes
+/// among them. GNU ld, mold and wild move those into `.init_array` and
+/// `.fini_array`; rust-lld leaves them to crtbegin and crtend, as GCC's
+/// crtstuff.c has them. This `crtbeginS.o` adds the `-1` heads of both
+/// tables and runs them, and `crtendS.o` ends them with a zero. lld sorts
+/// the two files' sections first and last by their names.
+fn lld_crt(tc: &Toolchain, target: &Target, work: &Path, out: &Path, ptr64: bool) -> Result<()> {
+    let dir = out.join("lld");
+    fs::create_dir_all(&dir)?;
+    let src = format!(
+        r#"#![no_std]
+core::arch::global_asm!({:?}, options(raw));
+// Each DSO must use its own callbacks and tables even under RTLD_GLOBAL.
+core::arch::global_asm!(
+    ".hidden {{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}",
+    sym ctors, sym dtors, sym CTOR_LIST, sym DTOR_LIST, sym INIT, sym FINI,
+);
+type F = unsafe extern "C" fn();
+const WORD: usize = core::mem::size_of::<F>();
+unsafe extern "C" {{
+    static __CTOR_END__: usize;
+    static __DTOR_END__: usize;
+}}
+#[used]
+#[unsafe(link_section = ".ctors")]
+static mut CTOR_LIST: usize = usize::MAX;
+#[used]
+#[unsafe(link_section = ".dtors")]
+static mut DTOR_LIST: usize = usize::MAX;
+// The linker joins separate input sections, not an array in either sentinel's
+// allocation. Read each slot by address and skip zero-filled alignment gaps.
+unsafe fn call(addr: usize) {{
+    if let Some(f) = core::ptr::read_volatile(addr as *const Option<F>) {{
+        f();
+    }}
+}}
+// Constructors run from the last to the first, destructors the other way.
+extern "C" fn ctors() {{
+    unsafe {{
+        let start = &raw const CTOR_LIST as usize + WORD;
+        let mut p = &raw const __CTOR_END__ as usize;
+        while p > start {{
+            p -= WORD;
+            call(p);
+        }}
+    }}
+}}
+extern "C" fn dtors() {{
+    unsafe {{
+        let mut p = &raw const DTOR_LIST as usize + WORD;
+        let end = &raw const __DTOR_END__ as usize;
+        while p < end {{
+            call(p);
+            p += WORD;
+        }}
+    }}
+}}
+#[used]
+#[unsafe(link_section = ".init_array")]
+static INIT: extern "C" fn() = ctors;
+#[used]
+#[unsafe(link_section = ".fini_array")]
+static FINI: extern "C" fn() = dtors;
+"#,
+        dso_handle(ptr64)
+    );
+    let obj = tc.compile_obj(&target.triple, &src, work, "lld_crtbeginS")?;
+    fs::copy(obj, dir.join("crtbeginS.o"))?;
     let word = if ptr64 { ".quad" } else { ".long" };
     let size = if ptr64 { 8 } else { 4 };
-    let dso = format!(
-        ".data\n.balign {size}\n.globl __dso_handle\n.hidden __dso_handle\n.type __dso_handle, %object\n.size __dso_handle, {size}\n__dso_handle: {word} __dso_handle\n.section .note.GNU-stack,\"\",%progbits\n"
+    let end = format!(
+        ".section .ctors,\"aw\",%progbits\n.balign {size}\n.globl __CTOR_END__\n.hidden __CTOR_END__\n__CTOR_END__: {word} 0\n\
+         .section .dtors,\"aw\",%progbits\n.balign {size}\n.globl __DTOR_END__\n.hidden __DTOR_END__\n__DTOR_END__: {word} 0\n\
+         .section .note.GNU-stack,\"\",%progbits\n"
     );
-    let obj = tc.assemble(&target.triple, &dso, work, "crtbeginS")?;
-    fs::copy(obj, out.join("crtbeginS.o"))?;
+    let obj = tc.assemble(&target.triple, &end, work, "lld_crtendS")?;
+    fs::copy(obj, dir.join("crtendS.o"))?;
     Ok(())
 }
 
