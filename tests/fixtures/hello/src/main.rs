@@ -106,7 +106,7 @@ fn macos_frameworks() {
     #[link(name = "OpenDirectory", kind = "framework")]
     #[link(name = "Security", kind = "framework")]
     #[link(name = "SystemConfiguration", kind = "framework")]
-    #[link(name = "UniformTypeIdentifiers", kind = "framework")]
+    #[cfg_attr(any(target_arch = "aarch64", macos_12), link(name = "UniformTypeIdentifiers", kind = "framework"))]
     #[link(name = "objc")]
     unsafe extern "C" {
         static NSAppKitVersionNumber: f64;
@@ -119,6 +119,7 @@ fn macos_frameworks() {
         #[link_name = "OBJC_CLASS_$_NSString"]
         static string_class: u8;
         fn objc_getClass(name: *const std::ffi::c_char) -> *const c_void;
+        #[cfg(macos_12)]
         static kIOMainPortDefault: u32;
         static kIOMasterPortDefault: u32;
         static kODRecordTypeUsers: *const c_void;
@@ -126,6 +127,7 @@ fn macos_frameworks() {
         fn SCDynamicStoreGetTypeID() -> usize;
         fn CTFontGetTypeID() -> usize;
         fn CGShieldingWindowLevel() -> i32;
+        #[cfg(any(target_arch = "aarch64", macos_12))]
         static UTTypeData: *const c_void;
         fn AudioObjectGetPropertyData();
         fn AudioComponentFindNext();
@@ -140,12 +142,14 @@ fn macos_frameworks() {
         CFRelease(zone);
         FSEventsGetCurrentEventId();
         assert_eq!(objc_getClass(c"NSString".as_ptr()), (&raw const string_class).cast());
+        #[cfg(macos_12)]
         assert_eq!(kIOMainPortDefault, 0);
         assert_eq!(kIOMasterPortDefault, 0);
         assert!(!kODRecordTypeUsers.is_null());
         assert_ne!(SecCertificateGetTypeID(), SCDynamicStoreGetTypeID());
         assert_ne!(CTFontGetTypeID(), 0);
         assert!(CGShieldingWindowLevel() > 0);
+        #[cfg(any(target_arch = "aarch64", macos_12))]
         assert!(!UTTypeData.is_null());
         // Calling these needs audio hardware; linking them is the test.
         std::hint::black_box((

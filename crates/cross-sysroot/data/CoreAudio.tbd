@@ -5,9 +5,7 @@ install-name: '/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAud
 exports:
   - targets: [ x86_64-macos, arm64-macos ]
     symbols: [ _AudioHardwareCreateAggregateDevice,
-               _AudioHardwareCreateProcessTap,
                _AudioHardwareDestroyAggregateDevice,
-               _AudioHardwareDestroyProcessTap,
                _AudioObjectAddPropertyListener,
                _AudioObjectGetPropertyData,
                _AudioObjectGetPropertyDataSize,

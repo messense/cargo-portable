@@ -4,7 +4,8 @@ targets: [ x86_64-macos, arm64-macos ]
 install-name: '/usr/lib/libobjc.A.dylib'
 exports:
   - targets: [ x86_64-macos, arm64-macos ]
-    symbols: [ ___objc_personality_v0,
+    symbols: [ _OBJC_EHTYPE_id,
+               ___objc_personality_v0,
                _class_addIvar,
                _class_addMethod,
                _class_addProtocol,
@@ -23,6 +24,7 @@ exports:
                _method_getName,
                _method_getNumberOfArguments,
                _method_getTypeEncoding,
+               _method_setImplementation,
                _objc_alloc,
                _objc_allocWithZone,
                _objc_alloc_init,
@@ -65,6 +67,7 @@ exports:
                _object_getClass,
                _object_getClassName,
                _object_setClass,
+               _protocol_copyMethodDescriptionList,
                _protocol_getName,
                _sel_getName,
                _sel_isEqual,

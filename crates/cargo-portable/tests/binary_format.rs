@@ -3870,6 +3870,156 @@ fn invalid_sdkroot_names_the_missing_directory() {
 }
 
 #[test]
+fn macos_default_frameworks_follow_the_deployment_target() {
+    if !target_installed("aarch64-apple-darwin") || !target_installed("x86_64-apple-darwin") {
+        return;
+    }
+    let dir = TempDir::new("macos-stubs");
+    let sysroot = |spec: &str| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.args(["sysroot", "--target", spec])
+            .env("CARGO_PORTABLE_CACHE_DIR", dir.path())
+            .env_remove("SDKROOT")
+            .env_remove("MACOSX_DEPLOYMENT_TARGET");
+        cmd
+    };
+    let roots = |cmd: &mut Command| {
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>()
+    };
+    let intel = roots(&mut sysroot("x86_64-apple-darwin")).remove(0);
+    for (framework, symbol) in [
+        ("CoreAudio", "_AudioHardwareDestroyProcessTap"),
+        ("IOKit", "_kIOMainPortDefault"),
+        ("Security", "_SecTrustCopyCertificateChain"),
+    ] {
+        let path = format!("System/Library/Frameworks/{framework}.framework/{framework}.tbd");
+        assert!(
+            !fs::read_to_string(intel.join(path))
+                .unwrap()
+                .contains(symbol)
+        );
+    }
+    let big_sur = roots(&mut sysroot("aarch64-apple-darwin")).remove(0);
+    let types =
+        "System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd";
+    assert!(!intel.join(types).exists());
+    assert!(big_sur.join(types).is_file());
+    assert_eq!(
+        roots(&mut sysroot("universal2-apple-darwin")),
+        [big_sur.clone(), big_sur.clone()]
+    );
+    let io = "System/Library/Frameworks/IOKit.framework/IOKit.tbd";
+    assert!(
+        !fs::read_to_string(big_sur.join(io))
+            .unwrap()
+            .contains("_kIOMainPortDefault")
+    );
+    let monterey = roots(&mut sysroot("x86_64-apple-darwin.12.0")).remove(0);
+    assert!(
+        fs::read_to_string(monterey.join(io))
+            .unwrap()
+            .contains("_kIOMainPortDefault")
+    );
+    let audio = "System/Library/Frameworks/CoreAudio.framework/CoreAudio.tbd";
+    let sonoma = roots(&mut sysroot("aarch64-apple-darwin.14.1")).remove(0);
+    assert!(
+        !fs::read_to_string(sonoma.join(audio))
+            .unwrap()
+            .contains("_AudioHardwareCreateProcessTap")
+    );
+    let taps = roots(&mut sysroot("aarch64-apple-darwin.14.2")).remove(0);
+    assert!(
+        fs::read_to_string(taps.join(audio))
+            .unwrap()
+            .contains("_AudioHardwareCreateProcessTap")
+    );
+    let security = fs::read_to_string(
+        monterey.join("System/Library/Frameworks/Security.framework/Security.tbd"),
+    )
+    .unwrap();
+    let (shared, arm) = security.split_once("targets: [ arm64-macos ]").unwrap();
+    assert!(shared.contains("_SecTrustCopyCertificateChain"));
+    assert!(!shared.contains("_SecCertificateCopyPublicKey$LEGACYMAC"));
+    assert!(arm.contains("_SecCertificateCopyPublicKey$LEGACYMAC"));
+    assert_eq!(
+        roots(sysroot("x86_64-apple-darwin").env("MACOSX_DEPLOYMENT_TARGET", "14.2")),
+        [taps]
+    );
+    assert_eq!(
+        roots(sysroot("aarch64-apple-darwin").env("SDKROOT", &intel)),
+        [intel]
+    );
+}
+
+#[test]
+fn macos_intel_uniform_types_only_weak_loads_before_big_sur() {
+    let triple = "x86_64-apple-darwin";
+    if !target_installed(triple) {
+        return;
+    }
+    let dir = TempDir::new("uniform-types");
+    let build = |spec: &str, flags: &str| {
+        Command::new(cargo_portable_bin())
+            .args(["build", "--target", spec, "--manifest-path"])
+            .arg(hello_manifest())
+            .env("CARGO_TARGET_DIR", dir.path())
+            .env_remove("SDKROOT")
+            .env_remove("MACOSX_DEPLOYMENT_TARGET")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env(
+                "RUSTFLAGS",
+                format!("-lframework=UniformTypeIdentifiers {flags}"),
+            )
+            .output()
+            .unwrap()
+    };
+    let loads = |out: std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let bytes = fs::read(dir.path().join(triple).join("debug/hello")).unwrap();
+        let file = MachOFile64::<Endianness>::parse(&*bytes).unwrap();
+        let endian = file.endian();
+        let mut cmds = file
+            .macho_header()
+            .load_commands(endian, &*bytes, 0)
+            .unwrap();
+        let mut loads = Vec::new();
+        while let Some(cmd) = cmds.next().unwrap() {
+            if let Some(lib) = cmd.dylib().unwrap()
+                && cmd.string(endian, lib.dylib.name).unwrap() == b"/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers"
+            {
+                loads.push(cmd.cmd());
+            }
+        }
+        loads
+    };
+    // Like rfd's objc2 dependency, request the framework without importing symbols.
+    assert_eq!(loads(build(triple, "")), [macho::LC_LOAD_WEAK_DYLIB]);
+    let import = "-Clink-arg=-Wl,-u,_UTTypeData";
+    let out = build(triple, import);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("--target x86_64-apple-darwin.11.0"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("fetch-macos-sdk"));
+    assert_eq!(
+        loads(build("x86_64-apple-darwin.11.0", import)),
+        [macho::LC_LOAD_DYLIB]
+    );
+}
+
+#[test]
 fn missing_macos_framework_suggests_sdkroot() {
     let triple = "aarch64-apple-darwin";
     if !target_installed(triple) {
@@ -4437,7 +4587,7 @@ fn macos_universal_deployment_pin_overrides_environment() {
             ("MACOSX_DEPLOYMENT_TARGET", "15.1"),
             (
                 "RUSTFLAGS",
-                "-C link-arg=-Wl,-platform_version,macos,14.0,15.0",
+                "--cfg macos_12 -C link-arg=-Wl,-platform_version,macos,14.0,15.0",
             ),
         ],
     );

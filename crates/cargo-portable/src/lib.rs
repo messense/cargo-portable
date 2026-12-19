@@ -508,7 +508,7 @@ impl Setup {
             driver.push_str(&native_prefix::fingerprint(prefix)?);
         }
         for t in targets {
-            let sysroot = cross_sysroot::prepare(tc, t)?;
+            let sysroot = cross_sysroot::prepare_for_targets(tc, t, targets)?;
             let android = matches!(t.libc, Libc::Android(_));
             let ndk = if android && !sysroot.portable_android {
                 let root = sysroot.dir.as_deref().context("missing NDK sysroot")?;

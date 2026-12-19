@@ -20,10 +20,12 @@ pub mod solarish;
 pub mod target;
 pub mod toolchain;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use target::MacosVersion;
 
 pub use target::{Bsd, GlibcVersion, Libc, Solarish, Target};
 pub use toolchain::Toolchain;
@@ -44,6 +46,7 @@ pub const VERSION: &str = concat!(
 );
 
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
+static DARWIN_ADDITIONS: &[u8] = include_bytes!("../data/macos-additions.json");
 static DARWIN_STUBS: &[(&str, &[u8])] = &[
     ("AppKit", include_bytes!("../data/AppKit.tbd")),
     ("AudioToolbox", include_bytes!("../data/AudioToolbox.tbd")),
@@ -90,6 +93,11 @@ pub struct Sysroot {
 
 /// Prepare (or reuse from the cache) the sysroot for `target`.
 pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
+    prepare_for_targets(tc, target, &[])
+}
+
+/// Prepare one sysroot with the shared macOS minimum of a multi-target build.
+pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) -> Result<Sysroot> {
     let rust_sysroot = tc.prepare_std(&target.triple)?;
     let local;
     let tc = if rust_sysroot != tc.sysroot {
@@ -168,19 +176,7 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
                 personality(out)
             })?)
         }
-        Libc::Darwin => {
-            let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
-            let settings = darwin_sdk_settings(SDK_SETTINGS)?;
-            let key = format!(
-                "darwin/sdk-{VERSION}-{}-{}-{}",
-                cache::hash(&settings),
-                cache::hash(tbd.as_bytes()),
-                cache::hash_parts(DARWIN_STUBS.iter().map(|&(_, data)| data))
-            );
-            Some(cache::entry(&key, |out| {
-                build_darwin_sdk(&tbd, &settings, out)
-            })?)
-        }
+        Libc::Darwin => Some(darwin_sdk(target, targets)?),
         Libc::Mingw => {
             let key = format!("mingw/{}-{}-{VERSION}", target.triple, tc.release);
             Some(cache::entry(&key, |out| {
@@ -252,22 +248,78 @@ fn darwin_sdk_settings(data: &[u8]) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&settings)?)
 }
 
+fn darwin_sdk(target: &Target, targets: &[Target]) -> Result<PathBuf> {
+    if let Some(root) = std::env::var_os("SDKROOT") {
+        return Ok(root.into());
+    }
+    let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
+    let settings = darwin_sdk_settings(SDK_SETTINGS)?;
+    let mut key = format!(
+        "darwin/sdk-{VERSION}-{}-{}-{}",
+        cache::hash(&settings),
+        cache::hash(tbd.as_bytes()),
+        cache::hash_parts(DARWIN_STUBS.iter().map(|&(_, data)| data))
+    );
+    // Universal2 uses ARM's default for both slices. Keep the original target
+    // unpinned so wrappers still distinguish defaults from explicit overrides.
+    let mut minimum = targets
+        .iter()
+        .find(|t| t.triple == "aarch64-apple-darwin" && t.macos_version == target.macos_version)
+        .unwrap_or(target)
+        .macos_deployment_target();
+    if !minimum.contains('.') {
+        minimum.push_str(".0");
+    }
+    let minimum = minimum.parse::<MacosVersion>()?;
+    key.push_str(&format!("-{minimum}-{}", cache::hash(DARWIN_ADDITIONS)));
+    cache::entry(&key, |out| build_darwin_sdk(&tbd, &settings, out, minimum))
+}
+
+/// Install name only, outside framework search paths so it can only be
+/// selected explicitly by the driver's weak-load fallback.
+pub const DARWIN_WEAK_UTI: &str = "usr/lib/UniformTypeIdentifiers.tbd";
+
 /// A minimal macOS SDK with libSystem, its aliases and link-only stubs.
-fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path) -> Result<()> {
+fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersion) -> Result<()> {
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
     fs::write(lib.join("libSystem.tbd"), tbd)?;
     for alias in ["libc", "libm", "libpthread", "libdl", "libresolv"] {
         fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
+    let additions: BTreeMap<&str, BTreeMap<&str, &str>> = serde_json::from_slice(DARWIN_ADDITIONS)?;
     for &(name, data) in DARWIN_STUBS {
+        if name == "UniformTypeIdentifiers" && minimum < MacosVersion(11, 0, 0) {
+            let (header, _) = std::str::from_utf8(data)?
+                .split_once("exports:")
+                .context("missing UniformTypeIdentifiers exports")?;
+            fs::write(out.join(DARWIN_WEAK_UTI), format!("{header}...\n"))?;
+            continue;
+        }
         let dir = if name.starts_with("lib") {
             lib.clone()
         } else {
             out.join(format!("System/Library/Frameworks/{name}.framework"))
         };
         fs::create_dir_all(&dir)?;
-        fs::write(dir.join(format!("{name}.tbd")), data)?;
+        let path = dir.join(format!("{name}.tbd"));
+        if let Some(symbols) = additions.get(name) {
+            // The generator puts shared exports first, before any architecture-specific group.
+            let (head, tail) = std::str::from_utf8(data)?
+                .split_once("symbols: [ ")
+                .context("missing shared exports")?;
+            let mut stub = format!("{head}symbols: [ ");
+            for (symbol, since) in symbols {
+                if minimum >= since.parse::<MacosVersion>()? {
+                    stub.push_str(symbol);
+                    stub.push_str(", ");
+                }
+            }
+            stub.push_str(tail);
+            fs::write(path, stub)?;
+        } else {
+            fs::write(path, data)?;
+        }
     }
     fs::write(out.join("SDKSettings.json"), settings)?;
     Ok(())

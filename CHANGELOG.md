@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Respect the macOS deployment target for the renamed IOKit main port,
+  `SecTrustCopyCertificateChain` and Core Audio process taps.
+- Keep `rfd` linking on the default Intel macOS target without requiring
+  `UniformTypeIdentifiers` at launch. Direct imports now suggest targeting
+  macOS 11.0 or later.
+
 ## 0.8.0
 
 - Support `x86_64-unknown-illumos` and `x86_64-pc-solaris` for Rust and C

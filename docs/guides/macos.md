@@ -46,10 +46,14 @@ Darwin targets use a generated SDK by default, even on macOS hosts. In addition 
 - OpenDirectory
 - Security
 - SystemConfiguration
-- UniformTypeIdentifiers
+- UniformTypeIdentifiers (macOS 11.0 and later)
 - `libobjc` and `libiconv`
 
 These stubs allow crates such as `ctrlc`, `notify`, `rustls-native-certs`, `cpal`, `font-kit`, and `rfd` to link without Xcode. macOS provides the implementations at runtime.
+
+The deployment target controls which APIs the stubs expose. `kIOMainPortDefault` and `SecTrustCopyCertificateChain` require macOS 12.0. Core Audio process taps require macOS 14.2.
+
+For Intel targets below macOS 11.0, the built-in linker weakly loads `UniformTypeIdentifiers` when a dependency such as `rfd` requests the framework without importing symbols. This lets the app launch when the framework is absent. Guard dynamic uses of `UTType` at runtime, including filtered save dialogs that rely on it. For direct imports or unguarded use, build with `--target x86_64-apple-darwin.11.0` or later.
 
 ## Using a full macOS SDK
 
