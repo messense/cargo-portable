@@ -3892,6 +3892,13 @@ fn macos_macho_architecture_and_build_version() {
             dir.path(),
             &[("CARGO_TARGET_DIR", dir.path().to_str().unwrap())],
         );
+        #[cfg(any(target_os = "linux", windows))]
+        let wrappers = fs::read_dir(dir.path().join("cargo-portable").join(triple))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
         #[cfg(target_os = "linux")]
         {
             let xcrun = dir.path().join("cargo-portable/darwin-bin/xcrun");
@@ -3926,12 +3933,6 @@ fn macos_macho_architecture_and_build_version() {
             );
             assert!(!combine(&["-o", "bad.a", "member.rs"]).status.success());
             assert!(!dir.path().join("bad.a").exists());
-            let wrappers = fs::read_dir(dir.path().join("cargo-portable").join(triple))
-                .unwrap()
-                .next()
-                .unwrap()
-                .unwrap()
-                .path();
             assert!(!wrappers.join("bin/libtool").exists());
             fs::create_dir(dir.path().join("objects")).unwrap();
             fs::rename(
@@ -4000,8 +4001,13 @@ fn macos_macho_architecture_and_build_version() {
                 .output()
                 .unwrap();
             assert!(!unsupported.status.success());
-
-            let tool = wrappers.join("bin/install_name_tool");
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            let tool = wrappers.join(format!(
+                "bin/install_name_tool{}",
+                std::env::consts::EXE_SUFFIX
+            ));
             let out = Command::new(tool)
                 .env_remove("LD_LIBRARY_PATH")
                 .args(["-add_rpath", "@loader_path/test"])

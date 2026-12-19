@@ -560,6 +560,15 @@ impl Setup {
             if cross {
                 let bin = dir.join("bin");
                 wrapper::create_cross_tools(&bin, t, exe)?;
+                // LLVM selects its Mach-O editor by executable name. Windows
+                // rust-objcopy needs no wrapper to locate libLLVM.
+                #[cfg(windows)]
+                if t.libc == Libc::Darwin {
+                    let objcopy = config.rust_lld.with_file_name("rust-objcopy.exe");
+                    if objcopy.is_file() {
+                        wrapper::link_exe(&objcopy, &bin.join("install_name_tool.exe"))?;
+                    }
+                }
                 if !path_prepend.contains(&bin) {
                     path_prepend.push(bin);
                 }

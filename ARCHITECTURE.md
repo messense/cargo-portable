@@ -34,9 +34,11 @@ Each directory contains:
   Prepending this subdirectory to `PATH` makes target-prefixed tools use
   `cargo-portable`'s pinned sysroot instead of any pre-installed cross
   toolchain, while unprefixed host compilers such as `gcc` stay untouched.
-  On Linux, Darwin targets also get `install_name_tool` here. It invokes the
-  Rust toolchain's `rust-objcopy` with the name that selects LLVM's Mach-O
-  editor, which CMake requires even for static libraries. A separate
+  On Linux and Windows, Darwin targets also get `install_name_tool` here.
+  That name selects LLVM's Mach-O editor in the Rust toolchain's `rust-objcopy`,
+  which CMake requires even for static libraries. Windows links or copies
+  `rust-objcopy.exe` directly when available. Linux uses a wrapper to set
+  `LD_LIBRARY_PATH` so the editor finds `libLLVM`. On Linux, a separate
   `darwin-bin/` under the wrapper root goes last on `PATH` so an installed
   `xcrun` wins over the fallback for `xcrun libtool -static`.
 - For `*-windows-gnu`, a shared `target/cargo-portable/bin/` with a link
