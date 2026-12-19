@@ -712,6 +712,14 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
         }
         Libc::Bsd(os, ..) => {
+            // NetBSD's RISC-V ld.elf_so fails to bind a PLT slot to an
+            // undefined weak function at startup, as rustc's `-z now` asks;
+            // its other ports leave the slot zero. Bound lazily, the slot is
+            // only resolved if called, which code checking the weak
+            // function's address never does.
+            if os == Bsd::NetBsd && env.target.arch() == "riscv64gc" && !relocatable {
+                tail.extend(["-z".to_string(), "lazy".to_string()]);
+            }
             if let Some(sr) = env.sysroot {
                 if !shared {
                     if start {
@@ -1961,6 +1969,19 @@ mod tests {
             // BSD does not receive Linux's --build-id=sha1.
             assert!(!out.iter().any(|a| a.starts_with("--build-id")));
         }
+    }
+
+    #[test]
+    fn netbsd_riscv64_binds_lazily() {
+        let args = s(&["x.o", "-z", "relro", "-z", "now", "-o", "out"]);
+        let rv = Target::parse("riscv64gc-unknown-netbsd").unwrap();
+        let out = lld_args(&env_for(&rv), &args).unwrap();
+        let now = out.windows(2).rposition(|w| w == ["-z", "now"]).unwrap();
+        let lazy = out.windows(2).rposition(|w| w == ["-z", "lazy"]).unwrap();
+        assert!(lazy > now, "{out:?}");
+        let arm = Target::parse("aarch64-unknown-netbsd").unwrap();
+        let out = lld_args(&env_for(&arm), &args).unwrap();
+        assert!(!out.windows(2).any(|w| w == ["-z", "lazy"]), "{out:?}");
     }
 
     #[test]

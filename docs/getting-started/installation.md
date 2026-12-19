@@ -90,7 +90,7 @@ See the [GitHub Actions guide](../guides/integration/github-actions.md) for full
 
 ## Prerequisites
 
-- **Pure Rust builds** for published Linux targets, macOS (using built-in framework stubs), Windows GNU and gnullvm, FreeBSD, NetBSD, illumos, Solaris, WASI, and iOS static libraries need only a rustup toolchain. Cargo-portable fetches missing target libraries automatically. [Unpublished Linux targets](../reference/targets.md#linux-targets-without-prebuilt-std) require nightly and `rust-src`.
+- **Pure Rust builds** for published Linux targets, macOS (using built-in framework stubs), Windows GNU and gnullvm, FreeBSD, NetBSD, illumos, Solaris, WASI, and iOS static libraries need only a rustup toolchain. Cargo-portable fetches missing target libraries automatically. [Unpublished Linux and BSD targets](../reference/targets.md#targets-without-prebuilt-std) require nightly and `rust-src`.
 - **C dependencies** can use [bundled Clang](../guides/c-and-cpp.md#bundled-clang) on `x86_64` and `aarch64` GNU/Linux, macOS, and Windows releases. Other hosts and source builds require a stock `clang` binary or `zig` (`zig clang`).
 - **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
 - **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
