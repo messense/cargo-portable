@@ -14,7 +14,7 @@ for dir in "$@"; do
         file=$(basename "$path")
         fixture=${file%%--*}
         case $fixture in
-        hello) want="hello args=1 map=3 unwind_ok=true t=true" ;;
+        hello | hellopgo) want="hello args=1 map=3 unwind_ok=true t=true" ;;
         ctest) want="sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
         cpptest) want="from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
         onestep | cmake) want="cdriver add=5" ;;
@@ -25,7 +25,13 @@ for dir in "$@"; do
         esac
         ran=$((ran + 1))
         chmod +x "$path"
-        out=$("$path" 2>/dev/null)
+        profile=${TMPDIR:-/tmp}/hellopgo-$$.profraw
+        out=$(LLVM_PROFILE_FILE=$profile "$path" 2>/dev/null)
+        # ci-test.sh pgo builds hellopgo instrumented, so it must write a profile.
+        if [ "$fixture" = hellopgo ] && [ ! -s "$profile" ]; then
+            out="no profile"
+        fi
+        rm -f "$profile"
         case $out in
         *"$want"*) echo "ok   run $fixture $target ($(basename "$dir"))" ;;
         *)

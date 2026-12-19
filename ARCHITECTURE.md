@@ -451,6 +451,33 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
   `--export-memory`, `--shared-memory`, and `--max-memory=1073741824` on
   `wasm32-wasip1-threads`).
 
+## Profile runtime
+
+rustc links the `profiler_builtins` crate for `-C profile-generate` and
+`-C instrument-coverage`, and rustup's std lacks it wherever Rust's dist
+image builds without `--enable-profiler` (rust-lang/rust#79556).
+[`crates/cross-sysroot/src/profiler.rs`](crates/cross-sysroot/src/profiler.rs)
+compiles LLVM's profile runtime from
+[`crates/cross-sysroot/src/rt/profile`](crates/cross-sysroot/src/rt/profile)
+with the target's header flags and the defines of rust-src's
+`library/profiler_builtins/build.rs`, archives it, and builds that crate's
+`#![no_core]` `lib.rs` with the selected `rustc` (`RUSTC_BOOTSTRAP=1` for
+its features), bundling the archive. The crate needs no other Rust library,
+so one build serves the prebuilt and the source-built std alike. It is cached
+by target spec, since the glibc headers differ by version, and by the
+`rustc -vV` output.
+
+`linker_in_rustflags` adds `-Lcrate=<dir>` when the target's effective
+rustflags (or the global ones in a multi-target build) request either
+option and the target's library directory has no `libprofiler_builtins-*`,
+so a later rustup std that ships one wins. `cargo portable env` does the same
+for the flags set when it runs. Only Linux, FreeBSD, NetBSD, illumos and
+Solaris are ported: they bound the profile sections with `__start_` and
+`__stop_` symbols, as `InstrProfilingPlatformLinux.c` expects. The raw
+profile layout must match the counters rustc's LLVM emits, so a rustc whose
+LLVM major differs from the vendored sources' gets an error instead of a
+runtime.
+
 ## Header pack, libc++, and caching
 
 [`scripts/build-header-pack.py`](scripts/build-header-pack.py) builds split
@@ -554,6 +581,12 @@ changes never reuse stale cached sysroots.
   and `stat@GLIBC_2.33` after, `pthread_create`/`dlsym`/`timer_create@GLIBC_2.34`
   with no `libpthread`/`libdl`/`librt`, and on 32-bit targets from 2.34
   `_TIME_BITS=64` (`__stat64_time64`, `__clock_gettime64`, `__fcntl_time64`).
+- `ci-test.sh pgo`: the `hello` fixture built with `-C profile-generate` for
+  targets whose rustup std lacks `profiler_builtins`. On Linux it runs under
+  `qemu-user`, its profile goes through `llvm-profdata merge`, and the
+  `-C profile-use` rebuild must not warn under `-pgo-warn-missing-function`.
+  `scripts/bsd-run.sh` checks that the BSD, illumos and Solaris builds write
+  a profile.
 - MinGW startup objects: `ci-test.sh build` checks that the `crt2.o` and
   `dllcrt2.o` each windows-gnu(llvm) link uses, the prepared sysroot's copy
   (i686) or rust-std's `self-contained` one, are COFF objects for the

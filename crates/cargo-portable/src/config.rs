@@ -23,6 +23,35 @@ pub struct Config {
     cli: Vec<Value>,
 }
 
+pub struct UserFlags {
+    pub effective: Flags,
+    // Cargo merges target variables with target config, but setting one
+    // masks build.rustflags entirely. Only the latter needs copying in full.
+    target_env: Option<Flags>,
+}
+
+impl UserFlags {
+    pub fn into_target_env(self) -> Flags {
+        self.target_env.unwrap_or(self.effective)
+    }
+
+    pub fn for_linker(self, multi: bool) -> Option<Flags> {
+        if !multi || self.target_env.is_none() {
+            return Some(self.effective);
+        }
+        // Appending another linker would override the user's choice.
+        if self
+            .effective
+            .flags
+            .iter()
+            .any(|f| f.starts_with("-Clinker=") || f.starts_with("linker="))
+        {
+            return None;
+        }
+        self.target_env
+    }
+}
+
 impl Config {
     pub fn load(cmd: &str, args: &[OsString]) -> Result<Self> {
         let cwd = std::env::current_dir()?;
@@ -147,17 +176,13 @@ impl Config {
         Ok(matched)
     }
 
-    pub fn user_flags(
-        &self,
-        triple: &str,
-        cfgs: &[&str],
-        prefix: &str,
-        key: &str,
-        multi: bool,
-    ) -> Option<Flags> {
+    pub fn user_flags(&self, triple: &str, cfgs: &[&str], prefix: &str, key: &str) -> UserFlags {
         let upper = key.to_ascii_uppercase();
         if let Some(flags) = global_flags(&upper) {
-            return Some(flags);
+            return UserFlags {
+                effective: flags,
+                target_env: None,
+            };
         }
         let existing = std::env::var(format!("{prefix}_{upper}")).ok();
         let mut flags = self.flags(Some(triple), key, existing.as_deref());
@@ -165,32 +190,23 @@ impl Config {
             flags.flags.extend(self.flags(Some(cfg), key, None).flags);
         }
         if flags.flags.is_empty() {
-            return Some(
-                self.flags(
+            return UserFlags {
+                effective: self.flags(
                     None,
                     key,
                     std::env::var(format!("CARGO_BUILD_{upper}"))
                         .ok()
                         .as_deref(),
                 ),
-            );
+                target_env: None,
+            };
         }
-        // Multi-target builds leave the file settings to Cargo and only
-        // replace the per-triple environment variable.
-        if multi {
-            // Appending another linker would override the user's choice.
-            if flags
-                .flags
-                .iter()
-                .any(|f| f.starts_with("-Clinker=") || f.starts_with("linker="))
-            {
-                return None;
-            }
-            return Some(Flags::from_space_separated(
+        UserFlags {
+            effective: flags,
+            target_env: Some(Flags::from_space_separated(
                 existing.as_deref().unwrap_or_default(),
-            ));
+            )),
         }
-        Some(flags)
     }
 }
 

@@ -6,6 +6,9 @@
 #        scripts/ci-test.sh build-c <out dir>      the same for the C and C++ fixtures only
 #        scripts/ci-test.sh build-msvc <out dir>   build Windows fixtures with the MSVC SDK
 #        scripts/ci-test.sh build-corpus <out dir> build the real-world -sys crate corpus
+#        scripts/ci-test.sh pgo <out dir>          profile-guided builds where rustup's std has
+#                                                  no profiler runtime; keeps the instrumented
+#                                                  binaries this host cannot run in <out dir>
 #        scripts/ci-test.sh run <dir>...            run each binary this host can run
 #
 # Any host (Linux, macOS, Windows) builds every target. FreeBSD, NetBSD,
@@ -74,10 +77,17 @@ BINDGEN_TARGETS=(
     x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17
     aarch64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-apple-darwin
 )
+# Targets whose rustup std lacks profiler_builtins.
+PGO_TARGETS=(
+    i686-unknown-linux-musl i586-unknown-linux-gnu armv5te-unknown-linux-gnueabi
+    armv7-unknown-linux-gnueabi thumbv7neon-unknown-linux-gnueabihf arm-unknown-linux-musleabi
+    armv7-unknown-linux-musleabihf x86_64-unknown-linux-gnux32
+    i686-unknown-freebsd x86_64-unknown-netbsd x86_64-unknown-illumos x86_64-pc-solaris
+)
 
 expected() {
     case $1 in
-    hello) echo "hello args=1 map=3 unwind_ok=true t=true" ;;
+    hello | hellopgo) echo "hello args=1 map=3 unwind_ok=true t=true" ;;
     ctest) echo "sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
     cpptest) echo "from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
     onestep | cmake) echo "cdriver add=5" ;;
@@ -554,10 +564,10 @@ build_corpus() {
 linux_arch() {
     case $1 in
     x86_64-*) echo "- x86_64-linux-gnu x86_64 lib64" ;;
-    i686-*) echo "qemu-i386 i686-linux-gnu i686 lib" ;;
+    i586-* | i686-*) echo "qemu-i386 i686-linux-gnu i686 lib" ;;
     aarch64-*) echo "qemu-aarch64 aarch64-linux-gnu aarch64 lib64" ;;
-    armv7-*) echo "qemu-arm arm-linux-gnueabihf armv7hl lib" ;;
-    armv5te-*) echo "qemu-arm arm-linux-gnueabi - -" ;;
+    armv5te-* | arm*-gnueabi | arm*-gnueabi.* | arm*-musleabi) echo "qemu-arm arm-linux-gnueabi - -" ;;
+    arm*-* | thumbv7neon-*) echo "qemu-arm arm-linux-gnueabihf armv7hl lib" ;;
     powerpc-*) echo "qemu-ppc powerpc-linux-gnu - -" ;;
     powerpc64le-*) echo "qemu-ppc64le powerpc64le-linux-gnu ppc64le lib64" ;;
     s390x-*) echo "qemu-s390x s390x-linux-gnu - -" ;;
@@ -571,6 +581,8 @@ runner() {
     case $host:$1 in
     # No CI host runs Windows on Arm.
     *:aarch64-pc-windows-*) ;;
+    # Ubuntu's kernels refuse x32 system calls by default.
+    linux:*-gnux32*) ;;
     linux:*-linux-*)
         local qemu deb c7 libdir
         read -r qemu deb c7 libdir <<<"$(linux_arch "$1")"
@@ -745,6 +757,80 @@ run() {
     ((ran > 0)) || fail "run $*" "found nothing this host can run"
 }
 
+# pgo_build <target> <work dir> <RUSTFLAGS>: the hello fixture with an audit
+# of the result.
+pgo_build() {
+    (cd "$fixtures/hello" && PATH=$(dirname "$bin"):$PATH RUSTFLAGS=$3 \
+        cargo portable build --audit --release --target "$1" --target-dir "$2/target" 2>&1)
+}
+
+# Exercise flag sources that a build with global RUSTFLAGS doesn't cover.
+pgo_flags() (
+    local arm=armv7-unknown-linux-musleabihf settings
+    export PATH="$(dirname "$bin"):$PATH" CARGO_TARGET_DIR="$1/target"
+    cd "$fixtures/hello"
+    (
+        export CARGO_BUILD_RUSTFLAGS='-Cinstrument-coverage --cfg=from_build'
+        settings=$(cargo portable env --target "$arm")
+        eval "$settings"
+        [[ $CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS == *--cfg=from_build* ]]
+        cargo build --target "$arm"
+        readelf -SW "$CARGO_TARGET_DIR/$arm/debug/hello" | grep -F __llvm_covmap
+    )
+    RUSTDOCFLAGS=-Dwarnings CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS=-Cinstrument-coverage \
+        cargo portable test --no-run --target "$arm" --target i686-unknown-linux-musl
+    RUSTFLAGS=-Cinstrument-coverage=yes cargo portable rustc --target "$arm" -- -Cinstrument-coverage=no
+    cargo portable rustc --target "$arm" -- -C instrument-coverage
+    readelf -SW "$CARGO_TARGET_DIR/$arm/debug/hello" | grep -F __llvm_covmap
+)
+
+# pgo <out dir>: build the hello fixture instrumented, run it, merge its
+# profile and rebuild with it. The profile must cover hello's main, and the
+# rebuild must not warn about missing or mismatched profile data. Binaries
+# this host cannot run go to <out dir> for bsd-run.sh.
+# shellcheck disable=SC2086 # $how is a command prefix
+pgo() {
+    local out=${1:?usage: $0 pgo <out dir>} t triple how work exe log ran profdata
+    bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
+    profdata=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata
+    [[ -x $profdata ]] || { echo "llvm-profdata is missing; run rustup component add llvm-tools" >&2; exit 2; }
+    mkdir -p "$out"
+    work=$(mktemp -d)
+    pgo_flags "$work"
+    rm -rf "$work"
+    for t in "${PGO_TARGETS[@]}"; do
+        triple=${t%%.*}
+        if compgen -G "$(rustc --print target-libdir --target "$triple")/libprofiler_builtins-*" >/dev/null; then
+            fail "pgo $t" "rustup's std has a profiler runtime; drop the target from PGO_TARGETS"
+            continue
+        fi
+        work=$(mktemp -d)
+        exe=$work/target/$triple/release/hello
+        how=$(runner "$t")
+        if ! log=$(pgo_build "$t" "$work" "-Cprofile-generate=$work/profile"); then
+            echo "$log"
+            fail "pgo build $t" "build failed"
+        elif [[ -z $how ]]; then
+            [[ $t == *-linux-* ]] || cp "$exe" "$out/hellopgo--$t"
+            pass "pgo build $t"
+        elif ! ran=$($how "$exe" 2>&1) || [[ $ran != *"$(expected hello)"* || $ran == *"LLVM Profile"* ]]; then
+            fail "pgo run $t" "unexpected output: $ran"
+        elif ! "$profdata" merge -o "$work/merged.profdata" "$work"/profile/*.profraw ||
+            ! "$profdata" show --all-functions "$work/merged.profdata" | grep -F 5hello4main >/dev/null; then
+            fail "pgo merge $t" "no profile with hello's main"
+        elif ! log=$(pgo_build "$t" "$work" "-Cprofile-use=$work/merged.profdata -Cllvm-args=-pgo-warn-missing-function") ||
+            grep -iE '^warning.*(profil|control flow)' <<<"$log"; then
+            echo "$log"
+            fail "pgo use $t" "the build failed or does not match its profile"
+        elif ! ran=$($how "$exe" 2>&1) || [[ $ran != *"$(expected hello)"* ]]; then
+            fail "pgo use $t" "unexpected output: $ran"
+        else
+            pass "pgo $t"
+        fi
+        rm -rf "$work"
+    done
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
@@ -752,8 +838,9 @@ build) build "$@" ;;
 build-c) build "${1:-}" c ;;
 build-msvc) build_msvc "$@" ;;
 build-corpus) build_corpus "$@" ;;
+pgo) pgo "$@" ;;
 run) run "$@" ;;
-*) echo "usage: $0 build|build-c|build-msvc|build-corpus <out dir> | run <dir>..." >&2; exit 2 ;;
+*) echo "usage: $0 build|build-c|build-msvc|build-corpus|pgo <out dir> | run <dir>..." >&2; exit 2 ;;
 esac
 
 if ((failures > 0)); then

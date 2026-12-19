@@ -14,3 +14,11 @@ To refresh `builtins/`, copy the same relative paths from LLVM's
 When adding a source, include its private header dependencies and check the
 generated symbols for that target. Some upstream files compile to empty
 objects on ABIs without the corresponding floating-point type.
+
+`profile/` holds LLVM's profile runtime for `profiler.rs`: the files of
+`compiler-rt/lib/profile` that ELF targets compile, plus `InstrProfData.inc`
+and `instr_prof_interface.h` from `compiler-rt/include/profile` in
+`include/profile/`. They come from rust-lang/llvm-project
+0a5579eb649d3634a9c30ac873300cc2944fa070, the LLVM 23.1 of Rust 1.100.1 that
+`scripts/build-clang.sh` also builds. When Rust moves to a new LLVM major,
+refresh them from its `src/llvm-project` commit and update `LLVM_MAJOR`.
