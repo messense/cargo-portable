@@ -26,49 +26,48 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
 
 /// The zig release the pack is built from.
 pub const ZIG_VERSION: &str = "0.17.1";
-/// The zig release and a revision, bumped when the pack changes without a
-/// new zig release.
-pub const PACK_VERSION: &str = "0.17.1-3";
+/// UTC release date of the header pack, independent of the Zig version.
+pub const PACK_VERSION: &str = "2026-12-19";
 /// Where `cross-sysroot-data-<PACK_VERSION>-<part>.tar.xz` are published.
 pub const BASE_URL: &str =
-    "https://github.com/messense/cargo-portable/releases/download/data-0.17.1-3";
+    "https://github.com/messense/cargo-portable/releases/download/data-2026-12-19";
 /// Each part and the sha256 of its tarball.
 pub const PARTS: &[(&str, &str)] = &[
     (
         "linux",
-        "5d00adddeecf203937cebea57706c584c321e0a191e022647fb2856b97c1a903",
+        "7de705e75640b1b1def49127916183f6cc940b54ca960cbe7467843e9d72987e",
     ),
     (
         "darwin",
-        "2f71045ad212400f6dc1c5cb766b627612c381bfdef750d83d3509644b33a0a5",
+        "0d5323812044f0eed92336df25a1be1194049e3e4fb86fdbf82c1e2c09f5e0a5",
     ),
     (
         "windows",
-        "37a32bdb967c6c40a08821eb2e1b8038a84c14915037fffb4aa3bf0e7c68b6fa",
+        "3b6b07c0b075bd75a7772d2c8baae60625a47cf2ce75de010908d48602c49946",
     ),
     (
         "wasi",
-        "e4eb2849c177e4fa13ec579a6461c365d4e1620c9eede7e76bf20f6017df7561",
+        "0e0880696b280c7e1088bcc5ad7e5ca8ded089677558c89dcb29308b912eb558",
     ),
     (
         "freebsd",
-        "101aefc8754efbc86902bb9b4efa0cedbc6259259cf12864c1725c31fb4f31a2",
+        "411d3824fad960093318fb25bd4643cb1ade3fcb6708d2f4634f8098753bcbb3",
     ),
     (
         "netbsd",
-        "84c78b2b361fe2ff8487863c7220605e0bcc443a9dbfc535652594bccbb27111",
+        "1ae7d603dbc587b493e452ea068fbc608caf9b9e7d86a56f9b3afce4e9ef46c8",
     ),
     (
         "openbsd",
-        "e0556445a19b8f43e187e17903579ad7880e6de5b468b766f4048f48e0ecb78c",
+        "940aad1b90f4d5aac8c9a6b7112ac72a63e3e5508a7915a222fa5cd72ee17e41",
     ),
     (
         "libcxx",
-        "ad8631a49c84f1ac7850c2bbd7699f9ee25ef94ac558ca5df7878bba499c335b",
+        "b2235921bacd1d49323938e3d2cbafde3e8dce981f5768cd11a81ad6fbc4703b",
     ),
     (
         "libcxx18",
-        "ba248b76a5c9c50fc1b08104e55a993dbfd000ae1583e0d911f5c8a3bf4d7cad",
+        "b82b98667cc9ef77bcf4834a4b577820d43a01ed9273f95410e4152579b76cf6",
     ),
 ];
 

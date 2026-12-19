@@ -72,7 +72,7 @@ jobs:
           fi
 
           branch="update/zig-${LATEST_VERSION}"
-          pack_version="${LATEST_VERSION}-1"
+          pack_version=$(sed -n 's/^pub const PACK_VERSION: &str = "\([^"]*\)";$/\1/p' crates/cross-sysroot/src/data.rs)
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

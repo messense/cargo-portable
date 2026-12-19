@@ -7,7 +7,7 @@ import subprocess
 
 
 data = Path("crates/cross-sysroot/src/data.rs").read_text(encoding="utf-8")
-version = re.search(r'pub const PACK_VERSION: &str = "([\d.]+-\d+)";', data)[1]
+version = re.search(r'pub const PACK_VERSION: &str = "(\d{4}-\d{2}-\d{2})";', data)[1]
 pins = dict(re.findall(r'"(\w+)",\s*"([0-9a-f]{64})"', data))
 dest = Path(".cache/headers")
 dest.mkdir(parents=True, exist_ok=True)

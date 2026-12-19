@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -50,9 +51,11 @@ def publish(version, directory):
         refs = api(f"git/matching-refs/tags/{tag}")
         if any(ref["ref"] == f"refs/tags/{tag}" for ref in refs):
             sys.exit(f"{tag} already exists without a release; bump PACK_VERSION")
+        data = Path(__file__).resolve().parents[1] / "crates/cross-sysroot/src/data.rs"
+        zig = re.search(r'pub const ZIG_VERSION: &str = "([^"]+)";', data.read_text(encoding="utf-8"))[1]
         notes = (
             f"C/C++ header pack {version}, built by `scripts/build-header-pack.py`: "
-            f"one part per OS and libc++ from Zig {version.rsplit('-', 1)[0]}, "
+            f"one part per OS and libc++ from Zig {zig}, "
             f"plus libc++ 18 from Zig 0.13.0.\n\n```\n{sums.read_text()}```"
         )
         # Reserve the complete set of hashes before uploading any parts.
