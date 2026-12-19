@@ -36,11 +36,38 @@ fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
 fn jit_clear_cache() {
     check_c(
         "clear-cache",
-        &["aarch64-unknown-freebsd", "mipsel-unknown-linux-gnu.2.17"],
+        &[
+            "aarch64-unknown-freebsd",
+            "mipsel-unknown-linux-gnu.2.17",
+            "aarch64-unknown-linux-musl",
+            "armv7-unknown-linux-musleabihf",
+            "loongarch64-unknown-linux-gnu",
+            "s390x-unknown-linux-gnu",
+        ],
         r#"
 int main(void) {
     char code[64];
     __builtin___clear_cache(code, code + sizeof(code));
+    return 0;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn x87_to_half_rounds_once() {
+    check_c(
+        "half",
+        &["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"],
+        r#"
+int main(void) {
+#if defined(__FLT16_MANT_DIG__) && __clang_major__ >= 15
+    volatile long double above = 1.0L + 0x1p-11L + 0x1p-30L;
+    volatile long double tie = 1.0L + 0x1p-11L;
+    volatile _Float16 a = above, b = tie;
+    if (a != 1.0L + 0x1p-10L || b != 1.0L) return 1;
+#endif
     return 0;
 }
 "#,

@@ -3,13 +3,13 @@
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result};
 use cross_sysroot::clang::Clang;
 use cross_sysroot::toolchain::Probe;
-use cross_sysroot::{Libc, Target, Toolchain};
+use cross_sysroot::{Libc, Target, Toolchain, cache, compiler_rt};
 
 use crate::link::{self, LinkEnv};
 use crate::wrapper::Config;
@@ -27,21 +27,23 @@ fn is_compile_only(args: &[String]) -> bool {
     }
     // `-v` with inputs, as in CMake's ABI check, still links.
     let inputs = args.iter().any(|a| a == "-" || !a.starts_with('-'));
-    args.iter().any(|a| {
-        matches!(
-            a.as_str(),
-            "-c" | "-E"
-                | "-S"
-                | "-M"
-                | "-MM"
-                | "-fsyntax-only"
-                | "--version"
-                | "-dumpmachine"
-                | "-dumpversion"
-        ) || (!inputs && matches!(a.as_str(), "-v" | "-###"))
-            || a.starts_with("-print-")
-            || a.starts_with("--print-")
-    })
+    args.iter()
+        .any(|a| a == "-c" || (!inputs && a == "-v") || no_object(a))
+}
+
+fn no_object(a: &str) -> bool {
+    matches!(
+        a,
+        "-E" | "-S"
+            | "-M"
+            | "-MM"
+            | "-fsyntax-only"
+            | "--version"
+            | "-###"
+            | "-dumpmachine"
+            | "-dumpversion"
+    ) || a.starts_with("-print-")
+        || a.starts_with("--print-")
 }
 
 /// Compile options whose value is the next argument.
@@ -330,9 +332,35 @@ struct CompileSettings<'a> {
     sdkroot: Option<&'a Path>,
     native_prefix: Option<&'a Path>,
     libstdcxx: Option<&'a crate::Libstdcxx>,
+    wrapper: Option<&'a Config>,
 }
 
 impl Config {
+    fn runtime_root(&self) -> Result<PathBuf> {
+        #[cfg(feature = "embedded-clang")]
+        if let Some(bundle) = &self.embedded {
+            return Ok(bundle.root.clone());
+        }
+        cache::root()
+    }
+
+    fn pinned_driver(&self) -> Option<(&Path, &str)> {
+        self.clang
+            .as_ref()
+            .map(|(exe, _, version)| (exe.as_path(), version.as_str()))
+    }
+
+    fn cached_runtime(&self, args: &[String]) -> Option<PathBuf> {
+        if args.iter().any(|a| a == "-nostdlib") || link::is_relocatable(args) {
+            return None;
+        }
+        compiler_rt::cached(
+            &self.runtime_root().ok()?,
+            &self.target,
+            self.pinned_driver(),
+        )
+    }
+
     fn compile_settings(&self) -> CompileSettings<'_> {
         CompileSettings {
             target: &self.target,
@@ -340,6 +368,7 @@ impl Config {
             sdkroot: self.sdkroot.as_deref(),
             native_prefix: self.native_prefix.as_deref(),
             libstdcxx: self.libstdcxx.as_ref(),
+            wrapper: Some(self),
         }
     }
 }
@@ -376,6 +405,7 @@ pub fn standalone(
             sdkroot: sdkroot.as_deref(),
             native_prefix: native_prefix.as_deref(),
             libstdcxx: libstdcxx.as_ref(),
+            wrapper: None,
         };
         let clang = cross_sysroot::clang::for_driver(target, rust.as_ref(), crate::warn_fallback)?;
         return compile(&settings, &clang, &args, cxx, replace_process);
@@ -446,6 +476,21 @@ fn normalize(
     Ok(())
 }
 
+fn prepare_runtime(settings: &CompileSettings<'_>, clang: &Clang) -> Result<()> {
+    if matches!(settings.target.libc, Libc::Android(_)) && settings.android_root.is_none() {
+        return Ok(());
+    }
+    let root = settings
+        .wrapper
+        .map_or_else(cache::root, Config::runtime_root)?;
+    compiler_rt::prepare(
+        &root,
+        settings.target,
+        settings.wrapper.and_then(Config::pinned_driver),
+        clang,
+    )
+}
+
 fn compile(
     settings: &CompileSettings<'_>,
     clang: &Clang,
@@ -454,6 +499,12 @@ fn compile(
     replace_process: bool,
 ) -> Result<ExitCode> {
     let mut cmd = compile_command(settings, clang, cxx)?;
+    if args.iter().any(|a| a == "-c")
+        && !args.iter().any(|a| no_object(a))
+        && !one_step(args).sources.is_empty()
+    {
+        prepare_runtime(settings, clang)?;
+    }
     cmd.args(msvc_runtime(settings.target, args));
     cmd.args(without_target(args));
     exec_compile(cmd, settings, replace_process)
@@ -502,6 +553,9 @@ fn drive_link(
     // `cc x.c -o x`, as autoconf and CMake's compiler checks run it: compile
     // each source to a temporary object, then link those with our linker.
     let clang = compiler()?;
+    if !args.iter().any(|a| a == "-nostdlib") {
+        prepare_runtime(&settings, clang)?;
+    }
     let tmp = std::env::temp_dir().join(format!(
         "cargo-portable-{}-{}",
         std::process::id(),
@@ -751,6 +805,7 @@ pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
         None
     };
     let mut cmd = build_wasm_ld_command(config, &args, libcxx_dir.as_deref());
+    cmd.args(config.cached_runtime(&expanded));
     if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
         let rendered: Vec<_> = cmd
             .get_args()
@@ -820,6 +875,13 @@ fn link<'a>(
         if !env.late_lib_dirs.is_empty() {
             lld_args = link::lld_args(&env, args)?;
         }
+    }
+    // Keep this archive last and lazy. rustc passes -nodefaultlibs even for
+    // normal final links; the user and sysroot providers must win first.
+    if !args.iter().any(|a| a == "-nostdlib")
+        && let Some(runtime) = config.cached_runtime(&lld_args)
+    {
+        lld_args.push(runtime.display().to_string());
     }
     let mingw = config.target.libc == Libc::Mingw;
     let (linker, note) = link::select_linker(&config.target, args);
