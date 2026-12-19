@@ -932,6 +932,7 @@ fn write_cmake_toolchain(
             elf_processor,
         ),
         Libc::Glibc(_) | Libc::Musl => ("Linux", elf_processor),
+        Libc::Solarish(_) => ("SunOS", elf_processor),
     };
     let cmake_path = |p: &Path| p.display().to_string().replace('\\', "/");
     let tool = |t: Tool| cmake_path(&dir.join(t.exe_name()));
