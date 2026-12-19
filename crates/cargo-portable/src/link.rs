@@ -416,6 +416,21 @@ fn has_dynamic_linker(user: &[String]) -> bool {
     })
 }
 
+/// Drop `-L<dir>` and `-L <dir>`.
+fn drop_lib_dir(user: &mut Vec<String>, dir: &str) {
+    let joined = format!("-L{dir}");
+    let mut i = 0;
+    while i < user.len() {
+        if user[i] == joined {
+            user.remove(i);
+        } else if user[i] == "-L" && user.get(i + 1).is_some_and(|d| d == dir) {
+            user.drain(i..i + 2);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 /// Replace `-l<from>` (or `-l <from>`) with one argument, or drop it.
 fn rename_lib(user: &mut Vec<String>, from: &str, to: Option<&str>) {
     let joined = format!("-l{from}");
@@ -712,6 +727,16 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
         }
         Libc::Bsd(os, ..) => {
+            if os == Bsd::OpenBsd {
+                // compiler_builtins names the host's /usr/lib to find
+                // OpenBSD's libcompiler_rt.a; the sysroot has one.
+                drop_lib_dir(&mut user, "/usr/lib");
+                // rustc emits no IBT or BTI landing pads, which OpenBSD
+                // enforces on CPUs that have them.
+                if !relocatable {
+                    out.extend(["-z".to_string(), "nobtcfi".to_string()]);
+                }
+            }
             // compiler_builtins stands in for the libgcc.a that rustc names
             // on powerpc64le FreeBSD.
             rename_lib(&mut user, "gcc", None);
@@ -753,8 +778,13 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                 }
                 if os != Bsd::OpenBsd {
                     tail.push("-lgcc_s".into());
+                } else if env.cxx {
+                    tail.push("-lc++abi".into());
                 }
                 tail.extend(["--no-as-needed", "-lc"].map(String::from));
+                if os == Bsd::OpenBsd {
+                    tail.push("-lcompiler_rt".into());
+                }
                 tail.extend(compiler_builtins(env));
             }
             // NetBSD's crtendS.o ends the .eh_frame crtbeginS.o registers.
@@ -1727,6 +1757,29 @@ mod tests {
         assert!(out.contains(&"--dynamic-linker=/usr/libexec/ld.elf_so".into()));
         assert_eq!(out.last().unwrap(), &path(sr.join("crtendS.o")));
         std::fs::remove_dir_all(&sr).unwrap();
+
+        // rustc's OpenBSD links: compiler_builtins adds the host's /usr/lib.
+        let obsd = Target::parse("x86_64-unknown-openbsd").unwrap();
+        let rustc = s(&[
+            "x.o",
+            "-L",
+            "/usr/lib",
+            "-lc++abi",
+            "-lcompiler_rt",
+            "-o",
+            "out",
+        ]);
+        let out = lld_args(&env_for(&obsd), &rustc).unwrap();
+        assert!(out.contains(&"--dynamic-linker=/usr/libexec/ld.so".into()));
+        assert!(out.windows(2).any(|w| w == ["-z", "nobtcfi"]));
+        assert!(!out.contains(&"/usr/lib".into()) && out.contains(&"-lc++abi".into()));
+        let mut cxx = env_for(&obsd);
+        cxx.cxx = true;
+        let out = lld_args(&cxx, &s(&["x.o", "-o", "out"])).unwrap();
+        for lib in ["-lc++", "-lc++abi", "-lc", "-lcompiler_rt"] {
+            assert!(out.contains(&lib.into()), "{lib}");
+        }
+        assert!(!out.contains(&"-lgcc_s".into()));
 
         let wasi = Target::parse("wasm32-wasip1").unwrap();
         let out = lld_args(&env_for(&wasi), &s(&["x.o", "-o", "out.wasm"])).unwrap();

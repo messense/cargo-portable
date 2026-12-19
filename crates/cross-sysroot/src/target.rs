@@ -107,7 +107,7 @@ impl Bsd {
         self.first_release(arch).unwrap_or(match self {
             Self::FreeBsd => (14, 0),
             Self::NetBsd => (10, 1),
-            Self::OpenBsd => (7, 8),
+            Self::OpenBsd => (8, 0),
         })
     }
 
@@ -874,6 +874,9 @@ impl Target {
                 "i586-unknown-netbsd",
                 "i686-unknown-netbsd",
                 "riscv64gc-unknown-netbsd",
+                "x86_64-unknown-openbsd",
+                "aarch64-unknown-openbsd",
+                "riscv64gc-unknown-openbsd",
                 "x86_64-unknown-illumos",
                 "x86_64-pc-solaris",
                 "wasm32-wasip1",
@@ -904,11 +907,6 @@ impl Target {
                 && (major, minor) < (a, b)
             {
                 bail!("`{spec}`: {triple} requires release {a}.{b} or newer");
-            }
-            if os == Bsd::OpenBsd {
-                bail!(
-                    "`{spec}` is not supported yet: rustup ships no standard library for it, and its unwinder links libc++abi"
-                );
             }
             Libc::Bsd(os, major, minor)
         } else if triple.contains("-linux-gnu") {
@@ -959,7 +957,7 @@ impl Target {
             );
         } else {
             bail!(
-                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, Android.minSdk, *-apple-darwin, *-pc-windows-{{gnu,gnullvm,msvc}}, wasm32-wasip*, *-unknown-{{freebsd,netbsd}}[.version], x86_64-unknown-illumos and x86_64-pc-solaris"
+                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, Android.minSdk, *-apple-darwin, *-pc-windows-{{gnu,gnullvm,msvc}}, wasm32-wasip*, *-unknown-{{freebsd,netbsd,openbsd}}[.version], x86_64-unknown-illumos and x86_64-pc-solaris"
             );
         };
         Ok(Self {

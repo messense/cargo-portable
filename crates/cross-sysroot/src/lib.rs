@@ -73,6 +73,7 @@ static DARWIN_STUBS: &[(&str, &[u8])] = &[
 static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");
 pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
 pub(crate) const ARM_SYNC_RT: &str = include_str!("rt/arm_sync.rs");
+pub(crate) const EMUTLS_RT: &str = include_str!("rt/emutls.rs");
 
 /// A prepared sysroot for one target.
 #[derive(Clone, Debug)]
@@ -748,6 +749,54 @@ mod tests {
             );
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn emutls_shares_state_across_elf_objects() -> Result<()> {
+        let clang = std::env::var_os("CLANG").unwrap_or_else(|| "clang".into());
+        if Command::new(&clang).arg("--version").output().is_err() {
+            return Ok(());
+        }
+        let tc = Toolchain::detect()?;
+        let dir = temp_test_dir("emutls");
+        let runtime = tc.compile_obj(&tc.host, EMUTLS_RT, &dir, "emutls")?;
+        ar::write(
+            &dir.join("libcompiler_rt.a"),
+            &[("emutls.o".into(), fs::read(runtime)?)],
+            ar::Kind::Gnu,
+        )?;
+        fs::write(
+            dir.join("lib.c"),
+            "__thread int x = 42; int *address(void) { return &x; }",
+        )?;
+        fs::write(
+            dir.join("main.c"),
+            r#"
+extern __thread int x;
+int *address(void);
+int main(void) {
+    if (x != 42) return 1;
+    x = 77;
+    return address() != &x || *address() != 77;
+}
+"#,
+        )?;
+        // Both links pull in their own copy of the runtime from libcompiler_rt.a.
+        for args in [
+            ["-shared", "lib.c", "libcompiler_rt.a", "-o", "libtest.so"],
+            ["main.c", "libcompiler_rt.a", "./libtest.so", "-o", "main"],
+        ] {
+            toolchain::run(
+                Command::new(&clang)
+                    .current_dir(&dir)
+                    .args(["-fPIC", "-femulated-tls", "-pthread"])
+                    .args(args),
+            )?;
+        }
+        toolchain::run(Command::new(dir.join("main")).current_dir(&dir))?;
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]

@@ -56,6 +56,7 @@ targets: <arch>-unknown-linux-gnu*[.<glibc version>], <arch>-unknown-linux-musl*
          {aarch64,x86_64,i686}-linux-android.<minSdk>, armv7-linux-androideabi.<minSdk>
          (Rust and C JNI cdylibs; set ANDROID_NDK_HOME to NDK r28 or newer),
          <arch>-unknown-freebsd[.<release>], <arch>-unknown-netbsd[.<release>],
+         {x86_64,aarch64,riscv64gc}-unknown-openbsd[.<release>] (nightly with rust-src),
          x86_64-unknown-illumos, x86_64-pc-solaris,
          wasm32-wasip1, wasm32-wasip2,
          <arch>-apple-darwin[.<version>], {x86_64,i686}-pc-windows-gnu,

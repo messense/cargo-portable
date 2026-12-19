@@ -13,6 +13,7 @@ use crate::target::{Bsd, Target};
 use crate::toolchain::{Toolchain, run};
 
 mod freebsd;
+mod openbsd;
 
 /// zig's `lib/libc/{freebsd,netbsd,openbsd}/abilists` (zig 0.17.1), vendored.
 static FREEBSD_ABILISTS: &[u8] = include_bytes!("../data/freebsd.abilists");
@@ -433,11 +434,14 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         if os_major < l.added_in {
             continue;
         }
-        let syms = if li < libs(os).len() {
+        let mut syms = if li < libs(os).len() {
             abi.symbols(os, li, ti, tv)?
         } else {
             freebsd::symbols(l.name, &abi, tv)
         };
+        if os == Bsd::OpenBsd && l.name == "c" {
+            openbsd::update_libc(&mut syms, target.bsd_version().unwrap());
+        }
         let asm = stub_asm(&abi, &syms, l.name == "c", os, ptr64);
         let sover = if os == Bsd::FreeBsd && l.name == "util" && os_major >= 15 {
             10
@@ -487,27 +491,30 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             crate::ar::write(&out.join("libdl.a"), &[], crate::ar::Kind::Gnu)?;
         }
     }
-    if os != Bsd::OpenBsd {
-        jobs.push(Box::new(|| {
-            let obj = tc.compile_obj(&target.triple, crate::ATOMIC_RT, work, "atomic")?;
-            let mut members = vec![("atomic.o".into(), fs::read(obj)?)];
-            if os == Bsd::FreeBsd && target.arch() == "aarch64" {
-                let obj = tc.compile_obj(
-                    &target.triple,
-                    include_str!("rt/clear_cache.rs"),
-                    work,
-                    "clear_cache",
-                )?;
-                members.push(("clear_cache.o".into(), fs::read(obj)?));
-            }
-            crate::ar::write(
-                &out.join("libc_nonshared.a"),
-                &members,
-                crate::ar::Kind::Gnu,
-            )
-        }));
-    }
-    jobs.push(Box::new(|| build_gcc_s(tc, target, os, work, out)));
+    jobs.push(Box::new(|| {
+        let mut members = vec![("atomic", crate::ATOMIC_RT)];
+        if os == Bsd::FreeBsd && target.arch() == "aarch64" {
+            members.push(("clear_cache", include_str!("rt/clear_cache.rs")));
+        }
+        // OpenBSD's cc links these from libcompiler_rt.a, as does rustc's
+        // compiler_builtins, and its libc.so has no linker script to group
+        // a libc_nonshared.a.
+        let name = if os == Bsd::OpenBsd {
+            members.push(("emutls", crate::EMUTLS_RT));
+            "libcompiler_rt.a"
+        } else {
+            "libc_nonshared.a"
+        };
+        let members = members
+            .into_iter()
+            .map(|(m, src)| {
+                let obj = tc.compile_obj(&target.triple, src, work, m)?;
+                Ok((format!("{m}.o"), fs::read(obj)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        crate::ar::write(&out.join(name), &members, crate::ar::Kind::Gnu)
+    }));
+    jobs.push(Box::new(|| build_unwinder(tc, target, os, work, out)));
     jobs.push(Box::new(|| build_crt(tc, target, os, ptr64, work, out)));
     std::thread::scope(|s| {
         let handles: Vec<_> = jobs.into_iter().map(|j| s.spawn(j)).collect();
@@ -519,13 +526,29 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 
 /// The unwinder library rustc links: `libgcc_s.so.1` on FreeBSD and NetBSD,
 /// with GCC's symbol versions (FreeBSD's is LLVM libunwind with the same
-/// ABI). OpenBSD's rustc links `-lc++abi` instead... handled by the caller.
-fn build_gcc_s(tc: &Toolchain, target: &Target, os: Bsd, work: &Path, out: &Path) -> Result<()> {
-    if os == Bsd::OpenBsd {
-        return Ok(());
-    }
+/// ABI). OpenBSD's is `libc++abi.so`, which holds LLVM libunwind's
+/// unversioned `_Unwind_*` functions but not `__gcc_personality_v0`.
+fn build_unwinder(tc: &Toolchain, target: &Target, os: Bsd, work: &Path, out: &Path) -> Result<()> {
     let gcc_s = crate::target::GCC_S;
     let mut s = String::from(".text\n");
+    if os == Bsd::OpenBsd {
+        for (n, _) in gcc_s.iter().filter(|(n, _)| n.starts_with("_Unwind_")) {
+            let _ = writeln!(s, ".globl {n}\n.type {n}, %function\n{n}: .long 0");
+        }
+        let obj = tc.assemble(&target.triple, &s, work, "cxxabi")?;
+        return run(tc
+            .lld("gnu")
+            .args([
+                "-shared",
+                "-z",
+                "noexecstack",
+                "-soname",
+                "libc++abi.so",
+                "-o",
+            ])
+            .arg(out.join("libc++abi.so"))
+            .arg(obj));
+    }
     for (n, v) in gcc_s {
         let _ = writeln!(
             s,
@@ -580,8 +603,9 @@ fn build_crt(
         Bsd::OpenBsd => ".section .note.openbsd.ident,\"a\",%note\n.p2align 2\n.long 8, 4, 1\n.asciz \"OpenBSD\"\n.long 0\n"
             .to_string(),
     };
-    let data = if os == Bsd::NetBsd {
-        // NETBSD_START defines them.
+    let data = if os != Bsd::FreeBsd {
+        // NETBSD_START defines them. On OpenBSD, ld.so and libc do, and
+        // _csu_finish sets them.
         String::new()
     } else {
         format!(
@@ -596,15 +620,24 @@ fn build_crt(
     );
     let src = match (os, target.arch()) {
         (Bsd::NetBsd, _) => format!("{NETBSD_START}{asm}"),
+        (Bsd::OpenBsd, _) => format!("{OPENBSD_START}{asm}"),
         (Bsd::FreeBsd, "powerpc64" | "powerpc64le") => format!("{FREEBSD_PPC64_START}{asm}"),
-        _ => format!("#![no_std]\n{asm}"),
+        (Bsd::FreeBsd, _) => format!("#![no_std]\n{asm}"),
     };
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
     fs::copy(obj, out.join("Scrt1.o"))?;
 
-    let dso = format!(
+    let mut dso = format!(
         ".data\n.balign {size}\n.globl __dso_handle\n.hidden __dso_handle\n.type __dso_handle, %object\n.size __dso_handle, {size}\n__dso_handle: {word} __dso_handle\n.section .note.GNU-stack,\"\",%progbits\n"
     );
+    if os == Bsd::OpenBsd {
+        // The stack protector's canary on OpenBSD, which ld.so fills with
+        // random data (crtbeginS.c).
+        let _ = write!(
+            dso,
+            ".section .openbsd.randomdata,\"aw\",%progbits\n.balign {size}\n.globl __guard_local\n.hidden __guard_local\n.type __guard_local, %object\n.size __guard_local, {size}\n__guard_local: {word} 0\n"
+        );
+    }
     if os == Bsd::NetBsd {
         // NetBSD's libgcc_s finds unwind tables only through
         // __register_frame_info, which crtbegin calls from a constructor,
@@ -848,9 +881,86 @@ _start:
 .size _start, . - _start
 "#
         }
+        // OpenBSD lib/csu/amd64/md_init.h: ld.so passes the cleanup
+        // function in %rdx.
+        (Bsd::OpenBsd, "x86_64") => {
+            r#"
+.att_syntax prefix
+.text
+.align 8
+.globl _start
+.type _start, @function
+_start:
+    endbr64
+    movq %rdx, %rcx
+    movq (%rsp), %rdi
+    leaq 16(%rsp,%rdi,8), %rdx
+    leaq 8(%rsp), %rsi
+    subq $8, %rsp
+    andq $~15, %rsp
+    addq $8, %rsp
+    jmp ___start
+.size _start, . - _start
+"#
+        }
+        // lib/csu/aarch64/md_init.h, cleanup in x2; hint #34 is bti c.
+        (Bsd::OpenBsd, "aarch64") => {
+            r#"
+.text
+.globl _start
+.type _start, %function
+_start:
+    hint #34
+    mov x3, x2
+    ldr x0, [sp]
+    add x1, sp, #8
+    add x2, x1, x0, lsl #3
+    add x2, x2, #8
+    b ___start
+.size _start, . - _start
+"#
+        }
+        // lib/csu/riscv64/md_init.h, cleanup in a3.
+        (Bsd::OpenBsd, "riscv64gc") => {
+            r#"
+.text
+.globl _start
+.type _start, %function
+_start:
+    ld a0, 0(sp)
+    addi a1, sp, 8
+    slli t0, a0, 3
+    add a2, a1, t0
+    addi a2, a2, 8
+    addi sp, sp, -16
+    sd zero, 0(sp)
+    j ___start
+.size _start, . - _start
+"#
+        }
         (os, a) => bail!("{os:?} on {a} is not supported yet"),
     })
 }
+
+/// OpenBSD's `___start` (lib/csu/crt0.c) for dynamically linked
+/// executables, whose init arrays ld.so runs: `_csu_finish` sets `environ`
+/// and `__progname` and registers ld.so's cleanup.
+const OPENBSD_START: &str = r#"
+#![no_std]
+type F = unsafe extern "C" fn();
+unsafe extern "C" {
+    fn main(argc: i32, argv: *mut *mut u8, envp: *mut *mut u8) -> i32;
+    fn exit(code: i32) -> !;
+    fn _csu_finish(argv: *mut *mut u8, envp: *mut *mut u8, cleanup: Option<F>) -> *mut *mut *mut u8;
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ___start(argc: i32, argv: *mut *mut u8, envp: *mut *mut u8, cleanup: Option<F>) -> ! {
+    unsafe {
+        let environ = _csu_finish(argv, envp, cleanup);
+        exit(main(argc, argv, *environ))
+    }
+}
+"#;
 
 /// NetBSD's `___start` (lib/csu/common/crt0-common.c) for dynamically
 /// linked executables, where ld.elf_so has relocated everything: set
@@ -918,7 +1028,11 @@ mod tests {
             .unwrap();
         let tv = version_index(&abi, &t, os).unwrap();
         let li = libs(os).iter().position(|l| l.name == "c").unwrap();
-        stub_asm(&abi, &abi.symbols(os, li, ti, tv).unwrap(), true, os, true)
+        let mut syms = abi.symbols(os, li, ti, tv).unwrap();
+        if os == Bsd::OpenBsd {
+            openbsd::update_libc(&mut syms, t.bsd_version().unwrap());
+        }
+        stub_asm(&abi, &syms, true, os, true)
     }
 
     #[test]
@@ -940,6 +1054,14 @@ mod tests {
             assert!(asm.contains("__sys_writev@@FBSDprivate_1.0"));
             assert!(asm.contains("__sys_fsync@@FBSDprivate_1.0"));
         }
+    }
+
+    #[test]
+    fn openbsd_libc_follows_releases_after_zig_lists() {
+        let old = libc_asm("x86_64-unknown-openbsd.7.9");
+        assert!(old.contains(".weak SHA256Transform\n") && !old.contains("getexecpath"));
+        let new = libc_asm("x86_64-unknown-openbsd");
+        assert!(new.contains(".globl getexecpath\n") && !new.contains("SHA256Transform"));
     }
 
     #[test]
