@@ -42,6 +42,7 @@ usage:
   cargo portable clang [clang args] (with the embedded-clang feature)
   cargo portable nm [options] <file>...
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
+  cargo portable --licenses  Show bundled third-party notices
 
 Without --target, Cargo subcommands run without cross-compilation setup.
 
@@ -241,6 +242,7 @@ impl Shell {
 enum CliAction {
     UsageError,
     Help(&'static str),
+    Licenses,
     Version,
     Prepare {
         targets: Vec<Target>,
@@ -421,6 +423,16 @@ fn real_main() -> Result<ExitCode> {
             print!("{text}");
             Ok(ExitCode::SUCCESS)
         }
+        CliAction::Licenses => {
+            print!("{}", cross_sysroot::VENDORED_LICENSES);
+            #[cfg(feature = "embedded-notices")]
+            {
+                let data = include_bytes!(env!("CARGO_PORTABLE_RUST_NOTICES"));
+                let mut notices = lzma_rust2::XzReader::new(&data[..], false);
+                std::io::copy(&mut notices, &mut std::io::stdout().lock())?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         CliAction::Version => {
             println!("cargo-portable {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
@@ -525,6 +537,7 @@ fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "-h" | "--help" => Ok(CliAction::Help(USAGE)),
         "help" => parse_help(args),
         "-V" | "--version" => Ok(CliAction::Version),
+        "--licenses" => Ok(CliAction::Licenses),
         "self" => parse_self(args),
         "cache" => match args.as_slice() {
             [op] if op == "-h" || op == "--help" => Ok(CliAction::Help(CACHE_USAGE)),

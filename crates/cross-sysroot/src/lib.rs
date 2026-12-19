@@ -26,6 +26,13 @@ use anyhow::{Context, Result, bail};
 pub use target::{Bsd, GlibcVersion, Libc, Target};
 pub use toolchain::Toolchain;
 
+/// Third-party notices for the ABI data and compiler-rt ports embedded in the CLI.
+pub const VENDORED_LICENSES: &str = concat!(
+    include_str!("../data/LICENSES"),
+    "\n",
+    include_str!("rt/LICENSE.TXT"),
+);
+
 /// The cache layout version: the crate version and a hash of its sources,
 /// so changed generators never reuse stale cache entries.
 pub const VERSION: &str = concat!(

@@ -119,6 +119,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       CARGO_PORTABLE_HEADER_DIR: ${{ github.workspace }}/.cache/headers
+      CARGO_PORTABLE_RUST_NOTICES: ${{ github.workspace }}/.cache/rust-notices.xz
       BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
     steps:
       - name: enable windows longpaths
@@ -162,6 +163,8 @@ jobs:
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - name: Download and verify Linux and macOS headers
         run: python -I scripts/download-headers.py
+      - name: Collect Rust dependency notices
+        run: python -I scripts/rust-notices.py ${{ matrix.targets[0] }}
       - name: Embed verified Clang on hosts with a pinned bundle
         id: compiler
         shell: bash
