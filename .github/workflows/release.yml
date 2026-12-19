@@ -50,7 +50,8 @@ on:
 jobs:
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
-    runs-on: "ubuntu-22.04"
+    # Match the header pack publisher's liblzma version.
+    runs-on: ubuntu-24.04
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -90,6 +91,20 @@ jobs:
         with:
           name: artifacts-plan-dist-manifest
           path: plan-dist-manifest.json
+      # Pull requests must be testable before the pack is published. Keep this
+      # artifact separate from the artifacts-* glob used by dist.
+      - uses: ./.github/actions/build-header-pack
+        if: github.event_name == 'pull_request'
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request'
+        with:
+          name: header-pack
+          path: |
+            .cache/pack/*-linux.tar.xz
+            .cache/pack/*-darwin.tar.xz
+            .cache/pack/*-libcxx*.tar.xz
+          compression-level: 0
+          if-no-files-found: error
 
   # Build and packages all the platform-specific things
   build-local-artifacts:
@@ -161,7 +176,14 @@ jobs:
         run: |
           choco install nasm -y
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
-      - name: Download and verify Linux and macOS headers
+      - uses: actions/download-artifact@v8
+        if: github.event_name == 'pull_request'
+        with:
+          name: header-pack
+          path: .cache/pack/
+      - name: Verify and stage Linux and macOS headers
+        env:
+          CARGO_PORTABLE_DATA: ${{ github.event_name == 'pull_request' && '.cache/pack' || '' }}
         run: python -I scripts/download-headers.py
       - name: Collect Rust dependency notices
         run: python -I scripts/rust-notices.py ${{ matrix.targets[0] }}
@@ -251,6 +273,9 @@ jobs:
         if: matrix.targets[0] == 'x86_64-unknown-linux-gnu'
         run: |
           rustup toolchain install stable 1.96.0 --profile minimal
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            export CARGO_PORTABLE_DATA="$PWD/.cache/pack"
+          fi
           bash scripts/check-release-clang.sh target/distrib/cargo-portable-x86_64-unknown-linux-gnu.tar.xz
       - name: Test embedded compiler discovery and cache handling
         if: matrix.targets[0] == 'x86_64-unknown-linux-gnu'

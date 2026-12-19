@@ -1,0 +1,17 @@
+name: Build header pack
+description: Build or restore the pinned pack on Ubuntu 24.04 and verify every part
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      id: cache
+      with:
+        path: .cache/pack
+        key: header-pack-${{ hashFiles('crates/cross-sysroot/src/data.rs', 'scripts/build-header-pack.py', 'scripts/licenses/*.txt') }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        version=$(sed -n 's/^pub const PACK_VERSION: &str = "\([^"]*\)";$/\1/p' crates/cross-sysroot/src/data.rs)
+        python3 -I scripts/build-header-pack.py "$version" .cache/pack
+    - shell: bash
+      run: scripts/check-header-pack.sh .cache/pack
