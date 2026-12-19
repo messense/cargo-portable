@@ -350,6 +350,9 @@ fn build_gcc_s(
             ("__divxc3", "GCC_4.0.0"),
             ("__powixf2", "GCC_4.0.0"),
         ]),
+        // Compiler-rt supplies the IBM double-double complex operations on
+        // 32-bit PowerPC, but its generic powitf2 requires native __int128.
+        "powerpc-linux-gnueabihf" => symbols.push(("__powitf2", "GCC_4.1.0")),
         "aarch64-linux-gnu"
         | "aarch64_be-linux-gnu"
         | "loongarch64-linux-gnu"
