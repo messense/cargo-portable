@@ -3943,10 +3943,28 @@ fn macos_default_frameworks_follow_the_deployment_target() {
         monterey.join("System/Library/Frameworks/Security.framework/Security.tbd"),
     )
     .unwrap();
-    let (shared, arm) = security.split_once("targets: [ arm64-macos ]").unwrap();
-    assert!(shared.contains("_SecTrustCopyCertificateChain"));
-    assert!(!shared.contains("_SecCertificateCopyPublicKey$LEGACYMAC"));
-    assert!(arm.contains("_SecCertificateCopyPublicKey$LEGACYMAC"));
+    // The export blocks, each as (targets, symbols), that list `symbol`.
+    let blocks = |symbol: &str| {
+        security
+            .split("\n  - targets:")
+            .skip(1)
+            .map(|block| block.split_once(']').unwrap())
+            .filter(|(_, symbols)| symbols.contains(symbol))
+            .map(|(targets, _)| targets.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let shared = blocks("_SecTrustCopyCertificateChain");
+    assert!(
+        shared
+            .iter()
+            .any(|t| t.contains("x86_64-macos") && t.contains("arm64-macos")),
+        "{shared:?}"
+    );
+    let legacy = blocks("_SecCertificateCopyPublicKey$LEGACYMAC");
+    assert!(
+        !legacy.is_empty() && legacy.iter().all(|t| !t.contains("x86_64")),
+        "{legacy:?}"
+    );
     assert_eq!(
         roots(sysroot("x86_64-apple-darwin").env("MACOSX_DEPLOYMENT_TARGET", "14.2")),
         [taps]

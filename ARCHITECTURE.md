@@ -329,14 +329,28 @@ as the illumos sysroot covers only x86.
 
 [`crates/cross-sysroot/src/lib.rs`](crates/cross-sysroot/src/lib.rs) builds
 a minimal SDK from Zig's `libSystem.tbd` (with aliases for `libc`, `libm`,
-`libpthread`, `libdl`, and `libresolv`) and `SDKSettings.json`.
+`libpthread`, `libdl`, `libinfo`, and `librpcsvc`) and `SDKSettings.json`.
 `arm64e.x1-*` entries are stripped from `targets:` lists so `rust-lld` in
 Rust 1.99 and older can parse Xcode 27 `.tbd` files.
 
-`scripts/update-macos-stubs.py` generates link stubs from checksum-pinned Rust
-bindings and small lists of common imports, without reading an Apple SDK.
+`scripts/update-macos-stubs.py` copies the framework and `usr/lib` stubs
+from a checksum-pinned release of the
+[osxcross Open SDK](https://github.com/tpoechtrager/osxcross-open-sdk), which
+builds them from Apple's open source and public documentation only (0BSD).
+It skips the Open SDK's `libSystem` and `libc++`/`libc++abi`: C++ links use
+the libc++ that cargo-portable builds. `libresolv` is the Open SDK's
+`libresolv.9`, since `resolv.h` renames its functions to `res_9_*`, which
+only that library exports. The script adds the Objective-C classes and the
+few private or renamed functions that crates import but the Open SDK omits.
+It moves a few exports newer than the default deployment targets, such as
+`kIOMainPortDefault`, to `data/macos-additions.json`, and the SDK adds each
+back only when the deployment target is new enough.
 Frameworks go under `System/Library/Frameworks/<name>.framework` for normal
-`-framework` lookup. `libobjc` and `libiconv` go under `usr/lib`. The cache
+`-framework` lookup, and libraries go under `usr/lib` as `<name>.tbd` plus the
+Open SDK's other names, such as `libcurses.tbd`. Each stub is also written at
+its install name with a `.tbd` extension, where `rust-lld` looks for
+re-exported libraries such as Cocoa's AppKit and CoreServices'
+CoreFoundation. The cache
 key includes the stub contents. An explicit `SDKROOT` replaces the generated
 SDK entirely.
 

@@ -32,32 +32,34 @@ cargo portable build --release --target universal2-apple-darwin
 
 ## Built-in framework stubs
 
-Darwin targets use a generated SDK by default, even on macOS hosts. In addition to `libSystem`, the generated SDK includes link stubs for selected APIs in:
+Darwin targets use a generated SDK by default, even on macOS hosts. In addition to `libSystem`, the generated SDK includes link stubs for these frameworks:
 
-- AppKit
-- AudioToolbox
-- CoreAudio
-- CoreFoundation
-- CoreGraphics
-- CoreServices (FSEvents)
-- CoreText
-- Foundation
-- IOKit
-- OpenDirectory
-- Security
-- SystemConfiguration
-- UniformTypeIdentifiers (macOS 11.0 and later)
-- `libobjc` and `libiconv`
+- AppKit, Cocoa, Foundation
+- ApplicationServices, Carbon, CoreGraphics, CoreText, ImageIO
+- AudioToolbox, AVFoundation, CoreAudio, CoreMedia, CoreVideo, Vision
+- CoreFoundation, CoreServices, DiskArbitration, IOKit, OpenDirectory, Security, SystemConfiguration, UniformTypeIdentifiers (macOS 11.0 and later)
+- Metal, MetalKit, OpenGL, QuartzCore
+- WebKit
 
-These stubs allow crates such as `ctrlc`, `notify`, `rustls-native-certs`, `cpal`, `font-kit`, and `rfd` to link without Xcode. macOS provides the implementations at runtime.
+It also includes these `/usr/lib` libraries, each under the names macOS gives it (for example `-lcurses` and `-ltermcap` both select `libncurses`):
 
-The deployment target controls which APIs the stubs expose. `kIOMainPortDefault` and `SecTrustCopyCertificateChain` require macOS 12.0. Core Audio process taps require macOS 14.2.
+- `libarchive`, `libbz2`, `liblzma`, `libz`
+- `libcurl`, `libpcap`, `libresolv`
+- `libedit` (`libreadline`), `libform`, `libmenu`, `libncurses`, `libpanel`
+- `libexpat`, `libexslt`, `libxml2`, `libxslt`
+- `libffi`, `libiconv`, `libobjc`, `libpam`, `libsqlite3`, `libutil`
+
+Build scripts that look for these libraries, such as `libz-sys`, link the system copy as they do in a native macOS build.
+
+The stubs come from the [osxcross Open SDK](https://github.com/tpoechtrager/osxcross-open-sdk), which builds them from Apple's open source releases and public documentation. They list the C functions and global data of each framework and a few common Objective-C classes. They allow crates such as `ctrlc`, `notify`, `rustls-native-certs`, `sysinfo`, `cpal`, `font-kit`, `rfd`, and `objc2` bindings to link without Xcode. macOS provides the implementations at runtime.
+
+The stubs list APIs from every macOS release up to 26.5, so a program can link a function that its deployment target lacks and fail at launch. The deployment target hides a few such APIs that common crates reference: `kIOMainPortDefault` and `SecTrustCopyCertificateChain` require macOS 12.0, and Core Audio process taps require macOS 14.2.
 
 For Intel targets below macOS 11.0, the built-in linker weakly loads `UniformTypeIdentifiers` when a dependency such as `rfd` requests the framework without importing symbols. This lets the app launch when the framework is absent. Guard dynamic uses of `UTType` at runtime, including filtered save dialogs that rely on it. For direct imports or unguarded use, build with `--target x86_64-apple-darwin.11.0` or later.
 
 ## Using a full macOS SDK
 
-If a build requires missing symbols, other frameworks such as Metal, framework headers such as `Cocoa/Cocoa.h`, or extra C headers not included in Zig's subset (such as `sys/syscall.h` for jemalloc), point `SDKROOT` to a full macOS SDK. When a compile or link fails because of a missing SDK symbol or header, `cargo-portable` ends its error output with a note suggesting `SDKROOT`.
+If a build requires missing symbols, other frameworks such as CoreData or CloudKit, framework headers such as `Cocoa/Cocoa.h`, or extra C headers not included in Zig's subset (such as `sys/syscall.h` for jemalloc), point `SDKROOT` to a full macOS SDK. When a compile or link fails because of a missing SDK symbol or header, `cargo-portable` ends its error output with a note suggesting `SDKROOT`.
 
 On macOS with Xcode or Command Line Tools installed:
 

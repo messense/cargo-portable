@@ -1,33 +1,26 @@
-The Rust bindings and Zig data below share the MIT license printed at the end.
-scripts/update-macos-stubs.py generates these stubs from bindings on crates.io:
+The macOS framework stubs and every lib*.tbd except libSystem.tbd come from
+the osxcross Open SDK for macOS 26.5, release 232a9d8
+(https://github.com/tpoechtrager/osxcross-open-sdk/releases/tag/232a9d8),
+which lists them among the files it wrote itself, under the BSD Zero Clause
+License below. scripts/update-macos-stubs.py copies them and adds the
+Objective-C classes and other imports listed in that script.
 
-CoreFoundation.tbd (core-foundation-sys 0.8.7)
-Copyright (c) 2012-2013 Mozilla Foundation
-Copyright 2013-2015 The Servo Project Developers
+BSD Zero Clause License
 
-CoreGraphics.tbd (core-graphics 0.25.0)
-Copyright (c) 2012-2013 Mozilla Foundation
+Copyright (C) 2026 the authors of osxcross-open-sdk
 
-CoreServices.tbd (fsevent-sys 5.2.0)
-Copyright (c) 2015 Pierre Baillet
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
 
-IOKit.tbd (io-kit-sys 0.5.0)
-Copyright (c) 2017-2018 Junji Takakura
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 
-CoreText.tbd (core-text 22.0.0)
-Copyright (c) 2012-2013 Mozilla Foundation
-
-Security.tbd (security-framework-sys 2.17.0)
-Copyright (c) 2015 Steven Fackler
-
-SystemConfiguration.tbd (system-configuration-sys 0.6.0)
-Copyright (c) 2024 Mullvad VPN AB
-
-AppKit.tbd, AudioToolbox.tbd, CoreAudio.tbd, Foundation.tbd, OpenDirectory.tbd,
-UniformTypeIdentifiers.tbd, libiconv.tbd and libobjc.tbd use lists of imports
-maintained in that script, as do the additional CoreFoundation, CoreGraphics
-and IOKit symbols that crates such as sysinfo, font-kit and rfd import
-directly.
+The Zig data below uses the MIT license printed at the end.
 
 The following files come from zig 0.17.1's lib/ directory
 (https://ziglang.org/download/0.17.1/), unmodified:

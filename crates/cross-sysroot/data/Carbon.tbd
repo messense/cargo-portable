@@ -1,0 +1,20 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+install-name:    '/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon'
+current-version: 1.0.0
+compatibility-version: 1.0.0
+exports:
+  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:          [ _GetApplicationEventTarget, _GetEventKind, _GetEventParameter, _InstallEventHandler,
+                     _LMGetKbdType, _RegisterEventHotKey, _RemoveEventHandler,
+                     _TISCopyCurrentASCIICapableKeyboardLayoutInputSource, _TISCopyCurrentKeyboardInputSource,
+                     _TISCopyCurrentKeyboardLayoutInputSource, _TISCreateInputSourceList, _TISEnableInputSource,
+                     _TISGetInputSourceProperty, _TISRegisterInputSource, _TISSelectInputSource, _UCKeyTranslate,
+                     _UnregisterEventHotKey, _kTISCategoryKeyboardInputSource,
+                     _kTISNotifySelectedKeyboardInputSourceChanged, _kTISPropertyInputSourceCategory,
+                     _kTISPropertyInputSourceID, _kTISPropertyInputSourceIsASCIICapable,
+                     _kTISPropertyInputSourceIsEnabled, _kTISPropertyInputSourceIsSelectCapable,
+                     _kTISPropertyInputSourceLanguages, _kTISPropertyInputSourceType, _kTISPropertyLocalizedName,
+                     _kTISPropertyUnicodeKeyLayoutData, _kTISTypeKeyboardInputMode, _kTISTypeKeyboardLayout ]
+...
