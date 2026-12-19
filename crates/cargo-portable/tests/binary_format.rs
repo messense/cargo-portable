@@ -1375,6 +1375,23 @@ fn linux_source_std_abis() {
 
 #[test]
 #[ignore = "requires nightly with rust-src"]
+fn freebsd_source_std_elf() {
+    use cargo_portable::{Target, audit::Audit};
+    let dir = TempDir::new("freebsd");
+    for triple in [
+        "riscv64gc-unknown-freebsd",
+        "powerpc64-unknown-freebsd",
+        "powerpc64le-unknown-freebsd",
+    ] {
+        let audit = Audit::parse(&fs::read(build_hello(triple, dir.path(), &[])).unwrap()).unwrap();
+        audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
+        assert_eq!(audit.interpreter.as_deref(), Some("/libexec/ld-elf.so.1"));
+        assert!(audit.needed.iter().any(|n| n == "libc.so.7"), "{triple}");
+    }
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src"]
 fn netbsd_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};
     let dir = TempDir::new("netbsd");

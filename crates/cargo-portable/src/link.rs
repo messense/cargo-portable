@@ -712,6 +712,9 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
         }
         Libc::Bsd(os, ..) => {
+            // compiler_builtins stands in for the libgcc.a that rustc names
+            // on powerpc64le FreeBSD.
+            rename_lib(&mut user, "gcc", None);
             // NetBSD's RISC-V ld.elf_so fails to bind a PLT slot to an
             // undefined weak function at startup, as rustc's `-z now` asks;
             // its other ports leave the slot zero. Bound lazily, the slot is
@@ -1961,11 +1964,17 @@ mod tests {
     }
 
     #[test]
-    fn bsd_strips_latomic() {
-        for spec in ["x86_64-unknown-freebsd.14", "x86_64-unknown-netbsd.10.1"] {
+    fn bsd_strips_latomic_and_lgcc() {
+        for spec in [
+            "x86_64-unknown-freebsd.14",
+            "powerpc64le-unknown-freebsd.14",
+            "x86_64-unknown-netbsd.10.1",
+        ] {
             let t = Target::parse(spec).unwrap();
-            let out = lld_args(&env_for(&t), &s(&["x.o", "-latomic", "-o", "out"])).unwrap();
+            let out =
+                lld_args(&env_for(&t), &s(&["x.o", "-latomic", "-lgcc", "-o", "out"])).unwrap();
             assert!(!out.contains(&"-latomic".into()), "{spec}: {out:?}");
+            assert!(!out.contains(&"-lgcc".into()), "{spec}: {out:?}");
             // BSD does not receive Linux's --build-id=sha1.
             assert!(!out.iter().any(|a| a.starts_with("--build-id")));
         }

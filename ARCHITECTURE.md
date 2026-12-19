@@ -259,8 +259,11 @@ and (on NetBSD) `crtendS.o` for `.eh_frame` registration. C compiles receive
 `-fPIE` because clang defaults to non-PIC on BSD while binaries link PIE.
 FreeBSD supplements Zig's lists with `libgeom`, `libkvm`, `libmemstat`,
 `libprocstat`, and `libdevstat` from the FreeBSD public APIs. The linker
-drops `-latomic`. NetBSD ports other than `x86_64` use the source-built std
-of tier-three Linux targets, and `riscv64`, which Zig's lists start at
+drops `-latomic`, and the `-lgcc` rustc names on `powerpc64le` FreeBSD, which
+compiler_builtins replaces. FreeBSD's `riscv64gc` and `powerpc64*` ports and
+NetBSD ports other than `x86_64` build std from source like tier-three Linux
+targets. On `powerpc64*`, Rust implements FreeBSD's C `_start`.
+NetBSD's `riscv64`, which Zig's lists start at
 NetBSD 11.0, defaults to that release. `riscv64` executables bind lazily:
 NetBSD's RISC-V ld.elf_so fails eagerly binding a PLT slot to an undefined
 weak function. OpenBSD is rejected because rustup ships no standard library
