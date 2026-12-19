@@ -11,6 +11,7 @@ mod libstdcxx;
 mod libtool;
 mod link;
 pub mod macho;
+mod native_prefix;
 pub mod pe;
 mod pkg_config;
 pub mod wrapper;
@@ -496,12 +497,16 @@ impl Setup {
         // Development builds can share a package version. Identify the driver
         // without reading the entire executable on every Cargo invocation.
         let meta = exe.metadata()?;
-        let driver = format!(
+        let mut driver = format!(
             "{}:{exe:?}:{}:{:?}",
             env!("CARGO_PKG_VERSION"),
             meta.len(),
             meta.modified().ok()
         );
+        if let Some(prefix) = &native_prefix {
+            driver.push_str("\nnative-prefix:");
+            driver.push_str(&native_prefix::fingerprint(prefix)?);
+        }
         for t in targets {
             let sysroot = cross_sysroot::prepare(tc, t)?;
             let android = matches!(t.libc, Libc::Android(_));

@@ -148,6 +148,7 @@ dependencies = [
  "self-replace",
  "semver",
  "serde_json",
+ "sha2",
  "tar",
  "tempfile",
  "toml",

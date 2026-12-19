@@ -89,6 +89,10 @@ You can also export the prefix for plain Cargo in a subshell:
 
 Use one prefix and one target per invocation. `--native-prefix` adds `include`, `lib`, and `lib64` to the target wrappers and CMake search paths without changing the generated sysroot, glibc version, or host tools. It enables the CMake toolchain file automatically. `bindgen` uses the same `include` directory when enabled.
 
+`cargo portable build` fingerprints `include`, `lib`, `lib64`, `share/pkgconfig`, and `share/cmake` at setup, including symlinks and the files they point to. It also tracks `.cmake` files in `share/<name>` and the `cmake` or `CMake` subdirectories there, including versioned names such as `share/Probe-1.2/cmake`. Changing these inputs changes the compiler and linker paths together, so Cargo can also rebuild unrelated target crates. Touching files or reinstalling identical contents keeps the same paths. On Unix, the `native-prefix-v1` cache saves file digests between builds. If the cache or reliable file identities are unavailable, setup reads the files again.
+
+`cargo portable env` exports a snapshot of the wrapper paths. After changing a prefix, run it again in a fresh shell. Plain `cargo build` with a new linker path alone may still skip a binding generator that doesn't track its headers. Use `cargo portable build` or have the build script declare `cargo:rerun-if-changed` for those inputs.
+
 With `--native-prefix`, the target's `pkg-config` searches `lib/pkgconfig`, `lib64/pkgconfig`, and `share/pkgconfig` instead of host defaults. Use `.pc` files installed with the actual prefix or relative to `${pcfiledir}` because `cargo-portable` does not prepend the generated sysroot to `.pc` paths. Explicit `PKG_CONFIG_PATH` entries still take priority, and `PKG_CONFIG_LIBDIR` replaces this search. Prefer target-specific variables such as `PKG_CONFIG_PATH_aarch64_unknown_linux_gnu` so host and target builds do not share paths. You remain responsible for shipping any shared libraries the target binary needs at runtime.
 
 ## CMake, bindgen, and Autotools
