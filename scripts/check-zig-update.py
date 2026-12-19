@@ -13,6 +13,7 @@ usage:
 
 import argparse
 import ast
+from datetime import datetime, timezone
 import hashlib
 import http.server
 import importlib.util
@@ -250,7 +251,7 @@ def update_ci_yml(path: Path, zig_version: str, pack_version: str) -> None:
     )
     text = _sub_once(
         r"^(\s+PACK_VERSION:\s+)\S+$",
-        rf"\g<1>{pack_version}",
+        rf'\g<1>"{pack_version}"',
         text,
         "PACK_VERSION in ci.yml",
         flags=re.M,
@@ -268,7 +269,7 @@ def apply_update(
         return {**status, "applied": False}
 
     version = status["latest_version"]
-    pack_version = f"{version}-1"
+    pack_version = datetime.now(timezone.utc).date().isoformat()
     zig_sha256 = status["shasum"]
     libcxx_sha256 = fetch_libcxx_zig_sha256(version)
 
@@ -299,6 +300,8 @@ def apply_update(
                 sys.executable,
                 "-I",
                 str(root / "scripts/build-header-pack.py"),
+                "--zig-version",
+                version,
                 pack_version,
                 str(target_pack_dir),
             ],
@@ -435,7 +438,7 @@ class CheckZigUpdateTests(unittest.TestCase):
                 shutil.copy2(self.REPO_ROOT / rel, dst)
 
             new_ver = "0.18.0"
-            new_pack = "0.18.0-1"
+            new_pack = "2026-12-19"
             zig_sha = "1" * 64
             libcxx_sha = "2" * 64
             parts = [
@@ -499,7 +502,7 @@ class CheckZigUpdateTests(unittest.TestCase):
 
             ci_text = (tmp_root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
             self.assertIn(f"  ZIG_VERSION: {new_ver}\n", ci_text)
-            self.assertIn(f"  PACK_VERSION: {new_pack}\n", ci_text)
+            self.assertIn(f'  PACK_VERSION: "{new_pack}"\n', ci_text)
 
     def test_build_header_pack_mirror_urls_and_checksum_fallback(self):
         spec = importlib.util.spec_from_file_location(

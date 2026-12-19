@@ -49,6 +49,14 @@ class PublishTests(unittest.TestCase):
                     publish("1", self.pack)
                 write.assert_not_called()
 
+    def test_dated_release_keeps_zig_version_in_notes(self, api, write):
+        api.return_value = "[[]]"
+        publish("2026-12-19", self.pack)
+        create = write.call_args_list[0].args[0]
+        self.assertIn("data-2026-12-19", create)
+        self.assertIn("Header pack 2026-12-19", create)
+        self.assertRegex(create[create.index("--notes") + 1], r"libc\+\+ from Zig \d+\.\d+\.\d+,")
+
     def test_failed_upload_leaves_draft_and_retry_only_adds_missing_part(self, api, write):
         api.side_effect = ["[[]]", "[[]]", self.release(self.assets[:2], draft=True)]
         write.side_effect = [None, subprocess.CalledProcessError(1, "upload")]
