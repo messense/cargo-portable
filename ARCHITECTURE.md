@@ -259,7 +259,10 @@ generate versioned (`FBSD_1.x`) or unversioned stub libraries,
 registration. C compiles receive `-fPIE` because clang defaults to non-PIC on
 BSD while binaries link PIE. FreeBSD supplements Zig's lists with `libgeom`,
 `libkvm`, `libmemstat`, `libprocstat`, and `libdevstat` from the FreeBSD
-public APIs. The linker drops `-latomic`.
+public APIs. The linker drops `-latomic` and the `-lgcc` rustc names on
+`powerpc64le` FreeBSD because `compiler_builtins` supplies those helpers.
+FreeBSD's `riscv64gc` and `powerpc64*` ports build std from source. On
+`powerpc64*`, Rust implements FreeBSD's C `_start`.
 
 NetBSD ports other than `x86_64` build std from source. Zig's RISC-V lists
 start at NetBSD 11.0, so `riscv64gc` defaults to that release. Executables
