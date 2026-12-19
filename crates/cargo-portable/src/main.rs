@@ -1948,6 +1948,60 @@ fn external_words(rest: &[OsString]) -> usize {
         .count()
 }
 
+fn target_prefix(t: &Target) -> String {
+    format!(
+        "CARGO_TARGET_{}",
+        t.triple.to_uppercase().replace(['-', '.'], "_")
+    )
+}
+
+// Global flags mask target flags. Keep their precedence and argument boundaries
+// by giving rustc one sysroot with a rustlib directory for each requested ABI.
+fn multi_target_sysroot(
+    tc: &Toolchain,
+    targets: &[Target],
+    env: &[(String, String)],
+) -> Result<Option<PathBuf>> {
+    use cross_sysroot::cache;
+    if !env.iter().any(|(k, _)| k.ends_with("_RUSTFLAGS")) {
+        return Ok(None);
+    }
+    let mut dirs = Vec::new();
+    for t in targets {
+        let key = format!("{}_RUSTFLAGS", target_prefix(t));
+        let root = env
+            .iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| v.strip_prefix("--sysroot="))
+            .map(Path::new)
+            .unwrap_or(&tc.sysroot);
+        dirs.push(root.join("lib/rustlib").join(&t.triple));
+    }
+    dirs.sort();
+    dirs.dedup();
+    let key = cache::hash(format!("{dirs:?}").as_bytes());
+    let root = cache::entry(&format!("rust-std/multi-{key}"), |out| {
+        let lib = out.join("lib/rustlib");
+        std::fs::create_dir_all(&lib)?;
+        for dir in &dirs {
+            let dest = lib.join(dir.file_name().unwrap());
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(dir, dest)?;
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(dir, dest)?;
+        }
+        Ok(())
+    })?;
+    Ok(Some(root))
+}
+
+fn has_sysroot(flags: &cargo_config2::Flags) -> bool {
+    flags
+        .flags
+        .iter()
+        .any(|f| f == "--sysroot" || f.starts_with("--sysroot="))
+}
+
 /// Cargo applies `target.<host triple>.linker` to build scripts and proc
 /// macros as well (`target-applies-to-host` is unstable), so building for
 /// the host triple and then for another target rebuilds every host artifact
@@ -1964,20 +2018,30 @@ fn linker_in_rustflags(
 ) -> Result<()> {
     let test = matches!(cmd, "test" | "t");
     let multi = targets.len() > 1;
-    if multi
-        && (std::env::var_os("RUSTFLAGS").is_some()
-            || std::env::var_os("CARGO_ENCODED_RUSTFLAGS").is_some()
-            || test
-                && (std::env::var_os("RUSTDOCFLAGS").is_some()
-                    || std::env::var_os("CARGO_ENCODED_RUSTDOCFLAGS").is_some()))
-    {
-        return Ok(());
+    let docs = test || cmd == "doc";
+    let mut global_rust = config::global_flags("RUSTFLAGS").filter(|_| multi);
+    let mut global_doc = config::global_flags("RUSTDOCFLAGS").filter(|_| multi && docs);
+    if global_rust.is_some() || global_doc.is_some() {
+        let Some(root) = multi_target_sysroot(tc, targets, env)? else {
+            return Ok(());
+        };
+        for (key, flags) in [
+            ("RUSTFLAGS", &mut global_rust),
+            ("RUSTDOCFLAGS", &mut global_doc),
+        ] {
+            if let Some(flags) = flags
+                && !has_sysroot(flags)
+            {
+                flags.flags.push(format!("--sysroot={}", root.display()));
+                env.push((format!("CARGO_ENCODED_{key}"), flags.encode()?));
+            }
+        }
+        if global_rust.is_some() && (global_doc.is_some() || !docs) {
+            return Ok(());
+        }
     }
     for t in targets {
-        let prefix = format!(
-            "CARGO_TARGET_{}",
-            t.triple.to_uppercase().replace(['-', '.'], "_")
-        );
+        let prefix = target_prefix(t);
         let key = format!("{prefix}_LINKER");
         let target_key = format!("{prefix}_RUSTFLAGS");
         let sysroot = env
@@ -1993,7 +2057,7 @@ fn linker_in_rustflags(
         };
         let mut flags = cargo_config2::Flags::from(vec![format!("-Clinker={linker}")]);
         // Rustdoc doesn't read RUSTFLAGS. Doctests need the linker too.
-        let doc = if test || (cmd == "doc" && sysroot.is_some()) {
+        let doc = if global_doc.is_none() && (test || (cmd == "doc" && sysroot.is_some())) {
             let Some(user) = config.user_flags(&t.triple, &cfgs, &prefix, "rustdocflags", multi)
             else {
                 continue;
@@ -2003,11 +2067,7 @@ fn linker_in_rustflags(
             } else {
                 cargo_config2::Flags::default()
             };
-            if !user
-                .flags
-                .iter()
-                .any(|f| f == "--sysroot" || f.starts_with("--sysroot="))
-            {
+            if !has_sysroot(&user) {
                 doc.flags.extend(sysroot.clone());
             }
             doc.flags.extend(user.flags);
@@ -2019,14 +2079,16 @@ fn linker_in_rustflags(
         flags.flags.extend(user.flags);
         if multi {
             // Unlike encoded flags, target variables cannot quote paths with spaces.
-            let Ok(value) = flags.encode_space_separated() else {
-                continue;
-            };
             let Ok(doc) = doc.map(|d| d.encode_space_separated()).transpose() else {
                 continue;
             };
-            *name = target_key;
-            *linker = value;
+            if global_rust.is_none() {
+                let Ok(value) = flags.encode_space_separated() else {
+                    continue;
+                };
+                *name = target_key;
+                *linker = value;
+            }
             if let Some(doc) = doc {
                 env.push((format!("{prefix}_RUSTDOCFLAGS"), doc));
             }

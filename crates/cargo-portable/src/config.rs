@@ -8,6 +8,15 @@ use anyhow::{Context, Result, bail};
 use cargo_config2::Flags;
 use toml::Value;
 
+pub fn global_flags(upper: &str) -> Option<Flags> {
+    if let Ok(s) = std::env::var(format!("CARGO_ENCODED_{upper}")) {
+        return Some(Flags::from_encoded(&s));
+    }
+    std::env::var(upper)
+        .ok()
+        .map(|s| Flags::from_space_separated(&s))
+}
+
 #[derive(Default)]
 pub struct Config {
     files: Vec<Value>,
@@ -147,11 +156,8 @@ impl Config {
         multi: bool,
     ) -> Option<Flags> {
         let upper = key.to_ascii_uppercase();
-        if let Ok(s) = std::env::var(format!("CARGO_ENCODED_{upper}")) {
-            return Some(Flags::from_encoded(&s));
-        }
-        if let Ok(s) = std::env::var(&upper) {
-            return Some(Flags::from_space_separated(&s));
+        if let Some(flags) = global_flags(&upper) {
+            return Some(flags);
         }
         let existing = std::env::var(format!("{prefix}_{upper}")).ok();
         let mut flags = self.flags(Some(triple), key, existing.as_deref());

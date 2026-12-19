@@ -846,6 +846,49 @@ fn unquote_sh_value(raw: &str) -> String {
 
 #[test]
 #[ignore = "requires nightly with rust-src"]
+fn source_std_multi_target_global_flags() {
+    let dir = TempDir::new("source-multi");
+    fs::create_dir(dir.path().join(".cargo")).unwrap();
+    fs::write(
+        dir.path().join(".cargo/config.toml"),
+        "[target.aarch64_be-unknown-linux-gnu]\nrustflags=['--cfg','masked']\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\n[package]\nname='multi'\nversion='0.1.0'\nedition='2021'\n[lib]\npath='lib.rs'\n",
+    ).unwrap();
+    for (key, flags, expected) in [
+        ("RUSTFLAGS", "--cfg plain", "plain"),
+        (
+            "CARGO_ENCODED_RUSTFLAGS",
+            "--cfg\x1fmode=\"two words\"",
+            "mode=\"two words\"",
+        ),
+    ] {
+        fs::write(dir.path().join("lib.rs"), format!(
+            "#[cfg(any(masked,not({expected})))] compile_error!(\"wrong flags\");\npub fn name() -> String {{ String::new() }}"
+        )).unwrap();
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(dir.path())
+            .args([
+                "build",
+                "--target",
+                "aarch64_be-unknown-linux-gnu",
+                "--target",
+                "mipsisa64r6el-unknown-linux-gnuabi64",
+            ])
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env("RUSTFLAGS", "--cfg masked")
+            .env(key, flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{key}: {out:?}");
+    }
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src"]
 fn source_std_doc_preserves_rustdocflags() {
     let dir = TempDir::new("source-doc");
     fs::write(
