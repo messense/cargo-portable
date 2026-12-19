@@ -382,7 +382,7 @@ pub fn standalone(
     }
     let rust = match rust {
         Some(rust) => rust,
-        None => Toolchain::detect_with_llvm()?,
+        None => Toolchain::probe_read_only()?,
     };
     let tc = rust.toolchain();
     let mut config = Config::new(tc, &cross_sysroot::prepare(tc, target)?, None);

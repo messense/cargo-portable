@@ -7,7 +7,6 @@ Cross-compile to `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, and `i686-
 `*-pc-windows-msvc` targets link Microsoft's Visual C++ runtime and Windows SDK, even for pure Rust crates. Microsoft does not allow redistributing these files, so `cargo-portable` does not ship them. Fetch them once from Microsoft's Visual Studio servers, which prompts you to accept the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714):
 
 ```sh
-rustup target add x86_64-pc-windows-msvc
 cargo portable fetch-msvc-sdk                      # x86_64; prompts to accept the license
 cargo portable fetch-msvc-sdk --accept-license --arch aarch64,i686
 cargo portable fetch-msvc-sdk --list               # list available CRT and SDK versions

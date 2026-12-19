@@ -32,7 +32,7 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 
 ## Linux targets without prebuilt std
 
-If rustup distributes the target for your toolchain, install it with `rustup target add <triple>`. A missing prebuilt component never triggers a source build. For a supported Linux target that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
+If rustup distributes the target for your toolchain, cargo-portable uses the installed library or runs `rustup target add` for that toolchain. A failed installation never triggers a source build. For a supported Linux target that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
 
 ```sh
 rustup toolchain install nightly --component rust-src
@@ -67,7 +67,7 @@ These targets accept version suffixes:
 - macOS and iOS: `<triple>.<major>.<minor>` or `<triple>.<major>.<minor>.<patch>` (for example `aarch64-apple-darwin.13.0`).
 - FreeBSD and NetBSD: `<triple>.<major>` or `<triple>.<major>.<minor>` (for example `x86_64-unknown-freebsd.15`, `x86_64-unknown-netbsd.10.1`).
 
-Always pass the plain Rust triple without a version suffix to `rustup target add`.
+If you prefer to install the target with `rustup target add`, pass the plain Rust triple without a version suffix.
 
 ## Android JNI libraries
 
@@ -75,7 +75,6 @@ Install the [Android NDK](https://developer.android.com/ndk/downloads) r28 or ne
 
 ```sh
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-rustup target add aarch64-linux-android
 cargo portable doctor --target aarch64-linux-android.24
 cargo portable build --release --target aarch64-linux-android.24
 ```
@@ -116,7 +115,6 @@ crate-type = ["staticlib"]
 Build one platform at a time. Both use ARM64, but they have different Mach-O platform IDs and cannot share a `lipo` archive.
 
 ```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 cargo portable build --lib --release --target aarch64-apple-ios.15.0
 cargo portable build --lib --release --target aarch64-apple-ios-sim.15.0
 ```

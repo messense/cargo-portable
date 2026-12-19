@@ -24,10 +24,9 @@ Explicit version suffixes must meet those minimums. Because Cargo shares environ
 
 ## Building universal2 binaries
 
-`universal2-apple-darwin` builds both `x86_64-apple-darwin` and `aarch64-apple-darwin` and merges executables, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. Install both Rust targets before building:
+`universal2-apple-darwin` builds both `x86_64-apple-darwin` and `aarch64-apple-darwin` and merges executables, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. Cargo-portable fetches any missing Rust target libraries:
 
 ```sh
-rustup target add x86_64-apple-darwin aarch64-apple-darwin
 cargo portable build --release --target universal2-apple-darwin
 ```
 

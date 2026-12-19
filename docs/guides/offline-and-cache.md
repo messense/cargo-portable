@@ -4,17 +4,16 @@ Warm `cargo-portable`'s cache ahead of time so cross-builds run without network 
 
 ## Warming the cache with prepare
 
-Install the required Rust targets and fetch your project's Cargo crates first. Then run `cargo portable prepare` using the same target specs, Rust toolchain, and C/C++ compiler you plan to use offline:
+Fetch your project's Cargo crates first. Then run `cargo portable prepare` using the same target specs, Rust toolchain, and C/C++ compiler you plan to use offline:
 
 ```sh
-rustup target add aarch64-unknown-linux-gnu x86_64-unknown-linux-musl
 cargo fetch --locked
 cargo portable prepare --target aarch64-unknown-linux-gnu.2.17 \
   --target x86_64-unknown-linux-musl --cxx
 cargo portable build --offline --target aarch64-unknown-linux-gnu.2.17
 ```
 
-`prepare` requires no Cargo project. For each `--target`, it builds or caches the sysroot (including `rust-mingw` where required) and C headers.
+`prepare` requires no Cargo project. For each `--target`, it builds or caches the sysroot (including `rust-mingw` where required) and C headers. It runs `rustup target add` for missing published targets. Rustup installs these libraries in the selected toolchain, so copying only cargo-portable's cache to another machine won't transfer them.
 
 - Pass `--cxx` to also compile and cache the matching `libc++` and `libc++abi` with `clang` or `zig`.
 - For Windows MSVC targets, run `cargo portable fetch-msvc-sdk --arch <arch>` and accept the license separately, or set `CARGO_PORTABLE_MSVC_SDK`.
@@ -25,7 +24,7 @@ cargo portable build --offline --target aarch64-unknown-linux-gnu.2.17
 
 Cargo's `--offline` and `--frozen` flags disable `cargo-portable` network downloads during setup and inside compiler and linker wrappers. You can also set `net.offline = true` in `.cargo/config.toml` or pass `--config net.offline=true` to a Cargo build.
 
-For standalone subcommands or wrappers exported by `cargo portable env`, set `CARGO_NET_OFFLINE=true`. Local sysroot generation still works offline.
+For standalone subcommands or wrappers exported by `cargo portable env`, set `CARGO_NET_OFFLINE=true`. Local sysroot generation still works offline. Install published targets before going offline. For iOS, which supports only `build`, run the build once online or use `rustup target add` directly.
 
 GitHub release binaries include [Linux and macOS C headers](c-and-cpp.md#header-packs-and-libc-caching), so builds using those headers can start with an empty `cargo-portable` cache. Source builds omit them by default. Explicit `CARGO_PORTABLE_DATA` and `CARGO_PORTABLE_DATA_URL` settings take precedence. Prepare `libc++` with `--cxx` or provide a full macOS SDK separately if needed.
 

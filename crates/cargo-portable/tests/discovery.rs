@@ -317,10 +317,18 @@ esac
         )
         .unwrap();
         fs::set_permissions(&clang, fs::Permissions::from_mode(0o755)).unwrap();
+        // A second probe via PATH would inspect the wrong LLVM version.
+        fs::create_dir_all(dir.join(".cargo")).unwrap();
+        fs::write(dir.join(".cargo/config.toml"), "build.rustc='./rustc'").unwrap();
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::copy(&clang, bin.join("clang")).unwrap();
+        fs::copy(&clang, bin.join("rustc")).unwrap();
         let mut cmd = portable();
         cmd.current_dir(&dir)
-            .env("PATH", &dir)
-            .env("RUSTC", &rustc)
+            .env("PATH", &bin)
+            .env_remove("RUSTC")
+            .env_remove("CARGO_BUILD_RUSTC")
             .env_remove("CLANG")
             .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"));
         let out = cmd

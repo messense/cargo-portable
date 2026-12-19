@@ -65,8 +65,9 @@ impl Target {
         args: &[OsString],
         format: Option<&str>,
     ) -> Result<ExitCode> {
-        let tc = Toolchain::detect()?;
-        tc.check_target_installed(&self.triple)?;
+        let tc =
+            Toolchain::probe_compiler(super::cargo_config("build", args)?.rustc)?.into_toolchain();
+        tc.prepare_std(&self.triple)?;
         let manifest = super::cargo_flag_value(args, "--manifest-path").map(Path::new);
         let dir = options.target_dir.as_deref();
         let (root, _) = super::cargo_dirs(&tc, None, manifest, false, dir, args)?;

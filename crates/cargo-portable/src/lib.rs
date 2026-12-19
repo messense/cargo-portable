@@ -403,7 +403,13 @@ pub struct Setup {
 impl Setup {
     /// Select the same compiler for the wrapper cache key and its config.
     pub fn detect(targets: &[Target]) -> Result<(Toolchain, Option<Clang>)> {
-        let rust = Toolchain::detect_with_llvm()?;
+        Self::detect_with_probe(targets, Toolchain::detect_with_llvm()?)
+    }
+
+    pub fn detect_with_probe(
+        targets: &[Target],
+        rust: Probe<'_>,
+    ) -> Result<(Toolchain, Option<Clang>)> {
         let clang = Self::compiler(&rust, targets)?;
         Ok((rust.into_toolchain(), clang))
     }
