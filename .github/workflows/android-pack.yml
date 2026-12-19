@@ -19,7 +19,7 @@ jobs:
         with:
           toolchain: 1.100.1
           components: llvm-tools
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android,arm-linux-androideabi,thumbv7neon-linux-androideabi
       - run: bash scripts/build-android-pack.sh dist
       - run: cargo build --locked
       - name: Verify the pinned archive and link all ABIs offline

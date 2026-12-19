@@ -985,7 +985,7 @@ impl Target {
     /// The triple clang should compile for.
     pub fn clang_triple(&self) -> String {
         match self.libc {
-            Libc::Android(api) => format!("{}{api}", self.triple.replacen("armv7-", "armv7a-", 1)),
+            Libc::Android(api) => format!("{}{api}", crate::android::ndk_triple(self)),
             Libc::Darwin => {
                 let arch = if self.arch() == "aarch64" {
                     "arm64"
@@ -1129,6 +1129,15 @@ mod tests {
             assert_eq!(Target::parse(&t.spec()).unwrap(), t);
         }
         assert!(Target::parse("riscv64-linux-android.35").is_err());
+        // Like the NDK, every 32-bit ARM target uses its armeabi-v7a toolchain.
+        for triple in [
+            "arm-linux-androideabi",
+            "armv7-linux-androideabi",
+            "thumbv7neon-linux-androideabi",
+        ] {
+            let t = Target::parse(&format!("{triple}.24")).unwrap();
+            assert_eq!(t.clang_triple(), "armv7a-linux-androideabi24");
+        }
     }
 
     #[test]

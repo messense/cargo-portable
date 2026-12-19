@@ -53,7 +53,8 @@ run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
 targets: <arch>-unknown-linux-gnu*[.<glibc version>], <arch>-unknown-linux-musl*,
          mips64-openwrt-linux-musl (use cargo +nightly portable with rust-src
          for Linux targets without prebuilt Rust standard libraries),
-         {aarch64,x86_64,i686}-linux-android.<minSdk>, armv7-linux-androideabi.<minSdk>
+         {aarch64,x86_64,i686}-linux-android.<minSdk>,
+         {arm,armv7,thumbv7neon}-linux-androideabi.<minSdk>
          (Rust and C JNI cdylibs; set ANDROID_NDK_HOME to NDK r28 or newer),
          <arch>-unknown-freebsd[.<release>], <arch>-unknown-netbsd[.<release>],
          {x86_64,aarch64,riscv64gc}-unknown-openbsd[.<release>] (nightly with rust-src),

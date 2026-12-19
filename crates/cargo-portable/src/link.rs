@@ -39,7 +39,7 @@ fn defaults(args: &[String]) -> (bool, bool) {
     )
 }
 
-fn is_compiler_builtins(p: &Path) -> bool {
+pub(crate) fn is_compiler_builtins(p: &Path) -> bool {
     p.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.starts_with("libcompiler_builtins-") && n.ends_with(".rlib"))

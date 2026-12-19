@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android,arm-linux-androideabi,thumbv7neon-linux-androideabi
       - run: cargo build --locked
       - name: Link JNI libraries with the runner's newest installed NDK
         run: |
