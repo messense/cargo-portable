@@ -17,9 +17,14 @@ use crate::toolchain::{Toolchain, run};
 /// `scripts/update-illumos-stubs.py`.
 pub static SYMBOLS: &str = include_str!("../data/illumos.symbols");
 
-/// Solaris 11.4 functions illumos lacks that Rust's libc crate links on
-/// Solaris (`sysconf` and `socket` under XPG7).
-const SOLARIS_LIBC: &[&str] = &["__sysconf_xpg7", "__xnet7_socket"];
+/// XPG7 names that Rust's libc crate links on Solaris 11.4 but illumos lacks.
+const SOLARIS_LIBC: &[&str] = &[
+    "__confstr_xpg7",
+    "__pthread_kill_xpg7",
+    "__strftime_xpg7",
+    "__sysconf_xpg7",
+    "__xnet7_socket",
+];
 
 /// Objects `crt1.o` defines, as `values-Xa.o` and `values-xpg6.o` do. libc
 /// and libm read them to choose between historical and C99 behavior.
