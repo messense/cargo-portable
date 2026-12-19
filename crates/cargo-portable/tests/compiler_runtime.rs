@@ -142,19 +142,32 @@ int main(void) {
 }
 
 #[test]
-fn armv5_fetch_add_8() {
+fn armv5_legacy_atomics() {
     check_c(
-        "armv5-add",
+        "armv5-sync",
         &[
             "armv5te-unknown-linux-gnueabi",
             "armv5te-unknown-linux-musleabi",
         ],
         r#"
-static _Atomic(unsigned long long) count;
+typedef unsigned long long U;
+static _Atomic(U) count;
+static U word = 0x8000000000000001ULL;
 int main(void) {
     if (__c11_atomic_fetch_add(&count, 0xffffffffffffffffULL, 5) != 0) return 1;
     if (__c11_atomic_fetch_add(&count, 10, 5) != 0xffffffffffffffffULL) return 2;
-    return __c11_atomic_fetch_add(&count, 7, 5) != 9;
+    if (__c11_atomic_fetch_add(&count, 7, 5) != 9) return 3;
+    if (__atomic_fetch_min(&word, 5, 5) != 0x8000000000000001ULL) return 4;
+    if (__atomic_fetch_max(&word, 1ULL << 63, 5) != 5) return 5;
+    if (__atomic_fetch_xor(&word, 3, 5) != 1ULL << 63) return 6;
+    if (__atomic_exchange_n(&word, 5, 5) != 0x8000000000000003ULL) return 7;
+    if (__sync_fetch_and_or(&word, 8) != 5) return 8;
+    if (__sync_fetch_and_and(&word, 7) != 13) return 9;
+    if (__sync_fetch_and_sub(&word, 4) != 5) return 10;
+    if (__sync_fetch_and_nand(&word, 3) != 1) return 11;
+    if (__sync_val_compare_and_swap(&word, 0, 1) != ~1ULL) return 12;
+    if (!__sync_bool_compare_and_swap(&word, ~1ULL, 42)) return 13;
+    return word != 42;
 }
 "#,
         &[],
