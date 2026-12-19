@@ -11,21 +11,14 @@ use serde_json::{Value, json};
 
 pub fn print_report(path: &str, audit: &Audit, target: Option<&Target>) {
     print!("{path}:\n{audit}");
-    if let Some(pin) = target.and_then(Target::glibc) {
-        for warning in audit.warnings(pin) {
-            println!("  warning:      {warning}");
-        }
+    for warning in target.map(|t| audit.warnings(t)).unwrap_or_default() {
+        println!("  warning:      {warning}");
     }
 }
 
 pub fn json_report(audit: &Audit, target: Option<&Target>) -> Value {
     let mut report = audit.json();
-    let warnings: Vec<_> = target
-        .and_then(Target::glibc)
-        .into_iter()
-        .flat_map(|pin| audit.warnings(pin))
-        .collect();
-    report["warnings"] = json!(warnings);
+    report["warnings"] = json!(target.map(|t| audit.warnings(t)).unwrap_or_default());
     report
 }
 

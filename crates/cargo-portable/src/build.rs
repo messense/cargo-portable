@@ -226,13 +226,13 @@ impl Artifacts {
 fn check(path: &Path, target: &Target) -> Result<()> {
     let bytes = std::fs::read(path)?;
     match target.libc {
-        Libc::Glibc(pin) => {
+        Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) => {
             let elf = audit::Audit::parse(&bytes)?;
             let exceeding = elf.check(target)?;
-            for warning in elf.warnings(pin) {
+            for warning in elf.warnings(target) {
                 eprintln!("cargo-portable: warning: {}: {warning}", path.display());
             }
-            if let Some(last) = exceeding.last() {
+            if let (Some(last), Some(pin)) = (exceeding.last(), target.glibc()) {
                 let details = exceeding
                     .iter()
                     .map(ToString::to_string)
@@ -243,9 +243,6 @@ fn check(path: &Path, target: &Target) -> Result<()> {
                     last.glibc
                 );
             }
-        }
-        Libc::Musl | Libc::Bsd(..) => {
-            audit::Audit::parse(&bytes)?.check(target)?;
         }
         Libc::Darwin => {
             let errors = macho::Audit::parse(&bytes)?.errors(Some(target), false);

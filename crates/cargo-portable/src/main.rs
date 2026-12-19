@@ -204,8 +204,8 @@ universal2) and check its deployment minimum against any explicit version.
 For Linux GNU, check architecture and the target's standard interpreter path,
 and list symbols requiring newer glibc than the target's version (2.17 on
 most targets without a suffix). For musl and the BSDs, check architecture and
-the standard interpreter path; for FreeBSD, also list symbols requiring a
-newer release than the target's.
+the standard interpreter path; for FreeBSD, warn about symbol versions newer
+than the target's release, which may be backported.
 For Windows, check format and architecture. PE imports do not establish
 a compiler or minimum Windows version. Files are only read, never executed.
 ";

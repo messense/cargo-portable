@@ -45,14 +45,16 @@ If `audit` can read a requirement but cannot confirm that it is optional, it cou
 
 A musl, FreeBSD, NetBSD, or OpenBSD `--target` checks the architecture and the target's standard loader path: `/lib/ld-musl-<arch>.so.1` for musl (for example `/lib/ld-musl-x86_64.so.1`), `/libexec/ld-elf.so.1` for FreeBSD, `/usr/libexec/ld.elf_so` for NetBSD, and `/usr/libexec/ld.so` for OpenBSD. Static binaries and shared libraries can omit the loader.
 
-For FreeBSD, `audit` also lists imported `FBSD_1.x` symbol versions and fails if one is newer than the target release. FreeBSD introduced `FBSD_1.x` in release x+7, so `FBSD_1.7` needs FreeBSD 14.0. Without a release suffix, the check uses the release that builds default to (14.0):
+For FreeBSD, `audit` also lists imported `FBSD_1.x` symbol versions. Each `FBSD_1.x` first appeared in FreeBSD x+7.0, but FreeBSD backports symbols into older releases under the newer version. For example, FreeBSD 14.1 exports `execvpe` at `FBSD_1.8`. The vendored FreeBSD symbol lists do not record which point release added a symbol, so a version newer than the target release produces a warning, not a failure. Without a release suffix, the check uses the release that builds default to (14.0):
 
 ```console
-$ cargo portable audit --target i686-unknown-freebsd.13 target/i686-unknown-freebsd/release/hello
+$ cargo portable audit --target x86_64-unknown-freebsd.14.1 target/x86_64-unknown-freebsd/release/app
 ...
-cargo-portable: error: target/i686-unknown-freebsd/release/hello: needs FreeBSD 14.0, newer than 13.0, for
-__libc_start1@FBSD_1.7 (libc.so.7)
+  warning:      FBSD_1.8 from libc.so.7 (execvpe) first appeared in FreeBSD 15.0; 14.1 has it only if backported
+  target:       x86_64-unknown-freebsd.14.1: ok
 ```
+
+Check that the oldest release you support exports the listed symbols, or test on it.
 
 musl, NetBSD, and OpenBSD do not version their C library symbols, so `audit` has no minimum C library version to check for them.
 
@@ -136,7 +138,7 @@ Every entry includes `file`, `ok` (boolean), and `errors` (array of strings, emp
 | `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and checked target; each is a string or `null` |
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent |
 | `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.39","symbols":["pidfd_spawnp"],"optional":true}`; glibc entries include `optional`. Imported symbols are sorted and may be empty. |
-| `warnings` | Optional glibc versions above the pin for this file, as diagnostic strings. Empty without a pin. |
+| `warnings` | Optional glibc versions above the pin, or FreeBSD symbol versions newer than the release, for this file, as diagnostic strings. Empty without `--target`. |
 | `dependencies` | Added with `--recursive`; each entry has the first `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above when parsed |
 
 In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal. A glibc 2.17 executable fails a 2.17 check if one of its libraries imports a `GLIBC_2.34` symbol.

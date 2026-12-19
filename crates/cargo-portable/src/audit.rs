@@ -230,16 +230,34 @@ impl Audit {
         self.glibc.iter().rfind(|r| !r.optional)
     }
 
-    pub fn warnings(&self, pin: GlibcVersion) -> impl Iterator<Item = String> + '_ {
-        self.glibc.iter().filter(move |r| r.optional && r.glibc > pin).map(move |r| {
-            format!("optional {} from {} exceeds glibc {pin} ({}); missing symbols may resolve to NULL, fallback safety is unknown", r.name, r.library, r.symbols.join(", "))
-        })
+    /// Requirements `target` may lack that static inspection cannot prove
+    /// missing: optional glibc versions above the pin, and FreeBSD versions
+    /// newer than the release, which FreeBSD backports symbols into.
+    pub fn warnings(&self, target: &Target) -> Vec<String> {
+        match target.libc {
+            Libc::Glibc(pin) => self.glibc.iter().filter(|r| r.optional && r.glibc > pin).map(|r| {
+                format!("optional {} from {} exceeds glibc {pin} ({}); missing symbols may resolve to NULL, fallback safety is unknown", r.name, r.library, r.symbols.join(", "))
+            }).collect(),
+            Libc::Bsd(Bsd::FreeBsd, major, minor) => self
+                .runtime
+                .iter()
+                .filter_map(|r| {
+                    let release = freebsd_release(&r.name).filter(|&release| release > major)?;
+                    Some(format!(
+                        "{} from {} ({}) first appeared in FreeBSD {release}.0; {major}.{minor} has it only if backported",
+                        r.name,
+                        r.library,
+                        r.symbols.join(", ")
+                    ))
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Check the file against a Linux or BSD target: the architecture and
-    /// interpreter must match, no FreeBSD symbol version may be newer than
-    /// the release, and no mandatory glibc requirement may exceed the pin.
-    /// Returns the glibc requirements that exceed it.
+    /// interpreter must match and no mandatory glibc requirement may exceed
+    /// the pin. Returns the glibc requirements that exceed it.
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
         if !target.is_elf() {
             bail!("ELF audit requires a Linux or BSD target, not `{target}`");
@@ -255,32 +273,6 @@ impl Audit {
                 bail!(
                     "ELF interpreter is {}, expected {expected} for `{target}`",
                     self.interpreter.as_deref().unwrap_or("missing")
-                );
-            }
-        }
-        if let Libc::Bsd(Bsd::FreeBsd, major, minor) = target.libc {
-            let newer: Vec<_> = self
-                .runtime
-                .iter()
-                .filter(|r| freebsd_release(&r.name).is_some_and(|release| release > major))
-                .collect();
-            if let Some(need) = newer.iter().filter_map(|r| freebsd_release(&r.name)).max() {
-                let details: Vec<_> = newer
-                    .iter()
-                    .flat_map(|r| {
-                        if r.symbols.is_empty() {
-                            vec![format!("{} ({})", r.name, r.library)]
-                        } else {
-                            r.symbols
-                                .iter()
-                                .map(|sym| format!("{sym}@{} ({})", r.name, r.library))
-                                .collect()
-                        }
-                    })
-                    .collect();
-                bail!(
-                    "needs FreeBSD {need}.0, newer than {major}.{minor}, for\n{}",
-                    details.join("\n")
                 );
             }
         }
