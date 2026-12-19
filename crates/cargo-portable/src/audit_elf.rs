@@ -1,12 +1,12 @@
 //! Audit the DT_NEEDED graph resolved inside a staged target filesystem.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use cargo_portable::{Target, audit::Audit};
-use lddtree::{DependencyAnalyzer, RejectionReason};
+use lddtree::{DependencyAnalyzer, RejectedCandidate, RejectionReason};
 use serde_json::{Value, json};
 
 pub fn print_report(path: &str, audit: &Audit, target: Option<&Target>) {
@@ -32,6 +32,7 @@ pub fn absolute_paths(audit: &Audit) -> Vec<String> {
     errors
 }
 
+#[derive(Default)]
 pub struct Dependency {
     pub chain: Vec<String>,
     pub path: Option<String>,
@@ -40,6 +41,15 @@ pub struct Dependency {
 }
 
 impl Dependency {
+    fn child(&self, name: &str) -> Self {
+        let mut chain = self.chain.clone();
+        chain.push(name.to_owned());
+        Self {
+            chain,
+            ..Self::default()
+        }
+    }
+
     fn check(&mut self, child: &Audit, target: &Target, deny_absolute: bool) {
         if deny_absolute {
             self.errors.extend(absolute_paths(child));
@@ -53,6 +63,39 @@ impl Dependency {
                 }
             }
         }
+    }
+
+    fn reject(
+        &mut self,
+        candidate: &RejectedCandidate,
+        target: &Target,
+        deny_absolute: bool,
+    ) -> Result<()> {
+        self.path = candidate.target_path.clone();
+        let path = self
+            .path
+            .as_deref()
+            .unwrap_or_else(|| self.chain.last().unwrap());
+        match (&candidate.reason, &candidate.path) {
+            (RejectionReason::IncompatibleElf { .. }, Some(real)) => {
+                // Retain target-specific diagnostics, but never follow this object's imports.
+                if let Ok(child) = Audit::parse(&fs::read(real)?) {
+                    self.check(&child, target, deny_absolute);
+                    self.audit = Some(child);
+                }
+                if self.errors.is_empty() {
+                    self.errors.push("incompatible ELF ABI".into());
+                }
+            }
+            (RejectionReason::PathResolution(reason), _) => self.errors.push(reason.clone()),
+            (RejectionReason::InvalidElf, _) => self
+                .errors
+                .push(format!("{path}: invalid or truncated ELF library")),
+            (reason, _) => self
+                .errors
+                .push(format!("{path}: rejected ELF candidate: {reason:?}")),
+        }
+        Ok(())
     }
 
     pub fn json(&self, target: Option<&Target>) -> Value {
@@ -71,6 +114,74 @@ impl Dependency {
 pub struct Resolver<'a> {
     root: PathBuf,
     target: &'a Target,
+}
+
+#[derive(Default)]
+struct Graph {
+    reports: Vec<Dependency>,
+    names: HashMap<String, usize>,
+    edges: BTreeMap<usize, Vec<(String, usize)>>,
+}
+
+impl Graph {
+    fn load(&mut self, mut dep: Dependency, audit: Audit) -> usize {
+        let index = self.reports.len();
+        if let Some(name) = &audit.soname {
+            self.names.entry(name.clone()).or_insert(index);
+        }
+        dep.audit = Some(audit);
+        self.reports.push(dep);
+        self.edges.insert(index, Vec::new());
+        index
+    }
+
+    // glibc checks versions after loading the graph. Prefer the consumer's
+    // actual edge: identical raw $ORIGIN names can have different providers.
+    fn check_versions(&mut self) {
+        let mut failures = Vec::new();
+        for (parent, edges) in &self.edges {
+            let dep = &self.reports[*parent];
+            let consumer = dep.audit.as_ref().unwrap();
+            for name in consumer.version_providers() {
+                let direct = edges.iter().find(|(raw, _)| raw == name);
+                if direct.is_none() && consumer.needed.iter().any(|n| n == name) {
+                    continue; // Already reported a failed load.
+                }
+                let Some(index) = direct
+                    .map(|(_, i)| *i)
+                    .or_else(|| self.names.get(name).copied())
+                else {
+                    let mut failure = dep.child(name);
+                    failure
+                        .errors
+                        .push(format!("no loaded provider for version needs from {name}"));
+                    failures.push(failure);
+                    continue;
+                };
+                let provider = &self.reports[index];
+                let path = provider.path.as_deref().unwrap();
+                let errors: Vec<_> = consumer
+                    .missing_versions(name, provider.audit.as_ref().unwrap())
+                    .map(|version| format!("{path}: version `{version}` not found"))
+                    .collect();
+                if errors.is_empty() {
+                    continue;
+                }
+                let edge = direct.or_else(|| edges.iter().find(|(_, i)| *i == index));
+                let mut failure = dep.child(edge.map_or(name, |(raw, _)| raw));
+                failure.path = provider.path.clone();
+                failure.errors = errors;
+                failures.push(failure);
+            }
+        }
+        for failure in failures {
+            if let Some(dep) = self.reports.iter_mut().find(|d| d.chain == failure.chain) {
+                dep.errors.extend(failure.errors);
+            } else {
+                self.reports.push(failure);
+            }
+        }
+    }
 }
 
 impl<'a> Resolver<'a> {
@@ -145,93 +256,95 @@ impl<'a> Resolver<'a> {
         anyhow::bail!("not a regular file in sysroot")
     }
 
-    pub fn walk(&self, file: &Path, deny_absolute: bool) -> Result<Vec<Dependency>> {
+    pub fn walk(&self, file: &Path, input: Audit, deny_absolute: bool) -> Result<Vec<Dependency>> {
+        input.check_dynamic_mapping()?;
         let report = DependencyAnalyzer::new(self.root.clone())
             .strict_sysroot(true)
             .use_ld_so_conf(false)
             .analyze_with_diagnostics(file)
             .context("failed to resolve ELF dependencies")?;
-        let mut reports = Vec::new();
-        let mut chains: HashMap<&str, Vec<String>> = HashMap::new();
-        let mut loaded = HashSet::new();
-        loaded.insert(file.canonicalize()?);
-
-        // Edges arrive breadth-first and retain the original DT_NEEDED names.
-        // The interpreter alone isn't a dependency, even if present in libraries.
+        let mut graph = Graph::default();
+        let canonical = file.canonicalize()?;
+        let target_path = |path: &Path| {
+            path.strip_prefix(&self.root).ok().map(|relative| {
+                format!(
+                    "/{}",
+                    relative
+                        .to_string_lossy()
+                        .replace(std::path::MAIN_SEPARATOR, "/")
+                )
+            })
+        };
+        let spelling = file.display().to_string();
+        let root = graph.load(
+            Dependency {
+                chain: vec![spelling.clone()],
+                path: Some(target_path(&canonical).unwrap_or(spelling)),
+                ..Default::default()
+            },
+            input,
+        );
+        // On a SONAME cycle lddtree keeps the original path for external inputs.
+        let mut loaded = HashMap::from([(canonical, root), (file.to_owned(), root)]);
+        // lddtree repeats outgoing edges for aliases. Only the first key for
+        // each file contributes children, but every incoming edge matters.
+        let mut parents = HashMap::from([(None, root)]);
         for edge in &report.edges {
-            let key = edge.library_key.as_str();
-            if chains.contains_key(key) {
+            let Some(&parent) = parents.get(&edge.from.as_deref()) else {
                 continue;
-            }
-            let mut chain = match edge.from.as_deref() {
-                Some(parent) => chains[parent].clone(),
-                None => vec![file.display().to_string()],
             };
-            chain.push(edge.needed.clone());
-            chains.insert(key, chain.clone());
+            let key = &edge.library_key;
             let lib = &report.tree.libraries[key];
-            let mut dep = Dependency {
-                chain,
-                path: None,
-                audit: None,
-                errors: Vec::new(),
-            };
-            // Only open resolved paths. Library::path may be an absolute target
-            // symlink or the raw name of a missing dependency.
-            let real = if let Some(real) = &lib.realpath {
-                if !loaded.insert(real.clone()) {
-                    continue;
-                }
-                real
-            } else if let Some(candidate) =
-                report.rejected_candidates.get(key).and_then(|c| c.first())
-            {
-                // Keep the rejected ELF's metadata and target-specific diagnostic.
-                if let (
-                    Some(path),
-                    RejectionReason::IncompatibleElf { .. } | RejectionReason::InvalidElf,
-                ) = (&candidate.path, &candidate.reason)
-                {
-                    path
+            let Some(real) = &lib.realpath else {
+                let mut dep = graph.reports[parent].child(&edge.needed);
+                if let Some(c) = report.rejected_candidates.get(key).and_then(|v| v.last()) {
+                    dep.reject(c, self.target, deny_absolute)?;
                 } else {
-                    dep.errors.push(match &candidate.reason {
-                        RejectionReason::PathResolution(reason) => reason.clone(),
-                        other => format!("rejected ELF candidate: {other:?}"),
-                    });
-                    reports.push(dep);
-                    continue;
+                    dep.errors.push("not found in sysroot".into());
                 }
-            } else {
-                dep.errors.push("not found in sysroot".into());
-                reports.push(dep);
+                graph.reports.push(dep);
                 continue;
             };
-            let relative = real
-                .strip_prefix(&self.root)
-                .context("library outside sysroot")?;
-            let display = lib.path.strip_prefix(&self.root).unwrap_or(relative);
-            let path = format!(
-                "/{}",
-                display
-                    .to_string_lossy()
-                    .replace(std::path::MAIN_SEPARATOR, "/")
-            );
-            match fs::read(real)
-                .context("cannot read library")
-                .and_then(|bytes| Audit::parse(&bytes))
-            {
-                Err(e) => dep.errors.push(format!("{path}: {e:#}")),
-                Ok(child) => {
-                    dep.check(&child, self.target, deny_absolute);
-                    if !lib.found() && dep.errors.is_empty() {
-                        dep.errors.push("incompatible ELF ABI".into());
+            let path = target_path(&lib.path);
+            let index = if let Some(&index) = loaded.get(real) {
+                index
+            } else {
+                real.strip_prefix(&self.root)
+                    .context("library outside sysroot")?;
+                let path = path.as_ref().context("library outside sysroot")?;
+                let mut dep = graph.reports[parent].child(&edge.needed);
+                dep.path = Some(path.clone());
+                let child = match fs::read(real)
+                    .context("cannot read library")
+                    .and_then(|bytes| Audit::parse(&bytes))
+                    .and_then(|child| {
+                        child.check_dynamic_mapping()?;
+                        Ok(child)
+                    }) {
+                    Err(e) => {
+                        dep.errors.push(format!("{path}: {e:#}"));
+                        graph.reports.push(dep);
+                        continue;
                     }
-                    dep.audit = Some(child);
-                }
+                    Ok(child) => child,
+                };
+                dep.check(&child, self.target, deny_absolute);
+                let index = graph.load(dep, child);
+                parents.insert(Some(key.as_str()), index);
+                loaded.insert(real.clone(), index);
+                index
+            };
+            graph.names.entry(key.clone()).or_insert(index);
+            if let Some(path) = path {
+                graph.names.entry(path).or_insert(index);
             }
-            dep.path = Some(path);
-            reports.push(dep);
+            graph
+                .edges
+                .get_mut(&parent)
+                .unwrap()
+                .push((edge.needed.clone(), index));
         }
-        Ok(reports)
+        graph.check_versions();
+        Ok(graph.reports.into_iter().skip(1).collect())
     }
 }

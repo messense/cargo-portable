@@ -1327,6 +1327,23 @@ fn audit_weak_glibc_imports() {
     }
 }
 
+fn detach_dynamic(bytes: &[u8]) -> Vec<u8> {
+    let elf = goblin::elf::Elf::parse(bytes).unwrap();
+    let (i, dynamic) = elf
+        .program_headers
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.p_type == elf::PT_DYNAMIC)
+        .unwrap();
+    let offset = elf.header.e_phoff as usize
+        + i * elf.header.e_phentsize as usize
+        + std::mem::offset_of!(elf::ProgramHeader64<LittleEndian>, p_offset);
+    let mut detached = bytes.to_vec();
+    detached[offset..offset + 8].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+    detached.extend_from_slice(&bytes[dynamic.file_range()]);
+    detached
+}
+
 #[test]
 fn audit_weak_glibc_loader_tables() {
     use goblin::elf::{Elf, symver::VER_FLG_WEAK};
@@ -1455,19 +1472,7 @@ fn audit_weak_glibc_loader_tables() {
 
     // Goblin follows p_offset, while the loader reads PT_DYNAMIC at p_vaddr.
     // Even an identical detached copy cannot establish the loader's view.
-    let (i, dynamic) = elf
-        .program_headers
-        .iter()
-        .enumerate()
-        .find(|(_, p)| p.p_type == elf::PT_DYNAMIC)
-        .unwrap();
-    let offset = elf.header.e_phoff as usize
-        + i * elf.header.e_phentsize as usize
-        + std::mem::offset_of!(elf::ProgramHeader64<LittleEndian>, p_offset);
-    let mut detached = bytes.clone();
-    detached[offset..offset + 8].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
-    detached.extend_from_slice(&bytes[dynamic.file_range()]);
-    fs::write(&consumer, detached).unwrap();
+    fs::write(&consumer, detach_dynamic(&bytes)).unwrap();
     let (ok, text, _) = audit(pin, &consumer);
     assert!(!ok && text.contains("needs glibc 2.39"), "{text}");
 
@@ -1612,6 +1617,549 @@ fn audit_rejects_incomplete_version_needs() {
             "{offset}: {text}{err}"
         );
     }
+}
+
+fn recursive_versions(root: &Path, input: &Path, ok: bool) -> serde_json::Value {
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(root.parent().unwrap())
+        .args([
+            "audit",
+            "--recursive",
+            "--json",
+            "--target",
+            "x86_64-unknown-linux-gnu.2.17",
+            "--sysroot",
+        ])
+        .arg(root)
+        .arg(input)
+        .output()
+        .unwrap();
+    let mut reports: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.success(), ok, "{reports:?}");
+    assert_eq!(reports[0]["ok"], ok);
+    reports.remove(0)
+}
+
+#[test]
+fn audit_recursive_input_soname_cycle() {
+    use serde_json::json;
+    let dir = TempDir::new("audit-input-cycle");
+    let host = dir.path();
+    let Some(build) = elf_builder(host) else {
+        return;
+    };
+    let root = host.join("root");
+    fs::create_dir_all(root.join("lib")).unwrap();
+    let provider = |output: &str, version: &str, deps: &[&str]| {
+        fs::write(
+            host.join("versions"),
+            format!("{version} {{ global: foo; }};"),
+        )
+        .unwrap();
+        let mut args = vec!["-shared", "-soname", "a.so", "--version-script=versions"];
+        args.extend_from_slice(deps);
+        build("x86_64", output, "int foo;", &args);
+    };
+    provider("root/lib/a.so", "V2", &[]);
+    build(
+        "x86_64",
+        "root/lib/b.so",
+        "extern int foo; int get(void) { return foo; }",
+        &["-shared", "-soname", "b.so", "root/lib/a.so"],
+    );
+    // b.so binds back to the input by SONAME, not to the link-time a.so.
+    provider("root/lib/old.so", "V1", &["root/lib/b.so"]);
+    let staged = recursive_versions(&root, Path::new("root/lib/old.so"), false);
+    let failure = &staged["dependencies"][1];
+    assert_eq!(failure["chain"], json!(["root/lib/old.so", "b.so", "a.so"]));
+    assert_eq!(failure["path"], "/lib/old.so");
+    assert_eq!(failure["errors"][0], "/lib/old.so: version `V2` not found");
+
+    provider("a.so", "V2", &["root/lib/b.so"]);
+    for input in [PathBuf::from("a.so"), host.join("a.so")] {
+        let report = recursive_versions(&root, &input, true);
+        let deps = report["dependencies"].as_array().unwrap();
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0]["chain"], json!([input, "b.so"]));
+        assert_eq!(deps[0]["path"], "/lib/b.so");
+    }
+}
+
+#[test]
+fn audit_recursive_first_loaded_soname() {
+    use serde_json::json;
+    let dir = TempDir::new("audit-soname");
+    let root = dir.path();
+    let Some(build) = elf_builder(root) else {
+        return;
+    };
+    fs::create_dir(root.join("lib")).unwrap();
+    fs::create_dir(root.join("vendor")).unwrap();
+    let app = root.join("app.so");
+    let vendor = root.join("vendor/first.so");
+    let system = root.join("lib/libcodec.so.1");
+    // Link against an absolute name, then replace it with a DSO advertising
+    // the SONAME that the bridge requests later.
+    build(
+        "x86_64",
+        "vendor/first.so",
+        "int first;",
+        &["-shared", "-soname", "/vendor/first.so"],
+    );
+    let codec = |version: &str| {
+        fs::write(
+            root.join("versions"),
+            format!("{version} {{ global: codec; }};"),
+        )
+        .unwrap();
+        build(
+            "x86_64",
+            "lib/libcodec.so.1",
+            "int codec;",
+            &[
+                "-shared",
+                "-soname",
+                "libcodec.so.1",
+                "--version-script=versions",
+            ],
+        );
+    };
+    codec("CODEC_2");
+    let good = fs::read(&system).unwrap();
+    build(
+        "x86_64",
+        "lib/bridge.so",
+        "extern int codec; int f(void) { return codec; }",
+        &["-shared", "-soname", "bridge.so", "lib/libcodec.so.1"],
+    );
+    build(
+        "x86_64",
+        "app.so",
+        "int app;",
+        &["-shared", "vendor/first.so", "lib/bridge.so"],
+    );
+    codec("CODEC_1");
+    let old = fs::read(&system).unwrap();
+    fs::write(&vendor, &old).unwrap();
+    fs::write(&system, &good).unwrap();
+    let failed = recursive_versions(root, &app, false);
+    let failure = &failed["dependencies"][2];
+    assert_eq!(failure["chain"], json!([app, "bridge.so", "libcodec.so.1"]));
+    assert_eq!(failure["path"], "/vendor/first.so");
+    assert!(failure["errors"][0].as_str().unwrap().contains("CODEC_2"));
+
+    fs::write(&vendor, &good).unwrap();
+    fs::write(&system, &old).unwrap();
+    assert_eq!(
+        recursive_versions(root, &app, true)["dependencies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // The unused candidate's children must not enter the active graph.
+    build("x86_64", "unused.so", "int unused;", &["-shared"]);
+    build(
+        "x86_64",
+        "lib/libcodec.so.1",
+        "int codec;",
+        &["-shared", "-soname", "libcodec.so.1", "unused.so"],
+    );
+    fs::remove_file(root.join("unused.so")).unwrap();
+    recursive_versions(root, &app, true);
+    fs::remove_file(system).unwrap();
+    recursive_versions(root, &app, true);
+
+    // Both the unused codec and the live plugin request extra.so. Only the
+    // plugin's RUNPATH may choose it, in either direction.
+    for dir in ["unused", "active"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    build(
+        "x86_64",
+        "unused/extra.so",
+        "int extra;",
+        &["-shared", "-soname", "extra.so"],
+    );
+    for (name, dir) in [("libcodec.so.1", "/unused"), ("plugin.so", "/active")] {
+        build(
+            "x86_64",
+            &format!("lib/{name}"),
+            "int unused;",
+            &["-shared", "-soname", name, "-rpath", dir, "unused/extra.so"],
+        );
+    }
+    build(
+        "x86_64",
+        "lib/bridge.so",
+        "int bridge;",
+        &[
+            "-shared",
+            "-soname",
+            "bridge.so",
+            "lib/libcodec.so.1",
+            "lib/plugin.so",
+        ],
+    );
+    let failed = recursive_versions(root, &app, false);
+    assert_eq!(
+        failed["dependencies"][3]["chain"],
+        json!([app, "bridge.so", "plugin.so", "extra.so"])
+    );
+    fs::rename(root.join("unused/extra.so"), root.join("active/extra.so")).unwrap();
+    assert_eq!(
+        recursive_versions(root, &app, true)["dependencies"][3]["path"],
+        "/active/extra.so"
+    );
+}
+
+#[test]
+fn audit_recursive_origin_is_per_consumer() {
+    use serde_json::json;
+    let dir = TempDir::new("audit-origin");
+    let root = dir.path();
+    let Some(build) = elf_builder(root) else {
+        return;
+    };
+    let app = root.join("app.so");
+    for dir in ["a", "b"] {
+        fs::create_dir(root.join(dir)).unwrap();
+        build(
+            "x86_64",
+            &format!("{dir}/codec.so"),
+            "int codec;",
+            &["-shared", "-soname", "$ORIGIN/codec.so"],
+        );
+        build(
+            "x86_64",
+            &format!("{dir}/plugin.so"),
+            "int plugin;",
+            &[
+                "-shared",
+                "-soname",
+                &format!("/{dir}/plugin.so"),
+                &format!("{dir}/codec.so"),
+            ],
+        );
+    }
+    build(
+        "x86_64",
+        "app.so",
+        "int app;",
+        &["-shared", "a/plugin.so", "b/plugin.so"],
+    );
+    let report = recursive_versions(root, &app, true);
+    assert_eq!(report["dependencies"][2]["path"], "/a/codec.so");
+    assert_eq!(report["dependencies"][3]["path"], "/b/codec.so");
+    fs::remove_file(root.join("b/codec.so")).unwrap();
+    let failed = recursive_versions(root, &app, false);
+    assert_eq!(
+        failed["dependencies"][3]["chain"],
+        json!([app, "/b/plugin.so", "$ORIGIN/codec.so"])
+    );
+}
+
+#[test]
+fn audit_recursive_literal_dollar() {
+    let dir = TempDir::new("audit-dollar");
+    let root = dir.path();
+    let Some(build) = elf_builder(root) else {
+        return;
+    };
+    fs::create_dir(root.join("build$")).unwrap();
+    build(
+        "x86_64",
+        "build$/one.so",
+        "int one;",
+        &["-shared", "-soname", "one.so"],
+    );
+    build(
+        "x86_64",
+        "build$/two.so",
+        "int two;",
+        &["-shared", "-soname", "/build$/two.so"],
+    );
+    build(
+        "x86_64",
+        "app.so",
+        "int app;",
+        &[
+            "-shared",
+            "-rpath",
+            "/build$",
+            "build$/one.so",
+            "build$/two.so",
+        ],
+    );
+    let report = recursive_versions(root, &root.join("app.so"), true);
+    assert_eq!(report["dependencies"][0]["path"], "/build$/one.so");
+    assert_eq!(report["dependencies"][1]["path"], "/build$/two.so");
+}
+
+#[test]
+fn audit_recursive_provider_versions() {
+    use serde_json::json;
+
+    let dir = TempDir::new("audit-providers");
+    let root = dir.path();
+    let Some(build) = elf_builder(root) else {
+        return;
+    };
+    fs::create_dir(root.join("lib")).unwrap();
+    fs::create_dir(root.join("vendor")).unwrap();
+    let provider = root.join("lib/libcodec.so.1");
+    let bridge = root.join("lib/bridge.so");
+    let app = root.join("app.so");
+    let codec = |versions: &str| {
+        fs::write(root.join("versions"), versions).unwrap();
+        build(
+            "x86_64",
+            "lib/libcodec.so.1",
+            "int old, recent;",
+            &[
+                "-shared",
+                "-soname",
+                "libcodec.so.1",
+                "--version-script=versions",
+            ],
+        );
+    };
+    codec("CODEC_1 { global: old; }; CODEC_2 { global: recent; };");
+    build(
+        "x86_64",
+        "lib/bridge.so",
+        "extern __attribute__((weak)) int recent; int f(void) { return &recent ? recent : 0; }",
+        &[
+            "-shared",
+            "-soname",
+            "bridge.so",
+            "-rpath",
+            "/lib:/lib/libcodec.so.1",
+            "lib/libcodec.so.1",
+        ],
+    );
+    // The first edge only needs CODEC_1. The second consumer needs CODEC_2.
+    build(
+        "x86_64",
+        "app.so",
+        "extern int old; int g(void) { return old; }",
+        &[
+            "-shared",
+            "-rpath",
+            "/vendor:/lib",
+            "lib/libcodec.so.1",
+            "lib/bridge.so",
+        ],
+    );
+    let run = |input: &Path, ok: bool| recursive_versions(root, input, ok);
+    let fails_with = |input: &Path, message: &str| {
+        let report = run(input, false);
+        let error = report["errors"][0].as_str().unwrap();
+        assert!(error.contains(message), "expected {message:?} in {error:?}");
+        report
+    };
+    let mut bytes = fs::read(&bridge).unwrap();
+    let flags = version_flags_offset(&goblin::elf::Elf::parse(&bytes).unwrap(), "CODEC_2");
+    bytes[flags] = 0;
+    fs::write(&bridge, &bytes).unwrap();
+    let good = fs::read(&provider).unwrap();
+    assert_eq!(run(&app, true)["dependencies"].as_array().unwrap().len(), 2);
+
+    // The loader compares the hash as well as the version string.
+    let mut bad_hash = bytes.clone();
+    bad_hash[flags - std::mem::offset_of!(elf::Vernaux<LittleEndian>, vna_flags)] ^= 1;
+    fs::write(&bridge, bad_hash).unwrap();
+    fails_with(&bridge, "CODEC_2");
+    fs::write(&bridge, &bytes).unwrap();
+
+    let shadow = root.join("vendor/libcodec.so.1");
+    for broken in [b"broken".as_slice(), &good[..45]] {
+        fs::write(&shadow, broken).unwrap();
+        let report = fails_with(&app, "truncated ELF");
+        assert_eq!(report["dependencies"][0]["path"], "/vendor/libcodec.so.1");
+    }
+    for (offset, value) in [
+        (5, 2),
+        (6, 2),
+        (7, elf::ELFOSABI_FREEBSD),
+        (8, 9),
+        (16, elf::ET_EXEC as u8),
+    ] {
+        let mut invalid = good.clone();
+        invalid[offset] = value;
+        fs::write(&shadow, invalid).unwrap();
+        assert_eq!(
+            run(&app, false)["dependencies"][0]["path"],
+            "/vendor/libcodec.so.1"
+        );
+    }
+    let mut wrong_arch = good.clone();
+    wrong_arch[18..20].copy_from_slice(&elf::EM_AARCH64.to_le_bytes());
+    fs::write(&shadow, &wrong_arch).unwrap();
+    run(&app, true);
+    #[cfg(unix)]
+    {
+        fs::remove_file(&provider).unwrap();
+        std::os::unix::fs::symlink("libcodec.so.1", &provider).unwrap();
+        let report = fails_with(
+            &app,
+            "too many levels of symbolic links: /lib/libcodec.so.1",
+        );
+        assert_eq!(report["dependencies"][0]["path"], "/lib/libcodec.so.1");
+        fs::remove_file(&provider).unwrap();
+        fs::write(&provider, &good).unwrap();
+    }
+    // glibc checks the machine before it needs anything beyond the header.
+    let shoff = goblin::elf::Elf::parse(&good).unwrap().header.e_shoff as usize;
+    fs::write(&shadow, &wrong_arch[..shoff]).unwrap();
+    run(&app, true);
+    fs::write(&shadow, &wrong_arch[..45]).unwrap();
+    run(&app, false);
+    fs::remove_file(shadow).unwrap();
+
+    codec("CODEC_1 { global: old; }; CODEC_3 { global: recent; };");
+    let report = fails_with(
+        &app,
+        "bridge.so -> libcodec.so.1: /lib/libcodec.so.1: version `CODEC_2` not found",
+    );
+    let failure = &report["dependencies"][2];
+    assert_eq!(failure["chain"], json!([app, "bridge.so", "libcodec.so.1"]));
+    assert_eq!(failure["path"], "/lib/libcodec.so.1");
+    run(&bridge, false);
+
+    // Keep the foreign candidate's architecture diagnostic, but do not
+    // validate its imports against libraries loaded by the application.
+    let mut foreign = bytes.clone();
+    foreign[18..20].copy_from_slice(&elf::EM_AARCH64.to_le_bytes());
+    fs::write(&bridge, foreign).unwrap();
+    let rejected = fails_with(&app, "aarch64");
+    assert_eq!(rejected["errors"].as_array().unwrap().len(), 1);
+    fs::write(&bridge, &bytes).unwrap();
+
+    let bad = fs::read(&provider).unwrap();
+    // Keep all mapped bytes intact but end the advertised file range just
+    // before DT_VERDEF. The loader continues until DT_NULL.
+    let parsed = goblin::elf::Elf::parse(&bad).unwrap();
+    let ph = parsed
+        .program_headers
+        .iter()
+        .position(|p| p.p_type == elf::PT_DYNAMIC)
+        .unwrap();
+    let start = parsed.header.e_phoff as usize + ph * parsed.header.e_phentsize as usize;
+    let size = start + std::mem::offset_of!(elf::ProgramHeader64<LittleEndian>, p_filesz);
+    let count = parsed
+        .dynamic
+        .unwrap()
+        .dyns
+        .iter()
+        .position(|d| d.d_tag == goblin::elf::dynamic::DT_VERDEF)
+        .unwrap();
+    let mut short = bad.clone();
+    short[size..size + 8].copy_from_slice(&(count as u64 * 16).to_le_bytes());
+
+    // Hide the definitions only in the detached copy that Goblin reads.
+    let mut detached = detach_dynamic(&bad);
+    for entry in detached[bad.len()..].as_chunks_mut::<16>().0 {
+        let tag = u64::from_le_bytes(entry[..8].try_into().unwrap());
+        if matches!(
+            tag,
+            goblin::elf::dynamic::DT_VERDEF | goblin::elf::dynamic::DT_VERDEFNUM
+        ) {
+            entry[..8].copy_from_slice(&goblin::elf::dynamic::DT_BIND_NOW.to_le_bytes());
+        }
+    }
+    for invalid in [short, detached] {
+        fs::write(&provider, invalid).unwrap();
+        fails_with(&bridge, "PT_DYNAMIC");
+    }
+    fs::write(&provider, &bad).unwrap();
+    fs::write(&bridge, detach_dynamic(&bytes)).unwrap();
+    fails_with(&bridge, "PT_DYNAMIC");
+
+    // vn_file may name the loaded filename rather than the DT_NEEDED string.
+    let elf = goblin::elf::Elf::parse(&bytes).unwrap();
+    let section = |kind| {
+        elf.section_headers
+            .iter()
+            .find(|s| s.sh_type == kind)
+            .unwrap()
+    };
+    let needs = section(elf::SHT_GNU_VERNEED);
+    let strings = &elf.section_headers[needs.sh_link as usize];
+    let path = b"/lib/libcodec.so.1\0";
+    let index = bytes[strings.file_range().unwrap()]
+        .windows(path.len())
+        .position(|s| s == path)
+        .unwrap();
+    let file = needs.sh_offset as usize + std::mem::offset_of!(elf::Verneed<LittleEndian>, vn_file);
+    let mut alias = bytes.clone();
+    alias[file..file + 4].copy_from_slice(&(index as u32).to_le_bytes());
+    fs::write(&bridge, &alias).unwrap();
+    assert_eq!(run(&app, false)["errors"], report["errors"]);
+    let direct = run(&bridge, false);
+    let deps = direct["dependencies"].as_array().unwrap();
+    assert_eq!(deps.len(), 1);
+    assert_eq!(deps[0]["chain"], json!([bridge, "libcodec.so.1"]));
+    assert_eq!(deps[0]["path"], "/lib/libcodec.so.1");
+    assert_eq!(deps[0]["ok"], false);
+    assert!(deps[0]["errors"][0].as_str().unwrap().contains("CODEC_2"));
+
+    // The app loads the absolute path first, but the bridge's DT_NEEDED
+    // still names the SONAME. Its failure must retain that spelling.
+    build(
+        "x86_64",
+        "absolute.so",
+        "int codec;",
+        &["-shared", "-soname", "/lib/libcodec.so.1"],
+    );
+    build(
+        "x86_64",
+        "other.so",
+        "int app;",
+        &["-shared", "absolute.so", "lib/bridge.so"],
+    );
+    let other = root.join("other.so");
+    let transitive = run(&other, false);
+    let deps = transitive["dependencies"].as_array().unwrap();
+    assert_eq!(deps.len(), 3);
+    assert_eq!(deps[0]["chain"], json!([other, "/lib/libcodec.so.1"]));
+    assert_eq!(deps[0]["ok"], true);
+    assert_eq!(
+        deps[2]["chain"],
+        json!([other, "bridge.so", "libcodec.so.1"])
+    );
+    assert_eq!(deps[2]["path"], "/lib/libcodec.so.1");
+    assert_eq!(deps[2]["ok"], false);
+
+    fs::write(&provider, &good).unwrap();
+    run(&app, true);
+    alias[file..file + 4].copy_from_slice(&((index + 1) as u32).to_le_bytes());
+    fs::write(&bridge, alias).unwrap();
+    fails_with(&app, "lib/libcodec.so.1");
+
+    // Strip ELF64 section headers from both sides of the failing edge.
+    let sectionless = |mut data: Vec<u8>| {
+        data[40..48].fill(0); // e_shoff
+        data[58..64].fill(0); // e_shentsize, e_shnum, e_shstrndx
+        data
+    };
+    let mut no_dynamic = sectionless(bad.clone());
+    no_dynamic[start..start + 4].copy_from_slice(&elf::PT_NULL.to_le_bytes());
+    fs::write(&provider, no_dynamic).unwrap();
+    fails_with(&app, "/lib/libcodec.so.1: invalid or truncated ELF library");
+    fs::write(&provider, sectionless(bad)).unwrap();
+    fs::write(&bridge, sectionless(bytes.clone())).unwrap();
+    fails_with(&app, "CODEC_2");
+    bytes[flags] = elf::VER_FLG_WEAK as u8;
+    fs::write(&bridge, sectionless(bytes)).unwrap();
+    run(&app, true);
+    build(
+        "x86_64",
+        "lib/libcodec.so.1",
+        "int old, recent;",
+        &["-shared", "-soname", "libcodec.so.1"],
+    );
+    run(&app, true);
 }
 
 #[cfg(unix)]

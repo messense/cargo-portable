@@ -195,6 +195,7 @@ usage:
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
 
 --recursive checks PT_INTERP and follows DT_NEEDED inside --sysroot only.
+It checks required versions against each versioned library it resolves.
 Requires a Linux GNU --target.
 Stage the input under that root to use its $ORIGIN search paths.
 --json writes one array of per-file reports to stdout, even on check failures.
@@ -1607,7 +1608,7 @@ fn run_audit(
                         errors.push(format!("ELF interpreter {interpreter}: {e:#}"));
                     }
                     let mut dependencies = Vec::new();
-                    let resolved = match resolver.walk(file, deny_absolute_rpath) {
+                    let resolved = match resolver.walk(file, audit, deny_absolute_rpath) {
                         Ok(deps) => deps,
                         Err(e) => {
                             errors.push(format!("{e:#}"));

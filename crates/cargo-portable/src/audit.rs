@@ -2,18 +2,19 @@
 //! direct dependencies, search paths and symbol versions, without
 //! loading it or looking at the host's libraries.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
+use goblin::container::Ctx;
 use goblin::elf::{
-    Elf,
-    dynamic::{DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM},
+    Elf, SectionHeader,
+    dynamic::{DT_NULL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM},
     header,
     program_header::{PT_DYNAMIC, PT_INTERP, PT_LOAD},
-    section_header::{SHT_GNU_VERNEED, SHT_GNU_VERSYM},
+    section_header::{SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM},
     sym::STB_WEAK,
-    symver::VER_FLG_WEAK,
+    symver::{VER_FLG_WEAK, VerdefSection, VerneedSection},
 };
 use serde_json::{Value, json};
 
@@ -28,6 +29,8 @@ pub struct Audit {
     pub little_endian: bool,
     pub interpreter: Option<String>,
     requires_interpreter: bool,
+    dynamic_mapped: bool,
+    pub soname: Option<String>,
     /// `DT_NEEDED` entries in order.
     pub needed: Vec<String>,
     /// Colon-separated search paths split into entries, in loader order.
@@ -38,6 +41,9 @@ pub struct Audit {
     /// GLIBCXX, CXXABI, GCC and FreeBSD's FBSD_1.x requirements,
     /// independent of the glibc pin.
     pub runtime: Vec<RuntimeRequirement>,
+    // Version-node checks precede symbol binding and are independent of the pin.
+    required: BTreeMap<String, Vec<(u32, String)>>,
+    definitions: BTreeSet<(u32, String)>,
 }
 
 #[derive(Debug)]
@@ -90,31 +96,35 @@ impl Audit {
 
         // Join version needs to imported symbols by version index (vna_other).
         let mut by_index = BTreeMap::new();
-        let complete = loader_version_tables_match(&elf);
-        if let Some(verneed) = &elf.verneed {
-            // Goblin ends both iterators silently on truncated data. Check the
-            // advertised counts and the terminating links before trusting them.
-            let count = elf
-                .section_headers
+        let dynamic_mapped = dynamic_segment_matches(&elf);
+        let complete = dynamic_mapped && loader_version_tables_match(&elf);
+        let ctx = Ctx::new(elf.header.container()?, elf.header.endianness()?);
+        let mut required = BTreeMap::<String, Vec<_>>::new();
+        let needs = version_section(&elf, SHT_GNU_VERNEED, DT_VERNEED, DT_VERNEEDNUM)?;
+        if let Some(section) = needs.as_ref().or_else(|| {
+            elf.section_headers
                 .iter()
                 .find(|s| s.sh_type == SHT_GNU_VERNEED)
-                .context("missing ELF version need section")?
-                .sh_info;
-            if count == 0
-                || elf
-                    .dynamic
-                    .iter()
-                    .flat_map(|d| &d.dyns)
-                    .any(|d| d.d_tag == DT_VERNEEDNUM && d.d_val != u64::from(count))
-            {
-                bail!("invalid ELF version need count");
-            }
-            let mut needs = verneed.iter();
+        }) {
+            let verneed = VerneedSection::parse(bytes, std::slice::from_ref(section), ctx)?
+                .context("missing ELF version need section")?;
+            // Goblin ends both iterators silently on truncated data. Check the
+            // advertised counts and the terminating links before trusting them.
+            let count = section.sh_info;
+            ensure!(count != 0, "invalid ELF version need count");
+            let mut iter = verneed.iter();
             for i in 0..count {
-                let need = needs.next().context("truncated ELF version need chain")?;
-                if (need.vn_next == 0) != (i + 1 == count) || need.vn_cnt == 0 {
+                let need = iter.next().context("truncated ELF version need chain")?;
+                if need.vn_version != 1
+                    || (need.vn_next == 0) != (i + 1 == count)
+                    || need.vn_cnt == 0
+                {
                     bail!("invalid ELF version need chain");
                 }
+                let library = elf
+                    .dynstrtab
+                    .get_at(need.vn_file)
+                    .context("invalid ELF version need library")?;
                 let mut auxiliaries = need.iter();
                 for j in 0..need.vn_cnt {
                     let aux = auxiliaries
@@ -123,7 +133,17 @@ impl Audit {
                     if (aux.vna_next == 0) != (j + 1 == need.vn_cnt) {
                         bail!("invalid ELF version need auxiliary chain");
                     }
-                    let name = str_at(aux.vna_name);
+                    let name = elf
+                        .dynstrtab
+                        .get_at(aux.vna_name)
+                        .context("invalid ELF version need name")?
+                        .to_owned();
+                    if needs.is_some() && aux.vna_flags & VER_FLG_WEAK == 0 {
+                        required
+                            .entry(library.to_owned())
+                            .or_default()
+                            .push((aux.vna_hash, name.clone()));
+                    }
                     let glibc = glibc_version(&name);
                     if glibc.is_some()
                         || name.starts_with("GLIBCXX_")
@@ -132,7 +152,7 @@ impl Audit {
                         || freebsd_release(&name).is_some()
                     {
                         let req = RuntimeRequirement {
-                            library: str_at(need.vn_file),
+                            library: library.to_owned(),
                             name,
                             symbols: Vec::new(),
                         };
@@ -148,6 +168,32 @@ impl Audit {
                         }
                     }
                 }
+            }
+        }
+        let mut definitions = BTreeSet::new();
+        if let Some(section) = version_section(&elf, SHT_GNU_VERDEF, DT_VERDEF, DT_VERDEFNUM)? {
+            let count = section.sh_info;
+            let defs = VerdefSection::parse(bytes, &[section], ctx)?
+                .context("missing ELF version definitions")?;
+            let mut iter = defs.iter();
+            for i in 0..count {
+                let def = iter
+                    .next()
+                    .context("truncated ELF version definition chain")?;
+                ensure!(
+                    def.vd_version == 1 && def.vd_cnt > 0 && (def.vd_next == 0) == (i + 1 == count),
+                    "invalid ELF version definition chain"
+                );
+                // Later Verdaux entries name parents, not additional definitions.
+                let aux = def
+                    .iter()
+                    .next()
+                    .context("missing ELF version definition name")?;
+                let name = elf
+                    .dynstrtab
+                    .get_at(aux.vda_name)
+                    .context("invalid ELF version definition name")?;
+                definitions.insert((def.vd_hash, name.to_owned()));
             }
         }
         if let Some(versym) = &elf.versym {
@@ -194,6 +240,8 @@ impl Audit {
             is_64: elf.is_64,
             little_endian: elf.little_endian,
             interpreter,
+            dynamic_mapped,
+            soname: elf.soname.map(str::to_owned),
             // Goblin distinguishes PIE from shared objects using DF_1_PIE.
             // Static PIE can have a dynamic section without needing a loader.
             requires_interpreter: !elf.is_lib && !elf.libraries.is_empty(),
@@ -202,7 +250,39 @@ impl Audit {
             runpath: paths(&elf.runpaths),
             glibc,
             runtime,
+            required,
+            definitions,
         })
+    }
+
+    /// Recursive resolution depends on the loader seeing the same dynamic tags.
+    pub fn check_dynamic_mapping(&self) -> Result<()> {
+        ensure!(
+            self.dynamic_mapped,
+            "PT_DYNAMIC is unterminated or does not match the loader mapping"
+        );
+        Ok(())
+    }
+
+    /// Names from mandatory version needs, including aliases of loaded objects.
+    pub fn version_providers(&self) -> impl Iterator<Item = &str> {
+        self.required.keys().map(String::as_str)
+    }
+
+    /// glibc accepts providers without DT_VERDEF, with a warning.
+    pub fn missing_versions<'a>(
+        &'a self,
+        library: &str,
+        provider: &'a Audit,
+    ) -> impl Iterator<Item = &'a str> {
+        self.required
+            .get(library)
+            .into_iter()
+            .flatten()
+            .filter(|version| {
+                !provider.definitions.is_empty() && !provider.definitions.contains(*version)
+            })
+            .map(|(_, name)| name.as_str())
     }
 
     pub fn json(&self) -> Value {
@@ -391,6 +471,62 @@ impl fmt::Display for GlibcRequirement {
     }
 }
 
+// Goblin's version iterators take section headers, but the loader follows
+// dynamic pointers even when the section headers have been stripped.
+fn version_section(
+    elf: &Elf<'_>,
+    kind: u32,
+    pointer: u64,
+    number: u64,
+) -> Result<Option<SectionHeader>> {
+    let label = if kind == SHT_GNU_VERNEED {
+        "ELF version need"
+    } else {
+        "ELF version definition"
+    };
+    let Some(dynamic) = &elf.dynamic else {
+        return Ok(None);
+    };
+    let tag = |kind| -> Result<Option<u64>> {
+        let mut entries = dynamic.dyns.iter().filter(|d| d.d_tag == kind);
+        let value = entries.next().map(|d| d.d_val);
+        ensure!(entries.next().is_none(), "ambiguous {label} table");
+        Ok(value)
+    };
+    let (addr, count) = match (tag(pointer)?, tag(number)?) {
+        (None, None) => return Ok(None),
+        (Some(addr), Some(count @ 1..=0xffff_ffff)) => (addr, count as u32),
+        _ => bail!("invalid {label} table"),
+    };
+    let (offset, mut size) = elf
+        .program_headers
+        .iter()
+        .filter(|p| p.p_type == PT_LOAD)
+        .find_map(|p| {
+            let delta = addr.checked_sub(p.p_vaddr)?;
+            let size = p.p_filesz.min(p.p_memsz).checked_sub(delta)?;
+            (size > 0).then_some((p.p_offset.checked_add(delta)?, size))
+        })
+        .with_context(|| format!("unmapped {label} table"))?;
+    if let Some(section) = elf.section_headers.iter().find(|s| s.sh_type == kind) {
+        ensure!(section.sh_info == count, "invalid {label} count");
+        if section.sh_offset == offset {
+            size = size.min(section.sh_size);
+        }
+    }
+    ensure!(
+        matches_load(elf, addr, offset, size),
+        "invalid {label} mapping"
+    );
+    Ok(Some(SectionHeader {
+        sh_type: kind,
+        sh_offset: offset,
+        sh_size: size,
+        sh_info: count,
+        ..Default::default()
+    }))
+}
+
 fn matches_load(elf: &Elf<'_>, addr: u64, offset: u64, size: u64) -> bool {
     let Some(end) = addr.checked_add(size) else {
         return false;
@@ -409,25 +545,31 @@ fn matches_load(elf: &Elf<'_>, addr: u64, offset: u64, size: u64) -> bool {
         && end - load.p_vaddr <= load.p_filesz.min(load.p_memsz)
 }
 
-// Goblin reads PT_DYNAMIC and the version sections at file offsets. Only
-// relax requirements if the loader maps those same bytes at their addresses.
-fn loader_version_tables_match(elf: &Elf<'_>) -> bool {
-    let Some(dynamic) = &elf.dynamic else {
-        return false;
-    };
+// Goblin reads PT_DYNAMIC at p_offset; glibc uses its mapped address.
+fn dynamic_segment_matches(elf: &Elf<'_>) -> bool {
     let mut segments = elf
         .program_headers
         .iter()
         .filter(|p| p.p_type == PT_DYNAMIC);
     let Some(segment) = segments.next() else {
+        return elf.dynamic.is_none();
+    };
+    // Goblin also stops at p_filesz, while glibc walks until DT_NULL.
+    segments.next().is_none()
+        && elf
+            .dynamic
+            .as_ref()
+            .and_then(|d| d.dyns.last())
+            .is_some_and(|d| d.d_tag == DT_NULL)
+        && segment.p_filesz <= segment.p_memsz
+        && matches_load(elf, segment.p_vaddr, segment.p_offset, segment.p_filesz)
+}
+
+// Only relax glibc requirements when the version sections match the loader's tables.
+fn loader_version_tables_match(elf: &Elf<'_>) -> bool {
+    let Some(dynamic) = &elf.dynamic else {
         return false;
     };
-    if segments.next().is_some()
-        || segment.p_filesz > segment.p_memsz
-        || !matches_load(elf, segment.p_vaddr, segment.p_offset, segment.p_filesz)
-    {
-        return false;
-    }
     let tag = |kind| {
         let mut entries = dynamic.dyns.iter().filter(|d| d.d_tag == kind);
         let value = entries.next()?.d_val;
