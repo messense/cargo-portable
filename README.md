@@ -120,3 +120,5 @@ See [Supported targets](docs/reference/targets.md) for the exact triples and def
 ## License
 
 MIT. Vendored ABI data files keep their upstream licenses (see [crates/cross-sysroot/data/LICENSES](crates/cross-sysroot/data/LICENSES)), and the compiler-rt ports in `crates/cross-sysroot/src/rt` keep LLVM's `Apache-2.0 WITH LLVM-exception` license.
+
+Run `cargo portable --licenses` to read both sets of notices. Official binaries also show the licenses and source links for their Rust dependencies, generated at release time for each target.
