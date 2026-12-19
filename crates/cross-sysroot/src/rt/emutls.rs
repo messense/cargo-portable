@@ -8,7 +8,13 @@ use core::ffi::c_void;
 use core::ptr::{self, null_mut};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-core::arch::global_asm!(".hidden __emutls_get_address");
+// Like compiler-rt, let the dynamic linker select one implementation for
+// the executable and its DSOs so they share the pthread key and slot counter.
+core::arch::global_asm!(
+    ".hidden __portable_emutls_get_address",
+    ".weak __emutls_get_address",
+    ".set __emutls_get_address, __portable_emutls_get_address",
+);
 
 type Key = core::ffi::c_int;
 
@@ -137,7 +143,7 @@ unsafe fn allocate(control: &Control) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn __emutls_get_address(control: &Control) -> *mut u8 {
+pub unsafe extern "C" fn __portable_emutls_get_address(control: &Control) -> *mut u8 {
     let mut index = control.index.load(Ordering::Acquire);
     if index == 0 {
         // A racing thread may win; its slot is used and this one wasted.
