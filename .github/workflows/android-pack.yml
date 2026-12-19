@@ -9,7 +9,33 @@ permissions:
 concurrency: android-pack
 
 jobs:
+  reserve:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Reserve the Android sysroot tag while main is at this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          src=crates/cross-sysroot/src/android.rs
+          asset=$(sed -n 's/^const ASSET: &str = "\([^"]*\)";$/\1/p' "$src")
+          tag=${asset#cross-sysroot-}
+          tag=${tag%.tar.xz}
+          [[ $tag =~ ^android-[0-9]{8}$ ]]
+          # Create only: never move an existing release tag. GITHUB_TOKEN may
+          # not be able to tag this commit after main advances during the build.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+
   build:
+    needs: reserve
+    if: ${{ !cancelled() && (needs.reserve.result == 'success' || needs.reserve.result == 'skipped') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -64,5 +90,9 @@ jobs:
           tag=${asset#cross-sysroot-}
           tag=${tag%.tar.xz}
           [[ $tag =~ ^android-[0-9]{8}$ ]]
-          gh release create "$tag" "dist/$asset" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Android sysroot ${tag#android-}" --notes "Link-only AOSP and LLVM sysroot. SHA-256: $digest"
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
+          [[ $tagged == "$GITHUB_SHA" ]]
+          gh release create "$tag" "dist/$asset" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --prerelease --latest=false \
+            --title "Android sysroot ${tag#android-}" \
+            --notes "Link-only AOSP and LLVM sysroot. SHA-256: $digest"
