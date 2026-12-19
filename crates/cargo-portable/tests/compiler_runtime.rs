@@ -27,6 +27,14 @@ fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
         {
             let status = Command::new(dir.join("check.exe")).status().unwrap();
             assert!(status.success(), "{spec}: {status}");
+        } else if target.triple == "armv5te-unknown-linux-gnueabi"
+            && std::path::Path::new("/usr/arm-linux-gnueabi/lib/ld-linux.so.3").exists()
+            && let Ok(status) = Command::new("qemu-arm")
+                .args(["-L", "/usr/arm-linux-gnueabi"])
+                .arg(dir.join("check.exe"))
+                .status()
+        {
+            assert!(status.success(), "{spec}: {status}");
         }
         fs::remove_dir_all(dir).unwrap();
     }
@@ -153,7 +161,20 @@ fn armv5_legacy_atomics() {
 typedef unsigned long long U;
 static _Atomic(U) count;
 static U word = 0x8000000000000001ULL;
+// Call the ABI directly so Clang cannot fold a const atomic load to zero.
+extern unsigned load4(const void *, int) __asm__("__atomic_load_4");
+extern void load(unsigned, const void *, void *, int) __asm__("__atomic_load");
+static const unsigned ro[] = {0, 0x12345678};
+static const _Atomic(unsigned) zero = 0;
 int main(void) {
+    // Newer Clang may bypass __atomic_load_4 and emit CAS(0, 0) directly.
+    if (__c11_atomic_load(&zero, 2)) return 19;
+    if (load4(ro, 0) || load4(ro + 1, 5) != ro[1]) return 17;
+    for (unsigned n = 1; n <= 4; n *= 2) {
+        unsigned out = ~0u;
+        load(n, ro, &out, 5);
+        if (out != (unsigned)(0xffffffffULL << (8 * n))) return 18;
+    }
     if (__c11_atomic_fetch_add(&count, 0xffffffffffffffffULL, 5) != 0) return 1;
     if (__c11_atomic_fetch_add(&count, 10, 5) != 0xffffffffffffffffULL) return 2;
     if (__c11_atomic_fetch_add(&count, 7, 5) != 9) return 3;

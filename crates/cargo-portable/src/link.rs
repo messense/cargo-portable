@@ -39,6 +39,12 @@ fn defaults(args: &[String]) -> (bool, bool) {
     )
 }
 
+fn is_compiler_builtins(p: &Path) -> bool {
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("libcompiler_builtins-") && n.ends_with(".rlib"))
+}
+
 /// Rust's `compiler_builtins`, which stands in for libgcc: the helpers
 /// clang-built code calls, such as `__udivti3`.
 fn compiler_builtins(env: &LinkEnv) -> Vec<String> {
@@ -46,11 +52,11 @@ fn compiler_builtins(env: &LinkEnv) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(env.rust_libdir) else {
         return libs;
     };
-    if let Some(archive) = entries.flatten().map(|e| e.path()).find(|p| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("libcompiler_builtins-") && n.ends_with(".rlib"))
-    }) {
+    if let Some(archive) = entries
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| is_compiler_builtins(p))
+    {
         libs.push(path(archive));
         // Only default-library C links reach here (not -nodefaultlibs or -nolibc).
         // Search after user libraries so an actual Rust personality wins.
@@ -476,9 +482,10 @@ fn android(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
+    filter_atomic(env, &mut user);
     anyhow::ensure!(
         shared && !is_static,
-        "portable Android only links shared libraries; use crate-type = [\"cdylib\"] or -shared"
+        "portable Android only links shared libraries; use crate-type = [\"cdylib\"] or -shared, or use the Android NDK for executable probes"
     );
     let page = match env.target.arch() {
         "aarch64" | "x86_64" => 16384,
@@ -803,6 +810,15 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             .iter()
             .map(|d| format!("-L{}", d.display())),
     );
+    // Rust's compiler_builtins also defines the ARMv5 __sync helpers, but
+    // its CAS(0, 0) writes to read-only storage for LLVM atomic loads.
+    if env.target.arch() == "armv5te"
+        && !relocatable
+        && let Some(sr) = env.sysroot
+        && let Some(i) = user.iter().position(|a| is_compiler_builtins(Path::new(a)))
+    {
+        user.insert(i, path(sr.join("libc_nonshared.a")));
+    }
     out.extend(user);
     out.extend(tail);
     // rust-lld puts .ARM.exidx between .rel.dyn and .rel.plt. With BIND_NOW,
@@ -814,6 +830,23 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             && v < GlibcVersion::new(2, 23, 0)
             && (arch.starts_with("arm") || arch.starts_with("thumb"))
         {
+            // Only the last binding option takes effect, including -Wl,-znow.
+            let now = out
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(i, arg)| match arg.as_str() {
+                    "-znow" => Some(true),
+                    "-zlazy" => Some(false),
+                    "now" | "lazy" if i > 0 && out[i - 1] == "-z" => Some(arg == "now"),
+                    _ => None,
+                });
+            if now == Some(true) && !relocatable {
+                eprintln!(
+                    "cargo-portable: warning: overriding `-z now` with `-z lazy` for {} to avoid an ARM loader bug in glibc before 2.23 (bug 14341)",
+                    env.target
+                );
+            }
             out.extend(["-z".to_string(), "lazy".to_string()]);
         }
     }
@@ -1851,6 +1884,35 @@ mod tests {
             assert!(!has_fallback(&["x.o", rustc_flag]), "{spec}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn armv5_rust_links_prefer_nonwriting_sync_loads() {
+        for spec in [
+            "armv5te-unknown-linux-gnueabi",
+            "armv5te-unknown-linux-musleabi",
+        ] {
+            let t = Target::parse(spec).unwrap();
+            let builtins = "/rust/lib/libcompiler_builtins-test.rlib";
+            let args = s(&["-nodefaultlibs", "x.o", "libstd-test.rlib", builtins, "-lc"]);
+            let out = lld_args(&env_for(&t), &args).unwrap();
+            let i = out.iter().position(|a| a == builtins).unwrap();
+            assert!(out[i - 1].ends_with("libc_nonshared.a"), "{spec}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn android_strips_missing_latomic() {
+        let t = Target::parse("armv7-linux-androideabi.21").unwrap();
+        let out = lld_args(
+            &env_for(&t),
+            &s(&["-shared", "x.o", "-latomic", "-l", "atomic"]),
+        )
+        .unwrap();
+        assert!(
+            !out.iter()
+                .any(|a| matches!(a.as_str(), "-latomic" | "-l" | "atomic"))
+        );
     }
 
     #[test]

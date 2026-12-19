@@ -3005,7 +3005,8 @@ fn doctests_use_the_pinned_linker_and_invocation_config() {
     fs::write(dir.join(".cargo/config.toml"), "include=['release.toml']\n").unwrap();
     fs::write(
         dir.join(".cargo/release.toml"),
-        "[build]\nrustflags=['--cfg','production']\nrustdocflags=['--cfg','docs_enabled']\n",
+        "[build]\nrustflags=['--cfg','production']\nrustdocflags=['--cfg','docs_enabled']\n\
+         [target.x86_64-unknown-linux-gnu]\nlinker='unused-linker'\n",
     )
     .unwrap();
     fs::write(
@@ -3052,6 +3053,14 @@ pub fn example() {}
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr
+            .matches("overriding the configured linker for x86_64-unknown-linux-gnu")
+            .count(),
+        1,
+        "{stderr}"
+    );
     let (ok, stdout, stderr) = audit(spec, &saved);
     assert!(ok, "{stdout}{stderr}");
 }

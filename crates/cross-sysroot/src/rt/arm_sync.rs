@@ -127,6 +127,13 @@ macro_rules! cmpxchg {
         core::arch::global_asm!(concat!(".hidden ", stringify!($name)));
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(ptr: *mut $ty, old: u32, new: u32) -> $ty {
+            // LLVM also emits CAS(0, 0) directly for ARMv5 acquire loads.
+            // A matching kernel cmpxchg would write to read-only storage.
+            // Keep full ordering on both sides of the aligned word load.
+            if old as $ty == 0 && new as $ty == 0 {
+                __sync_synchronize();
+                return unsafe { update(ptr, |_| None) }.0 as $ty;
+            }
             unsafe { update(ptr, |cur| (cur == old as $ty as u32).then_some(new)) }.0 as $ty
         }
     )*};
