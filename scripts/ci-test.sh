@@ -764,6 +764,26 @@ pgo_build() {
         cargo portable build --audit --release --target "$1" --target-dir "$2/target" 2>&1)
 }
 
+# Exercise flag sources that a build with global RUSTFLAGS doesn't cover.
+pgo_flags() (
+    local arm=armv7-unknown-linux-musleabihf settings
+    export PATH="$(dirname "$bin"):$PATH" CARGO_TARGET_DIR="$1/target"
+    cd "$fixtures/hello"
+    (
+        export CARGO_BUILD_RUSTFLAGS='-Cinstrument-coverage --cfg=from_build'
+        settings=$(cargo portable env --target "$arm")
+        eval "$settings"
+        [[ $CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS == *--cfg=from_build* ]]
+        cargo build --target "$arm"
+        readelf -SW "$CARGO_TARGET_DIR/$arm/debug/hello" | grep -F __llvm_covmap
+    )
+    RUSTDOCFLAGS=-Dwarnings CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS=-Cinstrument-coverage \
+        cargo portable test --no-run --target "$arm" --target i686-unknown-linux-musl
+    RUSTFLAGS=-Cinstrument-coverage=yes cargo portable rustc --target "$arm" -- -Cinstrument-coverage=no
+    cargo portable rustc --target "$arm" -- -C instrument-coverage
+    readelf -SW "$CARGO_TARGET_DIR/$arm/debug/hello" | grep -F __llvm_covmap
+)
+
 # pgo <out dir>: build the hello fixture instrumented, run it, merge its
 # profile and rebuild with it. The profile must cover hello's main, and the
 # rebuild must not warn about missing or mismatched profile data. Binaries
@@ -775,6 +795,9 @@ pgo() {
     profdata=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-profdata
     [[ -x $profdata ]] || { echo "llvm-profdata is missing; run rustup component add llvm-tools" >&2; exit 2; }
     mkdir -p "$out"
+    work=$(mktemp -d)
+    pgo_flags "$work"
+    rm -rf "$work"
     for t in "${PGO_TARGETS[@]}"; do
         triple=${t%%.*}
         if compgen -G "$(rustc --print target-libdir --target "$triple")/libprofiler_builtins-*" >/dev/null; then
@@ -793,7 +816,7 @@ pgo() {
         elif ! ran=$($how "$exe" 2>&1) || [[ $ran != *"$(expected hello)"* || $ran == *"LLVM Profile"* ]]; then
             fail "pgo run $t" "unexpected output: $ran"
         elif ! "$profdata" merge -o "$work/merged.profdata" "$work"/profile/*.profraw ||
-            ! "$profdata" show --all-functions "$work/merged.profdata" | grep -q 5hello4main; then
+            ! "$profdata" show --all-functions "$work/merged.profdata" | grep -F 5hello4main >/dev/null; then
             fail "pgo merge $t" "no profile with hello's main"
         elif ! log=$(pgo_build "$t" "$work" "-Cprofile-use=$work/merged.profdata -Cllvm-args=-pgo-warn-missing-function") ||
             grep -iE '^warning.*(profil|control flow)' <<<"$log"; then

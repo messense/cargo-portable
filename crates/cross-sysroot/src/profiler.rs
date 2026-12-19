@@ -32,9 +32,9 @@ const LIB_RS: &str = r#"#![allow(internal_features)]
 
 /// Whether rustc `args` instrument code for the profile runtime. As in
 /// rustc, the last `instrument-coverage` wins.
-pub fn requested<S: AsRef<str>>(args: &[S]) -> bool {
+pub fn requested<'a>(args: impl IntoIterator<Item = &'a str>) -> bool {
     let (mut generate, mut coverage) = (false, false);
-    let mut args = args.iter().map(AsRef::as_ref);
+    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let option = match arg {
             "-C" | "--codegen" => args.next(),
@@ -201,7 +201,7 @@ mod tests {
             &["-Cinstrument-coverage=no", "-Cinstrument-coverage=yes"],
             &["-Cinstrument-coverage=off", "-Cprofile-generate"],
         ] {
-            assert!(requested(args), "{args:?}");
+            assert!(requested(args.iter().copied()), "{args:?}");
         }
         for args in [
             &[][..],
@@ -210,7 +210,7 @@ mod tests {
             &["-C", "opt-level=3", "--cfg", "profile_generate"],
             &["-Zinstrument-coverage"],
         ] {
-            assert!(!requested(args), "{args:?}");
+            assert!(!requested(args.iter().copied()), "{args:?}");
         }
     }
 
