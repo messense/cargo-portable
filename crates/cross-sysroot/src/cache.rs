@@ -195,6 +195,7 @@ pub fn entries() -> Result<Vec<Entry>> {
         "libcxx",
         "libcxx18",
         "libstdcxx",
+        "profiler",
         "wrappers",
     ]
     .into_iter()

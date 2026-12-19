@@ -275,6 +275,46 @@ jobs:
           path: target/release/cargo-portable
           if-no-files-found: error
 
+  # Profile-guided builds for targets whose rustup std has no profiler
+  # runtime. The Linux binaries run under qemu-user here and run-bsd runs the
+  # others.
+  pgo:
+    needs: pack
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PORTABLE_CACHE_DIR: ${{ github.workspace }}/.cache/cargo-portable
+      CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+          targets: >-
+            i686-unknown-linux-musl, i586-unknown-linux-gnu, armv5te-unknown-linux-gnueabi,
+            armv7-unknown-linux-gnueabi, thumbv7neon-unknown-linux-gnueabihf, arm-unknown-linux-musleabi,
+            armv7-unknown-linux-musleabihf, x86_64-unknown-linux-gnux32,
+            i686-unknown-freebsd, x86_64-unknown-netbsd, x86_64-unknown-illumos, x86_64-pc-solaris
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: pgo
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install qemu
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            qemu-user libc6-{armhf,armel,i386}-cross libgcc-s1-{armhf,armel,i386}-cross
+      - uses: actions/download-artifact@v8
+        with:
+          name: header-pack
+          path: .cache/pack/
+      - run: cargo build --release --locked
+      - run: scripts/ci-test.sh pgo binaries/pgo
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries-pgo
+          path: binaries/pgo/
+          if-no-files-found: error
+
   # Every host runs what it can of the binaries all three hosts built: Linux
   # under qemu-user (glibc 2.17 under CentOS 7's own ld-2.17.so where CentOS 7
   # had the architecture), macOS natively and under Rosetta, Windows natively.
@@ -388,10 +428,10 @@ jobs:
         run: cargo build --release --locked
       - run: scripts/ci-test.sh run binaries/binaries-*/
 
-  # The FreeBSD, NetBSD, illumos and Solaris binaries every host built, run
-  # on those OSes in QEMU VMs.
+  # The FreeBSD, NetBSD, illumos and Solaris binaries every host and the pgo
+  # job built, run on those OSes in QEMU VMs.
   run-bsd:
-    needs: build
+    needs: [build, pgo]
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false

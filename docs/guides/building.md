@@ -95,6 +95,19 @@ The linker must be on `PATH`, or given as an explicit path (`-fuse-ld=/path/to/m
 
 `mold` works on every Linux target. `wild` works on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64`. Other targets fall back to `rust-lld` and print a note. Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
 
+## Profile-guided optimization
+
+`-C profile-generate` and `-C instrument-coverage` link LLVM's profile runtime, the `profiler_builtins` crate. rustup's standard library lacks it on many targets, among them `i686-unknown-linux-musl`, `armv5te-unknown-linux-gnueabi`, `thumbv7neon-unknown-linux-gnueabihf`, the soft-float ARM and `armv7-unknown-linux-musleabihf` targets, `i686-unknown-freebsd`, `x86_64-unknown-netbsd`, illumos and Solaris, so rustc fails with `can't find crate for profiler_builtins`. When the target's rustflags ask for either option and its standard library has no runtime, `cargo-portable` builds one with Clang and the selected `rustc`, caches it, and points rustc at it with `-L crate=`. rustup's installation stays unchanged.
+
+```sh
+RUSTFLAGS="-C profile-generate=/tmp/pgo" cargo portable build --release --target armv7-unknown-linux-musleabihf
+qemu-arm target/armv7-unknown-linux-musleabihf/release/app
+llvm-profdata merge -o /tmp/pgo.profdata /tmp/pgo
+RUSTFLAGS="-C profile-use=/tmp/pgo.profdata" cargo portable build --release --target armv7-unknown-linux-musleabihf
+```
+
+Use the `llvm-profdata` of the same toolchain (`rustup component add llvm-tools`). The runtime supports Linux, FreeBSD, NetBSD, illumos and Solaris targets with a Rust toolchain on LLVM 23, as `rustc -vV` reports. For plain Cargo or maturin, set the rustflags before running `cargo portable env`, which then adds the runtime to `RUSTFLAGS` or to the target's `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, whichever carries them.
+
 ## Running cross-compiled programs and tests
 
 `run` and `test` use Cargo's normal execution behavior by default. To execute a single target through an emulator, install the emulator on `PATH` and pass `--runner` before `--`. Cargo forwards everything after `--` to the program or test harness:

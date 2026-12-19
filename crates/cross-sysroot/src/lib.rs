@@ -16,6 +16,7 @@ pub mod libcxx;
 pub mod macos_sdk;
 pub mod msvc_sdk;
 pub mod musl;
+pub mod profiler;
 pub mod solarish;
 pub mod target;
 pub mod toolchain;

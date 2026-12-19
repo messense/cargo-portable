@@ -2085,6 +2085,26 @@ fn multi_target_sysroot(
     Ok(Some(root))
 }
 
+/// `-Lcrate=` for the profile runtime when `flags` instrument a target whose
+/// standard library lacks one and don't already search it, as after
+/// `cargo portable env`. `sysroot` is the target's `--sysroot=` flag, if any.
+fn profiler_flag(
+    tc: &Toolchain,
+    t: &Target,
+    sysroot: Option<&str>,
+    flags: &[String],
+) -> Result<Option<String>> {
+    if !cross_sysroot::profiler::requested(flags) {
+        return Ok(None);
+    }
+    let root = sysroot
+        .and_then(|s| s.strip_prefix("--sysroot="))
+        .map_or(tc.sysroot.as_path(), Path::new);
+    Ok(cross_sysroot::profiler::prepare(tc, root, t)?
+        .map(|dir| format!("-Lcrate={}", dir.display()))
+        .filter(|flag| !flags.contains(flag)))
+}
+
 fn has_sysroot(flags: &cargo_config2::Flags) -> bool {
     flags
         .flags
@@ -2112,21 +2132,36 @@ fn linker_in_rustflags(
     let mut global_rust = config::global_flags("RUSTFLAGS").filter(|_| multi);
     let mut global_doc = config::global_flags("RUSTDOCFLAGS").filter(|_| multi && docs);
     if global_rust.is_some() || global_doc.is_some() {
-        let Some(root) = multi_target_sysroot(tc, targets, env)? else {
-            return Ok(());
-        };
+        let root = multi_target_sysroot(tc, targets, env)?;
+        let mut runtimes = Vec::new();
+        if let Some(flags) = &global_rust {
+            for t in targets {
+                let key = format!("{}_RUSTFLAGS", target_prefix(t));
+                let sysroot = env.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+                runtimes.extend(profiler_flag(tc, t, sysroot, &flags.flags)?);
+            }
+        }
         for (key, flags) in [
             ("RUSTFLAGS", &mut global_rust),
             ("RUSTDOCFLAGS", &mut global_doc),
         ] {
-            if let Some(flags) = flags
-                && !has_sysroot(flags)
-            {
-                flags.flags.push(format!("--sysroot={}", root.display()));
-                env.push((format!("CARGO_ENCODED_{key}"), flags.encode()?));
+            let Some(flags) = flags else { continue };
+            let sysroot = root.as_ref().filter(|_| !has_sysroot(flags));
+            let runtimes = if key == "RUSTFLAGS" {
+                &runtimes[..]
+            } else {
+                &[]
+            };
+            if sysroot.is_none() && runtimes.is_empty() {
+                continue;
             }
+            flags
+                .flags
+                .extend(sysroot.map(|root| format!("--sysroot={}", root.display())));
+            flags.flags.extend_from_slice(runtimes);
+            env.push((format!("CARGO_ENCODED_{key}"), flags.encode()?));
         }
-        if global_rust.is_some() && (global_doc.is_some() || !docs) {
+        if root.is_none() || (global_rust.is_some() && (global_doc.is_some() || !docs)) {
             return Ok(());
         }
     }
@@ -2165,11 +2200,24 @@ fn linker_in_rustflags(
         } else {
             None
         };
+        // Multi-target flags leave the configured rustflags to Cargo.
+        let instrumented = if multi {
+            config.user_flags(&t.triple, &cfgs, &prefix, "rustflags", false)
+        } else {
+            None
+        };
+        let runtime = profiler_flag(
+            tc,
+            t,
+            sysroot.as_deref(),
+            &instrumented.as_ref().unwrap_or(&user).flags,
+        )?;
         // An environment from `cargo portable env` already has the sysroot,
         // and rustc rejects a second one.
         if !has_sysroot(&user) {
             flags.flags.extend(sysroot);
         }
+        flags.flags.extend(runtime);
         flags.flags.extend(user.flags);
         if multi {
             // Unlike encoded flags, target variables cannot quote paths with spaces.
@@ -2224,6 +2272,7 @@ fn print_env(
     )?;
     let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
     let mut vars = s.env_vars();
+    profiler_env(&tc, &targets, &mut vars)?;
     if env_flag(std::env::var_os("CARGO_NET_OFFLINE").as_deref()) {
         vars.push(("CARGO_NET_OFFLINE".into(), "true".into()));
     }
@@ -2257,6 +2306,49 @@ fn print_env(
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Add the profile runtime to the rustflags that instrument a target. Cargo
+/// merges target variables with configured rustflags, but `RUSTFLAGS`
+/// replaces them, so extend whichever applies.
+fn profiler_env(
+    tc: &Toolchain,
+    targets: &[Target],
+    vars: &mut Vec<(String, String)>,
+) -> Result<()> {
+    let config = config::Config::load("env", &[])?;
+    let mut global = config::global_flags("RUSTFLAGS");
+    let mut extended = false;
+    for t in targets {
+        let prefix = target_prefix(t);
+        let key = format!("{prefix}_RUSTFLAGS");
+        let cfgs = config.matching_cfgs(&tc.rustc, &t.triple, &["rustflags"])?;
+        let flags = config
+            .user_flags(&t.triple, &cfgs, &prefix, "rustflags", false)
+            .unwrap_or_default();
+        let set = vars.iter().position(|(k, _)| *k == key);
+        let sysroot = set.map(|i| vars[i].1.as_str());
+        let Some(runtime) = profiler_flag(tc, t, sysroot, &flags.flags)? else {
+            continue;
+        };
+        if let Some(global) = &mut global {
+            global.flags.push(runtime);
+            extended = true;
+        } else if let Some(i) = set {
+            vars[i].1 = format!("{} {runtime}", vars[i].1);
+        } else {
+            let value = std::env::var(&key).map_or(runtime.clone(), |v| format!("{v} {runtime}"));
+            vars.push((key, value));
+        }
+    }
+    if let Some(global) = global.filter(|_| extended) {
+        if std::env::var_os("CARGO_ENCODED_RUSTFLAGS").is_some() {
+            vars.push(("CARGO_ENCODED_RUSTFLAGS".into(), global.encode()?));
+        } else {
+            vars.push(("RUSTFLAGS".into(), global.encode_space_separated()?));
+        }
+    }
+    Ok(())
 }
 
 fn format_path_lines(
