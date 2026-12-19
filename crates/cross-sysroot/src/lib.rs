@@ -1117,6 +1117,26 @@ int main(void) {
             };
             assert_eq!(st_other & 0x3, object::elf::STV_HIDDEN, "{name}");
         }
+        // A failed compare-and-swap skips `__kuser_cmpxchg`, so it has to run
+        // the barrier itself to keep its acquire ordering.
+        for name in [
+            "__sync_val_compare_and_swap_1",
+            "__sync_val_compare_and_swap_2",
+            "__sync_val_compare_and_swap_4",
+        ] {
+            use object::{ObjectSection as _, RelocationTarget};
+            let sym = obj.symbol_by_name(name).unwrap();
+            let section = obj.section_by_index(sym.section_index().unwrap()).unwrap();
+            let range = sym.address()..sym.address() + sym.size();
+            assert!(
+                section.relocations().any(|(offset, reloc)| {
+                    range.contains(&offset)
+                        && matches!(reloc.target(), RelocationTarget::Symbol(i)
+                            if obj.symbol_by_index(i).and_then(|s| s.name()) == Ok("__sync_synchronize"))
+                }),
+                "{name} should call __sync_synchronize when the comparison fails"
+            );
+        }
         let Ok(clang) = clang::find(&target) else {
             return;
         };

@@ -40,6 +40,9 @@ unsafe fn update<T>(ptr: *mut T, f: impl Fn(u32) -> Option<u32>) -> (u32, u32) {
         }
         let old = cur >> shift & mask;
         let Some(new) = f(old) else {
+            // A failed compare-and-swap is still a load-acquire, so it gets
+            // the barrier `__kuser_cmpxchg` would have run.
+            __sync_synchronize();
             return (old, old);
         };
         let new = new & mask;
@@ -136,6 +139,8 @@ cmpxchg! {
 }
 
 core::arch::global_asm!(".hidden __sync_synchronize");
+// Kept out of line so tests can find the barrier as a call to it.
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub extern "C" fn __sync_synchronize() {
     let f: extern "C" fn() = unsafe { transmute(0xffff_0fa0_usize as *const ()) };
