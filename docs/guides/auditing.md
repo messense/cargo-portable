@@ -77,6 +77,14 @@ Stage a target filesystem containing the real runtime libraries. The generated `
 
 The audit traverses `DT_NEEDED` breadth-first, validates each library once against the same architecture, glibc pin, and optional `--deny-absolute-rpath` policy, and reports failures with their dependency chain (for example, `app -> libplugin.so -> libcodec.so: not found in sysroot`). `PT_INTERP` alone does not add a library to this graph.
 
+For each dependency edge, the audit compares the consumer's version needs (`DT_VERNEED`) with the resolved library's definitions (`DT_VERDEF`), even when the files lack section headers. A later consumer can require a different version of an already loaded library. For example, `app -> libplugin.so -> libcodec.so: /lib/libcodec.so: version CODEC_2 not found` means the plugin needs a version the staged library does not define. `CODEC_3` alone cannot satisfy `CODEC_2`.
+
+The audit matches the provider name against `DT_NEEDED`, the staged path, and the loaded library's `DT_SONAME`. If a dependency names an already loaded library, the audit reuses that library instead of checking a later filesystem candidate and its children. For example, if `/vendor/codec.so` loads first and declares `libcodec.so.1` as its SONAME, a plugin requesting `libcodec.so.1` must work with `/vendor/codec.so`.
+
+The audit fails if a mandatory version need names no loaded provider, if `PT_DYNAMIC` points to different bytes than the loader maps, or if its file range ends before `DT_NULL`.
+
+Like glibc, this check accepts a provider without a version definition table and skips needs marked `VER_FLG_WEAK`. A weak symbol alone does not make its version need weak. The glibc pin still uses the stricter optional-import rules above. A matching version does not guarantee that a particular symbol will resolve. Test the program in the deployment image.
+
 Path resolution inside `--sysroot` follows these rules:
 
 - Target absolute paths, including symlink targets, resolve relative to `--sysroot`.
@@ -84,6 +92,7 @@ Path resolution inside `--sysroot` follows these rules:
 - `RUNPATH` replaces `RPATH` for that object's direct dependencies. Only `RPATH` propagates to descendants.
 - After `RPATH` and `RUNPATH`, the search checks `/lib/<multiarch>` and `/usr/lib/<multiarch>` (for example `aarch64-linux-gnu`), then `/lib64` and `/usr/lib64` on 64-bit targets, then `/lib` and `/usr/lib`.
 - A dependency name containing `/` resolves directly as a target path.
+- An invalid or truncated ELF candidate fails the audit even if a later directory contains a valid library. A different ELF class or machine can still fall through to a compatible library.
 - Empty and working-directory-relative search entries are ignored.
 - `audit` never executes files or consults host libraries, environment search paths, loader caches, or `ld.so.conf`.
 
@@ -139,7 +148,7 @@ Every entry includes `file`, `ok` (boolean), and `errors` (array of strings, emp
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent |
 | `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.39","symbols":["pidfd_spawnp"],"optional":true}`; glibc entries include `optional`. Imported symbols are sorted and may be empty. |
 | `warnings` | Optional glibc versions above the pin, or FreeBSD symbol versions newer than the release, for this file, as diagnostic strings. Empty without `--target`. |
-| `dependencies` | Added with `--recursive`; each entry has the first `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above when parsed |
+| `dependencies` | Added with `--recursive`; each entry has a `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above on first parse. Later edges with missing versions get their own error entries. |
 
 In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal. A glibc 2.17 executable fails a 2.17 check if one of its libraries imports a `GLIBC_2.34` symbol.
 

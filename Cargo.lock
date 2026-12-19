@@ -599,9 +599,9 @@ dependencies = [
 
 [[package]]
 name = "lddtree"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4e05c71695451c93bbf23591dc9a051cee3556b22507486e515e51fdc43b528"
+checksum = "ca12f995381a2442ae45d64da4eeb5c9bdab55bf6057066d3c8e2e27200153eb"
 dependencies = [
  "fs-err",
  "glob",
