@@ -49,6 +49,10 @@ for api in "${apis[@]}"; do
     check armv7-linux-androideabi ARM
     check x86_64-linux-android 'Advanced Micro Devices X86-64'
     check i686-linux-android 'Intel 80386'
+    # Unlike rustc, the C probe relies on the driver to request the unwind header.
+    for probe in "$CARGO_TARGET_DIR"/x86_64-linux-android/debug/build/android-jni-*/out/conftest; do
+        readelf -Wl "$probe" | grep -F GNU_EH_FRAME
+    done
 done
 
 build --target aarch64-linux-android.30 --features memfd

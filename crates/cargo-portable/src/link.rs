@@ -512,15 +512,21 @@ fn android(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
         format!("-L{}", platform.display()),
         format!("-L{}", lib.display()),
     ];
+    if !is_relocatable(&user) && !user.iter().any(|a| a == "--eh-frame-hdr") {
+        out.push("--eh-frame-hdr".into());
+    }
     let (begin, end) = if shared {
         ("crtbegin_so.o", "crtend_so.o")
     } else {
+        anyhow::ensure!(
+            !user.iter().any(|a| a == "--no-pie" || a == "-no-pie"),
+            "Android requires PIE executables; remove -no-pie"
+        );
         if !has_dynamic_linker(&user) {
             let linker = cross_sysroot::android::linker(env.target);
             out.push(format!("--dynamic-linker={linker}"));
         }
-        // Bionic loads only position-independent executables.
-        if !args.iter().any(|a| a == "-pie" || a == "-no-pie") {
+        if !user.iter().any(|a| a == "-pie" || a == "--pie") {
             out.push("-pie".into());
         }
         ("crtbegin_dynamic.o", "crtend_android.o")
@@ -2036,6 +2042,11 @@ mod tests {
 
             let err = lld_args(&env_for(&t), &s(&["-static", "x.o"])).unwrap_err();
             assert!(err.to_string().contains("no static libc"), "{err}");
+
+            for flag in ["-no-pie", "-Wl,--no-pie", "-Wl,-no-pie"] {
+                let err = lld_args(&env_for(&t), &s(&[flag, "x.o"])).unwrap_err();
+                assert!(err.to_string().contains("requires PIE"), "{err}");
+            }
         }
     }
 
@@ -2220,6 +2231,7 @@ mod tests {
 
         // ELF executables get --eh-frame-hdr once, as gcc adds it; -r does not.
         for spec in [
+            "x86_64-linux-android.21",
             "x86_64-unknown-linux-gnu.2.28",
             "x86_64-unknown-linux-musl",
             "x86_64-unknown-freebsd",
