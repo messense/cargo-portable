@@ -679,11 +679,7 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
                     }
                     if !is_static {
                         if !has_dynamic_linker(&user) {
-                            let ldso = match os {
-                                Bsd::FreeBsd => "/libexec/ld-elf.so.1",
-                                Bsd::NetBsd => "/usr/libexec/ld.elf_so",
-                                Bsd::OpenBsd => "/usr/libexec/ld.so",
-                            };
+                            let ldso = cross_sysroot::bsd::ldso(os);
                             out.push(format!("--dynamic-linker={ldso}"));
                         }
                         if !args.iter().any(|a| a == "-pie" || a == "-no-pie") {

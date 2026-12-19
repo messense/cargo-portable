@@ -28,6 +28,15 @@ pub fn abilists(os: Bsd) -> &'static [u8] {
     }
 }
 
+/// The dynamic linker path executables for `os` request.
+pub fn ldso(os: Bsd) -> &'static str {
+    match os {
+        Bsd::FreeBsd => "/libexec/ld-elf.so.1",
+        Bsd::NetBsd => "/usr/libexec/ld.elf_so",
+        Bsd::OpenBsd => "/usr/libexec/ld.so",
+    }
+}
+
 /// A library of one OS: its name, its soname's version, and the OS major
 /// version it first appeared in.
 struct Lib {
