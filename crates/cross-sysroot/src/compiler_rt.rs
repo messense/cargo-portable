@@ -151,6 +151,11 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
             continue;
         }
         let mut cmd = clang.command();
+        // RV32 has IEEE binary128 long double, but compiler-rt also needs
+        // an integer type of the same width to enable the complex helpers.
+        if target.arch() == "riscv32gc" && matches!(name, "divtc3" | "multc3") {
+            cmd.arg("-fforce-enable-int128");
+        }
         cmd.args(&flags)
             .args([
                 "-O2",

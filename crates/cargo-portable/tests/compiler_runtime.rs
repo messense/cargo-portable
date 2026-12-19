@@ -210,6 +210,7 @@ fn long_double_complex_and_integer_powers() {
             "powerpc-unknown-linux-gnu.2.17",
             "powerpc64le-unknown-linux-gnu",
             "loongarch64-unknown-linux-gnu",
+            "riscv32gc-unknown-linux-musl",
             "riscv64gc-unknown-linux-gnu",
             "s390x-unknown-linux-gnu",
         ],
@@ -227,6 +228,8 @@ int main(void) {
     volatile pair a = 9 + 7i, b = 7 + 9i;
     pair product = a * b;
     if (__real__ product != 0 || __imag__ product != 130) return 1;
+    volatile pair divisor = 2i;
+    if (a / divisor != 3.5L - 4.5Li) return 8;
     product = multiply(2, 3, 5, 7);
     if (__real__ product != -11 || __imag__ product != 29) return 2;
     product = multiply(__builtin_infl(), __builtin_nanl(""), 1, 2);
