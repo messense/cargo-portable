@@ -13,6 +13,8 @@ fn rustup_installs_only_for_the_selected_compiler() {
     let root = dir.join("pinned");
     let lib = root.join("lib/rustlib");
     fs::create_dir_all(lib.join("test-host/bin")).unwrap();
+    let manifest = lib.join("manifest-rustc-test-host");
+    fs::write(&manifest, "file:bin/rustc\n").unwrap();
     fs::create_dir_all(dir.join(".cargo")).unwrap();
     fs::write(dir.join(".cargo/config.toml"), "include=['tools.toml']").unwrap();
     fs::write(dir.join(".cargo/tools.toml"), "build.rustc='./compiler'").unwrap();
@@ -97,6 +99,8 @@ fn rustup_installs_only_for_the_selected_compiler() {
         run("sysroot", false, &root, true);
     });
     run("sysroot", true, &root, true);
+    assert_eq!(fs::read_to_string(manifest).unwrap(), "file:bin/rustc\n");
+    assert!(!lib.join(".cargo-portable.lock").exists());
     assert_eq!(
         fs::read_to_string(installs).unwrap(),
         "target add --toolchain pinned wasm32-wasip1\n"

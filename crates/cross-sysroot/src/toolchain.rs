@@ -248,20 +248,25 @@ impl Toolchain {
     }
 
     pub fn prepare_std(&self, triple: &str) -> Result<PathBuf> {
-        // All targets share rustup's component records, even when callers
-        // use different cargo-portable caches.
-        let lock_path = self.sysroot.join("lib/rustlib/.cargo-portable.lock");
-        match self.rust_std(triple)? {
-            RustStd::Installed => {
-                // rustup creates the lib directory before it finishes copying.
-                if lock_path.try_exists()? {
-                    let lock = fs::File::open(lock_path)?;
-                    lock.lock_shared()?;
-                    self.check_target_installed(triple)?;
-                }
+        // `rustup target add` rewrites the channel manifest and creates the
+        // target directory before it is ready, but leaves rustc's manifest alone.
+        let manifest = self
+            .sysroot
+            .join("lib/rustlib")
+            .join(format!("manifest-rustc-{}", self.host));
+        let lock = match fs::File::open(&manifest) {
+            Ok(file) => {
+                file.lock_shared()?;
+                Some(file)
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        match self.rust_std(triple)? {
+            RustStd::Installed => {}
             RustStd::Install(name) => {
-                let lock = fs::File::create(lock_path)?;
+                let lock = lock.with_context(|| format!("missing {}", manifest.display()))?;
+                lock.unlock()?;
                 lock.lock()?;
                 if !self.target_libdir(triple).is_dir() {
                     eprintln!("cargo-portable: installing {triple} for {name} with rustup");
@@ -271,7 +276,10 @@ impl Toolchain {
                     self.check_target_installed(triple)?;
                 }
             }
-            RustStd::Build => return self.build_std(triple),
+            RustStd::Build => {
+                drop(lock);
+                return self.build_std(triple);
+            }
         }
         Ok(self.target_root.as_ref().unwrap_or(&self.sysroot).clone())
     }
