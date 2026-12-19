@@ -11,9 +11,11 @@ const BASE_URL: &str =
     "https://github.com/messense/cargo-portable/releases/download/android-20261219";
 const SHA256: &str = "d8a572a70b74785e93045aad95b52551d2def822f744c3e6c938b2176d20509a";
 
-pub const TRIPLES: [&str; 4] = [
+pub const TRIPLES: [&str; 6] = [
     "aarch64-linux-android",
+    "arm-linux-androideabi",
     "armv7-linux-androideabi",
+    "thumbv7neon-linux-androideabi",
     "x86_64-linux-android",
     "i686-linux-android",
 ];
@@ -29,9 +31,17 @@ pub fn portable() -> Result<bool> {
     }
 }
 
+/// The NDK's triple for `target`. Its armeabi-v7a toolchain and libraries
+/// serve every 32-bit ARM Rust target, as API 21 and later need ARMv7.
+pub fn ndk_triple(target: &crate::Target) -> &str {
+    match target.arch() {
+        "arm" | "armv7" | "thumbv7neon" => "armv7a-linux-androideabi",
+        _ => &target.triple,
+    }
+}
+
 pub fn lib_dir(root: &Path, target: &crate::Target) -> PathBuf {
-    root.join("usr/lib")
-        .join(target.triple.replacen("armv7-", "armv7a-", 1))
+    root.join("usr/lib").join(ndk_triple(target))
 }
 
 /// Bionic's dynamic linker, the executable interpreter.
@@ -168,8 +178,12 @@ pub(crate) fn add_abi_flags(flags: &mut Vec<String>, target: &crate::Target) -> 
             flags.push("-mno-outline-atomics".into());
             "arm64"
         }
-        "armv7" => {
+        "arm" | "armv7" => {
             flags.extend(["-mfloat-abi=softfp", "-mfpu=vfpv3-d16"].map(String::from));
+            "arm"
+        }
+        "thumbv7neon" => {
+            flags.extend(["-mfloat-abi=softfp", "-mfpu=neon"].map(String::from));
             "arm"
         }
         "i686" => {

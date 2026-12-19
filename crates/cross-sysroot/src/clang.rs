@@ -730,7 +730,10 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
     };
     let arch = target.arch();
     let names: Vec<String> = match target.libc {
-        Libc::Android(_) => vec![target.triple.replacen("armv7-", "arm-", 1), String::new()],
+        Libc::Android(_) => vec![
+            crate::android::ndk_triple(target).replacen("armv7a-", "arm-", 1),
+            String::new(),
+        ],
         Libc::Glibc(_) => {
             let a = glibc_arch(arch);
             vec![
@@ -1178,7 +1181,8 @@ pub(crate) fn linux_abi_flags(target: &Target) -> &'static [&'static str] {
     match target.arch() {
         // Rust's generic ARM baseline is v6. Clang defaults to v5 for
         // soft float (emitting legacy 64-bit sync calls) and v7 for hard float.
-        "arm" => &["-march=armv6"],
+        // Android's ARM targets compile for the NDK's ARMv7 instead.
+        "arm" if !matches!(target.libc, Libc::Android(_)) => &["-march=armv6"],
         "mipsisa32r6" | "mipsisa32r6el" => &["-march=mips32r6", "-mnan=2008"],
         "mipsisa64r6" | "mipsisa64r6el" => &["-march=mips64r6", "-mnan=2008"],
         "mips" | "mipsel" if target.libc == Libc::Musl => &["-march=mips32r2", "-msoft-float"],

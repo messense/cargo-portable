@@ -45,11 +45,14 @@ if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
 fi
 for api in "${apis[@]}"; do
     TARGET_CFLAGS=-DEXPECTED_API=$api build --features configure-probe --target aarch64-linux-android.$api --target armv7-linux-androideabi.$api \
-        --target x86_64-linux-android.$api --target i686-linux-android.$api
+        --target x86_64-linux-android.$api --target i686-linux-android.$api \
+        --target arm-linux-androideabi.$api --target thumbv7neon-linux-androideabi.$api
     check aarch64-linux-android AArch64
     check armv7-linux-androideabi ARM
     check x86_64-linux-android 'Advanced Micro Devices X86-64'
     check i686-linux-android 'Intel 80386'
+    check arm-linux-androideabi ARM
+    check thumbv7neon-linux-androideabi ARM
 done
 
 # Unlike rustc, the C probe relies on the driver to request the unwind header.
