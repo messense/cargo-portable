@@ -11,7 +11,9 @@ cd "$work"
 export PATH="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin:$PATH"
 clang=${CLANG:-clang}
 inc=$root/usr/include
-mkdir -p "$inc/android" crt private
+# crtbegin.c includes ../../bionic/libc_init_common.h.
+crt=libc/arch-common/bionic
+mkdir -p "$inc/android" "$crt" libc/bionic private
 base=https://android.googlesource.com/platform
 bionic=731631f300090436d7f5df80d50b6275c8c60a93
 soong=d046c2afef086a35d24222b09f4d2c4914e8a2a5
@@ -32,7 +34,8 @@ EOF
 for dir in include kernel/uapi kernel/android/uapi; do
     fetch "$base/bionic/+archive/$bionic/libc/$dir.tar.gz" | tar xz -C "$inc"
 done
-fetch "$base/bionic/+archive/$bionic/libc/arch-common/bionic.tar.gz" | tar xz -C crt
+fetch "$base/bionic/+archive/$bionic/libc/arch-common/bionic.tar.gz" | tar xz -C "$crt"
+file bionic "$bionic" libc/bionic/libc_init_common.h libc/bionic/libc_init_common.h
 for f in private/bionic_asm{,_arm,_arm64,_x86,_x86_64,_note}.h; do
     file bionic "$bionic" "libc/$f" "$f"
 done
@@ -54,7 +57,7 @@ sha256sum -c <<'EOF'
 EOF
 tar xJf unwind.tar.xz
 cp "$u/LICENSE.TXT" "$root/LICENSE.libunwind"
-cp -r crt "$root/bionic-crt-sources"
+cp -r "$crt" "$root/bionic-crt-sources"
 echo '{}' > api.json
 for arch in arm64 arm x86 x86_64; do
     case $arch in
@@ -89,10 +92,13 @@ for arch in arm64 arm x86 x86_64; do
             if ((api >= 23)); then version=(--version-script=stub.map); fi
             rust-lld -flavor gnu -shared -soname "$lib.so" "${version[@]}" stub.o -o "$dst/$lib.so"
         done
-        "${cc[@]}" "$target" -c crt/crtbegin_so.c -o begin.o
-        "${cc[@]}" "$target" -D__ASSEMBLY__ -DPLATFORM_SDK_VERSION="$api" -I. -c crt/crtbrand.S -o brand.o
+        "${cc[@]}" "$target" -D__ASSEMBLY__ -DPLATFORM_SDK_VERSION="$api" -I. -c "$crt/crtbrand.S" -o brand.o
+        "${cc[@]}" "$target" -c "$crt/crtbegin_so.c" -o begin.o
         rust-lld -flavor gnu -r begin.o brand.o -o "$dst/crtbegin_so.o"
-        "${cc[@]}" "$target" -D__ASSEMBLY__ -I. -c crt/crtend_so.S -o "$dst/crtend_so.o"
+        "${cc[@]}" "$target" -c "$crt/crtbegin.c" -o begin.o
+        rust-lld -flavor gnu -r begin.o brand.o -o "$dst/crtbegin_dynamic.o"
+        "${cc[@]}" "$target" -D__ASSEMBLY__ -I. -c "$crt/crtend_so.S" -o "$dst/crtend_so.o"
+        "${cc[@]}" "$target" -D__ASSEMBLY__ -I. -c "$crt/crtend.S" -o "$dst/crtend_android.o"
     done
 done
 touch "$root/android-v1"

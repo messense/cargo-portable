@@ -499,8 +499,8 @@ fn android(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
     let (shared, is_static) = gnu_common(args, &mut user);
     filter_atomic(env, &mut user);
     anyhow::ensure!(
-        shared && !is_static,
-        "portable Android only links shared libraries; use crate-type = [\"cdylib\"] or -shared, or use the Android NDK for executable probes"
+        !is_static,
+        "portable Android has no static libc; link dynamically or use the Android NDK"
     );
     let page = match env.target.arch() {
         "aarch64" | "x86_64" => 16384,
@@ -512,8 +512,27 @@ fn android(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
         format!("-L{}", platform.display()),
         format!("-L{}", lib.display()),
     ];
+    if !is_relocatable(&user) && !user.iter().any(|a| a == "--eh-frame-hdr") {
+        out.push("--eh-frame-hdr".into());
+    }
+    let (begin, end) = if shared {
+        ("crtbegin_so.o", "crtend_so.o")
+    } else {
+        anyhow::ensure!(
+            !user.iter().any(|a| a == "--no-pie" || a == "-no-pie"),
+            "Android requires PIE executables; remove -no-pie"
+        );
+        if !has_dynamic_linker(&user) {
+            let linker = cross_sysroot::android::linker(env.target);
+            out.push(format!("--dynamic-linker={linker}"));
+        }
+        if !user.iter().any(|a| a == "-pie" || a == "--pie") {
+            out.push("-pie".into());
+        }
+        ("crtbegin_dynamic.o", "crtend_android.o")
+    };
     if start {
-        out.push(platform.join("crtbegin_so.o").display().to_string());
+        out.push(platform.join(begin).display().to_string());
     }
     out.extend(user);
     if libs {
@@ -521,7 +540,7 @@ fn android(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
         out.extend(["-lunwind", "-ldl", "-lc", "-lm"].map(String::from));
     }
     if start {
-        out.push(platform.join("crtend_so.o").display().to_string());
+        out.push(platform.join(end).display().to_string());
     }
     out.extend(
         [
@@ -1994,6 +2013,44 @@ mod tests {
     }
 
     #[test]
+    fn android_links_executables_and_shared_libraries() {
+        for (spec, linker) in [
+            ("aarch64-linux-android.21", "/system/bin/linker64"),
+            ("armv7-linux-androideabi.29", "/system/bin/linker"),
+        ] {
+            let t = Target::parse(spec).unwrap();
+            let platform = cross_sysroot::android::lib_dir(Path::new("/sr"), &t)
+                .join(spec.rsplit_once('.').unwrap().1);
+            let crt = |name: &str| path(platform.join(name));
+            let out = lld_args(&env_for(&t), &s(&["x.o", "-o", "app"])).unwrap();
+            let pos = |a: &str| out.iter().position(|x| x == a).unwrap();
+            assert!(
+                out.contains(&format!("--dynamic-linker={linker}")),
+                "{out:?}"
+            );
+            assert!(out.contains(&"-pie".into()));
+            assert!(pos(&crt("crtbegin_dynamic.o")) < pos("x.o"));
+            assert!(pos("-lc") < pos(&crt("crtend_android.o")));
+            assert!(!out.iter().any(|a| a.contains("_so.o")));
+
+            let out = lld_args(&env_for(&t), &s(&["-shared", "x.o"])).unwrap();
+            assert!(out.contains(&crt("crtbegin_so.o")) && out.contains(&crt("crtend_so.o")));
+            assert!(
+                !out.iter()
+                    .any(|a| a == "-pie" || a.starts_with("--dynamic-linker"))
+            );
+
+            let err = lld_args(&env_for(&t), &s(&["-static", "x.o"])).unwrap_err();
+            assert!(err.to_string().contains("no static libc"), "{err}");
+
+            for flag in ["-no-pie", "-Wl,--no-pie", "-Wl,-no-pie"] {
+                let err = lld_args(&env_for(&t), &s(&[flag, "x.o"])).unwrap_err();
+                assert!(err.to_string().contains("requires PIE"), "{err}");
+            }
+        }
+    }
+
+    #[test]
     fn keeps_supplied_latomic() {
         let dir = std::env::temp_dir().join(format!("cp-atomic-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2174,6 +2231,7 @@ mod tests {
 
         // ELF executables get --eh-frame-hdr once, as gcc adds it; -r does not.
         for spec in [
+            "x86_64-linux-android.21",
             "x86_64-unknown-linux-gnu.2.28",
             "x86_64-unknown-linux-musl",
             "x86_64-unknown-freebsd",
