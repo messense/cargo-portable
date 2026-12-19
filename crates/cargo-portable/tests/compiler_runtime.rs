@@ -167,7 +167,11 @@ int main(void) {
     if (__sync_fetch_and_nand(&word, 3) != 1) return 11;
     if (__sync_val_compare_and_swap(&word, 0, 1) != ~1ULL) return 12;
     if (!__sync_bool_compare_and_swap(&word, ~1ULL, 42)) return 13;
-    return word != 42;
+    if (word != 42) return 14;
+    static long long signed_word = 7;
+    if (__atomic_fetch_min(&signed_word, -(1LL << 40), 5) != 7) return 15;
+    if (__atomic_fetch_max(&signed_word, 5, 5) != -(1LL << 40)) return 16;
+    return signed_word != 5;
 }
 "#,
         &[],

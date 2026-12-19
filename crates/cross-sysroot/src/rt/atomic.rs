@@ -675,21 +675,26 @@ mod armv5 {
         expected
     }
 
+    // Clang 18 emits __atomic_fetch_* for min/max, while Clang 20 emits
+    // __sync_fetch_and_*. Both pass the same bits regardless of signedness.
     macro_rules! minmax {
-        ($sync:ident, $op:ident) => {
-            core::arch::global_asm!(concat!(".hidden ", stringify!($sync)));
+        ($sync:ident, $atomic:ident, $ty:ty, $op:ident) => {
+            forward!($sync, $atomic);
+            core::arch::global_asm!(concat!(".hidden ", stringify!($atomic)));
             #[unsafe(no_mangle)]
-            pub unsafe extern "C" fn $sync(ptr: *mut u64, val: u64) -> u64 {
+            pub unsafe extern "C" fn $atomic(ptr: *mut u64, val: u64, _model: i32) -> u64 {
                 let _guard = LockGuard::acquire(ptr as usize);
-                let old = u64::from_ne_bytes(unsafe { read_bytes(ptr.cast()) });
-                unsafe { write_bytes(ptr.cast(), old.$op(val).to_ne_bytes()) };
-                old
+                let old = <$ty>::from_ne_bytes(unsafe { read_bytes(ptr.cast()) });
+                unsafe { write_bytes(ptr.cast(), old.$op(val as $ty).to_ne_bytes()) };
+                old as u64
             }
         };
     }
 
-    minmax!(__sync_fetch_and_umin_8, min);
-    minmax!(__sync_fetch_and_umax_8, max);
+    minmax!(__sync_fetch_and_umin_8, __atomic_fetch_umin_8, u64, min);
+    minmax!(__sync_fetch_and_umax_8, __atomic_fetch_umax_8, u64, max);
+    minmax!(__sync_fetch_and_min_8, __atomic_fetch_min_8, i64, min);
+    minmax!(__sync_fetch_and_max_8, __atomic_fetch_max_8, i64, max);
 }
 
 // Use the same lock as the generic operations, even on aligned objects.
