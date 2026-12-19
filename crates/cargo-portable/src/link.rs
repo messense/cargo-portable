@@ -651,6 +651,11 @@ fn elf(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
             if libs {
                 tail.extend(compiler_builtins(env));
+                // Source-built compiler_builtins can reference _Unwind_Resume.
+                // Unlike rustup's self-contained targets, these use libgcc_s.
+                if dynamic && source.is_some() && !user.iter().any(|a| a == "-lgcc_s") {
+                    tail.extend(["--as-needed", "-lgcc_s", "--no-as-needed"].map(String::from));
+                }
             }
             if start {
                 let s = if shared || pie { "S" } else { "" };
@@ -1701,6 +1706,30 @@ mod tests {
                 "{out:?}"
             );
         }
+    }
+
+    #[test]
+    fn source_musl_supplies_the_shared_unwinder_for_native_links() {
+        let sr = std::env::temp_dir().join(format!("cp-source-musl-{}", std::process::id()));
+        std::fs::create_dir_all(&sr).unwrap();
+        std::fs::write(sr.join("libc.a"), []).unwrap();
+        let target = Target::parse("riscv32gc-unknown-linux-musl").unwrap();
+        let mut env = env_for(&target);
+        env.sysroot = Some(&sr);
+        for (args, count) in [
+            (&["x.o"][..], 1),
+            (&["x.o", "-lgcc_s"], 1),
+            (&["x.o", "-nodefaultlibs"], 0),
+            (&["x.o", "-static"], 0),
+        ] {
+            let out = lld_args(&env, &s(args)).unwrap();
+            assert_eq!(
+                out.iter().filter(|a| *a == "-lgcc_s").count(),
+                count,
+                "{out:?}"
+            );
+        }
+        std::fs::remove_dir_all(sr).unwrap();
     }
 
     #[test]
