@@ -1,5 +1,5 @@
-//! The header data pack, built by `scripts/build-header-pack.py` from a
-//! pinned zig release and published as release assets, one per part: the C
+//! The header data pack, built by `scripts/build-header-pack.py` from pinned
+//! Zig and illumos releases and published as release assets, one per part: the C
 //! headers of each OS, and the libc++/libc++abi sources. Parts are unpacked
 //! into the cache on demand, from the binary when embedded or by download.
 
@@ -27,47 +27,51 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
 /// The zig release the pack is built from.
 pub const ZIG_VERSION: &str = "0.17.1";
 /// UTC release date of the header pack, independent of the Zig version.
-pub const PACK_VERSION: &str = "2026-12-19";
+pub const PACK_VERSION: &str = "20261219";
 /// Where `cross-sysroot-data-<PACK_VERSION>-<part>.tar.xz` are published.
 pub const BASE_URL: &str =
-    "https://github.com/messense/cargo-portable/releases/download/data-2026-12-19";
+    "https://github.com/messense/cargo-portable/releases/download/data-20261219";
 /// Each part and the sha256 of its tarball.
 pub const PARTS: &[(&str, &str)] = &[
     (
         "linux",
-        "7de705e75640b1b1def49127916183f6cc940b54ca960cbe7467843e9d72987e",
+        "5b40e546901f57c9b42805149e5c5e8555ea916853a3b537f3bf25b3ee45c5cf",
     ),
     (
         "darwin",
-        "0d5323812044f0eed92336df25a1be1194049e3e4fb86fdbf82c1e2c09f5e0a5",
+        "df464b8abc943b9b53b2a1d91ecb9ca75eb45c2b9a2e998e6787d26f0fd177a0",
     ),
     (
         "windows",
-        "3b6b07c0b075bd75a7772d2c8baae60625a47cf2ce75de010908d48602c49946",
+        "eb6af309c276b165fa650b8da6b1321cc4af2cc37ae2720933e4ff3d30ce9c1e",
     ),
     (
         "wasi",
-        "0e0880696b280c7e1088bcc5ad7e5ca8ded089677558c89dcb29308b912eb558",
+        "f78a5f6c7cf75aa6b5a9006734b71ad716c387bd5d0ddc5129b07ac47854360d",
     ),
     (
         "freebsd",
-        "411d3824fad960093318fb25bd4643cb1ade3fcb6708d2f4634f8098753bcbb3",
+        "aa786534c77ba2653e1e2363fa700e1bb19db9fad3aa65754d9cd7220d05b1a8",
     ),
     (
         "netbsd",
-        "1ae7d603dbc587b493e452ea068fbc608caf9b9e7d86a56f9b3afce4e9ef46c8",
+        "0c88bd72c2c507873b663154fc6bad0d6c8744ad1628371a3b7444d776e24fdb",
     ),
     (
         "openbsd",
-        "940aad1b90f4d5aac8c9a6b7112ac72a63e3e5508a7915a222fa5cd72ee17e41",
+        "efafaa60b71b3cc99d610167ccfce0f3c63262dd8f207f970f0886b11c2e8619",
     ),
     (
         "libcxx",
-        "b2235921bacd1d49323938e3d2cbafde3e8dce981f5768cd11a81ad6fbc4703b",
+        "78b11777156f49f94aee75a958763ea5fe1c5c2696d6bf04bdde1efda02b5da6",
     ),
     (
         "libcxx18",
-        "b82b98667cc9ef77bcf4834a4b577820d43a01ed9273f95410e4152579b76cf6",
+        "b9732f9ad7c7c4f026306c0a5f7f0ce77997030eb5ac0aeb587503cdd566e92c",
+    ),
+    (
+        "illumos",
+        "b676a7426faa0c87d116b43ffe4e2facabe46d769670ef391eb367390c8fe576",
     ),
 ];
 
