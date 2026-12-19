@@ -696,10 +696,7 @@ unsafe extern "C" {
     if matches!(a, "x86_64" | "i686" | "i586") {
         sources.insert("cpu_model".into(), include_str!("rt/cpu_model.rs").into());
     } else if a.starts_with("aarch64") || a.starts_with("arm") || a.starts_with("thumb") {
-        sources.insert(
-            "clear_cache".into(),
-            include_str!("rt/clear_cache.rs").into(),
-        );
+        sources.insert("clear_cache".into(), crate::CLEAR_CACHE_RT.into());
     }
     // On 32-bit ARM, compiler_builtins' unwind tables name Rust's personality
     // routine, which C programs linked without std lack. Nothing unwinds

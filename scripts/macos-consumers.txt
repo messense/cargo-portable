@@ -1,0 +1,45 @@
+# SHA-256, release URL, optional DMG member. ZIPs and wheels are scanned in full.
+13ec0351ed7849b22e945974f1d4ac91eca30b38b09ec962c497feb8297eac2b https://github.com/jakehilborn/displayplacer/releases/download/v1.4.0/displayplacer-intel-v140
+0572c3d2918e47c7e0b9d7723907864e2ea2b53b9d3b02379769fffcf44f7ea0 https://github.com/jakehilborn/displayplacer/releases/download/v1.4.0/displayplacer-apple-v140
+e058da598b92f6ca674f4398c0b6fa49b3b5567ccfddccf6c6a5b23c5c625612 https://github.com/MonitorControl/MonitorControl/releases/download/v4.4.0/MonitorControl.4.4.0.dmg MonitorControl/MonitorControl.app/Contents/MacOS/MonitorControl
+d770e81597566dd2d2363feb350f808c7a92e363df95c51e48140eb30e452cc9 https://github.com/jordanbaird/Ice/releases/download/0.11.12/Ice.zip
+c8596ad80e4d02bc81536527564d55b92ecc06ca2ffc59b5e55c245fe3932c13 https://github.com/p0deje/Maccy/releases/download/2.1.0/Maccy.app.zip
+521ca1305c012d38f6f907f50399fefbf4e45a9bb8d9d4063157ffca78b217d4 https://github.com/OpenEmu/OpenEmu/releases/download/v2.4.1/OpenEmu_2.4.1.zip
+d26ba6006d9f9a793d0c599db4f1cb205f66ac8fd4a78afeb413775656c4908a https://archive.mozilla.org/pub/firefox/releases/115.0/mac/en-US/Firefox%20115.0.dmg Firefox/Firefox.app/Contents/MacOS/XUL
+50380e56f81d630e3531426a265abf8b3dee6c0822bb7c9e30b532c7d69a65c0 https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/vlc-3.0.21-universal.dmg VLC media player/VLC.app/Contents/MacOS/plugins/libmacosx_plugin.dylib
+ab4e1793343b3d22d7481d30d7f2817b7eb19c9dbdc505db3765336545746e63 https://download.blender.org/release/Blender3.6/blender-3.6.0-macos-arm64.dmg Blender/Blender.app/Contents/MacOS/Blender
+9534dd39b764e11314da968043a982b5259741ecac55432c86aae3976defc183 https://download.blender.org/release/Blender3.6/blender-3.6.0-macos-x64.dmg Blender/Blender.app/Contents/MacOS/Blender
+28552c9398b732b23aee48206815d29f3707028c6ca9a82fd8b4c0d05caa940a https://github.com/alacritty/alacritty/releases/download/v0.16.1/Alacritty-v0.16.1.dmg Alacritty/Alacritty.app/Contents/MacOS/alacritty
+e77388cad55f2e9da95a220a89206a6c58f865874a629b7c3ea3c162f5692224 https://github.com/wezterm/wezterm/releases/download/20240203-110809-5046fc22/WezTerm-macos-20240203-110809-5046fc22.zip
+c310ab098d8849c4aa05f05b1c8521031241a046e023a911f964fd1db31c64c9 https://github.com/electron/electron/releases/download/v28.3.3/electron-v28.3.3-darwin-arm64.zip
+6bc63916b7fe52de7559e7631fef5c93315a18ee90a0d3d08168c91414b09ecf https://github.com/electron/electron/releases/download/v28.3.3/electron-v28.3.3-darwin-x64.zip
+4d9c95ded938e557052fc67efe68d57108856df141a1b499497fd7999419e3eb https://files.pythonhosted.org/packages/9f/36/11fba6e89f6722dffde316b9388ba2797bbfce6f1f568d3ebe203bd2713f/PySide6_Essentials-6.5.3-cp37-abi3-macosx_11_0_universal2.whl
+047162b158ee929d43c21cdc3ac48e75fec612f2e5492b317190fac98d2de5c6 https://files.pythonhosted.org/packages/12/12/ac0cc675e2f87d2bad9cbb85c1d2d27e6621ebbf126f45314750225dbfaa/PySide6_Addons-6.5.3-cp37-abi3-macosx_11_0_universal2.whl
+e87960d1963e291d4009c8547c85716b7d5325eb828cd183fdb28d441d6c3787 https://files.pythonhosted.org/packages/f1/72/9f7daca22464e3e444b2127cace8d22478889e82ffc8195e28aced08db72/wxPython-4.2.1-cp311-cp311-macosx_10_10_universal2.whl
+20349195326a5e82a16e351ed93465a7845a7e2a9af55b7bc1b2110ea3e344e1 https://files.pythonhosted.org/packages/c4/ca/8f367cb9fe734c4f6f6400e045593beea2635cd736158f9fabf58ee14e3c/pygame-2.6.1-cp311-cp311-macosx_10_9_x86_64.whl
+f3935459109da4bb0b3901da9904f0a3e52028a3332a355d298b1673a334cf21 https://files.pythonhosted.org/packages/83/47/6edf2f890139616b3219be9cfcc8f0cb8f42eb15efd59597927e390538cb/pygame-2.6.1-cp311-cp311-macosx_11_0_arm64.whl
+7e5f7aa4486651a6ebfa8ed4b594b65bd2d2f41beeb4241a3e4b1b85acbbbadb https://files.pythonhosted.org/packages/35/69/b657974ddcbba54d59d7d62b01e60a8b815e35f415b996e4d355be0ac7b4/opencv_python-4.9.0.80-cp37-abi3-macosx_10_16_x86_64.whl
+71dfb9555ccccdd77305fc3dcca5897fbf0cf28b297c51ee55e079c065d812a3 https://files.pythonhosted.org/packages/77/df/b56175c3fb5bc058774bdcf35f5a71cf9c3c5b909f98a1c688eb71cd3b1f/opencv_python-4.9.0.80-cp37-abi3-macosx_11_0_arm64.whl
+3b8b9199f41a18c2aa8b30e5824d0c9daccc1d59176832ea650f533fcbdc6a38 https://github.com/iina/iina/releases/download/v1.3.5/IINA.v1.3.5.dmg IINA/IINA.app/Contents/MacOS/IINA
+fb82e206c3a62248d6f445c884e1b18d9c08fa2e9b781f610c0ea62eea5f795e https://github.com/exelban/stats/releases/download/v2.9.22/Stats.dmg Stats/Stats.app/Contents/MacOS/Stats
+0a66213271219f750af36457b93d4a4210282bfd1ec1c514ea1ef77a5d8ba70f https://github.com/rxhanson/Rectangle/releases/download/v0.80/Rectangle0.80.dmg Rectangle0.80/Rectangle.app/Contents/MacOS/Rectangle
+1b3c2890afeaf12dfc95b39584680d6aa6c3000af21c9f5e0400161a9b8e40e1 https://github.com/utmapp/UTM/releases/download/v4.5.4/UTM.dmg UTM/UTM.app/Contents/MacOS/UTM
+ad8586d6af8dd4a0039e6074cf92213340f3d2408cf87e3593fa0822cbc8a73a https://github.com/obsproject/obs-studio/releases/download/29.1.3/obs-studio-29.1.3-macos-arm64.dmg OBS.app/Contents/MacOS/OBS
+0e87051cd5ee50f9efb9c9052d79a3d598761b154308213c40accacc3c9d0895 https://github.com/obsproject/obs-studio/releases/download/29.1.3/obs-studio-29.1.3-macos-x86_64.dmg OBS.app/Contents/MacOS/OBS
+a4db4c6bfb43cf5aa08c6c27f4a2fa24fc47deaf9c84b78c4185ea3fc9ac46ae https://github.com/HandBrake/HandBrake/releases/download/1.7.3/HandBrake-1.7.3.dmg HandBrake.app/Contents/MacOS/HandBrake
+fe98f44f3b3bc95adfd4f66d9943234d89223116d00610d4868dc630d9d88ac3 https://github.com/coteditor/CotEditor/releases/download/4.4.4/CotEditor_4.4.4.dmg CotEditor.app/Contents/MacOS/CotEditor
+7574f7c18deaf644464d36bdfc17283865a1a895970ee8571fae96556e787785 https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.0.3/Clash.Verge_2.0.3_aarch64.dmg Clash Verge/Clash Verge.app/Contents/MacOS/clash-verge
+175052d306c5f7f6f569c239f8349524d5c944f3dde23ecd744b1675c04a9a20 https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.0.3/Clash.Verge_2.0.3_x64.dmg Clash Verge/Clash Verge.app/Contents/MacOS/clash-verge
+55e4cdff19f96903635c28b7521a9d504ad4406af4c99041be7506af418072fc https://github.com/neovide/neovide/releases/download/0.14.1/Neovide-aarch64-apple-darwin.dmg Neovide/Neovide.app/Contents/MacOS/neovide
+d553ccc835382f31f2167e2fae4a812489c7b8ca36758b4f650d04fba3747217 https://github.com/neovide/neovide/releases/download/0.14.1/Neovide-x86_64-apple-darwin.dmg Neovide/Neovide.app/Contents/MacOS/neovide
+d17940b913b3f3bf54c941eeb09042099d93865c6e2638e09e20f7c649aa474a https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_macos.universal.zip
+18b6fec012de60921fcb131cf2a21368171dc29050d43e4b81a64be407a36105 https://files.pythonhosted.org/packages/ff/89/65a4b9c6bc89012182ff46bf8e503a8aa5e5570df7cb628211c93012beca/PyQt5_Qt5-5.15.16-py3-none-macosx_10_13_x86_64.whl
+e1a0e7ae35a7615c74a293705204579650930486a89af23082462f429dae504a https://files.pythonhosted.org/packages/0a/60/b6db285c87666b02aa11d0946d7bb381d8bdcc815cc5aa61fa91272b321b/PyQt5_Qt5-5.15.16-py3-none-macosx_11_0_arm64.whl
+f517a93b6b1a814d4aa6587adc312e812ebaf4d70415bb15cfb44268c5ad3f5f https://files.pythonhosted.org/packages/25/a2/9ef7c001068da2d3c8c37fe0e1e0451b1073d47c6ef4e44abf5883559963/PyQt6_Qt6-6.7.3-py3-none-macosx_10_14_x86_64.whl
+8551732984fb36a5f4f3db51eafc4e8e6caf18617365830285306f2db17a94c2 https://files.pythonhosted.org/packages/ec/63/a85bdd7c66800208f0af417bb4d07cb1543a75384021e4594e66d919f855/PyQt6_Qt6-6.7.3-py3-none-macosx_11_0_arm64.whl
+cc06a806419fddc7102150ffe353c7d96b99b95fd12864280c91c851603fd4cb https://files.pythonhosted.org/packages/5d/20/256fa4fc4ef9bb46fdc4be4662e13a30b0334487c955961f3816d94db04b/av-12.3.0-cp311-cp311-macosx_10_13_x86_64.whl
+8e2130ff622a574d3d5d6e88ac335efcdd98c375bb341f87d9fe540830a746f5 https://files.pythonhosted.org/packages/5d/45/a9d0475539b4f49deb34f3da558de31cefc6be867d5c0603d575a8485069/av-12.3.0-cp311-cp311-macosx_11_0_arm64.whl
+d8dd059447824eec055e829258ab092b56bb0579fc3164fa09c64f3acd478772 https://files.pythonhosted.org/packages/77/c2/f9d7fe80a8fcce9bb128d1381c6fe41a8d286d7e18395e273002e8e0fa34/matplotlib-3.9.2-cp311-cp311-macosx_10_12_x86_64.whl
+c797dac8bb9c7a3fd3382b16fe8f215b4cf0f22adccea36f1545a6d7be310b41 https://files.pythonhosted.org/packages/28/ba/8be09886eb56ac04a218a1dc3fa728a5c4cac60b019b4f1687885166da00/matplotlib-3.9.2-cp311-cp311-macosx_11_0_arm64.whl
+3d37fab14491bc722619e7653d76cc2518107920b7c42a94f938e8f2110a6364 https://github.com/zed-industries/zed/releases/download/v0.139.3/Zed.dmg Zed.app/Contents/MacOS/zed
+2e43e3c2e6e2d56e5e78db83a6e841a3c6ca0a026e6f20d0d821db506d6cd427 https://github.com/macmade/Hot/releases/download/1.8.0/Hot.app.zip

@@ -494,7 +494,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     jobs.push(Box::new(|| {
         let mut members = vec![("atomic", crate::ATOMIC_RT)];
         if os == Bsd::FreeBsd && target.arch() == "aarch64" {
-            members.push(("clear_cache", include_str!("rt/clear_cache.rs")));
+            members.push(("clear_cache", crate::CLEAR_CACHE_RT));
         }
         // OpenBSD's cc links these from libcompiler_rt.a, as does rustc's
         // compiler_builtins, and its libc.so has no linker script to group

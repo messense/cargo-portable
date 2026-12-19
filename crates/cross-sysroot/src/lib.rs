@@ -16,26 +16,30 @@ pub mod libcxx;
 pub mod macos_sdk;
 pub mod msvc_sdk;
 pub mod musl;
+mod objc2;
 pub mod solarish;
 pub mod target;
 pub mod toolchain;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use target::MacosVersion;
 
 pub use target::{Bsd, GlibcVersion, Libc, Solarish, Target};
 pub use toolchain::Toolchain;
 
 /// Third-party notices for the ABI data and compiler-rt ports embedded in the CLI.
-pub const VENDORED_LICENSES: &str = concat!(
+pub static VENDORED_LICENSES: &str = concat!(
     include_str!("../data/LICENSES"),
     "\n",
     include_str!("rt/LICENSE.TXT"),
 );
+// The macOS sysroot needs only the ABI portion of the CLI notices.
+static ABI_LICENSES: &[u8] = VENDORED_LICENSES
+    .as_bytes()
+    .split_at(include_bytes!("../data/LICENSES").len())
+    .0;
 
 /// The cache layout version: the crate version and a hash of its sources,
 /// so changed generators never reuse stale cache entries.
@@ -46,7 +50,6 @@ pub const VERSION: &str = concat!(
 );
 
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
-static DARWIN_ADDITIONS: &[u8] = include_bytes!("../data/macos-additions.json");
 static DARWIN_STUBS: &[(&str, &[u8])] = &[
     ("AppKit", include_bytes!("../data/AppKit.tbd")),
     ("AudioToolbox", include_bytes!("../data/AudioToolbox.tbd")),
@@ -66,17 +69,14 @@ static DARWIN_STUBS: &[(&str, &[u8])] = &[
         "SystemConfiguration",
         include_bytes!("../data/SystemConfiguration.tbd"),
     ),
-    (
-        "UniformTypeIdentifiers",
-        include_bytes!("../data/UniformTypeIdentifiers.tbd"),
-    ),
     ("libiconv", include_bytes!("../data/libiconv.tbd")),
     ("libobjc", include_bytes!("../data/libobjc.tbd")),
 ];
 static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");
-pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
-pub(crate) const ARM_SYNC_RT: &str = include_str!("rt/arm_sync.rs");
-pub(crate) const EMUTLS_RT: &str = include_str!("rt/emutls.rs");
+pub(crate) static ATOMIC_RT: &str = include_str!("rt/atomic.rs");
+pub(crate) static ARM_SYNC_RT: &str = include_str!("rt/arm_sync.rs");
+pub(crate) static CLEAR_CACHE_RT: &str = include_str!("rt/clear_cache.rs");
+pub(crate) static EMUTLS_RT: &str = include_str!("rt/emutls.rs");
 
 /// A prepared sysroot for one target.
 #[derive(Clone, Debug)]
@@ -270,9 +270,11 @@ fn darwin_sdk(target: &Target, targets: &[Target]) -> Result<PathBuf> {
     if !minimum.contains('.') {
         minimum.push_str(".0");
     }
-    let minimum = minimum.parse::<MacosVersion>()?;
-    key.push_str(&format!("-{minimum}-{}", cache::hash(DARWIN_ADDITIONS)));
-    cache::entry(&key, |out| build_darwin_sdk(&tbd, &settings, out, minimum))
+    let snapshot = objc2::snapshot(minimum.parse()?)?;
+    if let Some(snapshot) = &snapshot {
+        key.push_str(&format!("-objc2-{}-{}", snapshot.version, snapshot.hash()));
+    }
+    cache::entry(&key, |out| build_darwin_sdk(&tbd, &settings, out, snapshot))
 }
 
 /// Install name only, outside framework search paths so it can only be
@@ -280,46 +282,37 @@ fn darwin_sdk(target: &Target, targets: &[Target]) -> Result<PathBuf> {
 pub const DARWIN_WEAK_UTI: &str = "usr/lib/UniformTypeIdentifiers.tbd";
 
 /// A minimal macOS SDK with libSystem, its aliases and link-only stubs.
-fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersion) -> Result<()> {
+fn build_darwin_sdk(
+    tbd: &str,
+    settings: &[u8],
+    out: &Path,
+    snapshot: Option<objc2::Snapshot>,
+) -> Result<()> {
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
     fs::write(lib.join("libSystem.tbd"), tbd)?;
     for alias in ["libc", "libm", "libpthread", "libdl", "libresolv"] {
         fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
-    let additions: BTreeMap<&str, BTreeMap<&str, &str>> = serde_json::from_slice(DARWIN_ADDITIONS)?;
     for &(name, data) in DARWIN_STUBS {
-        if name == "UniformTypeIdentifiers" && minimum < MacosVersion(11, 0, 0) {
-            let (header, _) = std::str::from_utf8(data)?
-                .split_once("exports:")
-                .context("missing UniformTypeIdentifiers exports")?;
-            fs::write(out.join(DARWIN_WEAK_UTI), format!("{header}...\n"))?;
-            continue;
-        }
         let dir = if name.starts_with("lib") {
             lib.clone()
+        } else if snapshot.is_some() {
+            continue;
         } else {
             out.join(format!("System/Library/Frameworks/{name}.framework"))
         };
         fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{name}.tbd"));
-        if let Some(symbols) = additions.get(name) {
-            // The generator puts shared exports first, before any architecture-specific group.
-            let (head, tail) = std::str::from_utf8(data)?
-                .split_once("symbols: [ ")
-                .context("missing shared exports")?;
-            let mut stub = format!("{head}symbols: [ ");
-            for (symbol, since) in symbols {
-                if minimum >= since.parse::<MacosVersion>()? {
-                    stub.push_str(symbol);
-                    stub.push_str(", ");
-                }
-            }
-            stub.push_str(tail);
-            fs::write(path, stub)?;
-        } else {
-            fs::write(path, data)?;
-        }
+        fs::write(dir.join(format!("{name}.tbd")), data)?;
+    }
+    if let Some(snapshot) = snapshot {
+        objc2::generate(snapshot, out)?;
+    } else {
+        fs::write(
+            out.join(DARWIN_WEAK_UTI),
+            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos ]\n\
+             install-name: '/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers'\n...\n",
+        )?;
     }
     fs::write(out.join("SDKSettings.json"), settings)?;
     Ok(())

@@ -1,0 +1,32 @@
+{
+  "15.8.4": {
+    "arm64": {
+      "candidates": "da7ade5563ccb1d13f4527cd016a9b7ba55883ad1d9e411b573cbbd324a61b8d",
+      "sha256": "58cc24fc2e9f953ce207297be252504a826531245a87f853c752c4c4fe6d7d9b",
+      "translated": false
+    },
+    "build": "24H326",
+    "generator_sha256": "9ba0646e8db74bb94a5814da01895f00856ea0c02b3057f2e4fd8a161f1cd03d",
+    "snapshot_sha256": "c40f96dc7848c3c076403c425227e9f0ba240a5b27813122798fd8f34d3fc9b2",
+    "x86_64": {
+      "candidates": "7b99c79c9a481d50dbf5ba8accafc502b8392cd1c58ef9f26c53c096b8ba8e69",
+      "sha256": "0c5b07422aa71a18ed210d35f6a6687ae7f257467d927f547699227fe2d50279",
+      "translated": true
+    }
+  },
+  "26.7.3": {
+    "arm64": {
+      "candidates": "da7ade5563ccb1d13f4527cd016a9b7ba55883ad1d9e411b573cbbd324a61b8d",
+      "sha256": "eeaa91bdce70dff8a1a95a32c1be256cde28a6a20d51a1c9f5fc6933bb850ee4",
+      "translated": false
+    },
+    "build": "25G342",
+    "generator_sha256": "9ba0646e8db74bb94a5814da01895f00856ea0c02b3057f2e4fd8a161f1cd03d",
+    "snapshot_sha256": "6e1f77de0de3124a5c3fca1d8e9b12d1abaeec7dcadf74baa757c5c9405b3c7c",
+    "x86_64": {
+      "candidates": "7b99c79c9a481d50dbf5ba8accafc502b8392cd1c58ef9f26c53c096b8ba8e69",
+      "sha256": "f35edd9abdb73e9217f3e28794b5447baa81ae29e77812070304243d5c586129",
+      "translated": true
+    }
+  }
+}
