@@ -665,7 +665,7 @@ mod tests {
             .versions
             .iter()
             .position(|x| *x == GlibcVersion::new(2, 17, 0));
-        let asm = stub_asm(&abi, &abi.symbols(1, 0, tv.unwrap()).unwrap(), true, false);
+        let asm = stub_asm(&abi, &abi.symbols(1, 0, tv.unwrap()).unwrap(), false);
         assert!(asm.contains("__libc_start_main@@GLIBC_2.0"));
         assert!(asm.contains("clock_gettime@@GLIBC_2.17"));
     }
