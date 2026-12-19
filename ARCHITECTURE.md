@@ -196,6 +196,11 @@ version (32-bit PowerPC, which Zig 0.17 dropped, uses the part of Zig
   the requested glibc release.
 - `Scrt1.o` (ported from glibc's `sysdeps/<arch>/start.S`), `crtbeginS.o`
   (`__dso_handle`), and a `libgcc_s.so.1` stub.
+- `lld/crtbeginS.o` and `lld/crtendS.o`, which rust-lld links use instead of
+  `crtbeginS.o`. They run the `.ctors` and `.dtors` tables that GCCs built
+  without `--enable-initfini-array` emit, rustup's s390x profiler runtime
+  among them, the way GCC's crtstuff.c does. GNU ld, mold and wild move those
+  tables into `.init_array` and `.fini_array` themselves; rust-lld doesn't.
 - `libc_nonshared.a` holding glibc's nonshared wrappers (`stat`, `mknod`,
   `__libc_csu_init` on glibc < 2.34) plus compiler-rt helpers that clang-built
   C calls and Rust's `compiler_builtins` lacks: `__atomic_*` helpers (built
@@ -255,9 +260,13 @@ and (on NetBSD) `crtendS.o` for `.eh_frame` registration. C compiles receive
 FreeBSD supplements Zig's lists with `libgeom`, `libkvm`, `libmemstat`,
 `libprocstat`, and `libdevstat` from the FreeBSD public APIs. The linker
 drops `-latomic`, and the `-lgcc` rustc names on `powerpc64le` FreeBSD, which
-compiler_builtins replaces. FreeBSD's `riscv64gc` and `powerpc64*` ports use
-the source-built std of tier-three Linux targets; on `powerpc64*`, `_start` is
-Rust, as FreeBSD's is C. OpenBSD is rejected because rustup ships no standard library
+compiler_builtins replaces. FreeBSD's `riscv64gc` and `powerpc64*` ports and
+NetBSD ports other than `x86_64` build std from source like tier-three Linux
+targets. On `powerpc64*`, Rust implements FreeBSD's C `_start`.
+NetBSD's `riscv64`, which Zig's lists start at
+NetBSD 11.0, defaults to that release. `riscv64` executables bind lazily:
+NetBSD's RISC-V ld.elf_so fails eagerly binding a PLT slot to an undefined
+weak function. OpenBSD is rejected because rustup ships no standard library
 for it and its unwinder links `libc++abi`.
 
 ### illumos and Solaris

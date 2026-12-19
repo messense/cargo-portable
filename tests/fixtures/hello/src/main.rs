@@ -32,7 +32,24 @@ fn freebsd_system_libs() {
     }
 }
 
+// GCCs built without --enable-initfini-array, like the one behind rustup's
+// s390x profiler runtime, register constructors in .ctors.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+static CTOR_RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[used]
+#[unsafe(link_section = ".ctors")]
+static CTOR: extern "C" fn() = {
+    extern "C" fn ctor() {
+        CTOR_RAN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    ctor
+};
+
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    assert!(CTOR_RAN.load(std::sync::atomic::Ordering::Relaxed), ".ctors did not run");
     // JITs such as Wasmtime register DWARF unwind tables with libgcc_s.
     #[cfg(all(target_os = "linux", target_env = "gnu", not(target_arch = "arm")))]
     {

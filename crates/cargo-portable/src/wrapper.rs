@@ -12,6 +12,66 @@ use cross_sysroot::{Sysroot, Target, Toolchain};
 
 use crate::Tool;
 
+/// Vendored OpenSSL expands $(CC) and $(AR) unquoted. Move only the
+/// wrappers, keeping their paths stable across builds and `env` exports.
+pub(crate) fn make_root(root: &Path) -> Result<PathBuf> {
+    let spaced = |p: &Path| p.to_string_lossy().contains(char::is_whitespace);
+    if !spaced(root) {
+        return Ok(root.to_owned());
+    }
+    let cache = cross_sysroot::cache::root()?.join("wrappers");
+    if !spaced(&cache) {
+        return Ok(cache);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let uid = rustix::process::geteuid().as_raw();
+        let tmp = std::env::temp_dir();
+        let base = if spaced(&tmp) {
+            Path::new("/tmp")
+        } else {
+            &tmp
+        };
+        let dir = base.join(format!("cargo-portable-{uid}"));
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Never publish executables through someone else's directory or symlink.
+                let meta = dir.symlink_metadata()?;
+                anyhow::ensure!(
+                    meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
+                    "unsafe wrapper directory {}; set CARGO_PORTABLE_CACHE_DIR to a path without spaces",
+                    dir.display()
+                );
+            }
+            Err(e) => return Err(e.into()),
+        }
+        Ok(dir)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        fs::create_dir_all(&cache)?;
+        let long: Vec<_> = cache.as_os_str().encode_wide().chain([0]).collect();
+        let mut buf = vec![0u16; 32768];
+        let len = unsafe { GetShortPathNameW(long.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) }
+            as usize;
+        if len > 0 && len < buf.len() {
+            let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]));
+            if !spaced(&short) {
+                return Ok(short);
+            }
+        }
+        // Volumes can disable 8.3 aliases. Keep builds that quote tools working.
+        eprintln!(
+            "cargo-portable: wrapper paths contain spaces; for unquoted Make commands set CARGO_PORTABLE_CACHE_DIR to a path without spaces"
+        );
+        Ok(root.to_owned())
+    }
+}
+
 pub(crate) fn sdkroot(target: &Target) -> Option<PathBuf> {
     if target.libc == cross_sysroot::Libc::Darwin {
         std::env::var_os("SDKROOT").map(PathBuf::from)

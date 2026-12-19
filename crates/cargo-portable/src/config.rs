@@ -90,19 +90,19 @@ impl Config {
         flags
     }
 
-    pub fn has_runner(&self, rustc: &Path, triple: &str) -> Result<bool> {
+    pub fn has_target_setting(&self, rustc: &Path, triple: &str, field: &str) -> Result<bool> {
         let key = triple.to_ascii_uppercase().replace(['-', '.'], "_");
-        if std::env::var_os(format!("CARGO_TARGET_{key}_RUNNER")).is_some()
+        if std::env::var_os(format!("CARGO_TARGET_{key}_{}", field.to_ascii_uppercase())).is_some()
             || self.files.iter().chain(&self.cli).any(|v| {
                 v.get("target")
                     .and_then(|t| t.get(triple))
-                    .and_then(|t| t.get("runner"))
+                    .and_then(|t| t.get(field))
                     .is_some()
             })
         {
             return Ok(true);
         }
-        Ok(!self.matching_cfgs(rustc, triple, &["runner"])?.is_empty())
+        Ok(!self.matching_cfgs(rustc, triple, &[field])?.is_empty())
     }
 
     pub fn matching_cfgs(&self, rustc: &Path, triple: &str, fields: &[&str]) -> Result<Vec<&str>> {

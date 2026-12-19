@@ -473,6 +473,21 @@ fn normalize(
     if matches!(target.libc, Libc::Glibc(_) | Libc::Musl) {
         defer_host_headers(args);
     }
+    if matches!(target.libc, Libc::Solarish(_)) {
+        // Solaris has no .note.GNU-stack. Older Clang assemblers crash
+        // when OpenSSL asks them to emit it.
+        args.retain_mut(|arg| {
+            if arg.starts_with("-Wa,") && arg.contains("--noexecstack") {
+                *arg = arg
+                    .split(',')
+                    .filter(|a| *a != "--noexecstack")
+                    .collect::<Vec<_>>()
+                    .join(",");
+                return arg != "-Wa";
+            }
+            true
+        });
+    }
     Ok(())
 }
 
@@ -617,6 +632,14 @@ fn drive_link(
         }
         if let Some(result) = failure.into_inner() {
             return result;
+        }
+        // Only report a compiled probe, not cc-rs's input-free `cc -?`
+        // compiler detection or a Rust binary link with its own diagnostic.
+        if config.portable_android
+            && !args.iter().any(|a| a == "-shared")
+            && let Some(dir) = std::env::var_os("CARGO_PORTABLE_ANDROID_PROBES")
+        {
+            let _ = std::fs::File::create_new(Path::new(&dir).join("executable"));
         }
         link(config, &link_args(objects), cxx, compiler)
     })();
@@ -1091,6 +1114,25 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn solarish_drops_only_noexecstack() {
+        let flags = s(&["-Wa,--noexecstack", "-Wa,-L,--noexecstack,-g", "a.s"]);
+        for spec in [
+            "x86_64-unknown-illumos",
+            "x86_64-pc-solaris",
+            "x86_64-unknown-linux-gnu",
+        ] {
+            let t = Target::parse(spec).unwrap();
+            let mut args = flags.clone();
+            normalize(&t, &mut args, false, &mut None).unwrap();
+            if spec.ends_with("gnu") {
+                assert_eq!(args, flags);
+            } else {
+                assert_eq!(args, s(&["-Wa,-L,-g", "a.s"]));
+            }
+        }
     }
 
     #[test]

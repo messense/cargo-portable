@@ -610,7 +610,10 @@ fn build_crt(
         // __register_frame_info, which crtbegin calls from a constructor,
         // with every object's .eh_frame between it and crtend's terminator
         // (lib/csu/common/crtbegin.c).
-        let src = format!("{NETBSD_CRTBEGIN}core::arch::global_asm!({dso:?}, options(raw));\n");
+        let src = format!(
+            "{}core::arch::global_asm!({dso:?}, options(raw));\n",
+            NETBSD_CRTBEGIN.replace(".quad", word)
+        );
         let obj = tc.compile_obj(&target.triple, &src, work, "crtbeginS")?;
         fs::copy(obj, out.join("crtbeginS.o"))?;
         let end = ".section .eh_frame,\"a\",%progbits\n.balign 4\n.long 0\n.section .note.GNU-stack,\"\",%progbits\n";
@@ -798,6 +801,50 @@ _start:
     movq %rdx, %rdi
     movq %rbx, %rsi
     jmp ___start
+.size _start, . - _start
+"#
+        }
+        // lib/csu/arch/aarch64/crt0.S: cleanup in x0, ps_strings in x2.
+        (Bsd::NetBsd, "aarch64") => {
+            r#"
+.text
+.globl _start
+.type _start, %function
+_start:
+    mov x1, x2
+    b ___start
+.size _start, . - _start
+"#
+        }
+        // lib/csu/arch/i386/crt0.S: cleanup in %edx, ps_strings in %ebx.
+        // Realign the stack for the Rust ___start.
+        (Bsd::NetBsd, "i686" | "i586") => {
+            r#"
+.att_syntax prefix
+.text
+.globl _start
+.type _start, @function
+_start:
+    andl $-16, %esp
+    subl $8, %esp
+    pushl %ebx
+    pushl %edx
+    calll ___start
+.size _start, . - _start
+"#
+        }
+        // lib/csu/arch/riscv/crt0.S: cleanup in a0, ps_strings in a1.
+        (Bsd::NetBsd, "riscv64gc") => {
+            r#"
+.text
+.globl _start
+.type _start, %function
+_start:
+.option push
+.option norelax
+    lla gp, __global_pointer$
+.option pop
+    j ___start
 .size _start, . - _start
 "#
         }

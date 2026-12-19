@@ -31,6 +31,48 @@ fn cc(dir: &Path, args: &[&str]) {
 }
 
 #[test]
+fn arm_warns_only_when_overriding_immediate_binding() {
+    let triple = "armv7-unknown-linux-gnueabihf";
+    if Toolchain::detect()
+        .unwrap()
+        .check_target_installed(triple)
+        .is_err()
+        || clang::find(&Target::parse(triple).unwrap()).is_err()
+    {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("main.c"), "int main(void) { return 0; }").unwrap();
+    for (version, flags, warn) in [
+        ("2.17", "-Wl,-z,now", true),
+        ("2.22", "-Wl,-zlazy,-znow", true),
+        ("2.22", "-Wl,-znow,-z,lazy", false),
+        ("2.23", "-Wl,-z,now", false),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
+            .current_dir(dir.path())
+            .args([
+                "cc",
+                "--target",
+                &format!("{triple}.{version}"),
+                "main.c",
+                flags,
+                "-o",
+                "app",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stderr.contains("overriding `-z now` with `-z lazy`"),
+            warn,
+            "{version} {flags}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn language_applies_to_following_inputs_until_reset() {
     with_driver("language", |dir| {
         fs::write(
