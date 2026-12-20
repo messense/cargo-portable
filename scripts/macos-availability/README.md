@@ -15,7 +15,7 @@ determines the scope. Main before #69 has only three `lib*.tbd` files. For the
 git fetch origin refs/pull/69/head
 dir=.cache/macos-availability
 mkdir -p "$dir/stubs"
-git archive ceaa1bd33e7da250bcc9e9a3e8cea300d50727e8 crates/cross-sysroot/data |
+git archive FETCH_HEAD crates/cross-sysroot/data |
   tar -x -C "$dir/stubs" --strip-components=3
 uv run scripts/macos-availability/generate.py "$dir/stubs" "$dir/cache" "$dir/db.json.gz"
 python3 scripts/macos-availability/inspect_db.py "$dir/db.json.gz" \
@@ -51,8 +51,12 @@ provider as `-lncurses`. Frameworks and vendored C++ runtimes are out of scope.
 
 ## Validate locally without shipping runtime indexes
 
-Use gzip JSON indexes produced by `scan-macos-runtime.rs` from #57. Do not
-commit or distribute the indexes or the optional private observations file.
+Runtime validation requires `scan-macos-runtime.rs` from
+[PR #57](https://github.com/messense/cargo-portable/pull/57). That example
+must land separately. Until then, run it from a separate checkout of #57
+and set `indexes` to the directory containing its gzip JSON indexes. The
+inventory above works without the scanner. Do not commit or distribute the
+indexes or the optional private observations file.
 
 ```sh
 python3 scripts/macos-availability/inspect_db.py "$dir/db.json.gz" \
