@@ -479,9 +479,10 @@ LLVM major differs from the vendored sources' gets an error instead of a
 runtime.
 
 On `powerpc-unknown-linux-gnu`, rustup's runtime uses BSS-PLT calls that
-crash in a PIE linked with rust-lld's secure PLT. When the linker wrapper
-sees the installed runtime in a position-independent link, it builds the
-replacement on demand and passes `--remap-inputs` to rust-lld. The glob
+crash in a PIE linked with rust-lld's secure PLT. The replacement is built
+before cargo runs, since rustc reports anything the linker prints as a
+`linker_messages` warning. When the linker wrapper sees the installed runtime
+in a position-independent link, it passes `--remap-inputs` to rust-lld. The glob
 matches the hashed filename even when LTO copies it into a temporary
 directory. Checks and non-PIE executables keep the installed runtime.
 
