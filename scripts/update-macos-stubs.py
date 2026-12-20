@@ -30,6 +30,11 @@ SKIP_LIBS = {"libSystem", "libc++", "libc++abi"}
 # Imports the Open SDK does not list. It has no Objective-C classes; crates
 # and C code that reference them statically need these.
 EXTRA = {
+    # nokhwa's AVFoundation camera bindings.
+    "AVFoundation": {
+        "symbols": """AVCaptureExposureDurationCurrent AVCaptureExposureTargetBiasCurrent
+        AVCaptureISOCurrent AVMediaTypeMetadataObject""",
+    },
     "AppKit": {
         # AppKit re-exports CoreGraphics through ApplicationServices, so rfd
         # links CGShieldingWindowLevel with AppKit alone.

@@ -6,6 +6,9 @@ current-version: 1.0.0
 compatibility-version: 1.0.0
 exports:
   - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:         [ _AVCaptureExposureDurationCurrent, _AVCaptureExposureTargetBiasCurrent, _AVCaptureISOCurrent,
+                     _AVMediaTypeMetadataObject ]
+  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
     symbols:          [ _AVAssetChapterMetadataGroupsDidChangeNotification,
                      _AVAssetContainsFragmentsDidChangeNotification, _AVAssetDownloadTaskMediaSelectionKey,
                      _AVAssetDownloadTaskMediaSelectionPrefersMultichannelKey,
