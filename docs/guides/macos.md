@@ -55,6 +55,8 @@ The stubs come from the [osxcross Open SDK](https://github.com/tpoechtrager/osxc
 
 The stubs combine APIs through macOS 26.5. Framework stubs hide selected newer exports below their deployment floors, including `kIOMainPortDefault` and `SecTrustCopyCertificateChain` before 12.0 and Core Audio process taps before 14.2.
 
+`cpal` 0.18 strongly imports `AudioHardwareDestroyProcessTap` even for ordinary output streams. This can prevent `rodio` and default-feature `bevy` apps from linking with the built-in SDK below macOS 14.2. Target 14.2 or later (for example, `--target universal2-apple-darwin.14.2`), or disable audio if the app doesn't need it. Linking against a full SDK doesn't make process taps available on older systems.
+
 For system libraries, including `libSystem`, cargo-portable checks the final binary even without `--audit`. It rejects strong imports below their deployment floors. Weak references can still link on older targets. Check that the function is available before calling it. Setting `SDKROOT` bypasses both the framework filtering and the post-link check.
 
 For example, `mkfifoat` and `sqlite3_error_offset` have a floor of macOS 13.0. If `rusqlite` needs `sqlite3_error_offset`, target `universal2-apple-darwin.13.0` or enable `rusqlite/bundled` to keep an older minimum. A floor can reflect documented API support even when an older system exports the symbol: `freadlink` was exported in 12.3 but became public in 13.0.
