@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Query one build, or compare upstream predictions against private #57 indexes."""
+"""Query one build, or compare upstream predictions against private runtime indexes."""
 
 import argparse
 import csv

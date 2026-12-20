@@ -74,8 +74,8 @@ GATED = {
     "Security": {"SecTrustCopyCertificateChain": "12.0"},
 }
 
-# The component and source histories below nominate candidates. Check both sides
-# of each minor boundary on ARM and Intel; see scripts/macos-availability/README.md.
+# Cite the public baseline for each system library rule in macos-availability/floors.md.
+# A later observed export can raise that floor; an early export cannot lower it.
 for lib, since, names in [
     # macOSdb dyldCache versions and upstream APIs.
     ("libcurl", "12.0", "curl_easy_option_by_id curl_easy_option_by_name curl_easy_option_next curl_multi_poll curl_multi_wakeup"),
@@ -83,7 +83,7 @@ for lib, since, names in [
     ("libcurl", "13.2", "curl_ws_meta curl_ws_recv curl_ws_send"),
     ("libexpat", "11.6", "XML_SetBillionLaughsAttackProtectionActivationThreshold XML_SetBillionLaughsAttackProtectionMaximumAmplification"),
     ("libncurses", "14.0", "get_escdelay is_pad is_subwin tiparm use_tioctl wgetdelay"),
-    # The SDK says 12.1, but even Monterey 12.6.1 lacks this export.
+    # Even Monterey 12.6.1 lacks this export.
     ("libpcap", "13.0", "pcap_init"),
     ("libsqlite3", "12.0", "sqlite3_txn_state"),
     ("libsqlite3", "12.3", "sqlite3_autovacuum_pages sqlite3_changes64 sqlite3_total_changes64"),

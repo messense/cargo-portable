@@ -1,23 +1,18 @@
-# macOS system library availability prototype
+# macOS system library availability
 
-This experiment compares **stub declarations**, **upstream API history** and
-**observed exports** without changing the linker or `cargo portable audit`.
-An upstream omission is a candidate for a warning. An upstream declaration
-cannot establish that Apple enabled the feature in the shipping library.
+See [public sources for the deployment floors](floors.md) for the evidence
+behind the system library rules in [the stub generator](../update-macos-stubs.py).
+The research tools here compare stub declarations, upstream API history and
+optional private observations. They do not generate rules or run during builds.
 
-## Reproduce the #69 inventory
+## Reproduce the public inventory
 
-Run from the repository root with `uv` and Python 3.11+. The input directory
-determines the scope. Main before #69 has only three `lib*.tbd` files. For the
-23-provider experiment use #69's stubs, including Zig's `libSystem`:
+Run from the repository root with `uv` and Python 3.11+. Use the checked-out
+stubs for all 23 providers, including Zig's `libSystem`:
 
 ```sh
-git fetch origin refs/pull/69/head
-dir=.cache/macos-availability
-mkdir -p "$dir/stubs"
-git archive FETCH_HEAD crates/cross-sysroot/data |
-  tar -x -C "$dir/stubs" --strip-components=3
-uv run scripts/macos-availability/generate.py "$dir/stubs" "$dir/cache" "$dir/db.json.gz"
+dir=target/macos-availability
+uv run scripts/macos-availability/generate.py crates/cross-sysroot/data "$dir/cache" "$dir/db.json.gz"
 python3 scripts/macos-availability/inspect_db.py "$dir/db.json.gz" \
   --lookup 21A559 arm64 /usr/lib/libsqlite3.dylib _sqlite3_error_offset
 ```
@@ -51,12 +46,20 @@ provider as `-lncurses`. Frameworks and vendored C++ runtimes are out of scope.
 
 ## Validate locally without shipping runtime indexes
 
-Runtime validation requires `scan-macos-runtime.rs` from
-[PR #57](https://github.com/messense/cargo-portable/pull/57). That example
-must land separately. Until then, run it from a separate checkout of #57
-and set `indexes` to the directory containing its gzip JSON indexes. The
-inventory above works without the scanner. Do not commit or distribute the
-indexes or the optional private observations file.
+Runtime checks are optional. Run scans only on a Mac you own, either natively
+or in a macOS VM on that Mac, subject to the applicable license terms. Keep
+Apple images, extracted data, indexes and observation files local. Do not
+commit or distribute them, including reversible encodings of export lists.
+
+Make the indexes with `scan-macos-runtime`, one per cache architecture. See
+[Checking macOS stubs against real systems](../../crates/cross-sysroot/README.md#maintaining-data-and-header-packs)
+for the commands, then set `indexes` to the directory that holds them. Each
+gzip JSON file describes one cache: `version`, `build`, `arch`, `aliases`
+(alias to install name) and `images` keyed by install name. Each image has
+`exports` (Mach-O names), `forwards` (name to `[install_name, symbol]`) and
+`reexports` (install names). The public inventory needs none of these files.
+`scripts/macos-runtime.py check` compares the same indexes with every stub
+entry instead of these research candidates.
 
 ```sh
 python3 scripts/macos-availability/inspect_db.py "$dir/db.json.gz" \
@@ -79,23 +82,28 @@ sample. Exports do not prove calling conventions or application behavior.
 
 ## Review a deployment floor
 
-Use the component and source histories to nominate a boundary. Before adding a
-system library rule to `GATED` in `scripts/update-macos-stubs.py`, compare the
-same install name and exact symbol in the last preceding minor release and
-the first release of the new minor. Check `arm64e` and `x86_64` separately,
-and `x86_64h` when present. Require a resolved absence before and a resolved
-export after. A missing image, a component version bump or a header declaration
-alone does not qualify. Keep ABI suffixes: `_wgetdelay$NCURSES60` and
-`_wgetdelay` have different histories.
+Start with public evidence for each system library entry in `GATED` or
+`LIBSYSTEM`. Record the source in [floors.md](floors.md). Prefer an explicit macOS availability date
+for the C API. Otherwise compare the exact declarations or export lists in
+the component versions Apple shipped. A version bump alone is insufficient.
+
+Use runtime evidence only to **raise** a public baseline, never to lower it
+or create a rule on its own. For a later export boundary, require a resolved
+absence before and presence after it for the exact install name and symbol.
+Check `arm64e` and `x86_64` separately, and `x86_64h` when present. A missing
+image is unknown. Keep ABI suffixes: `_wgetdelay$NCURSES60` and `_wgetdelay`
+have different histories. An early export does not establish API support.
 
 Use the `OS` image from the Apple UniversalMac restore archive on Big Sur and
 Monterey, and `Cryptex1,SystemOS` for Ventura and Sonoma shared caches. Verify
-the archive checksum and `BuildManifest.plist` build number before scanning.
+the archive checksum and `BuildManifest.plist` build number, mount the image
+read-only on your Mac and pass its mount point and main cache file to
+`scan-macos-runtime`.
 For each index, `inspect_db.resolve(index, install_name, symbol)` follows
 forwarded symbols and re-exports. Compare the result with the rule on every
 sample, including later releases, and investigate any reversals.
 
-The 63 system library rules matched all 35 cache samples across 14 builds.
+The 63 rules outside `libSystem` matched all 35 cache samples across 14 builds.
 These are the boundary pairs; the other controls were 11.0.1 (20B29), 12.1
 (21C52), and 12.6 (21G115).
 
@@ -108,17 +116,15 @@ These are the boundary pairs; the other controls were 11.0.1 (20B29), 12.1
 | 13.2 | 13.1 (22C65) | 13.2 (22D49) | 3 |
 | 14.0 | 13.6 (22G120) | 14.0 (23A344) | 13 |
 
-The 12.0 rule hides symbols on Big Sur. The first public Monterey restore
+The 12.0 rules reject strong imports on Big Sur. The first public Monterey restore
 image was 12.0.1. The [factory-only 12.0 build](https://api.appledb.dev/ios/macOS;21A344.json)
 was not tested, so the minor boundary does not establish patch-level support
 on those Macs. Raising the floor to 12.0.1 would also reject ordinary 12.0
 deployment targets without evidence that the factory build lacked the symbols.
 
-Xcode 27.3 marks `pcap_init` available in 12.1, but `libpcap.A.dylib` lacks
-that export on 12.1, 12.2.1, 12.3, 12.6 and 12.6.1 on all three sampled
-architectures. Keep the 13.0 floor. Conversely, an early export does not
-override a later documented API introduction: Core Audio process taps retain
-their SDK floor of 14.2. The four framework rules are separate from the table.
+`libpcap.A.dylib` lacks `pcap_init` on 12.1, 12.2.1, 12.3, 12.6 and 12.6.1
+on all three sampled architectures. Keep the 13.0 floor. The four framework
+rules, including the 14.2 Core Audio process taps, are separate from this table.
 
 ## Check libSystem through its umbrella install name
 
@@ -138,16 +144,15 @@ Supply paired `arm64e` and `x86_64` indexes for one build per release.
 The summary also checks `x86_64h` when available. It separates names that
 disappear, differ across architectures or cannot be resolved. A first
 observation bounds an introduction only between the builds tested. For
-example, `_freadlink` is present in 12.3, but the public SDK marks it 13.0.
+example, `_freadlink` is present in 12.3, but [XNU's declaration](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/sys/unistd.h#L192) marks it 13.0.
 Keep export availability distinct from documented API support.
 
-The `LIBSYSTEM` rules in `scripts/update-macos-stubs.py` cover 64 names
-with matching availability annotations for both architectures in Xcode 27.3.
+The `LIBSYSTEM` rules cover 64 names across both architectures.
 The runtime comparison used 67 caches across 27 builds from 11.0.1 to 14.4.
 Use the later of the documented introduction and observed availability.
 The same 12.0 factory-build caveat applies here.
 
-| SDK floor | Last control before the floor | First sample at or above it | Rules |
+| Floor | Last control before the floor | First sample at or above it | Rules |
 | --- | --- | --- | ---: |
 | 11.3 | 11.2 (20D64) | 11.3 (20E232) | 1 |
 | 11.4 | 11.3 (20E232) | 11.4 (20F71) | 1 |
