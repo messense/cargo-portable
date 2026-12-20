@@ -55,6 +55,82 @@ cache directory plus `cargo-portable`.
 - **Refreshing macOS stubs:** run `scripts/update-macos-stubs.py` to regenerate
   the stubs from pinned Rust bindings and curated imports. The script checks
   each crate's attribution and MIT terms against `data/LICENSES`.
+- **Checking macOS stubs against real systems:** a declaration in a stub
+  doesn't prove that a macOS release exports the symbol. Two local checks
+  compare every stub entry, including those in `data/macos-additions.json`,
+  with a specific build. Pass `--stubs DIR` to check another set of `.tbd`
+  files. Run them only on Macs you own or control, or in virtual machines on
+  such a Mac, as the macOS license allows for software development and
+  testing. Keep the indexes, profiles and reports local: they describe
+  Apple's binaries and must not be committed or packaged.
+
+  To index the exports of an installed system, run the scanner on each main
+  cache file with the version and build from `sw_vers`. macOS 27 keeps the
+  `x86_64` cache in the Rosetta cryptex:
+
+  ```sh
+  version=$(sw_vers -productVersion) build=$(sw_vers -buildVersion)
+  cryptexes=/System/Volumes/Preboot/Cryptexes
+  find "$cryptexes/OS" "$cryptexes/Rosetta" -maxdepth 4 -name 'dyld_shared_cache_*' ! -name '*.*' 2>/dev/null |
+    while read -r cache; do
+      cargo run --locked --release -p cross-sysroot --example scan-macos-runtime -- \
+        / "$cache" "$version" "$build" > "runtime-${cache##*_cache_}.json.gz" || exit 1
+    done
+  python3 -I scripts/macos-runtime.py check runtime-arm64e.json.gz runtime.csv
+  ```
+
+  The same scanner reads a read-only mounted system volume: pass its mount
+  point as the first argument and its main cache file, with any subcaches
+  beside it. Use the OS volume as the root even when the cache lives on a
+  separate cryptex. The check follows aliases, re-exported libraries and
+  forwarded symbols. It reports `unknown` when an image or a re-exported
+  dependency is missing from the index. A class needs both its class and
+  metaclass symbols.
+
+  To ask the dynamic loader directly, build the Universal2 probe and a plan:
+
+  ```sh
+  cargo portable build --locked --release -p cross-sysroot \
+    --example observe-macos-runtime --target universal2-apple-darwin.11.0
+  cp target/universal2-apple-darwin/release/examples/observe-macos-runtime probe
+  python3 -I scripts/macos-runtime.py plan plan.gz
+  ```
+
+  On a Mac, run `codesign --force --sign - probe`, then run each slice on the
+  test Mac (only `x86_64` on Intel; Apple silicon needs Rosetta for it):
+
+  ```sh
+  for arch in arm64 x86_64; do
+    arch -$arch ./probe plan.gz "$arch.observed.gz" || exit 1
+  done
+  ```
+
+  The probe opens each install name with `dlopen` and `RTLD_FIRST` and calls
+  `dlsym` without calling the result. Loading a framework can run its
+  initializers. A profile records `+` (resolved), `-` (missing) or `?` (load
+  failed) per entry, plus the OS version, build, architecture, Rosetta status
+  and a hash of the plan. Pass it to `check --observations` with the index of
+  the same build and architecture (`arm64e` for `arm64`); the check rejects a
+  profile collected from different stubs. `dlsym` returns null for a few
+  exports, such as `_pthread_jit_write_with_callback_np` and the zero-valued
+  `__objc_empty_vtable`, so prefer the index when the two disagree. Neither
+  establishes public API support or availability on other builds.
+
+  On an Apple silicon Mac with [Tart](https://github.com/cirruslabs/tart),
+  `scripts/macos-runtime.py create 12` installs the pinned Monterey 12.0.1
+  (21A559) restore image from Apple and opens Setup Assistant; `13` and `14`
+  select Ventura 13.0 and Sonoma 14.0. Finish setup without upgrading, install
+  Rosetta, enable Remote Login, authorize the host's SSH key and accept the
+  guest's host key once under the alias `macos-<build>`. Then stop the guest.
+  `collect` boots prepared guests one at a time, runs both slices over SSH,
+  validates the profiles and writes `OUTPUT/<release>/<arch>.observed.gz`:
+
+  ```sh
+  python3 -I scripts/macos-runtime.py collect profiles ./probe probeuser 12 13 14
+  ```
+
+  Run `cargo test -p cross-sysroot --examples` and
+  `python3 -I scripts/test-macos-runtime.py` after changing these tools.
 - **Refreshing vendored `abilists` and `libSystem.tbd`:** run
   `scripts/update-data.sh <zig version>`, which copies `abilists` (glibc,
   FreeBSD, NetBSD, OpenBSD) and `libSystem.tbd` / `SDKSettings.json` from a
