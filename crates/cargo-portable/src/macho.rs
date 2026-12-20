@@ -129,6 +129,14 @@ impl Audit {
     }
 }
 
+pub(crate) fn hint_triple(target: &Target) -> &str {
+    if std::env::var_os("CARGO_PORTABLE_UNIVERSAL2").is_some() {
+        UNIVERSAL2
+    } else {
+        &target.triple
+    }
+}
+
 // ld64 links one architecture at a time. Read only the load commands and
 // symbol data, not potentially large code and debug sections.
 pub(crate) fn check_link(file: std::fs::File, target: &Target) -> Result<()> {
@@ -160,7 +168,7 @@ pub(crate) fn check_link(file: std::fs::File, target: &Target) -> Result<()> {
         bail!(
             "{}: strong import {symbol} from {provider} has a deployment floor of macOS {since}, newer than {min}. Use `--target {}.{since}` or avoid the strong import.",
             slice.arch,
-            target.triple
+            hint_triple(target)
         );
     }
     Ok(())

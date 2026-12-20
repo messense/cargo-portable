@@ -1225,7 +1225,7 @@ fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
             {
                 eprintln!(
                     "cargo-portable: note: the default macOS SDK provides {symbol} starting at macOS {since}. Use `--target {}.{since}` or avoid the system import, for example by bundling the dependency.",
-                    config.target.triple
+                    crate::macho::hint_triple(&config.target)
                 );
             } else if config
                 .sysroot

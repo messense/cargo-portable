@@ -1868,6 +1868,12 @@ fn run_cargo(args: CargoArgs, config: &config::Config) -> Result<ExitCode> {
     let merge = universal && matches!(cmd, "build" | "b");
     let mut c = Command::new(cargo());
     c.arg(cmd);
+    // The per-slice linker wrappers need the original target for retry hints.
+    if universal {
+        c.env("CARGO_PORTABLE_UNIVERSAL2", "1");
+    } else {
+        c.env_remove("CARGO_PORTABLE_UNIVERSAL2");
+    }
     if merge || build.audit {
         let option = if build.audit { "--audit" } else { UNIVERSAL2 };
         capture_artifacts(&mut c, user_message_format.as_deref(), option)?;
