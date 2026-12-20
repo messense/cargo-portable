@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.2
+
+- Pass the cached profile runtime directory to `rustc` with `-L all=` instead of
+  `-L crate=` in builds and `cargo portable env`. Crates that depend on another
+  instrumented crate now resolve `profiler_builtins` transitively instead of
+  failing with `E0463`.
+- Fix startup crashes in position-independent `powerpc-unknown-linux-gnu`
+  binaries built with `-C profile-generate` or `-C instrument-coverage`. When
+  the linker wrapper sees rustup's BSS-PLT `profiler_builtins` archive in a
+  position-independent link, it builds the Clang-compiled secure-PLT runtime on
+  demand and remaps the input with `--remap-inputs`. Checks, non-PIE links, and
+  user linker flags stay unchanged.
+
 ## 0.8.1
 
 - Add 10 tier-3 BSD targets on nightly with `rust-src` via source-built `std`:
