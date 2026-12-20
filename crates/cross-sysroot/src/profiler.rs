@@ -84,6 +84,12 @@ pub fn prepare(tc: &Toolchain, rust_sysroot: &Path, target: &Target) -> Result<O
     {
         return Ok(None);
     }
+    cached(tc, target).map(Some)
+}
+
+/// Build the runtime even when rustc has a crate whose native objects need
+/// replacing at link time. Return the directory containing the rlib.
+pub fn cached(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
     let vv = toolchain::output(Command::new(&tc.rustc).arg("-vV"))?;
     let llvm = vv
         .lines()
@@ -104,7 +110,6 @@ pub fn prepare(tc: &Toolchain, rust_sysroot: &Path, target: &Target) -> Result<O
         build(tc, target, out)
     })
     .with_context(|| format!("building profiler_builtins for {target}"))
-    .map(Some)
 }
 
 fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {

@@ -93,11 +93,13 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
 The linker must be on `PATH`, or given as an explicit path (`-fuse-ld=/path/to/mold`). Clang's `--ld-path=/path/to/mold` also works and takes precedence over `-fuse-ld=`.
 
-`mold` works on every Linux target. `wild` works on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64`. Other targets fall back to `rust-lld` and print a note. Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
+`mold` works on Linux targets except when replacing the PowerPC profile runtime [below](#profile-guided-optimization). `wild` works on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64`. Other targets fall back to `rust-lld` and print a note. Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
 
 ## Profile-guided optimization
 
 `-C profile-generate` and `-C instrument-coverage` link LLVM's profile runtime, the `profiler_builtins` crate. rustup's standard library lacks it on many targets, among them `i686-unknown-linux-musl`, `armv5te-unknown-linux-gnueabi`, `thumbv7neon-unknown-linux-gnueabihf`, the soft-float ARM and `armv7-unknown-linux-musleabihf` targets, `i686-unknown-freebsd`, `x86_64-unknown-netbsd`, illumos and Solaris, so rustc fails with `can't find crate for profiler_builtins`. When the target's rustflags ask for either option and its standard library has no runtime, `cargo-portable` builds one with Clang and the selected `rustc`, caches it, and points rustc at it with `-L all=`. rustup's installation stays unchanged.
+
+On `powerpc-unknown-linux-gnu`, rustup ships a profile runtime that can crash position-independent executables at startup. For position-independent links with profile generation or coverage, `cargo-portable` uses `rust-lld` to replace that archive with the Clang-built runtime. Checks and non-PIE executables keep rustup's runtime.
 
 ```sh
 RUSTFLAGS="-C profile-generate=/tmp/pgo" cargo portable build --release --target armv7-unknown-linux-musleabihf

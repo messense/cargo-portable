@@ -888,6 +888,14 @@ fn link<'a>(
         libstdcxx: config.libstdcxx.as_ref().map(|lib| lib.archive.as_path()),
     };
     let mut lld_args = link::lld_args(&env, args)?;
+    if let Some(name) = link::powerpc_profiler(&config.target, args)
+        && rust_libdir.join(name).is_file()
+    {
+        let tc = Toolchain::with_rustc(config.rust_sysroot.join("bin/rustc"))?;
+        let archive =
+            cross_sysroot::profiler::cached(&tc, &config.target)?.join("libprofiler_builtins.rlib");
+        lld_args.push(format!("--remap-inputs=*{name}={}", archive.display()));
+    }
     // rust-mingw ships only the import libraries Rust's standard library
     // needs; generate the others the link names from mingw-w64's definitions.
     if config.target.libc == Libc::Mingw {
@@ -1143,6 +1151,17 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn preserves_user_profile_remaps() {
+        let target = Target::parse("x86_64-unknown-linux-gnu").unwrap();
+        let flags = s(&[
+            "--remap-inputs=*libprofiler_builtins-1234.rlib=/custom/libprofiler_builtins.rlib",
+        ]);
+        let mut args = flags.clone();
+        normalize(&target, &mut args, false, &mut None).unwrap();
+        assert_eq!(args, flags);
     }
 
     #[test]

@@ -478,6 +478,13 @@ profile layout must match the counters rustc's LLVM emits, so a rustc whose
 LLVM major differs from the vendored sources' gets an error instead of a
 runtime.
 
+On `powerpc-unknown-linux-gnu`, rustup's runtime uses BSS-PLT calls that
+crash in a PIE linked with rust-lld's secure PLT. When the linker wrapper
+sees the installed runtime in a position-independent link, it builds the
+replacement on demand and passes `--remap-inputs` to rust-lld. The glob
+matches the hashed filename even when LTO copies it into a temporary
+directory. Checks and non-PIE executables keep the installed runtime.
+
 ## Header pack, libc++, and caching
 
 [`scripts/build-header-pack.py`](scripts/build-header-pack.py) builds split

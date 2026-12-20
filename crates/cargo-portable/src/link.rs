@@ -213,6 +213,34 @@ pub enum Linker<'a> {
     Wild(&'a str, &'static str),
 }
 
+/// rustup's 32-bit PowerPC runtime uses BSS-PLT calls. The secure PLT stubs
+/// in position-independent links then load the wrong address before main (#71).
+pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Option<&'a str> {
+    if target.triple != "powerpc-unknown-linux-gnu" || is_relocatable(args) {
+        return None;
+    }
+    let pic = args
+        .iter()
+        .rev()
+        .find_map(|arg| match arg.strip_prefix("-Wl,").unwrap_or(arg) {
+            "-pie" | "--pie" | "-static-pie" | "-shared" => Some(true),
+            "-no-pie" | "--no-pie" | "-static" => Some(false),
+            _ => None,
+        });
+    if pic == Some(false) {
+        return None;
+    }
+    // rustc copies the archive to a temporary directory for LTO, keeping
+    // the hashed filename. Our own runtime has no hash.
+    args.iter().find_map(|arg| {
+        if arg.starts_with('-') {
+            return None;
+        }
+        let name = Path::new(arg).file_name()?.to_str()?;
+        (name.starts_with("libprofiler_builtins-") && name.ends_with(".rlib")).then_some(name)
+    })
+}
+
 /// The linker a link uses, and a note when the link asked for one it cannot
 /// use. As with gcc and clang, the last `-fuse-ld=` wins, so a user's
 /// `-Clink-arg=-fuse-ld=mold` overrides the `-fuse-ld=lld` rustc passes.
@@ -243,6 +271,9 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
     match name {
         "lld" | "rust-lld" | "lld-link" => (Linker::RustLld, None),
         "mold" | "wild" if !linux => fallback(format!("{name} is used only for Linux targets")),
+        "mold" if powerpc_profiler(target, args).is_some() => {
+            fallback("the PowerPC profile runtime requires --remap-inputs".into())
+        }
         "mold" => (Linker::Mold(requested), None),
         "wild" => {
             let emulation = match target.arch() {
@@ -1439,8 +1470,23 @@ mod tests {
             pick("riscv64gc-unknown-linux-gnu", &["-fuse-ld=wild"]),
             (r#"Wild("wild", "elf64lriscv")"#.into(), false)
         );
-        // wild links powerpc64le binaries that crash, and rejects armv7.
         let unsupported = ("RustLld".to_string(), true);
+        let runtime = "/tmp/rustcLTO/libprofiler_builtins-1234.rlib";
+        assert_eq!(
+            pick(
+                "powerpc-unknown-linux-gnu",
+                &["-fuse-ld=mold", "-pie", runtime]
+            ),
+            unsupported
+        );
+        assert_eq!(
+            pick(
+                "powerpc-unknown-linux-gnu",
+                &["-fuse-ld=mold", "-no-pie", runtime]
+            ),
+            (r#"Mold("mold")"#.into(), false)
+        );
+        // wild links powerpc64le binaries that crash, and rejects armv7.
         assert_eq!(
             pick("powerpc64le-unknown-linux-gnu", &["-fuse-ld=wild"]),
             unsupported

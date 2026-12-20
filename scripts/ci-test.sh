@@ -7,7 +7,7 @@
 #        scripts/ci-test.sh build-msvc <out dir>   build Windows fixtures with the MSVC SDK
 #        scripts/ci-test.sh build-corpus <out dir> build the real-world -sys crate corpus
 #        scripts/ci-test.sh pgo <out dir>          profile-guided builds where rustup's std has
-#                                                  no profiler runtime; keeps the instrumented
+#                                                  no usable profiler runtime; keeps the instrumented
 #                                                  binaries this host cannot run in <out dir>
 #        scripts/ci-test.sh run <dir>...            run each binary this host can run
 #
@@ -77,8 +77,9 @@ BINDGEN_TARGETS=(
     x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17
     aarch64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-apple-darwin
 )
-# Targets whose rustup std lacks profiler_builtins.
+# Targets whose rustup std lacks profiler_builtins or ships an incompatible one.
 PGO_TARGETS=(
+    powerpc-unknown-linux-gnu.2.17
     i686-unknown-linux-musl i586-unknown-linux-gnu armv5te-unknown-linux-gnueabi
     armv7-unknown-linux-gnueabi thumbv7neon-unknown-linux-gnueabihf arm-unknown-linux-musleabi
     armv7-unknown-linux-musleabihf x86_64-unknown-linux-gnux32
@@ -782,6 +783,16 @@ pgo_flags() (
     RUSTFLAGS=-Cinstrument-coverage=yes cargo portable rustc --target "$arm" -- -Cinstrument-coverage=no
     cargo portable rustc --target "$arm" -- -C instrument-coverage
     readelf -SW "$CARGO_TARGET_DIR/$arm/debug/hello" | grep -F __llvm_covmap
+
+    # LTO moves the runtime into a temporary directory. The remap must still
+    # match it, without replacing the other target's runtime (#71).
+    local ppc=powerpc-unknown-linux-gnu
+    RUSTFLAGS='-Cinstrument-coverage -Clto=thin -Cembed-bitcode=yes' cargo portable build \
+        --release --target "$ppc.2.17" --target x86_64-unknown-linux-gnu
+    readelf -h "$CARGO_TARGET_DIR/$ppc/release/hello" | grep -E 'Type: +DYN'
+    LLVM_PROFILE_FILE="$1/ppc.profraw" qemu-ppc -L /usr/powerpc-linux-gnu "$CARGO_TARGET_DIR/$ppc/release/hello"
+    LLVM_PROFILE_FILE="$1/host.profraw" "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/hello"
+    [[ -s $1/ppc.profraw && -s $1/host.profraw ]]
 )
 
 # pgo <out dir>: build the hello fixture instrumented, run it, merge its
@@ -800,7 +811,8 @@ pgo() {
     rm -rf "$work"
     for t in "${PGO_TARGETS[@]}"; do
         triple=${t%%.*}
-        if compgen -G "$(rustc --print target-libdir --target "$triple")/libprofiler_builtins-*" >/dev/null; then
+        if [[ $triple != powerpc-unknown-linux-gnu ]] &&
+            compgen -G "$(rustc --print target-libdir --target "$triple")/libprofiler_builtins-*" >/dev/null; then
             fail "pgo $t" "rustup's std has a profiler runtime; drop the target from PGO_TARGETS"
             continue
         fi

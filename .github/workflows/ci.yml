@@ -276,7 +276,7 @@ jobs:
           path: target/release/cargo-portable
           if-no-files-found: error
 
-  # Profile-guided builds for targets whose rustup std has no profiler
+  # Profile-guided builds for targets whose rustup std has no usable profiler
   # runtime. The Linux binaries run under qemu-user here and run-bsd runs the
   # others.
   pgo:
@@ -293,7 +293,7 @@ jobs:
           targets: >-
             i686-unknown-linux-musl, i586-unknown-linux-gnu, armv5te-unknown-linux-gnueabi,
             armv7-unknown-linux-gnueabi, thumbv7neon-unknown-linux-gnueabihf, arm-unknown-linux-musleabi,
-            armv7-unknown-linux-musleabihf, x86_64-unknown-linux-gnux32,
+            armv7-unknown-linux-musleabihf, x86_64-unknown-linux-gnux32, powerpc-unknown-linux-gnu,
             i686-unknown-freebsd, x86_64-unknown-netbsd, x86_64-unknown-illumos, x86_64-pc-solaris
       - uses: swatinem/rust-cache@v2
         with:
@@ -303,7 +303,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            qemu-user libc6-{armhf,armel,i386}-cross libgcc-s1-{armhf,armel,i386}-cross
+            qemu-user libc6-{armhf,armel,i386,powerpc}-cross libgcc-s1-{armhf,armel,i386,powerpc}-cross
       - uses: actions/download-artifact@v8
         with:
           name: header-pack
