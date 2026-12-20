@@ -53,7 +53,13 @@ Build scripts that look for these libraries, such as `libz-sys`, link the system
 
 The stubs come from the [osxcross Open SDK](https://github.com/tpoechtrager/osxcross-open-sdk), which builds them from Apple's open source releases and public documentation. They list the C functions and global data of each framework and a few common Objective-C classes. They allow crates such as `ctrlc`, `notify`, `rustls-native-certs`, `sysinfo`, `cpal`, `font-kit`, `rfd`, and `objc2` bindings to link without Xcode. macOS provides the implementations at runtime.
 
-The stubs list APIs from every macOS release up to 26.5, so a program can link a function that its deployment target lacks and fail at launch. The deployment target hides a few such APIs that common crates reference: `kIOMainPortDefault` and `SecTrustCopyCertificateChain` require macOS 12.0, and Core Audio process taps require macOS 14.2.
+The stubs combine APIs through macOS 26.5. Framework stubs hide selected newer exports below their deployment floors, including `kIOMainPortDefault` and `SecTrustCopyCertificateChain` before 12.0 and Core Audio process taps before 14.2.
+
+For system libraries, including `libSystem`, cargo-portable checks the final binary even without `--audit`. It rejects strong imports below their deployment floors. Weak references can still link on older targets. Check that the function is available before calling it. Setting `SDKROOT` bypasses both the framework filtering and the post-link check.
+
+For example, `mkfifoat` and `sqlite3_error_offset` have a floor of macOS 13.0. If `rusqlite` needs `sqlite3_error_offset`, target `universal2-apple-darwin.13.0` or enable `rusqlite/bundled` to keep an older minimum. A floor can reflect documented API support even when an older system exports the symbol: `freadlink` was exported in 12.3 but became public in 13.0.
+
+The list is partial. An unlisted API may still fail at runtime. [Audit](auditing.md) warns about the same rules on existing binaries, including those linked with a full SDK.
 
 For Intel targets below macOS 11.0, the built-in linker weakly loads `UniformTypeIdentifiers` when a dependency such as `rfd` requests the framework without importing symbols. This lets the app launch when the framework is absent. Guard dynamic uses of `UTType` at runtime, including filtered save dialogs that rely on it. For direct imports or unguarded use, build with `--target x86_64-apple-darwin.11.0` or later.
 

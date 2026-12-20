@@ -6,10 +6,10 @@ import fnmatch
 import hashlib
 import io
 import json
-from pathlib import Path
 import re
 import tarfile
 import urllib.request
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "crates/cross-sysroot/data"
@@ -61,12 +61,82 @@ EXTRA = {
     "libobjc": {"symbols": "objc_retainAutoreleaseReturnValue"},
 }
 
-# Exports newer than the default deployment targets. lib.rs adds them back,
-# from macos-additions.json, only when the minimum is at least this version.
+# Framework exports are filtered in the SDK. Keep system library declarations
+# intact for weak references and check their final imports after linking.
 GATED = {
     "CoreAudio": {"AudioHardwareCreateProcessTap": "14.2", "AudioHardwareDestroyProcessTap": "14.2"},
     "IOKit": {"kIOMainPortDefault": "12.0"},
     "Security": {"SecTrustCopyCertificateChain": "12.0"},
+}
+
+# The component and source histories below nominate candidates. Check both sides
+# of each minor boundary on ARM and Intel; see scripts/macos-availability/README.md.
+for lib, since, names in [
+    # macOSdb dyldCache versions and upstream APIs.
+    ("libcurl", "12.0", "curl_easy_option_by_id curl_easy_option_by_name curl_easy_option_next curl_multi_poll curl_multi_wakeup"),
+    ("libcurl", "13.0", "curl_easy_header curl_easy_nextheader curl_url_strerror"),
+    ("libcurl", "13.2", "curl_ws_meta curl_ws_recv curl_ws_send"),
+    ("libexpat", "11.6", "XML_SetBillionLaughsAttackProtectionActivationThreshold XML_SetBillionLaughsAttackProtectionMaximumAmplification"),
+    ("libncurses", "14.0", "get_escdelay is_pad is_subwin tiparm use_tioctl wgetdelay"),
+    # The SDK says 12.1, but even Monterey 12.6.1 lacks this export.
+    ("libpcap", "13.0", "pcap_init"),
+    ("libsqlite3", "12.0", "sqlite3_txn_state"),
+    ("libsqlite3", "12.3", "sqlite3_autovacuum_pages sqlite3_changes64 sqlite3_total_changes64"),
+    ("libsqlite3", "13.0", """sqlite3_db_name sqlite3_error_offset sqlite3_vtab_distinct sqlite3_vtab_in
+                            sqlite3_vtab_in_first sqlite3_vtab_in_next sqlite3_vtab_rhs_value"""),
+    ("libxml2", "13.0", "xmlHashDefaultDeallocator xmlPopOutputCallbacks"),
+    # Apple distribution-macOS release.json and the corresponding headers or .exp lists.
+    ("libarchive", "12.0", """archive_entry_digest archive_entry_set_symlink_type archive_entry_symlink_type
+        archive_libzstd_version archive_match_set_inclusion_recursion archive_read_support_filter_by_code
+        archive_read_support_filter_zstd archive_read_support_format_rar5 archive_write_add_filter_zstd
+        archive_write_open2"""),
+    ("libarchive", "13.0", "archive_write_set_format_cpio_bin archive_write_set_format_cpio_odc archive_write_set_format_cpio_pwb"),
+    ("libffi", "12.3", "ffi_tramp_alloc ffi_tramp_free ffi_tramp_get_addr ffi_tramp_is_supported ffi_tramp_set_parms"),
+    ("libform", "14.0", "form_driver_w"),
+    ("libiconv", "14.0", "__iconv __iconv_free_list __iconv_get_list iconv_open_into"),
+    ("libobjc", "13.0", "objc_enumerateClasses"),
+    ("libxslt", "13.0", "xsltCompMatchClearCache xsltDecimalFormatGetByQName xsltFlagRVTs xsltParseStylesheetUser"),
+    ("libz", "14.0", "crc32_combine_gen crc32_combine_op"),
+]:
+    GATED.setdefault(lib, {}).update(dict.fromkeys(names.split(), since))
+
+
+# Zig supplies libSystem and its aliases. Leave the declarations intact for
+# weak imports; check strong references in the linked Mach-O instead.
+LIBSYSTEM = {
+    "11.3": "mach_task_is_self",
+    "11.4": "pthread_jit_write_with_callback_np",
+    "12.0": """XPC_ACTIVITY_PREVENT_DEVICE_SLEEP _xpc_error_peer_code_signing_requirement
+        backtrace_async xpc_connection_copy_invalidation_reason
+        xpc_connection_set_peer_code_signing_requirement""",
+    "12.1": "pthread_jit_write_freeze_callbacks_np",
+    # freadlink was exported in 12.3, but the public API starts at 13.0.
+    "13.0": """DNSServiceAttributeCreate DNSServiceAttributeDeallocate
+        DNSServiceAttributeSetAAAAPolicy DNSServiceAttributeSetTimestamp
+        DNSServiceQueryRecordWithAttribute DNSServiceRegisterRecordWithAttribute
+        DNSServiceRegisterWithAttribute DNSServiceSendQueuedRequests
+        DNSServiceUpdateRecordWithAttribute _dyld_get_dlopen_image_header
+        freadlink kDNSServiceAttributeAAAAFallback mkfifoat mknodat
+        xpc_session_activate xpc_session_cancel xpc_session_copy_description
+        xpc_session_create_mach_service xpc_session_create_xpc_service
+        xpc_session_send_message xpc_session_send_message_with_reply_async
+        xpc_session_send_message_with_reply_sync xpc_session_set_cancel_handler
+        xpc_session_set_incoming_message_handler""",
+    "14.0": """malloc_type_aligned_alloc malloc_type_calloc malloc_type_free
+        malloc_type_malloc malloc_type_posix_memalign malloc_type_realloc malloc_type_valloc
+        malloc_type_zone_calloc malloc_type_zone_free malloc_type_zone_malloc
+        malloc_type_zone_memalign malloc_type_zone_realloc malloc_type_zone_valloc
+        xpc_listener_activate xpc_listener_cancel xpc_listener_copy_description
+        xpc_listener_create xpc_listener_reject_peer xpc_session_set_target_queue""",
+    "14.4": """dispatch_allow_send_signals os_sync_wait_on_address
+        os_sync_wait_on_address_with_deadline os_sync_wait_on_address_with_timeout
+        os_sync_wake_by_address_all os_sync_wake_by_address_any
+        xpc_connection_set_peer_entitlement_exists_requirement
+        xpc_connection_set_peer_entitlement_matches_value_requirement
+        xpc_connection_set_peer_lightweight_code_requirement
+        xpc_connection_set_peer_platform_identity_requirement
+        xpc_connection_set_peer_team_identity_requirement
+        xpc_listener_set_peer_code_signing_requirement xpc_session_set_peer_code_signing_requirement""",
 }
 
 
@@ -93,6 +163,11 @@ def exported_targets(text, item):
 def remove_gated(name, text):
     gated = {"_" + symbol for symbol in GATED.get(name, {})}
     found = set()
+    for symbol in gated:
+        if not {"arm64-macos", "x86_64-macos"} <= exported_targets(text, symbol):
+            raise SystemExit(f"{name}: expected a shared export for {symbol}")
+    if name.startswith("lib"):
+        return text
 
     def rewrite(match):
         items = [s.strip() for s in match.group(1).split(",")]
@@ -104,7 +179,7 @@ def remove_gated(name, text):
             raise SystemExit(f"{name}: removing {gated} empties a symbols list")
         return flow("symbols", kept).removeprefix("    ").rstrip("\n")
 
-    text = re.sub(r"symbols:\s*\[(.*?)\]", rewrite, text, flags=re.S)
+    text = re.sub(r"symbols:\s*\[(.*?)\]", rewrite, text, flags=re.DOTALL)
     if missing := gated - found:
         raise SystemExit(f"{name}: the Open SDK no longer lists {', '.join(sorted(missing))}")
     return text
@@ -112,7 +187,7 @@ def remove_gated(name, text):
 
 def add_exports(name, text):
     extra = EXTRA.get(name, {})
-    targets = re.search(r"^targets:\s*\[(.*?)\]", text, re.M).group(1).split(",")
+    targets = re.search(r"^targets:\s*\[(.*?)\]", text, re.MULTILINE).group(1).split(",")
     targets = [t.strip() for t in targets]
     blocks = [
         (targets, ["_" + s for s in extra.get("symbols", "").split()], extra.get("classes", "").split()),
@@ -170,7 +245,7 @@ aliases = {}
 for alias, target in links.items():
     if target and target.group(1) in stubs:
         name = target.group(1)
-        install = re.search(r"^install-name:\s*'(.*)'", stubs[name], re.M).group(1)
+        install = re.search(r"^install-name:\s*'(.*)'", stubs[name], re.MULTILINE).group(1)
         if alias not in (name, Path(install).stem):
             aliases[alias] = name
 
@@ -179,17 +254,26 @@ if " ".join(license_text.split()) not in " ".join((DATA / "LICENSES").read_text(
 if unknown := set(EXTRA) - set(stubs):
     raise SystemExit(f"EXTRA names stubs the Open SDK lacks: {', '.join(sorted(unknown))}")
 lib_rs = LIB_RS.read_text()
-embedded = re.search(r"= darwin_stubs!\[(.*?)\];", lib_rs, re.S)
+embedded = re.search(r"= darwin_stubs!\[(.*?)\];", lib_rs, re.DOTALL)
 embedded = set(re.findall(r'"([\w+]+)"', embedded.group(1)))
 if embedded != set(stubs):
     raise SystemExit(f"make DARWIN_STUBS in {LIB_RS} embed exactly: {', '.join(sorted(stubs))}")
-listed = re.search(r"DARWIN_LIB_ALIASES: .*? = &\[(.*?)\];", lib_rs, re.S)
+listed = re.search(r"DARWIN_LIB_ALIASES: .*? = &\[(.*?)\];", lib_rs, re.DOTALL)
 listed = dict(re.findall(r'\("([\w.+]+)", "([\w+]+)"\)', listed.group(1)))
 if listed != aliases:
     raise SystemExit(f"make DARWIN_LIB_ALIASES in {LIB_RS} exactly: {sorted(aliases.items())}")
 
+if missing := GATED.keys() - stubs.keys():
+    raise SystemExit(f"missing gated stubs: {sorted(missing)}")
+additions = {
+    "/usr/lib/libSystem.B.dylib": {
+        "_" + name: version for version, names in LIBSYSTEM.items() for name in names.split()
+    }
+}
 for name, text in sorted(stubs.items()):
     (DATA / f"{name}.tbd").write_bytes(add_exports(name, remove_gated(name, text)).encode())
+    if name in GATED:
+        install = re.search(r"^install-name:\s*'(.*)'", text, re.MULTILINE).group(1)
+        additions[install] = {"_" + s: v for s, v in GATED[name].items()}
     print(name)
-additions = {name: {"_" + s: v for s, v in symbols.items()} for name, symbols in GATED.items()}
 (DATA / "macos-additions.json").write_text(json.dumps(additions, indent=2, sort_keys=True) + "\n")

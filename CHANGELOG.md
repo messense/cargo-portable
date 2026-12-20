@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Check selected macOS system library imports after linking with the built-in
+  SDK. Reject strong imports above the deployment target, preserve weak
+  references, and warn about incompatible imports in `audit`.
+
 ## 0.8.2
 
 - Pass the cached profile runtime directory to `rustc` with `-L all=` instead of

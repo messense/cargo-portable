@@ -1,12 +1,167 @@
 {
-  "CoreAudio": {
+  "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio": {
     "_AudioHardwareCreateProcessTap": "14.2",
     "_AudioHardwareDestroyProcessTap": "14.2"
   },
-  "IOKit": {
+  "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit": {
     "_kIOMainPortDefault": "12.0"
   },
-  "Security": {
+  "/System/Library/Frameworks/Security.framework/Versions/A/Security": {
     "_SecTrustCopyCertificateChain": "12.0"
+  },
+  "/usr/lib/libSystem.B.dylib": {
+    "_DNSServiceAttributeCreate": "13.0",
+    "_DNSServiceAttributeDeallocate": "13.0",
+    "_DNSServiceAttributeSetAAAAPolicy": "13.0",
+    "_DNSServiceAttributeSetTimestamp": "13.0",
+    "_DNSServiceQueryRecordWithAttribute": "13.0",
+    "_DNSServiceRegisterRecordWithAttribute": "13.0",
+    "_DNSServiceRegisterWithAttribute": "13.0",
+    "_DNSServiceSendQueuedRequests": "13.0",
+    "_DNSServiceUpdateRecordWithAttribute": "13.0",
+    "_XPC_ACTIVITY_PREVENT_DEVICE_SLEEP": "12.0",
+    "__dyld_get_dlopen_image_header": "13.0",
+    "__xpc_error_peer_code_signing_requirement": "12.0",
+    "_backtrace_async": "12.0",
+    "_dispatch_allow_send_signals": "14.4",
+    "_freadlink": "13.0",
+    "_kDNSServiceAttributeAAAAFallback": "13.0",
+    "_mach_task_is_self": "11.3",
+    "_malloc_type_aligned_alloc": "14.0",
+    "_malloc_type_calloc": "14.0",
+    "_malloc_type_free": "14.0",
+    "_malloc_type_malloc": "14.0",
+    "_malloc_type_posix_memalign": "14.0",
+    "_malloc_type_realloc": "14.0",
+    "_malloc_type_valloc": "14.0",
+    "_malloc_type_zone_calloc": "14.0",
+    "_malloc_type_zone_free": "14.0",
+    "_malloc_type_zone_malloc": "14.0",
+    "_malloc_type_zone_memalign": "14.0",
+    "_malloc_type_zone_realloc": "14.0",
+    "_malloc_type_zone_valloc": "14.0",
+    "_mkfifoat": "13.0",
+    "_mknodat": "13.0",
+    "_os_sync_wait_on_address": "14.4",
+    "_os_sync_wait_on_address_with_deadline": "14.4",
+    "_os_sync_wait_on_address_with_timeout": "14.4",
+    "_os_sync_wake_by_address_all": "14.4",
+    "_os_sync_wake_by_address_any": "14.4",
+    "_pthread_jit_write_freeze_callbacks_np": "12.1",
+    "_pthread_jit_write_with_callback_np": "11.4",
+    "_xpc_connection_copy_invalidation_reason": "12.0",
+    "_xpc_connection_set_peer_code_signing_requirement": "12.0",
+    "_xpc_connection_set_peer_entitlement_exists_requirement": "14.4",
+    "_xpc_connection_set_peer_entitlement_matches_value_requirement": "14.4",
+    "_xpc_connection_set_peer_lightweight_code_requirement": "14.4",
+    "_xpc_connection_set_peer_platform_identity_requirement": "14.4",
+    "_xpc_connection_set_peer_team_identity_requirement": "14.4",
+    "_xpc_listener_activate": "14.0",
+    "_xpc_listener_cancel": "14.0",
+    "_xpc_listener_copy_description": "14.0",
+    "_xpc_listener_create": "14.0",
+    "_xpc_listener_reject_peer": "14.0",
+    "_xpc_listener_set_peer_code_signing_requirement": "14.4",
+    "_xpc_session_activate": "13.0",
+    "_xpc_session_cancel": "13.0",
+    "_xpc_session_copy_description": "13.0",
+    "_xpc_session_create_mach_service": "13.0",
+    "_xpc_session_create_xpc_service": "13.0",
+    "_xpc_session_send_message": "13.0",
+    "_xpc_session_send_message_with_reply_async": "13.0",
+    "_xpc_session_send_message_with_reply_sync": "13.0",
+    "_xpc_session_set_cancel_handler": "13.0",
+    "_xpc_session_set_incoming_message_handler": "13.0",
+    "_xpc_session_set_peer_code_signing_requirement": "14.4",
+    "_xpc_session_set_target_queue": "14.0"
+  },
+  "/usr/lib/libarchive.2.dylib": {
+    "_archive_entry_digest": "12.0",
+    "_archive_entry_set_symlink_type": "12.0",
+    "_archive_entry_symlink_type": "12.0",
+    "_archive_libzstd_version": "12.0",
+    "_archive_match_set_inclusion_recursion": "12.0",
+    "_archive_read_support_filter_by_code": "12.0",
+    "_archive_read_support_filter_zstd": "12.0",
+    "_archive_read_support_format_rar5": "12.0",
+    "_archive_write_add_filter_zstd": "12.0",
+    "_archive_write_open2": "12.0",
+    "_archive_write_set_format_cpio_bin": "13.0",
+    "_archive_write_set_format_cpio_odc": "13.0",
+    "_archive_write_set_format_cpio_pwb": "13.0"
+  },
+  "/usr/lib/libcurl.4.dylib": {
+    "_curl_easy_header": "13.0",
+    "_curl_easy_nextheader": "13.0",
+    "_curl_easy_option_by_id": "12.0",
+    "_curl_easy_option_by_name": "12.0",
+    "_curl_easy_option_next": "12.0",
+    "_curl_multi_poll": "12.0",
+    "_curl_multi_wakeup": "12.0",
+    "_curl_url_strerror": "13.0",
+    "_curl_ws_meta": "13.2",
+    "_curl_ws_recv": "13.2",
+    "_curl_ws_send": "13.2"
+  },
+  "/usr/lib/libexpat.1.dylib": {
+    "_XML_SetBillionLaughsAttackProtectionActivationThreshold": "11.6",
+    "_XML_SetBillionLaughsAttackProtectionMaximumAmplification": "11.6"
+  },
+  "/usr/lib/libffi.dylib": {
+    "_ffi_tramp_alloc": "12.3",
+    "_ffi_tramp_free": "12.3",
+    "_ffi_tramp_get_addr": "12.3",
+    "_ffi_tramp_is_supported": "12.3",
+    "_ffi_tramp_set_parms": "12.3"
+  },
+  "/usr/lib/libform.5.4.dylib": {
+    "_form_driver_w": "14.0"
+  },
+  "/usr/lib/libiconv.2.dylib": {
+    "___iconv": "14.0",
+    "___iconv_free_list": "14.0",
+    "___iconv_get_list": "14.0",
+    "_iconv_open_into": "14.0"
+  },
+  "/usr/lib/libncurses.5.4.dylib": {
+    "_get_escdelay": "14.0",
+    "_is_pad": "14.0",
+    "_is_subwin": "14.0",
+    "_tiparm": "14.0",
+    "_use_tioctl": "14.0",
+    "_wgetdelay": "14.0"
+  },
+  "/usr/lib/libobjc.A.dylib": {
+    "_objc_enumerateClasses": "13.0"
+  },
+  "/usr/lib/libpcap.A.dylib": {
+    "_pcap_init": "13.0"
+  },
+  "/usr/lib/libsqlite3.dylib": {
+    "_sqlite3_autovacuum_pages": "12.3",
+    "_sqlite3_changes64": "12.3",
+    "_sqlite3_db_name": "13.0",
+    "_sqlite3_error_offset": "13.0",
+    "_sqlite3_total_changes64": "12.3",
+    "_sqlite3_txn_state": "12.0",
+    "_sqlite3_vtab_distinct": "13.0",
+    "_sqlite3_vtab_in": "13.0",
+    "_sqlite3_vtab_in_first": "13.0",
+    "_sqlite3_vtab_in_next": "13.0",
+    "_sqlite3_vtab_rhs_value": "13.0"
+  },
+  "/usr/lib/libxml2.2.dylib": {
+    "_xmlHashDefaultDeallocator": "13.0",
+    "_xmlPopOutputCallbacks": "13.0"
+  },
+  "/usr/lib/libxslt.1.dylib": {
+    "_xsltCompMatchClearCache": "13.0",
+    "_xsltDecimalFormatGetByQName": "13.0",
+    "_xsltFlagRVTs": "13.0",
+    "_xsltParseStylesheetUser": "13.0"
+  },
+  "/usr/lib/libz.1.dylib": {
+    "_crc32_combine_gen": "14.0",
+    "_crc32_combine_op": "14.0"
   }
 }

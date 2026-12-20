@@ -24,6 +24,7 @@ pub mod toolchain;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
 use target::MacosVersion;
@@ -48,6 +49,9 @@ pub const VERSION: &str = concat!(
 
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
 static DARWIN_ADDITIONS: &[u8] = include_bytes!("../data/macos-additions.json");
+/// Reviewed deployment floors by Mach-O install name and linker symbol.
+pub static MACOS_ADDITIONS: LazyLock<BTreeMap<&str, BTreeMap<&str, &str>>> =
+    LazyLock::new(|| serde_json::from_slice(DARWIN_ADDITIONS).expect("generated macOS additions"));
 macro_rules! darwin_stubs {
     ($($name:literal)*) => {
         &[$(($name, include_bytes!(concat!("../data/", $name, ".tbd")))),*]
@@ -293,7 +297,6 @@ fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersio
     ] {
         fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
-    let additions: BTreeMap<&str, BTreeMap<&str, &str>> = serde_json::from_slice(DARWIN_ADDITIONS)?;
     for &(name, data) in DARWIN_STUBS {
         if name == "UniformTypeIdentifiers" && minimum < MacosVersion(11, 0, 0) {
             let (header, _) = std::str::from_utf8(data)?
@@ -308,8 +311,17 @@ fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersio
             out.join(format!("System/Library/Frameworks/{name}.framework"))
         };
         fs::create_dir_all(&dir)?;
-        let mut stub = std::str::from_utf8(data)?.to_owned();
-        if let Some(symbols) = additions.get(name) {
+        let text = std::str::from_utf8(data)?;
+        let install = text
+            .lines()
+            .find_map(|line| line.strip_prefix("install-name:"))
+            .with_context(|| format!("{name}.tbd has no install-name"))?
+            .trim()
+            .trim_matches('\'');
+        let mut stub = text.to_owned();
+        if !name.starts_with("lib")
+            && let Some(symbols) = MACOS_ADDITIONS.get(install)
+        {
             let mut since = Vec::new();
             for (&symbol, version) in symbols {
                 if minimum >= version.parse::<MacosVersion>()? {
@@ -334,11 +346,7 @@ fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersio
         fs::write(dir.join(format!("{name}.tbd")), &stub)?;
         // rust-lld finds a re-exported library, such as Cocoa's AppKit, at its
         // install name with a .tbd extension under the SDK.
-        let install = stub
-            .lines()
-            .find_map(|line| line.strip_prefix("install-name:"))
-            .with_context(|| format!("{name}.tbd has no install-name"))?;
-        let mut path = out.join(install.trim().trim_matches('\'').trim_start_matches('/'));
+        let mut path = out.join(install.trim_start_matches('/'));
         path.set_extension("tbd");
         fs::create_dir_all(path.parent().unwrap())?;
         fs::write(path, &stub)?;
