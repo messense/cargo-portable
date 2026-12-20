@@ -1,13 +1,33 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
-- Check selected macOS system library imports after linking with the built-in
-  SDK. Reject strong imports above the deployment target, preserve weak
-  references, and warn about incompatible imports in `audit`.
-- Configure-style build script probes that link against a newer macOS system
-  symbol now fail below its deployment floor with the built-in SDK. Probe
-  results can therefore depend on the deployment target.
+- Expand the built-in macOS SDK using stubs from the 0BSD-licensed osxcross Open
+  SDK (macOS 26.5), growing from 13 to 27 frameworks (adding
+  ApplicationServices, AVFoundation, Carbon, Cocoa, CoreMedia, CoreVideo,
+  DiskArbitration, ImageIO, Metal, MetalKit, OpenGL, QuartzCore, Vision, and
+  WebKit, with umbrella framework re-exports and missing AVFoundation camera
+  constants) and adding 20 `/usr/lib` system library stubs including `libz`,
+  `libsqlite3`, `libcurl`, `libncurses` (and aliases such as `-lcurses`),
+  `libxml2`, and `libresolv.9`, while keeping Zig's `libSystem`, bundled C++,
+  and compatibility additions.
+- Check linked Mach-O binaries against 127 macOS system library deployment-floor
+  rules (across 14 libraries, including `libSystem`) when linking with the
+  built-in SDK, even without `--audit` (bypassed when `SDKROOT` is set). Reject
+  strong imports above the deployment target with target hints (preserving both
+  architectures on `universal2`) and preserve weak references. Configure-style
+  build script probes that strongly link against a newer macOS system symbol now
+  fail below its deployment floor, so probe results can depend on the deployment
+  target.
+- Warn in `cargo portable audit` and `build --audit` (without changing the exit
+  status) about incompatible strong macOS system library imports, including on
+  binaries linked with a full SDK, and report per-slice `import_audit` findings
+  (including weak references) in `--json` output.
+- Build and cache the replacement secure-PLT profile runtime for
+  `powerpc-unknown-linux-gnu` before Cargo invokes the linker in
+  `cargo portable build` and `cargo portable env` when profile flags are set,
+  avoiding `linker_messages` warnings that broke cold-cache builds under
+  `CARGO_BUILD_WARNINGS=deny` or `-Dlinker-messages`.
 
 ## 0.8.2
 
