@@ -1259,7 +1259,7 @@ fn expand_darwin_args(args: Vec<String>) -> Result<Vec<String>> {
             // Process substitution (e.g. @/dev/fd/63) is a pipe. Leaving it
             // to ld64 would let it introduce unseen dependency requests.
             if let Some(file) = arg.strip_prefix('@')
-                && Path::new(file).try_exists()?
+                && Path::new(file).exists()
             {
                 expand(read_response(file)?, expanded, depth + 1)?;
             } else {
@@ -1419,6 +1419,15 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn darwin_preserves_literal_arguments_when_stat_fails() {
+        let args = vec![
+            "-rpath".to_owned(),
+            format!("@loader_path/{}", "x".repeat(4096)),
+        ];
+        assert_eq!(expand_darwin_args(args.clone()).unwrap(), args);
     }
 
     #[test]
