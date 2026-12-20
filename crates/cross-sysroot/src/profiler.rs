@@ -68,33 +68,34 @@ pub fn replaces_rustup(target: &Target) -> bool {
 /// or `None` when the target's standard library under `rust_sysroot` has
 /// one or the runtime has no port to the target.
 pub fn prepare(tc: &Toolchain, rust_sysroot: &Path, target: &Target) -> Result<Option<PathBuf>> {
-    if replaces_rustup(target) {
-        // Build the replacement now: rustc reports whatever the linker
-        // prints as a warning. A link that needs it reports any error.
-        let _ = cached(tc, target);
-        return Ok(None);
-    }
     // ELF targets whose linkers bound the profile sections with
     // __start_/__stop_ symbols, as InstrProfilingPlatformLinux.c expects.
     let ported = matches!(
         target.libc,
         Libc::Glibc(_) | Libc::Musl | Libc::Solarish(_) | Libc::Bsd(Bsd::FreeBsd | Bsd::NetBsd, ..)
     );
+    if !ported {
+        return Ok(None);
+    }
     let lib = rust_sysroot
         .join("lib/rustlib")
         .join(&target.triple)
         .join("lib");
-    if !ported
-        || fs::read_dir(&lib)
-            .with_context(|| format!("cannot read {}", lib.display()))?
-            .any(|e| {
-                e.is_ok_and(|e| {
-                    e.file_name()
-                        .as_encoded_bytes()
-                        .starts_with(b"libprofiler_builtins-")
-                })
+    if fs::read_dir(&lib)
+        .with_context(|| format!("cannot read {}", lib.display()))?
+        .any(|e| {
+            e.is_ok_and(|e| {
+                e.file_name()
+                    .as_encoded_bytes()
+                    .starts_with(b"libprofiler_builtins-")
             })
+        })
     {
+        if replaces_rustup(target) {
+            // Build the replacement now: rustc reports whatever the linker
+            // prints as a warning. A link that needs it reports any error.
+            let _ = cached(tc, target);
+        }
         return Ok(None);
     }
     cached(tc, target).map(Some)
@@ -233,9 +234,9 @@ mod tests {
     }
 
     #[test]
-    fn prepare_leaves_targets_with_a_runtime_alone() {
+    fn prepare_requires_a_build_only_for_missing_runtimes_on_ported_targets() {
         let root = std::env::temp_dir().join(format!("cp-profiler-{}", std::process::id()));
-        // Neither case may run rustc.
+        // Any attempt to build the runtime fails.
         let tc = Toolchain {
             rustc: root.join("missing-rustc"),
             sysroot: root.clone(),
@@ -252,6 +253,13 @@ mod tests {
         // Without a port, rustc reports the missing crate itself.
         let openbsd = Target::parse("x86_64-unknown-openbsd").unwrap();
         assert_eq!(prepare(&tc, &root, &openbsd).unwrap(), None);
+        // On PowerPC only the replacement for an installed runtime is optional.
+        let ppc = Target::parse("powerpc-unknown-linux-gnu").unwrap();
+        let lib = tc.target_libdir(&ppc.triple);
+        fs::create_dir_all(&lib).unwrap();
+        assert!(prepare(&tc, &root, &ppc).is_err());
+        fs::write(lib.join("libprofiler_builtins-0123456789abcdef.rlib"), b"").unwrap();
+        assert_eq!(prepare(&tc, &root, &ppc).unwrap(), None);
         fs::remove_dir_all(root).unwrap();
     }
 
