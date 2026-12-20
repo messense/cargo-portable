@@ -3943,10 +3943,28 @@ fn macos_default_frameworks_follow_the_deployment_target() {
         monterey.join("System/Library/Frameworks/Security.framework/Security.tbd"),
     )
     .unwrap();
-    let (shared, arm) = security.split_once("targets: [ arm64-macos ]").unwrap();
-    assert!(shared.contains("_SecTrustCopyCertificateChain"));
-    assert!(!shared.contains("_SecCertificateCopyPublicKey$LEGACYMAC"));
-    assert!(arm.contains("_SecCertificateCopyPublicKey$LEGACYMAC"));
+    // The export blocks, each as (targets, symbols), that list `symbol`.
+    let blocks = |symbol: &str| {
+        security
+            .split("\n  - targets:")
+            .skip(1)
+            .map(|block| block.split_once(']').unwrap())
+            .filter(|(_, symbols)| symbols.contains(symbol))
+            .map(|(targets, _)| targets.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let shared = blocks("_SecTrustCopyCertificateChain");
+    assert!(
+        shared
+            .iter()
+            .any(|t| t.contains("x86_64-macos") && t.contains("arm64-macos")),
+        "{shared:?}"
+    );
+    let legacy = blocks("_SecCertificateCopyPublicKey$LEGACYMAC");
+    assert!(
+        !legacy.is_empty() && legacy.iter().all(|t| !t.contains("x86_64")),
+        "{legacy:?}"
+    );
     assert_eq!(
         roots(sysroot("x86_64-apple-darwin").env("MACOSX_DEPLOYMENT_TARGET", "14.2")),
         [taps]
@@ -4615,6 +4633,22 @@ fn macos_universal_deployment_pin_overrides_environment() {
     assert_eq!(reports[1]["target"], spec);
     assert_eq!(reports[1]["slices"].as_array().unwrap().len(), 2);
     assert_eq!(reports[1]["slices"][0]["min_macos"], "12.0");
+
+    let failed = Command::new(cargo_portable_bin())
+        .args(["build", "--target", spec, "--manifest-path"])
+        .arg(hello_manifest())
+        .env("CARGO_TARGET_DIR", dir.path())
+        .env_remove("SDKROOT")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env("RUSTFLAGS", "-Clink-arg=-Wl,-u,_mkfifoat")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(!failed.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("--target universal2-apple-darwin.13.0"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -4642,6 +4676,298 @@ fn macos_native_driver_ignores_cc_rs_default_minimum() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn macos_builtin_sdk_checks_strong_libsystem_imports_after_linking() {
+    let target = cross_sysroot::Target::parse("aarch64-apple-darwin").unwrap();
+    if !target_installed(&target.triple) || cross_sysroot::clang::find(&target).is_err() {
+        return;
+    }
+    let dir = TempDir::new("macos-libsystem");
+    let src = dir.path().join("main.c");
+    let bin = dir.path().join("main");
+    fs::write(
+        &src,
+        r#"
+        #ifdef WEAK
+        __attribute__((weak_import))
+        #endif
+        extern int mkfifoat(int, const char *, unsigned short);
+        int main(void) {
+            #ifdef WEAK
+            if (!mkfifoat) return 0;
+            #endif
+            return mkfifoat(-1, "fifo", 0600);
+        }
+    "#,
+    )
+    .unwrap();
+    let link = |version: &str, weak: bool| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.env_remove("SDKROOT").args([
+            "cc",
+            "--target",
+            &format!("aarch64-apple-darwin.{version}"),
+        ]);
+        if weak {
+            cmd.arg("-DWEAK");
+        }
+        cmd.arg(&src).arg("-o").arg(&bin).output().unwrap()
+    };
+    let old = link("12.6.1", false);
+    assert!(!old.status.success(), "{old:?}");
+    assert!(
+        String::from_utf8_lossy(&old.stderr).contains(
+            "_mkfifoat from /usr/lib/libSystem.B.dylib has a deployment floor of macOS 13.0"
+        ),
+        "{old:?}"
+    );
+    assert!(!bin.exists());
+    let weak = link("12.6.1", true);
+    assert!(weak.status.success(), "{weak:?}");
+    let current = link("13.0", false);
+    assert!(current.status.success(), "{current:?}");
+}
+
+#[test]
+fn macos_header_audit_preserves_the_public_structs_and_json() {
+    use cargo_portable::macho::{Audit, Slice};
+    let audit = Audit {
+        slices: vec![Slice {
+            arch: "x86_64",
+            min_macos: None,
+            dylibs: vec![],
+            rpaths: vec![],
+        }],
+    };
+    assert_eq!(
+        audit.json(),
+        serde_json::json!({"format":"macho", "slices":[
+            {"arch":"x86_64", "min_macos":null, "dylibs":[], "rpaths":[]}
+        ]})
+    );
+}
+
+#[test]
+fn macos_checks_the_linkers_actual_output_and_preserves_weak_imports() {
+    let target = cross_sysroot::Target::parse("aarch64-apple-darwin.12.6.1").unwrap();
+    if !target_installed(&target.triple) || cross_sysroot::clang::find(&target).is_err() {
+        return;
+    }
+    let dir = TempDir::new("macos-imports");
+    let run = |args: &[&str]| {
+        Command::new(cargo_portable_bin())
+            .current_dir(dir.path())
+            .env_remove("SDKROOT")
+            .args(["cc", "--target", "aarch64-apple-darwin.12.6.1"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        dir.path().join("sql.c"),
+        r#"
+        #ifdef WEAK
+        __attribute__((weak_import))
+        #endif
+        extern int sqlite3_error_offset(void *);
+        int offset(void *db) {
+            #ifdef WEAK
+            if (!sqlite3_error_offset) return -1;
+            #endif
+            return sqlite3_error_offset(db);
+        }
+    "#,
+    )
+    .unwrap();
+    for (obj, flag) in [("weak.o", "-DWEAK"), ("strong.o", "-UWEAK")] {
+        let out = run(&["-c", "sql.c", flag, "-o", obj]);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let sentinel = dir.path().join("a.out");
+    fs::write(&sentinel, b"unrelated").unwrap();
+    fs::write(dir.path().join("out.rsp"), "-o 'actual output.dylib'").unwrap();
+    let output = dir.path().join("actual output.dylib");
+    let weak = run(&["-dynamiclib", "weak.o", "-lsqlite3", "-Wl,@out.rsp"]);
+    assert!(weak.status.success(), "{weak:?}");
+    let report =
+        cargo_portable::macho::DeploymentAudit::parse(&fs::read(&output).unwrap()).unwrap();
+    assert!(report.warnings(None).is_empty());
+    assert_eq!(
+        report.json_for_target(None)["slices"][0]["import_audit"]["findings"][0]["weak"],
+        true
+    );
+    for flags in ["-Wl,@out.rsp", "-Wl,-rpath,-help,@out.rsp"] {
+        let strong = run(&["-dynamiclib", "strong.o", "-lsqlite3", flags]);
+        assert!(!strong.status.success(), "{strong:?}");
+        assert!(
+            String::from_utf8_lossy(&strong.stderr).contains("strong import _sqlite3_error_offset"),
+            "{strong:?}"
+        );
+        assert!(!output.exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"unrelated");
+    }
+    let dash = dir.path().join("-");
+    fs::write(&dash, b"unrelated").unwrap();
+    let stdout = run(&["-dynamiclib", "weak.o", "-lsqlite3", "-o", "-"]);
+    assert!(stdout.status.success());
+    assert!(
+        cargo_portable::macho::DeploymentAudit::parse(&stdout.stdout)
+            .unwrap()
+            .warnings(None)
+            .is_empty()
+    );
+    let rejected = run(&["-dynamiclib", "strong.o", "-lsqlite3", "-o", "-"]);
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("strong import _sqlite3_error_offset")
+    );
+    assert_eq!(fs::read(&dash).unwrap(), b"unrelated");
+
+    let caller = dir.path().join("caller.dep");
+    fs::write(&caller, b"stale").unwrap();
+    let query = run(&[
+        "-dynamiclib",
+        "weak.o",
+        "-Wl,--version,-dependency_info,caller.dep",
+    ]);
+    assert!(
+        query.status.success() && !query.stdout.is_empty(),
+        "{query:?}"
+    );
+    assert_eq!(fs::read(&caller).unwrap(), b"stale");
+    #[cfg(target_os = "linux")]
+    {
+        let mut piped = Command::new(cargo_portable_bin())
+            .current_dir(dir.path())
+            .env_remove("SDKROOT")
+            .args([
+                "cc",
+                "--target",
+                "aarch64-apple-darwin.12.6.1",
+                "-dynamiclib",
+                "strong.o",
+                "-lsqlite3",
+                "-Wl,@/dev/stdin",
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(
+            &mut piped.stdin.take().unwrap(),
+            b"-dependency_info pipe.dep @out.rsp",
+        )
+        .unwrap();
+        let result = piped.wait_with_output().unwrap();
+        assert!(
+            !result.status.success()
+                && String::from_utf8_lossy(&result.stderr)
+                    .contains("strong import _sqlite3_error_offset"),
+            "{result:?}"
+        );
+        assert!(!output.exists());
+    }
+    for obj in ["weak.o", "strong.o"] {
+        let out = run(&[
+            "-dynamiclib",
+            obj,
+            "-lsqlite3",
+            "-Wl,-dependency_info,missing/report,@out.rsp",
+        ]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("warning: writing dependency info"),
+            "{stderr}"
+        );
+        assert_eq!(out.status.success(), obj == "weak.o", "{stderr}");
+        assert_eq!(output.exists(), obj == "weak.o");
+        assert_eq!(
+            stderr.contains("strong import _sqlite3_error_offset"),
+            obj == "strong.o"
+        );
+    }
+    for encode in [u16::to_le_bytes, u16::to_be_bytes] {
+        let args = "\u{feff}-o utf\u{a0}output.dylib"
+            .encode_utf16()
+            .flat_map(encode)
+            .collect::<Vec<_>>();
+        fs::write(dir.path().join("utf.rsp"), args).unwrap();
+        let out = run(&["-dynamiclib", "weak.o", "-lsqlite3", "-Wl,@utf.rsp"]);
+        assert!(out.status.success(), "{out:?}");
+        fs::remove_file(dir.path().join("utf\u{a0}output.dylib")).unwrap();
+    }
+    let dep_stdout = run(&[
+        "-dynamiclib",
+        "weak.o",
+        "-lsqlite3",
+        "-Wl,-dependency_info,-,@out.rsp",
+    ]);
+    assert!(
+        dep_stdout.status.success() && dep_stdout.stdout.ends_with(b"\x40actual output.dylib\0")
+    );
+    for (flags, name) in [("@out.rsp", "actual output.dylib"), ("-o,-", "-")] {
+        let rejected = run(&[
+            "-dynamiclib",
+            "strong.o",
+            "-lsqlite3",
+            &format!("-Wl,-dependency_info,-,{flags}"),
+        ]);
+        assert!(!rejected.status.success());
+        assert_eq!(rejected.stdout.first(), Some(&0x00)); // ld64 version record, not Mach-O
+        assert!(
+            rejected
+                .stdout
+                .ends_with(format!("\x40{name}\0").as_bytes())
+        );
+    }
+    fs::write(
+        dir.path().join("nested.rsp"),
+        "\u{feff}-dependency_info caller.dep @out.rsp",
+    )
+    .unwrap();
+    let deps = run(&["-dynamiclib", "strong.o", "-lsqlite3", "-Wl,@nested.rsp"]);
+    assert!(
+        fs::read(&caller)
+            .unwrap()
+            .ends_with(b"\x40actual output.dylib\0")
+    );
+    assert!(!output.exists());
+    assert!(
+        !deps.status.success()
+            && String::from_utf8_lossy(&deps.stderr)
+                .contains("strong import _sqlite3_error_offset"),
+        "{deps:?}"
+    );
+    #[cfg(unix)]
+    {
+        let discarded = run(&[
+            "-dynamiclib",
+            "strong.o",
+            "-lsqlite3",
+            "-Wl,-dependency_info,/dev/null,@out.rsp",
+        ]);
+        assert!(
+            !discarded.status.success()
+                && String::from_utf8_lossy(&discarded.stderr)
+                    .contains("strong import _sqlite3_error_offset"),
+            "{discarded:?}"
+        );
+    }
+    let arch = run(&[
+        "-dynamiclib",
+        "-arch",
+        "x86_64",
+        "-Wl,-u,_mkfifoat",
+        "-o",
+        "intel.dylib",
+    ]);
+    assert!(
+        !arch.status.success()
+            && String::from_utf8_lossy(&arch.stderr).contains("linker produced x86_64"),
+        "{arch:?}"
+    );
 }
 
 #[test]

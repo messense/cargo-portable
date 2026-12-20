@@ -1577,7 +1577,7 @@ fn run_audit(
 
     enum Binary {
         Elf(cargo_portable::audit::Audit),
-        MachO(cargo_portable::macho::Audit),
+        MachO(cargo_portable::macho::DeploymentAudit),
         Pe(cargo_portable::pe::Audit),
     }
 
@@ -1594,7 +1594,7 @@ fn run_audit(
             .with_context(|| format!("failed to read {path}"))
             .and_then(|bytes| {
                 if cargo_portable::macho::Audit::recognizes(&bytes) {
-                    cargo_portable::macho::Audit::parse(&bytes).map(Binary::MachO)
+                    cargo_portable::macho::DeploymentAudit::parse(&bytes).map(Binary::MachO)
                 } else if cargo_portable::pe::Audit::recognizes(&bytes) {
                     cargo_portable::pe::Audit::parse(&bytes).map(Binary::Pe)
                 } else if bytes.starts_with(b"\x7fELF") {
@@ -1628,16 +1628,19 @@ fn run_audit(
                 (json.then(|| audit.json()), errors)
             }
             Binary::MachO(audit) => {
-                let errors = audit.errors(target.as_ref(), deny_absolute_rpath);
+                let errors = audit.headers().errors(target.as_ref(), deny_absolute_rpath);
                 if !json {
-                    print!("{path}:\n{audit}");
+                    print!("{path}:\n{}", audit.headers());
+                    for warning in audit.warnings(target.as_ref()) {
+                        eprintln!("cargo-portable: warning: {path}: {warning}");
+                    }
                     if let Some(target) = &target
                         && errors.is_empty()
                     {
                         println!("  target:       {target}: ok");
                     }
                 }
-                (json.then(|| audit.json()), errors)
+                (json.then(|| audit.json_for_target(target.as_ref())), errors)
             }
             Binary::Elf(audit) => {
                 if !json {
@@ -1865,6 +1868,12 @@ fn run_cargo(args: CargoArgs, config: &config::Config) -> Result<ExitCode> {
     let merge = universal && matches!(cmd, "build" | "b");
     let mut c = Command::new(cargo());
     c.arg(cmd);
+    // The per-slice linker wrappers need the original target for retry hints.
+    if universal {
+        c.env("CARGO_PORTABLE_UNIVERSAL2", "1");
+    } else {
+        c.env_remove("CARGO_PORTABLE_UNIVERSAL2");
+    }
     if merge || build.audit {
         let option = if build.audit { "--audit" } else { UNIVERSAL2 };
         capture_artifacts(&mut c, user_message_format.as_deref(), option)?;

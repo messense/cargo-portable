@@ -82,9 +82,7 @@ pub fn expand_response_files(args: Vec<OsString>) -> Result<Vec<String>> {
             .into_string()
             .map_err(|a| anyhow::anyhow!("non-UTF-8 argument {a:?}"))?;
         if let Some(file) = a.strip_prefix('@') {
-            let text = std::fs::read_to_string(file)
-                .with_context(|| format!("failed to read response file {file}"))?;
-            out.extend(split_gcc(&text));
+            out.extend(read_response(file)?);
         } else {
             out.push(a);
         }
@@ -92,24 +90,42 @@ pub fn expand_response_files(args: Vec<OsString>) -> Result<Vec<String>> {
     Ok(out)
 }
 
+fn read_response(file: &str) -> Result<Vec<String>> {
+    let bytes =
+        std::fs::read(file).with_context(|| format!("failed to read response file {file}"))?;
+    // LLVM accepts UTF-8 and BOM-marked UTF-16 in either byte order.
+    let text = match bytes.as_slice() {
+        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] => {
+            let (pairs, tail) = bytes[2..].as_chunks::<2>();
+            anyhow::ensure!(tail.is_empty(), "truncated UTF-16 response file {file}");
+            let decode = if bytes[0] == 0xff {
+                u16::from_le_bytes
+            } else {
+                u16::from_be_bytes
+            };
+            String::from_utf16(&pairs.iter().copied().map(decode).collect::<Vec<_>>())?
+        }
+        _ => String::from_utf8(bytes)?,
+    };
+    Ok(split_gcc(&text))
+}
+
 fn split_gcc(s: &str) -> Vec<String> {
     let (mut out, mut cur, mut has) = (Vec::new(), String::new(), false);
     let mut quote: Option<char> = None;
-    let mut chars = s.chars();
+    let mut chars = s.strip_prefix('\u{feff}').unwrap_or(s).chars();
     while let Some(c) = chars.next() {
         match (c, quote) {
             ('\\', _) => {
-                if let Some(n) = chars.next() {
-                    cur.push(n);
-                    has = true;
-                }
+                cur.push(chars.next().unwrap_or('\\'));
+                has = true;
             }
             (q @ ('"' | '\''), None) => {
                 quote = Some(q);
                 has = true;
             }
             (q, Some(open)) if q == open => quote = None,
-            (c, None) if c.is_whitespace() => {
+            (' ' | '\t' | '\r' | '\n', None) => {
                 if has {
                     out.push(std::mem::take(&mut cur));
                     has = false;
@@ -1234,6 +1250,32 @@ fn push_darwin_arg(out: &mut Vec<String>, arg: String) {
     out.push(arg);
 }
 
+// Expand once, before interpreting any linker options. Pass the same tokens
+// to ld64. Literal @rpath, @loader_path etc. are not response files.
+fn expand_darwin_args(args: Vec<String>) -> Result<Vec<String>> {
+    fn expand(args: Vec<String>, expanded: &mut Vec<String>, depth: u32) -> Result<()> {
+        anyhow::ensure!(depth <= 32, "too many nested linker response files");
+        for arg in args {
+            // Process substitution (e.g. @/dev/fd/63) is a pipe. Leaving it
+            // to ld64 would let it introduce unseen dependency requests.
+            if let Some(file) = arg.strip_prefix('@')
+                && Path::new(file).exists()
+            {
+                expand(read_response(file)?, expanded, depth + 1)?;
+            } else {
+                expanded.push(arg);
+            }
+        }
+        Ok(())
+    }
+    if !args.iter().any(|arg| arg.starts_with('@')) {
+        return Ok(args);
+    }
+    let mut expanded = Vec::with_capacity(args.len());
+    expand(args, &mut expanded, 0)?;
+    Ok(expanded)
+}
+
 fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (_, libs) = defaults(args);
     let mut user = Vec::new();
@@ -1277,6 +1319,9 @@ fn darwin(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         } else {
             push_darwin_arg(&mut user, a.into());
         }
+    }
+    if env.sdkroot.is_none() {
+        user = expand_darwin_args(user)?;
     }
     if env.target.macos_version.is_some() {
         // ld64 uses the last platform version. Drop overrides after unpacking
@@ -1374,6 +1419,15 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn darwin_preserves_literal_arguments_when_stat_fails() {
+        let args = vec![
+            "-rpath".to_owned(),
+            format!("@loader_path/{}", "x".repeat(4096)),
+        ];
+        assert_eq!(expand_darwin_args(args.clone()).unwrap(), args);
     }
 
     #[test]

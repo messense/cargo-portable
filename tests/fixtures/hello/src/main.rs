@@ -132,6 +132,18 @@ fn macos_frameworks() {
         fn AudioObjectGetPropertyData();
         fn AudioComponentFindNext();
     }
+    // usr/lib stubs: by name, through an alias (curses), and libresolv's
+    // res_9_* names, which libSystem does not export.
+    #[link(name = "z")]
+    #[link(name = "sqlite3")]
+    #[link(name = "resolv")]
+    #[link(name = "curses")]
+    unsafe extern "C" {
+        fn zlibVersion() -> *const std::ffi::c_char;
+        fn sqlite3_libversion_number() -> i32;
+        fn res_9_ninit();
+        fn tgetent();
+    }
 
     unsafe {
         assert!(NSAppKitVersionNumber > 0.0);
@@ -151,6 +163,9 @@ fn macos_frameworks() {
         assert!(CGShieldingWindowLevel() > 0);
         #[cfg(any(target_arch = "aarch64", macos_12))]
         assert!(!UTTypeData.is_null());
+        assert!(std::ffi::CStr::from_ptr(zlibVersion()).to_bytes().starts_with(b"1."));
+        assert!(sqlite3_libversion_number() >= 3_000_000);
+        std::hint::black_box((res_9_ninit as *const (), tgetent as *const ()));
         // Calling these needs audio hardware; linking them is the test.
         std::hint::black_box((
             AudioObjectGetPropertyData as *const (),

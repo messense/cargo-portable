@@ -104,7 +104,9 @@ Path resolution inside `--sysroot` follows these rules:
 cargo portable audit --target universal2-apple-darwin.12.0 target/universal2-apple-darwin/release/hello
 ```
 
-A Darwin `--target` verifies that the requested architecture slice is present (both `x86_64` and `aarch64` for `universal2`). When the target includes a version suffix, the check fails if a requested slice lacks a recorded macOS minimum or requires a newer version. This check verifies the deployment version recorded by the linker, not runtime API availability.
+A Darwin `--target` verifies that the requested architecture slice is present (both `x86_64` and `aarch64` for `universal2`). When the target includes a version suffix, the check fails if a requested slice lacks a recorded macOS minimum or requires a newer version.
+
+`audit` and `build --audit` also warn when a strong import needs a newer release than the explicit pin or, without a pin, the slice's recorded minimum. These warnings do not change the exit status. The check matches the exact library install name and symbol against the [built-in stub rules](macos.md). It also checks strong loads of UniformTypeIdentifiers before macOS 11.0. Coverage is partial: flat-namespace imports, missing symbol tables, dynamic lookups and unlisted APIs can escape detection.
 
 `--deny-absolute-rpath` checks every slice's `LC_RPATH` entries.
 
@@ -157,7 +159,9 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 | Fields | Meaning |
 | --- | --- |
 | `format`, `target` | `"macho"` and the requested target string (or `null`) |
-| `slices` | Array of objects, each containing `arch`, `min_macos`, `dylibs`, and `rpaths` |
+| `warnings` | Deployment warnings for strong imports in selected slices |
+| `slices` | Array of objects, each containing `arch`, `min_macos`, `dylibs`, `rpaths`, and `import_audit` |
+| `slices[].import_audit` | `target` is the comparison version or `null` for unselected or non-macOS slices. `examined` counts imports with a library ordinal, or is `null` when unavailable. `findings` includes weak references, with `provider`, `symbol` (`null` for a library load), `since`, and `weak`. |
 
 ### PE fields
 

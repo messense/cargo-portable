@@ -245,7 +245,11 @@ fn check(path: &Path, target: &Target) -> Result<()> {
             }
         }
         Libc::Darwin => {
-            let errors = macho::Audit::parse(&bytes)?.errors(Some(target), false);
+            let audit = macho::DeploymentAudit::parse(&bytes)?;
+            for warning in audit.warnings(Some(target)) {
+                eprintln!("cargo-portable: warning: {}: {warning}", path.display());
+            }
+            let errors = audit.headers().errors(Some(target), false);
             if !errors.is_empty() {
                 bail!("{}", errors.join("; "));
             }

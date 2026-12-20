@@ -2,7 +2,7 @@
 //! compiles goes to clang with the header pack's include directories.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -81,6 +81,7 @@ fn takes_link_value(a: &str) -> bool {
             | "-weak_framework"
             | "-reexport_framework"
             | "-rpath"
+            | "-dependency_info"
             | "-install_name"
             | "-e"
             | "-T"
@@ -928,7 +929,7 @@ fn link<'a>(
     // mold and wild take the GNU ld arguments rust-lld gets after
     // `-flavor gnu`; wild also needs the emulation, or it assumes the host's.
     // `head` counts the arguments that must stay on the command line.
-    let (mut cmd, lld_args, head) = match linker {
+    let (mut cmd, mut lld_args, head) = match linker {
         link::Linker::RustLld => {
             // `-flavor` and MinGW's `-m` must stay on the command line,
             // where lld looks for them.
@@ -955,14 +956,33 @@ fn link<'a>(
             lld_args.join(" ")
         );
     }
-    if lld_args.iter().map(|a| a.len() + 1).sum::<usize>() < 4096 {
-        cmd.args(lld_args);
-        return exec_lld(cmd, config);
+    let (head, rest) = lld_args.split_at_mut(head);
+    cmd.args(head.iter());
+    let capture = if config.target.libc == Libc::Darwin && config.sdkroot.is_none() {
+        Some(DarwinOutput::capture(&mut cmd, rest)?)
+    } else {
+        None
+    };
+    let run = |cmd| {
+        let code = exec_lld(cmd, config);
+        if let Some(capture) = capture {
+            let replay = capture.finish(&config.target, matches!(code, Ok(ExitCode::SUCCESS)));
+            return code.and_then(|code| replay.map(|()| code));
+        }
+        code
+    };
+    if head
+        .iter()
+        .chain(rest.iter())
+        .map(|a| a.len() + 1)
+        .sum::<usize>()
+        < 4096
+    {
+        cmd.args(rest);
+        return run(cmd);
     }
     // Windows limits a command line to 32K characters, which a link line
     // easily exceeds, so pass long ones in a response file.
-    let (head, rest) = lld_args.split_at(head);
-    cmd.args(head);
     // lld reads response files with Windows quoting on Windows hosts; ELF
     // can be told otherwise, and Mach-O always uses GNU quoting. mold and
     // wild always use GNU quoting.
@@ -981,9 +1001,104 @@ fn link<'a>(
     std::fs::write(&rsp, link::response_file(rest, windows_quoting))
         .with_context(|| format!("failed to write {}", rsp.display()))?;
     cmd.arg(format!("@{}", rsp.display()));
-    let code = exec_lld(cmd, config);
+    let code = run(cmd);
     let _ = std::fs::remove_file(&rsp);
     code
+}
+
+// Let ld64 choose the output (including its install name and signature).
+// Never infer it from -o, a caller's dependency file, or a timestamp.
+struct DarwinOutput {
+    stdout: std::fs::File,
+    reports: Vec<(tempfile::TempPath, Option<String>)>,
+}
+
+impl DarwinOutput {
+    fn capture(cmd: &mut Command, args: &mut [String]) -> Result<Self> {
+        let stdout = tempfile::tempfile()?;
+        cmd.stdout(stdout.try_clone()?);
+        let default = tempfile::NamedTempFile::new()?.into_temp_path();
+        cmd.arg("-dependency_info").arg(&default);
+        let mut reports = vec![(default, None)];
+        // ld64 writes only the last effective request. Forward only the
+        // report it actually produced, never an option-shaped value.
+        let mut it = args.iter_mut();
+        while let Some(arg) = it.next() {
+            if arg == "-dependency_info" {
+                let dest = it.next().context("missing -dependency_info path")?;
+                let path = tempfile::NamedTempFile::new()?.into_temp_path();
+                let original = std::mem::replace(
+                    dest,
+                    path.to_str()
+                        .context("non-UTF-8 temporary path")?
+                        .to_owned(),
+                );
+                reports.push((path, Some(original)));
+            } else if takes_link_value(arg) {
+                it.next();
+            }
+        }
+        Ok(Self { stdout, reports })
+    }
+
+    fn finish(mut self, target: &Target, success: bool) -> Result<()> {
+        let mut check = Ok(());
+        let mut stdout_is_image = false;
+        let mut report = None;
+        for (path, destination) in self.reports {
+            let records = std::fs::read(path)?;
+            // Queries and intermediate LTO operations don't produce records.
+            if records.is_empty() {
+                continue;
+            }
+            if let Some(dest) = destination.as_deref()
+                && dest != "-"
+                && let Err(err) = std::fs::write(dest, &records)
+            {
+                // A sidecar write failure must never prevent validation.
+                eprintln!("cargo-portable: warning: writing dependency info to {dest}: {err}");
+            }
+            // Each record contains an opcode and a NUL-terminated string.
+            let output = records
+                .split(|&b| b == 0)
+                .find_map(|r| r.strip_prefix(&[0x40]));
+            stdout_is_image = output == Some(b"-");
+            if success {
+                let output = std::str::from_utf8(
+                    output.context("missing output in linker dependency info")?,
+                )?;
+                if stdout_is_image {
+                    check = crate::macho::check_link(self.stdout.try_clone()?, target);
+                } else if Path::new(output).is_file() {
+                    check = Self::check_file(output, target);
+                }
+            }
+            if destination.as_deref() == Some("-") {
+                report = Some(records);
+            }
+            break;
+        }
+        // Replay diagnostics and requested reports even on rejection, but
+        // never publish a rejected -o - image.
+        let mut stdout = std::io::stdout().lock();
+        if !stdout_is_image || (success && check.is_ok()) {
+            self.stdout.rewind()?;
+            std::io::copy(&mut self.stdout, &mut stdout)?;
+        }
+        if let Some(records) = report {
+            stdout.write_all(&records)?;
+        }
+        check
+    }
+
+    fn check_file(output: &str, target: &Target) -> Result<()> {
+        let file = std::fs::File::open(output).with_context(|| format!("reading {output}"))?;
+        if let Err(err) = crate::macho::check_link(file, target) {
+            std::fs::remove_file(output).with_context(|| format!("{err}; removing {output}"))?;
+            return Err(err);
+        }
+        Ok(())
+    }
 }
 
 /// Whether `rust-lld` stderr indicates an LLVM bitcode/LTO incompatibility
@@ -1105,12 +1220,30 @@ fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
                  ensure clang and rustc use compatible LLVM versions (or disable C/C++ -flto)"
             );
         }
-        if config.target.libc == Libc::Darwin
-            && config.sdkroot.is_none()
-            && is_macos_sdk_error(&stderr)
-        {
+        if config.target.libc == Libc::Darwin && config.sdkroot.is_none() {
             let min = config.target.macos_deployment_target();
-            if config
+            let minimum = min.parse::<cross_sysroot::target::MacosVersion>()?;
+            let gated = stderr
+                .lines()
+                .filter_map(|line| {
+                    let (_, symbol) = line.split_once("undefined symbol: ")?;
+                    let since = cross_sysroot::MACOS_ADDITIONS
+                        .iter()
+                        .filter(|(path, _)| path.starts_with("/System/Library/Frameworks/"))
+                        .find_map(|(_, rules)| rules.get(symbol))?
+                        .parse::<cross_sysroot::target::MacosVersion>()
+                        .ok()?;
+                    Some((since, symbol))
+                })
+                .max();
+            if let Some((since, symbol)) = gated
+                && since > minimum
+            {
+                eprintln!(
+                    "cargo-portable: note: the default macOS SDK provides {symbol} starting at macOS {since}. Use `--target {}.{since}` or avoid the system import, for example by bundling the dependency.",
+                    crate::macho::hint_triple(&config.target)
+                );
+            } else if config
                 .sysroot
                 .as_ref()
                 .is_some_and(|root| root.join(cross_sysroot::DARWIN_WEAK_UTI).is_file())
@@ -1127,7 +1260,7 @@ fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
                     If you can drop support for macOS {min}, use `--target x86_64-apple-darwin.11.0`; \
                     otherwise avoid direct imports from this framework."
                 );
-            } else {
+            } else if is_macos_sdk_error(&stderr) {
                 eprintln!(
                     "cargo-portable: note: the default macOS SDK provides a subset of framework APIs for macOS {min}. \
                      If the API requires a newer macOS release, raise the deployment target. {MACOS_SDK_HINT}"

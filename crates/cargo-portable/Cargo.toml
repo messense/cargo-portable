@@ -39,7 +39,7 @@ goblin = { version = "0.10.7", default-features = false, features = ["std", "elf
 lddtree = "0.6.1"
 implib = { version = "0.7", default-features = false }
 ar_archive_writer = "0.5"
-object = { version = "0.39", default-features = false, features = ["read_core", "archive", "macho", "pe", "std"] }
+object = { version = "0.39.1", default-features = false, features = ["read_core", "archive", "macho", "pe", "std"] }
 serde_json = "1"
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"], optional = true }
 
@@ -53,4 +53,4 @@ zip = { version = "6", default-features = false, features = ["deflate-flate2"], 
 self-replace = { version = "1.5", optional = true }
 
 [dev-dependencies]
-object = { version = "0.39", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "pe", "std"] }
+object = { version = "0.39.1", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "pe", "std"] }
