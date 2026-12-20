@@ -964,11 +964,12 @@ fn link<'a>(
         None
     };
     let run = |cmd| {
-        let code = exec_lld(cmd, config)?;
+        let code = exec_lld(cmd, config);
         if let Some(capture) = capture {
-            capture.finish(&config.target, code == ExitCode::SUCCESS)?;
+            let replay = capture.finish(&config.target, matches!(code, Ok(ExitCode::SUCCESS)));
+            return code.and_then(|code| replay.map(|()| code));
         }
-        Ok(code)
+        code
     };
     if head
         .iter()
@@ -1041,46 +1042,61 @@ impl DarwinOutput {
     }
 
     fn finish(mut self, target: &Target, success: bool) -> Result<()> {
+        let mut check = Ok(());
+        let mut stdout_is_image = false;
+        let mut report = None;
         for (path, destination) in self.reports {
             let records = std::fs::read(path)?;
             // Queries and intermediate LTO operations don't produce records.
             if records.is_empty() {
                 continue;
             }
-            if let Some(dest) = destination {
-                if dest == "-" {
-                    self.stdout.seek(std::io::SeekFrom::End(0))?;
-                    self.stdout.write_all(&records)?;
-                } else if let Err(err) = std::fs::write(&dest, &records) {
-                    // Like ld64, a sidecar write failure is a warning. It must
-                    // never prevent validation of the actual linked image.
-                    eprintln!("cargo-portable: warning: writing dependency info to {dest}: {err}");
-                }
-            }
-            if !success {
-                break;
+            if let Some(dest) = destination.as_deref()
+                && dest != "-"
+                && let Err(err) = std::fs::write(dest, &records)
+            {
+                // A sidecar write failure must never prevent validation.
+                eprintln!("cargo-portable: warning: writing dependency info to {dest}: {err}");
             }
             // Each record contains an opcode and a NUL-terminated string.
             let output = records
                 .split(|&b| b == 0)
-                .find_map(|r| r.strip_prefix(&[0x40]))
-                .context("missing output in linker dependency info")?;
-            let output = std::str::from_utf8(output)?;
-            if output == "-" {
-                crate::macho::check_link(self.stdout.try_clone()?, target)?;
-            } else if Path::new(output).is_file() {
-                let file =
-                    std::fs::File::open(output).with_context(|| format!("reading {output}"))?;
-                if let Err(err) = crate::macho::check_link(file, target) {
-                    std::fs::remove_file(output)
-                        .with_context(|| format!("{err}; removing {output}"))?;
-                    return Err(err);
+                .find_map(|r| r.strip_prefix(&[0x40]));
+            stdout_is_image = output == Some(b"-");
+            if success {
+                let output = std::str::from_utf8(
+                    output.context("missing output in linker dependency info")?,
+                )?;
+                if stdout_is_image {
+                    check = crate::macho::check_link(self.stdout.try_clone()?, target);
+                } else if Path::new(output).is_file() {
+                    check = Self::check_file(output, target);
                 }
+            }
+            if destination.as_deref() == Some("-") {
+                report = Some(records);
             }
             break;
         }
-        self.stdout.rewind()?;
-        std::io::copy(&mut self.stdout, &mut std::io::stdout().lock())?;
+        // Replay diagnostics and requested reports even on rejection, but
+        // never publish a rejected -o - image.
+        let mut stdout = std::io::stdout().lock();
+        if !stdout_is_image || (success && check.is_ok()) {
+            self.stdout.rewind()?;
+            std::io::copy(&mut self.stdout, &mut stdout)?;
+        }
+        if let Some(records) = report {
+            stdout.write_all(&records)?;
+        }
+        check
+    }
+
+    fn check_file(output: &str, target: &Target) -> Result<()> {
+        let file = std::fs::File::open(output).with_context(|| format!("reading {output}"))?;
+        if let Err(err) = crate::macho::check_link(file, target) {
+            std::fs::remove_file(output).with_context(|| format!("{err}; removing {output}"))?;
+            return Err(err);
+        }
         Ok(())
     }
 }

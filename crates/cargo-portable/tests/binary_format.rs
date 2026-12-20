@@ -4907,6 +4907,21 @@ fn macos_checks_the_linkers_actual_output_and_preserves_weak_imports() {
     assert!(
         dep_stdout.status.success() && dep_stdout.stdout.ends_with(b"\x40actual output.dylib\0")
     );
+    for (flags, name) in [("@out.rsp", "actual output.dylib"), ("-o,-", "-")] {
+        let rejected = run(&[
+            "-dynamiclib",
+            "strong.o",
+            "-lsqlite3",
+            &format!("-Wl,-dependency_info,-,{flags}"),
+        ]);
+        assert!(!rejected.status.success());
+        assert_eq!(rejected.stdout.first(), Some(&0x00)); // ld64 version record, not Mach-O
+        assert!(
+            rejected
+                .stdout
+                .ends_with(format!("\x40{name}\0").as_bytes())
+        );
+    }
     fs::write(
         dir.path().join("nested.rsp"),
         "\u{feff}-dependency_info caller.dep @out.rsp",
