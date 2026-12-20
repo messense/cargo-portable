@@ -5,6 +5,9 @@
 - Check selected macOS system library imports after linking with the built-in
   SDK. Reject strong imports above the deployment target, preserve weak
   references, and warn about incompatible imports in `audit`.
+- Configure-style build script probes that link against a newer macOS system
+  symbol now fail below its deployment floor with the built-in SDK. Probe
+  results can therefore depend on the deployment target.
 
 ## 0.8.2
 

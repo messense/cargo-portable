@@ -22,6 +22,8 @@ Without a suffix, builds inherit `MACOSX_DEPLOYMENT_TARGET` or fall back to the 
 
 Explicit version suffixes must meet those minimums. Because Cargo shares environment variables across targets in one invocation, use the same version suffix for every Darwin target built in a single command.
 
+For Intel GUI apps, start with `--target x86_64-apple-darwin.10.13` or later. Apps using `tray-icon`, Slint, `eframe`, `iced`, `macroquad` or `softbuffer`, as well as Alacritty, Ruffle and Tauri, can import AppKit and CoreGraphics APIs introduced in 10.13 or 10.14. Strong imports of those APIs can prevent launch on 10.12 regardless of the SDK used to link. If your app imports 10.14 APIs, raise the minimum accordingly.
+
 ## Building universal2 binaries
 
 `universal2-apple-darwin` builds both `x86_64-apple-darwin` and `aarch64-apple-darwin` and merges executables, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. Cargo-portable fetches any missing Rust target libraries:
@@ -51,6 +53,8 @@ It also includes these `/usr/lib` libraries, each under the names macOS gives it
 
 Build scripts that look for these libraries, such as `libz-sys`, link the system copy as they do in a native macOS build.
 
+The Rust `curl` crate also needs OpenSSL with its default features. To link against system `libcurl` without that dependency, set `default-features = false` on `curl` and check that no other dependency enables its SSL feature.
+
 The stubs come from the [osxcross Open SDK](https://github.com/tpoechtrager/osxcross-open-sdk), which builds them from Apple's open source releases and public documentation. They list the C functions and global data of each framework and a few common Objective-C classes. They allow crates such as `ctrlc`, `notify`, `rustls-native-certs`, `sysinfo`, `cpal`, `font-kit`, `rfd`, and `objc2` bindings to link without Xcode. macOS provides the implementations at runtime.
 
 The stubs combine APIs through macOS 26.5. Framework stubs hide selected newer exports below their deployment floors, including `kIOMainPortDefault` and `SecTrustCopyCertificateChain` before 12.0 and Core Audio process taps before 14.2.
@@ -66,6 +70,8 @@ The list is partial. An unlisted API may still fail at runtime. [Audit](auditing
 For Intel targets below macOS 11.0, the built-in linker weakly loads `UniformTypeIdentifiers` when a dependency such as `rfd` requests the framework without importing symbols. This lets the app launch when the framework is absent. Guard dynamic uses of `UTType` at runtime, including filtered save dialogs that rely on it. For direct imports or unguarded use, build with `--target x86_64-apple-darwin.11.0` or later.
 
 ## Using a full macOS SDK
+
+`notify-rust` (including through `tauri-plugin-notification`) and `active-win-pos-rs` need a full SDK via `SDKROOT`. Their builds compile Objective-C or run `bindgen` against AppKit headers, which link stubs don't provide.
 
 If a build requires missing symbols, other frameworks such as CoreData or CloudKit, framework headers such as `Cocoa/Cocoa.h`, or extra C headers not included in Zig's subset (such as `sys/syscall.h` for jemalloc), point `SDKROOT` to a full macOS SDK. When a compile or link fails because of a missing SDK symbol or header, `cargo-portable` ends its error output with a note suggesting `SDKROOT`.
 
