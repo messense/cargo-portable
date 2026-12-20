@@ -189,6 +189,20 @@ def add_exports(name, text):
     extra = EXTRA.get(name, {})
     targets = re.search(r"^targets:\s*\[(.*?)\]", text, re.MULTILINE).group(1).split(",")
     targets = [t.strip() for t in targets]
+    # device_query links CoreGraphics through the ApplicationServices umbrella.
+    if name == "ApplicationServices":
+        if "reexported-libraries:" in text:
+            raise SystemExit(f"{name}: review the Open SDK's new re-exports")
+        libraries = [
+            f"'/System/Library/Frameworks/{lib}.framework/Versions/A/{lib}'"
+            for lib in ("CoreGraphics", "CoreText", "ImageIO")
+        ]
+        reexports = (
+            "reexported-libraries:\n"
+            f"  - {'targets:':<17}[ {', '.join(targets)} ]\n"
+            + flow("libraries", libraries)
+        )
+        text = text.replace("\nexports:\n", f"\n{reexports}exports:\n", 1)
     blocks = [
         (targets, ["_" + s for s in extra.get("symbols", "").split()], extra.get("classes", "").split()),
         ([t for t in targets if t.startswith("arm64")], ["_" + s for s in extra.get("arm64", "").split()], []),
