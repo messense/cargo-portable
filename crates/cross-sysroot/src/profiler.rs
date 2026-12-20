@@ -57,10 +57,23 @@ pub fn requested<'a>(args: impl IntoIterator<Item = &'a str>) -> bool {
     generate || coverage
 }
 
+/// Whether position-independent links replace rustup's runtime with ours.
+/// rustup's 32-bit PowerPC runtime uses BSS-PLT calls, which crash with the
+/// secure PLT rust-lld links (#71).
+pub fn replaces_rustup(target: &Target) -> bool {
+    target.triple == "powerpc-unknown-linux-gnu"
+}
+
 /// Return the directory holding `profiler_builtins` for `rustc -L all=`,
 /// or `None` when the target's standard library under `rust_sysroot` has
 /// one or the runtime has no port to the target.
 pub fn prepare(tc: &Toolchain, rust_sysroot: &Path, target: &Target) -> Result<Option<PathBuf>> {
+    if replaces_rustup(target) {
+        // Build the replacement now: rustc reports whatever the linker
+        // prints as a warning. A link that needs it reports any error.
+        let _ = cached(tc, target);
+        return Ok(None);
+    }
     // ELF targets whose linkers bound the profile sections with
     // __start_/__stop_ symbols, as InstrProfilingPlatformLinux.c expects.
     let ported = matches!(

@@ -785,9 +785,10 @@ pgo_flags() (
     readelf -SW "$CARGO_TARGET_DIR/$arm/debug/hello" | grep -F __llvm_covmap
 
     # LTO moves the runtime into a temporary directory. The remap must still
-    # match it, without replacing the other target's runtime (#71).
+    # match it, without replacing the other target's runtime (#71). The link
+    # prints nothing, which rustc would report as a warning.
     local ppc=powerpc-unknown-linux-gnu
-    RUSTFLAGS='-Cinstrument-coverage -Clto=thin -Cembed-bitcode=yes' cargo portable build \
+    RUSTFLAGS='-Cinstrument-coverage -Clto=thin -Cembed-bitcode=yes -Dlinker-messages' cargo portable build \
         --release --target "$ppc.2.17" --target x86_64-unknown-linux-gnu
     readelf -h "$CARGO_TARGET_DIR/$ppc/release/hello" | grep -E 'Type: +DYN'
     LLVM_PROFILE_FILE="$1/ppc.profraw" qemu-ppc -L /usr/powerpc-linux-gnu "$CARGO_TARGET_DIR/$ppc/release/hello"

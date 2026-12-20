@@ -216,7 +216,7 @@ pub enum Linker<'a> {
 /// rustup's 32-bit PowerPC runtime uses BSS-PLT calls. The secure PLT stubs
 /// in position-independent links then load the wrong address before main (#71).
 pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Option<&'a str> {
-    if target.triple != "powerpc-unknown-linux-gnu" || is_relocatable(args) {
+    if !cross_sysroot::profiler::replaces_rustup(target) || is_relocatable(args) {
         return None;
     }
     let pic = args
