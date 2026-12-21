@@ -1,0 +1,325 @@
+//! Format dispatch and deployment diagnostics shared by audit and build.
+use super::resolver;
+use crate::{AuditTarget, ios};
+use anyhow::{Context, Result, bail};
+use cargo_portable::{Libc, Target, audit, macho, pe};
+use serde_json::{Value, json};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+enum Binary {
+    Ios(ios::Archive),
+    Elf(audit::Audit),
+    MachO(macho::DeploymentAudit),
+    Pe(pe::Audit),
+}
+
+#[derive(Default)]
+struct Diagnostics<'a> {
+    errors: Vec<String>,
+    warnings: Vec<String>,
+    // Text mode stops on an incompatible ELF, but recursive and JSON audits continue.
+    incompatible: Option<anyhow::Error>,
+    exceeding: Vec<&'a audit::GlibcRequirement>,
+}
+
+impl Diagnostics<'_> {
+    fn is_ok(&self) -> bool {
+        self.incompatible.is_none() && self.errors.is_empty() && self.exceeding.is_empty()
+    }
+
+    fn print_warnings(&self, path: &str) {
+        for warning in &self.warnings {
+            eprintln!("cargo-portable: warning: {path}: {warning}");
+        }
+    }
+}
+
+impl Binary {
+    fn parse(bytes: &[u8], build: Option<&Target>) -> Result<Self> {
+        // Cargo promises a specific format. Only standalone audit sniffs the input.
+        enum Format {
+            MachO,
+            Pe,
+            Elf,
+        }
+        let format = match build {
+            Some(t) => match t.libc {
+                Libc::Darwin => Format::MachO,
+                Libc::Mingw | Libc::Msvc => Format::Pe,
+                _ => Format::Elf,
+            },
+            None if bytes.starts_with(&object::archive::MAGIC) => {
+                return ios::Archive::parse(bytes).map(Self::Ios);
+            }
+            None if macho::Audit::recognizes(bytes) => Format::MachO,
+            None if pe::Audit::recognizes(bytes) => Format::Pe,
+            None if bytes.starts_with(b"\x7fELF") => Format::Elf,
+            None => bail!("expected ELF, Mach-O, PE or an iOS static archive"),
+        };
+        match format {
+            Format::MachO => macho::DeploymentAudit::parse(bytes).map(Self::MachO),
+            Format::Pe => pe::Audit::parse(bytes).map(Self::Pe),
+            Format::Elf => audit::Audit::parse(bytes).map(Self::Elf),
+        }
+    }
+
+    fn check(
+        &self,
+        target: Option<&Target>,
+        ios: Option<&ios::Target>,
+        deny_absolute: bool,
+    ) -> Diagnostics<'_> {
+        let mut d = Diagnostics::default();
+        match self {
+            Self::Ios(a) => {
+                if let Some(t) = target {
+                    d.errors
+                        .push(format!("iOS static archive is incompatible with `{t}`"));
+                } else if let Some(t) = ios
+                    && let Err(e) = a.check(t, false)
+                {
+                    d.errors.push(e.to_string());
+                }
+            }
+            Self::Pe(a) => {
+                if let Some(t) = target
+                    && let Err(e) = a.check(t)
+                {
+                    d.errors.push(e.to_string());
+                }
+            }
+            Self::MachO(a) => {
+                d.errors = a.headers().errors(target, deny_absolute);
+                d.warnings = a.warnings(target);
+            }
+            Self::Elf(a) => {
+                if deny_absolute {
+                    d.errors = resolver::absolute_paths(a);
+                }
+                if let Some(t) = target {
+                    d.warnings = a.warnings(t);
+                    match a.check(t) {
+                        Ok(exceeding) => d.exceeding = exceeding,
+                        Err(e) => d.incompatible = Some(e),
+                    }
+                }
+            }
+        }
+        d
+    }
+
+    fn json(&self, target: Option<&Target>, diagnostics: &Diagnostics<'_>) -> Value {
+        match self {
+            Self::Ios(a) => {
+                json!({"format":"ios-archive", "arch":"aarch64", "platform":a.triple, "min_ios":a.min_ios.to_string()})
+            }
+            Self::Pe(a) => a.json(),
+            Self::MachO(a) => a.json_for_target(target),
+            Self::Elf(a) => {
+                let mut report = a.json();
+                report["warnings"] = json!(diagnostics.warnings);
+                report
+            }
+        }
+    }
+}
+
+impl fmt::Display for Binary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ios(a) => writeln!(
+                f,
+                "  platform:     {}\n  min iOS:      {}",
+                a.triple, a.min_ios
+            ),
+            Self::Pe(a) => a.fmt(f),
+            Self::MachO(a) => a.headers().fmt(f),
+            Self::Elf(a) => a.fmt(f),
+        }
+    }
+}
+
+pub fn check_build(path: &Path, target: &Target) -> Result<()> {
+    let bytes = std::fs::read(path)?;
+    let binary = Binary::parse(&bytes, Some(target))?;
+    let d = binary.check(Some(target), None, false);
+    if let Some(error) = d.incompatible {
+        return Err(error);
+    }
+    d.print_warnings(&path.display().to_string());
+    if let (Some(last), Some(pin)) = (d.exceeding.last(), target.glibc()) {
+        let details = d
+            .exceeding
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        bail!(
+            "needs glibc {}, newer than {pin}, for\n{details}",
+            last.glibc
+        );
+    }
+    if !d.is_ok() {
+        bail!("{}", d.errors.join("; "));
+    }
+    Ok(())
+}
+
+pub fn run(
+    requested: Option<AuditTarget>,
+    sysroot: Option<PathBuf>,
+    json: bool,
+    deny_absolute_rpath: bool,
+    files: Vec<PathBuf>,
+) -> Result<ExitCode> {
+    let (target, ios_target) = match requested {
+        Some(AuditTarget::Image(t)) => (Some(t), None),
+        Some(AuditTarget::Ios(t)) => (None, Some(t)),
+        None => (None, None),
+    };
+    let resolver = sysroot
+        .as_deref()
+        .zip(target.as_ref())
+        .map(|(root, target)| resolver::Resolver::new(root, target))
+        .transpose()?;
+    let mut reports = Vec::new();
+    let mut failed = Vec::new();
+    for file in &files {
+        let path = file.display().to_string();
+        let result = std::fs::read(file)
+            .with_context(|| format!("failed to read {path}"))
+            .and_then(|bytes| {
+                if let Some(t) = &ios_target
+                    && !bytes.starts_with(&object::archive::MAGIC)
+                {
+                    bail!("failed to audit {path}: expected an iOS static archive for `{t}`");
+                }
+                Binary::parse(&bytes, None).with_context(|| format!("failed to audit {path}"))
+            });
+        let audit = match result {
+            Ok(audit) => audit,
+            Err(e) if json => {
+                reports.push(json!({"file": path, "ok": false, "errors": [format!("{e:#}")]}));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let mut d = audit.check(target.as_ref(), ios_target.as_ref(), deny_absolute_rpath);
+        let mut report = json.then(|| audit.json(target.as_ref(), &d));
+        if !json {
+            print!("{path}:\n{audit}");
+            if matches!(audit, Binary::Elf(_)) {
+                for warning in &d.warnings {
+                    println!("  warning:      {warning}");
+                }
+                if resolver.is_none()
+                    && let Some(error) = d.incompatible.take()
+                {
+                    return Err(error.context(path));
+                }
+                if let Some(t) = &target
+                    && (resolver.is_none() || !d.exceeding.is_empty())
+                {
+                    print_glibc_check(t, &d.exceeding);
+                }
+            } else {
+                d.print_warnings(&path);
+                if d.is_ok() {
+                    if let Some(t) = &target {
+                        println!("  target:       {t}: ok");
+                    }
+                    if let Some(t) = &ios_target {
+                        println!("  target:       {t}: ok");
+                    }
+                }
+            }
+        }
+        let mut errors = d.errors;
+        if let Some(error) = d.incompatible {
+            errors.push(error.to_string());
+        }
+        if !d.exceeding.is_empty()
+            && let Some(t) = &target
+        {
+            errors.push(format!("needs a newer glibc than {t}"));
+        }
+        if let (Some(resolver), Binary::Elf(audit)) = (&resolver, audit) {
+            if let Some(interpreter) = &audit.interpreter
+                && let Err(e) = resolver.check_interpreter(interpreter)
+            {
+                errors.push(format!("ELF interpreter {interpreter}: {e:#}"));
+            }
+            let mut dependencies = Vec::new();
+            let resolved = match resolver.walk(file, audit, deny_absolute_rpath) {
+                Ok(deps) => deps,
+                Err(e) => {
+                    errors.push(format!("{e:#}"));
+                    Vec::new()
+                }
+            };
+            for dep in resolved {
+                let chain = dep.chain.join(" -> ");
+                let diagnostics = dep.errors.iter().map(|e| format!("{chain}: {e}"));
+                if json {
+                    errors.extend(diagnostics);
+                    dependencies.push(dep.json(target.as_ref()));
+                } else {
+                    failed.extend(diagnostics);
+                    if let (Some(child), Some(path)) = (dep.audit, dep.path) {
+                        resolver::print_report(
+                            &format!("{chain} ({path})"),
+                            &child,
+                            target.as_ref(),
+                        );
+                    }
+                }
+            }
+            if let Some(report) = &mut report {
+                report["dependencies"] = dependencies.into();
+            }
+        }
+        if let Some(mut report) = report {
+            report["file"] = json!(path);
+            report["target"] = json!(
+                target
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .or_else(|| ios_target.as_ref().map(ToString::to_string))
+            );
+            report["ok"] = json!(errors.is_empty());
+            report["errors"] = json!(errors);
+            reports.push(report);
+        } else if !errors.is_empty() {
+            failed.push(format!("{path} {}", errors.join("; ")));
+        }
+    }
+    if json {
+        let success = reports.iter().all(|report| report["ok"] == true);
+        println!("{}", serde_json::Value::Array(reports));
+        if !success {
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    if !failed.is_empty() {
+        bail!("{}", failed.join("\n"));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_glibc_check(target: &Target, exceeding: &[&cargo_portable::audit::GlibcRequirement]) {
+    let Some(last) = exceeding.last() else {
+        println!("  target:       {target}: ok");
+        return;
+    };
+    let (need, pin) = (last.glibc, target.glibc().unwrap());
+    println!("  target:       {target}: needs glibc {need}, newer than {pin}, for");
+    for req in exceeding {
+        for line in req.to_string().lines() {
+            println!("    {line}");
+        }
+    }
+}

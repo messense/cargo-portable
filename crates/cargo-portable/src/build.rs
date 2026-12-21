@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use cargo_portable::{Libc, Target, UNIVERSAL2, audit, macho, pe};
+use cargo_portable::{Libc, Target, UNIVERSAL2};
 use serde_json::Value;
 
 fn deployment_spec(target: &Target) -> String {
@@ -200,7 +200,7 @@ impl Artifacts {
                 continue;
             };
             audited = true;
-            match check(&path, target) {
+            match crate::audit::cli::check_build(&path, target) {
                 Ok(()) => eprintln!("{:>12} {}: {target}: ok", "Audited", path.display()),
                 Err(err) => {
                     eprintln!(
@@ -221,43 +221,6 @@ impl Artifacts {
         }
         Ok(())
     }
-}
-
-fn check(path: &Path, target: &Target) -> Result<()> {
-    let bytes = std::fs::read(path)?;
-    match target.libc {
-        _ if audit::supports_target(target) => {
-            let elf = audit::Audit::parse(&bytes)?;
-            let exceeding = elf.check(target)?;
-            for warning in elf.warnings(target) {
-                eprintln!("cargo-portable: warning: {}: {warning}", path.display());
-            }
-            if let (Some(last), Some(pin)) = (exceeding.last(), target.glibc()) {
-                let details = exceeding
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                bail!(
-                    "needs glibc {}, newer than {pin}, for\n{details}",
-                    last.glibc
-                );
-            }
-        }
-        Libc::Darwin => {
-            let audit = macho::DeploymentAudit::parse(&bytes)?;
-            for warning in audit.warnings(Some(target)) {
-                eprintln!("cargo-portable: warning: {}: {warning}", path.display());
-            }
-            let errors = audit.headers().errors(Some(target), false);
-            if !errors.is_empty() {
-                bail!("{}", errors.join("; "));
-            }
-        }
-        Libc::Mingw | Libc::Msvc => pe::Audit::parse(&bytes)?.check(target)?,
-        _ => unreachable!("checked by check_audit_target"),
-    }
-    Ok(())
 }
 
 #[cfg(test)]
