@@ -2,13 +2,15 @@
 //! direct dependencies, search paths and symbol versions, without
 //! loading it or looking at the host's libraries.
 
+mod android_elf;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use anyhow::{Context, Result, bail, ensure};
 use goblin::container::Ctx;
 use goblin::elf::{
-    Elf, SectionHeader,
+    Elf, ProgramHeader, SectionHeader,
     dynamic::{DT_NULL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM},
     header,
     program_header::{PT_DYNAMIC, PT_INTERP, PT_LOAD},
@@ -37,6 +39,9 @@ pub struct Audit {
     pub interpreter: Option<String>,
     requires_interpreter: bool,
     dynamic_mapped: bool,
+    file_type: u16,
+    program_headers: Vec<ProgramHeader>,
+    dynamic_tags: Vec<goblin::elf::dynamic::Dyn>,
     pub soname: Option<String>,
     /// `DT_NEEDED` entries in order.
     pub needed: Vec<String>,
@@ -255,6 +260,11 @@ impl Audit {
             little_endian: elf.little_endian,
             interpreter,
             dynamic_mapped,
+            // Keep Goblin's existing tables for target-specific checks without
+            // scanning them or deciding which platform this ELF belongs to.
+            file_type: elf.header.e_type,
+            program_headers: elf.program_headers,
+            dynamic_tags: elf.dynamic.map(|d| d.dyns).unwrap_or_default(),
             soname: elf.soname.map(str::to_owned),
             // Goblin distinguishes PIE from shared objects using DF_1_PIE.
             // Static PIE can have a dynamic section without needing a loader.
@@ -326,10 +336,19 @@ impl Audit {
         self.glibc.iter().rfind(|r| !r.optional)
     }
 
-    /// Requirements `target` may lack that static inspection cannot prove
-    /// missing: optional glibc versions above the pin, and FreeBSD versions
-    /// newer than the release, which FreeBSD backports symbols into.
+    /// Deployment risks that depend on runtime or application configuration.
     pub fn warnings(&self, target: &Target) -> Vec<String> {
+        let mut warnings = self.version_warnings(target);
+        if matches!(target.libc, Libc::Android(_))
+            && self.check_arch(target).is_ok()
+            && self.matches_interpreter(cross_sysroot::android::linker(target))
+        {
+            self.android_loader_warnings(&mut warnings);
+        }
+        warnings
+    }
+
+    fn version_warnings(&self, target: &Target) -> Vec<String> {
         match target.libc {
             Libc::Android(pin) => self.android.warnings(pin),
             Libc::Glibc(pin) => self.glibc.iter().filter(|r| r.optional && r.glibc > pin).map(|r| {
@@ -352,9 +371,14 @@ impl Audit {
         }
     }
 
-    /// Check the file against an ELF target: the architecture and
-    /// interpreter must match and no mandatory glibc requirement may exceed
-    /// the pin. Returns the glibc requirements that exceed it.
+    fn matches_interpreter(&self, expected: &str) -> bool {
+        match self.interpreter.as_deref() {
+            Some(path) => path == expected,
+            None => !self.requires_interpreter,
+        }
+    }
+
+    /// Check the platform and loader, returning mandatory glibc requirements above the pin.
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
         if !supports_target(target) {
             bail!(
@@ -370,7 +394,7 @@ impl Audit {
                 Libc::Solarish(_) => cross_sysroot::solarish::LDSO.to_owned(),
                 _ => cross_sysroot::musl::ldso(target)?,
             };
-            if self.interpreter.as_deref() != Some(&*expected) {
+            if !self.matches_interpreter(&expected) {
                 bail!(
                     "ELF interpreter is {}, expected {expected} for `{target}`",
                     self.interpreter.as_deref().unwrap_or("missing")
@@ -381,6 +405,9 @@ impl Audit {
             self.android.check(pin)?;
         }
         let Libc::Glibc(pin) = target.libc else {
+            if let Libc::Android(api) = target.libc {
+                self.check_android_loader(api)?;
+            }
             return Ok(Vec::new());
         };
         Ok(self

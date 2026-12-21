@@ -43,6 +43,10 @@ If `audit` can read a requirement but cannot confirm that it is optional, it cou
 
 ### Auditing Android binaries
 
+Both `audit --target` and `build --audit` check [Android loader requirements](https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md). Dynamically linked executables must be PIE. GNU-only hashes and Android packed relocations need API 23, Android-specific RELR tags need API 28, and standard RELR tags need API 30.
+
+On 64-bit Android, text relocations fail the audit. Load segments incompatible with 16 KiB pages produce a warning because the device's page size is unknown. On 32-bit Android, text relocations produce a warning because enforcement depends on the app's `targetSdk`, which the `minSdk` suffix does not specify.
+
 Use the same explicit minSdk suffix as the build, for example `cargo portable audit --target aarch64-linux-android.24 libapp.so`. The check verifies the ELF architecture and expects `/system/bin/linker64` for 64-bit executables or `/system/bin/linker` for 32-bit executables. Shared libraries can omit the interpreter. The check does not establish whether every imported API exists at the requested minSdk.
 
 `audit` and `build --audit` reject strong imports that bind to a known Android system library above the requested minSdk. For example, `memfd_create@LIBC_R` from `libc.so` requires API 30. A newer Android identification note, a weak import, or an unversioned name with an uncertain provider produces a warning instead. Check that your code handles missing symbols.
