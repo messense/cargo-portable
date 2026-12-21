@@ -70,9 +70,9 @@ impl Target {
         options: super::BuildOptions,
         args: &[OsString],
         format: Option<&str>,
+        config: &super::CargoConfig,
     ) -> Result<ExitCode> {
-        let tc =
-            Toolchain::probe_compiler(super::cargo_config("build", args)?.rustc)?.into_toolchain();
+        let tc = Toolchain::probe_compiler(config.rustc()?)?.into_toolchain();
         tc.prepare_std(&self.triple)?;
         let manifest = super::cargo_flag_value(args, "--manifest-path").map(Path::new);
         let dir = options.target_dir.as_deref();

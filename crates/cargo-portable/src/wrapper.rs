@@ -74,7 +74,7 @@ pub(crate) fn make_root(root: &Path) -> Result<PathBuf> {
 
 pub(crate) fn sdkroot(target: &Target) -> Option<PathBuf> {
     if target.libc == cross_sysroot::Libc::Darwin {
-        std::env::var_os("SDKROOT").map(PathBuf::from)
+        std::env::var_os(crate::env_vars::SDKROOT).map(PathBuf::from)
     } else {
         None
     }

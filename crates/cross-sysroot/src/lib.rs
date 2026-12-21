@@ -11,6 +11,7 @@ pub mod clang;
 pub mod compiler_rt;
 pub mod data;
 pub mod download;
+pub mod env_vars;
 pub mod glibc;
 pub mod libcxx;
 pub mod macos_sdk;
@@ -252,7 +253,7 @@ fn darwin_sdk_settings(data: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn darwin_sdk(target: &Target, targets: &[Target]) -> Result<PathBuf> {
-    if let Some(root) = std::env::var_os("SDKROOT") {
+    if let Some(root) = std::env::var_os(env_vars::SDKROOT) {
         return Ok(root.into());
     }
     let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");

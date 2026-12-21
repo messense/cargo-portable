@@ -1019,7 +1019,7 @@ impl Target {
         if let Some(v) = self.macos_version {
             return v.to_string();
         }
-        std::env::var("MACOSX_DEPLOYMENT_TARGET")
+        std::env::var(crate::env_vars::MACOSX_DEPLOYMENT_TARGET)
             .unwrap_or_else(|_| MacosVersion::floor(self.arch()).to_string())
     }
 

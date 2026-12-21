@@ -9,11 +9,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 
+use crate::env_vars;
+
 const RECEIPT: &str = ".cargo-portable-v1";
 
 /// `$CARGO_PORTABLE_CACHE_DIR`, or the platform cache dir + `cargo-portable`.
 pub fn root() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("CARGO_PORTABLE_CACHE_DIR") {
+    if let Some(dir) = std::env::var_os(env_vars::CARGO_PORTABLE_CACHE_DIR) {
         ensure!(!dir.is_empty(), "CARGO_PORTABLE_CACHE_DIR is empty");
         return Ok(std::path::absolute(dir)?);
     }

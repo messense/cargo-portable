@@ -9,7 +9,9 @@ use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail};
 use cargo_config::CargoConfig;
-use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
+use cargo_portable::{
+    Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, env_vars, expand_targets,
+};
 use cross_sysroot::clang::Clang;
 
 mod audit {
@@ -18,7 +20,6 @@ mod audit {
 }
 mod build;
 mod cargo_config;
-mod config;
 mod discovery;
 mod ios;
 mod runner;
@@ -362,10 +363,12 @@ fn real_main() -> Result<ExitCode> {
     }
 
     // Cargo runs wrappers from package directories, not necessarily our cwd.
-    if std::env::var_os("CARGO_PORTABLE_CACHE_DIR").is_some_and(|p| Path::new(&p).is_relative()) {
+    if std::env::var_os(env_vars::CARGO_PORTABLE_CACHE_DIR)
+        .is_some_and(|p| Path::new(&p).is_relative())
+    {
         let root = cross_sysroot::cache::root()?;
         // SAFETY: no threads have been started at this point.
-        unsafe { std::env::set_var("CARGO_PORTABLE_CACHE_DIR", root) };
+        unsafe { std::env::set_var(env_vars::CARGO_PORTABLE_CACHE_DIR, root) };
     }
     let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let cmd = usize::from(args.first().is_some_and(|s| s == "portable"));
@@ -391,9 +394,10 @@ fn real_main() -> Result<ExitCode> {
     }
     let action = parse_cli(args)?;
     let config = match &action {
-        CliAction::Cargo(args) => config::Config::load(&args.subcommand, &args.rest)?,
-        _ if native && offline_flag.is_none() => config::Config::load("", &[])?,
-        _ => config::Config::default(),
+        CliAction::Cargo(args) => CargoConfig::load(&args.subcommand, &args.rest)?,
+        CliAction::IosBuild { rest, .. } => CargoConfig::load("build", rest)?,
+        _ if native && offline_flag.is_none() => CargoConfig::current()?,
+        _ => CargoConfig::default(),
     };
     let offline = if offline_flag.is_some() {
         Some(true)
@@ -403,7 +407,7 @@ fn real_main() -> Result<ExitCode> {
     if let Some(offline) = offline {
         // SAFETY: startup is still single-threaded. Cargo metadata, build
         // scripts and wrappers must inherit the same policy as setup.
-        unsafe { std::env::set_var("CARGO_NET_OFFLINE", offline.to_string()) };
+        unsafe { std::env::set_var(env_vars::CARGO_NET_OFFLINE, offline.to_string()) };
     }
     match action {
         #[cfg(feature = "self-update")]
@@ -495,6 +499,7 @@ fn real_main() -> Result<ExitCode> {
             cmake,
             bindgen,
             manifest_path,
+            &config,
         ),
         CliAction::Cc {
             target,
@@ -503,9 +508,13 @@ fn real_main() -> Result<ExitCode> {
             cxx,
         } => {
             // Leave probing to the driver: compile-only invocations may not need Rust.
-            let config = CargoConfig::current()?;
+            let rustc = if offline_flag.is_some() {
+                CargoConfig::current()?.rustc()?
+            } else {
+                config.rustc()?
+            };
             // SAFETY: CLI startup is still single-threaded.
-            unsafe { std::env::set_var("RUSTC", config.rustc) };
+            unsafe { std::env::set_var(env_vars::RUSTC, rustc) };
             cargo_portable::run_cc_cli(&target, args, cxx, native_prefix.as_deref())
         }
         CliAction::CargoPassthrough { subcommand, args } => {
@@ -526,7 +535,7 @@ fn real_main() -> Result<ExitCode> {
             build,
             rest,
             user_message_format,
-        } => target.build(build, &rest, user_message_format.as_deref()),
+        } => target.build(build, &rest, user_message_format.as_deref(), &config),
         CliAction::Cargo(args) => run_cargo(args, &config),
     }
 }
@@ -1445,17 +1454,8 @@ fn json_string_field(json: &str, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn cargo_config(cmd: &str, args: &[OsString]) -> Result<CargoConfig> {
-    let project = if cmd == "install" {
-        cargo_flag_value(args, "--path").map(Path::new)
-    } else {
-        Some(Path::new("."))
-    };
-    CargoConfig::load(project, cargo_configs(args))
-}
-
 fn configured_toolchain() -> Result<Toolchain> {
-    Ok(Toolchain::probe_compiler(CargoConfig::current()?.rustc)?.into_toolchain())
+    Ok(Toolchain::probe_compiler(CargoConfig::current()?.rustc()?)?.into_toolchain())
 }
 
 fn run_prepare(targets: Vec<Target>, compiler_rt: bool, cxx: bool) -> Result<ExitCode> {
@@ -1623,8 +1623,7 @@ fn run_fetch_msvc_sdk(
 }
 
 fn env_flag(val: Option<&OsStr>) -> bool {
-    val.and_then(OsStr::to_str)
-        .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    env_vars::parse_flag(val)
 }
 
 fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> {
@@ -1652,7 +1651,7 @@ fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> 
     Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
 }
 
-fn run_cargo(args: CargoArgs, config: &config::Config) -> Result<ExitCode> {
+fn run_cargo(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     let CargoArgs {
         build,
         subcommand,
@@ -1683,9 +1682,8 @@ fn run_cargo(args: CargoArgs, config: &config::Config) -> Result<ExitCode> {
         let option = if build.audit { "--audit" } else { UNIVERSAL2 };
         capture_artifacts(&mut c, user_message_format.as_deref(), option)?;
     }
-    let compiler = cargo_config(cmd, &rest)?;
     let (tc, clang) =
-        Setup::detect_with_probe(&targets, Toolchain::probe_compiler(compiler.rustc)?)?;
+        Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc()?)?)?;
     if let Some(runner) = runner
         && !config.has_target_setting(&tc.rustc, &targets[0].triple, "runner")?
     {
@@ -1927,7 +1925,7 @@ fn has_sysroot(flags: &cargo_config2::Flags) -> bool {
 fn linker_in_rustflags(
     tc: &Toolchain,
     targets: &[Target],
-    config: &config::Config,
+    config: &CargoConfig,
     cmd: &str,
     rest: &[OsString],
     env: &mut Vec<(String, String)>,
@@ -1940,8 +1938,8 @@ fn linker_in_rustflags(
     } else {
         &[]
     };
-    let mut global_rust = config::global_flags("RUSTFLAGS").filter(|_| multi);
-    let mut global_doc = config::global_flags("RUSTDOCFLAGS").filter(|_| multi && docs);
+    let mut global_rust = cargo_config::global_flags("RUSTFLAGS").filter(|_| multi);
+    let mut global_doc = cargo_config::global_flags("RUSTDOCFLAGS").filter(|_| multi && docs);
     if global_rust.is_some() || global_doc.is_some() {
         let root = multi_target_sysroot(tc, targets, env)?;
         let mut runtimes = Vec::new();
@@ -2055,6 +2053,7 @@ fn print_env(
     cmake: bool,
     bindgen: bool,
     manifest_path: Option<PathBuf>,
+    config: &CargoConfig,
 ) -> Result<ExitCode> {
     if cmake
         && targets
@@ -2063,8 +2062,15 @@ fn print_env(
     {
         bail!("Android does not support env --cmake; use the NDK's CMake toolchain");
     }
-    let config = CargoConfig::current()?;
-    let (tc, clang) = Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc)?)?;
+    let loaded;
+    let config = if config.has_layers() {
+        config
+    } else {
+        loaded = CargoConfig::current()?;
+        &loaded
+    };
+    let (tc, clang) =
+        Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc()?)?)?;
     let (root, _) = cargo_dirs(
         &tc,
         clang.as_ref(),
@@ -2075,9 +2081,9 @@ fn print_env(
     )?;
     let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
     let mut vars = s.env_vars();
-    profiler_env(&tc, &targets, &mut vars)?;
-    if env_flag(std::env::var_os("CARGO_NET_OFFLINE").as_deref()) {
-        vars.push(("CARGO_NET_OFFLINE".into(), "true".into()));
+    profiler_env(&tc, &targets, config, &mut vars)?;
+    if env_flag(std::env::var_os(env_vars::CARGO_NET_OFFLINE).as_deref()) {
+        vars.push((env_vars::CARGO_NET_OFFLINE.into(), "true".into()));
     }
     if cmake {
         vars.extend(s.cmake_env.iter().cloned());
@@ -2128,10 +2134,10 @@ fn print_env(
 fn profiler_env(
     tc: &Toolchain,
     targets: &[Target],
+    config: &CargoConfig,
     vars: &mut Vec<(String, String)>,
 ) -> Result<()> {
-    let config = config::Config::load("env", &[])?;
-    let mut global = config::global_flags("RUSTFLAGS");
+    let mut global = cargo_config::global_flags("RUSTFLAGS");
     let mut extended = false;
     for t in targets {
         let prefix = target_prefix(t);
@@ -3020,7 +3026,7 @@ mod tests {
         linker_in_rustflags(
             &tc,
             &[target],
-            &config::Config::default(),
+            &CargoConfig::default(),
             "build",
             &[],
             &mut env,
@@ -3045,7 +3051,7 @@ mod tests {
         linker_in_rustflags(
             &tc,
             &[cross],
-            &config::Config::default(),
+            &CargoConfig::default(),
             "test",
             &[],
             &mut env,
@@ -3076,7 +3082,7 @@ mod tests {
             commit_date: None,
         };
         // What `eval "$(cargo portable env)"` leaves for the next build.
-        let config = config::Config::load(
+        let config = CargoConfig::load(
             "build",
             &[
                 "--config".into(),

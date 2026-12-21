@@ -1,0 +1,21 @@
+//! Centralized environment variable names used across `cargo-portable`.
+
+pub use cross_sysroot::env_vars::*;
+
+pub const CARGO_PORTABLE_BINDGEN: &str = "CARGO_PORTABLE_BINDGEN";
+pub const CARGO_PORTABLE_GXX: &str = "CARGO_PORTABLE_GXX";
+pub const CARGO_PORTABLE_UNIVERSAL2: &str = "CARGO_PORTABLE_UNIVERSAL2";
+pub const CARGO_PORTABLE_VERBOSE: &str = "CARGO_PORTABLE_VERBOSE";
+
+pub const CARGO: &str = "CARGO";
+pub const CARGO_HOME: &str = "CARGO_HOME";
+pub const CARGO_TARGET_DIR: &str = "CARGO_TARGET_DIR";
+pub const CARGO_BUILD_RUSTC: &str = "CARGO_BUILD_RUSTC";
+pub const CARGO_ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
+pub const CARGO_CFG_TARGET_FEATURE: &str = "CARGO_CFG_TARGET_FEATURE";
+pub const LIBCLANG_PATH: &str = "LIBCLANG_PATH";
+pub const IPHONEOS_DEPLOYMENT_TARGET: &str = "IPHONEOS_DEPLOYMENT_TARGET";
+
+pub fn is_verbose() -> bool {
+    std::env::var_os(CARGO_PORTABLE_VERBOSE).is_some_and(|v| !v.is_empty())
+}

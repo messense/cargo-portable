@@ -6,10 +6,11 @@ use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail};
 
+use crate::env_vars;
 use crate::toolchain::Toolchain;
 
 pub(crate) fn offline() -> bool {
-    std::env::var("CARGO_NET_OFFLINE").is_ok_and(|s| s == "true" || s == "1")
+    env_vars::is_offline()
 }
 
 /// An HTTP agent that honors the usual proxy environment variables and
@@ -135,7 +136,7 @@ pub(crate) fn unpack_tar_xz(
 /// import libraries and crt objects from the dist server for the active
 /// toolchain. `$CARGO_PORTABLE_RUST_MINGW` may point at the tarball instead.
 pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()> {
-    let data = if let Some(p) = std::env::var_os("CARGO_PORTABLE_RUST_MINGW") {
+    let data = if let Some(p) = std::env::var_os(env_vars::CARGO_PORTABLE_RUST_MINGW) {
         fs::read(&p).with_context(|| format!("failed to read {}", Path::new(&p).display()))?
     } else {
         if offline() {
@@ -204,7 +205,7 @@ fn add_memory_import(tc: &Toolchain, triple: &str, out: &Path) -> Result<()> {
 /// standard library are x86_64 objects; take them from 1.99's instead,
 /// which matches the rust-mingw used for this target.
 fn i686_crt_objects(triple: &str, out: &Path) -> Result<()> {
-    let data = if let Some(path) = std::env::var_os("CARGO_PORTABLE_I686_RUST_STD") {
+    let data = if let Some(path) = std::env::var_os(env_vars::CARGO_PORTABLE_I686_RUST_STD) {
         fs::read(&path).with_context(|| format!("failed to read {}", Path::new(&path).display()))?
     } else if offline() {
         bail!(

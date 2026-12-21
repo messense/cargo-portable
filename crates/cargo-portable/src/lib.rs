@@ -6,6 +6,7 @@ mod archive;
 pub mod audit;
 mod cc;
 mod dlltool;
+pub mod env_vars;
 mod libstdcxx;
 #[cfg(target_os = "linux")]
 mod libtool;

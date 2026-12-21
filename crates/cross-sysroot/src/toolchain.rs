@@ -87,7 +87,7 @@ impl Toolchain {
     }
 
     pub(crate) fn compiler() -> PathBuf {
-        std::env::var_os("RUSTC")
+        std::env::var_os(crate::env_vars::RUSTC)
             .map(PathBuf::from)
             .unwrap_or_else(|| "rustc".into())
     }

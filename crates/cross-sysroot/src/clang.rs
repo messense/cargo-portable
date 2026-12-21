@@ -523,7 +523,7 @@ fn discover(
         == Discovery::Execute {
             cache_version: true,
         };
-    if let Some(value) = std::env::var_os("CLANG").filter(|c| !c.is_empty()) {
+    if let Some(value) = std::env::var_os(crate::env_vars::CLANG).filter(|c| !c.is_empty()) {
         let mut path = PathBuf::from(value);
         if path.is_relative() && path.components().count() > 1 {
             path = std::path::absolute(path)?;

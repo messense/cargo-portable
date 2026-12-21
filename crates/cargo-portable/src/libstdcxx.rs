@@ -16,7 +16,7 @@ pub struct Libstdcxx {
 
 impl Libstdcxx {
     pub fn from_env(target: &Target) -> Result<Option<Self>> {
-        std::env::var_os("CARGO_PORTABLE_GXX")
+        std::env::var_os(crate::env_vars::CARGO_PORTABLE_GXX)
             .map(|gxx| Self::discover(target, &gxx))
             .transpose()
     }

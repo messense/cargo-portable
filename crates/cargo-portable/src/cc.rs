@@ -714,7 +714,7 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
         // LNK4099: Microsoft's static runtime names PDBs it does not ship.
         .args(["/Brepro", "/ignore:4099"])
         .args(link::msvc_libpaths(&env)?);
-    if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
+    if crate::env_vars::is_verbose() {
         let rendered: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
         eprintln!(
             "cargo-portable: {} {}",
@@ -859,7 +859,7 @@ pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     };
     let mut cmd = build_wasm_ld_command(config, &args, libcxx_dir.as_deref());
     cmd.args(config.cached_runtime(&expanded));
-    if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
+    if crate::env_vars::is_verbose() {
         let rendered: Vec<_> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -969,7 +969,7 @@ fn link<'a>(
             (Command::new(program), args, 2)
         }
     };
-    if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
+    if crate::env_vars::is_verbose() {
         eprintln!(
             "cargo-portable: {} {}",
             Path::new(cmd.get_program()).display(),

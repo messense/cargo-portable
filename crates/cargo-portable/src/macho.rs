@@ -132,7 +132,7 @@ impl Audit {
 }
 
 pub(crate) fn hint_triple(target: &Target) -> &str {
-    if std::env::var_os("CARGO_PORTABLE_UNIVERSAL2").is_some() {
+    if std::env::var_os(crate::env_vars::CARGO_PORTABLE_UNIVERSAL2).is_some() {
         UNIVERSAL2
     } else {
         &target.triple

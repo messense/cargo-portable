@@ -328,7 +328,8 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
         );
     }
     let rust = super::CargoConfig::current()
-        .and_then(|config| toolchain::Toolchain::probe_compiler(config.rustc));
+        .and_then(|config| config.rustc())
+        .and_then(toolchain::Toolchain::probe_compiler);
     let tc = rust.as_ref().map(|probe| probe.toolchain());
     match tc {
         Ok(tc) => {
