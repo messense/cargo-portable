@@ -1,6 +1,6 @@
 # Auditing binaries
 
-`cargo portable audit` inspects ELF, Mach-O, and Windows PE files without executing them or loading host libraries. Because it only parses the binary headers and symbol tables, it works on any host OS for any target architecture.
+`cargo portable audit` inspects ELF, Mach-O, Windows PE files, and iOS static archives without executing them or loading host libraries. Because it only parses the binary headers and symbol tables, it works on any host OS for any target architecture.
 
 You can also pass `--audit` to `cargo portable build` to audit every executable and shared library Cargo produces. See [Auditing during builds](building.md#auditing-during-builds).
 
@@ -96,6 +96,18 @@ Path resolution inside `--sysroot` follows these rules:
 - Empty and working-directory-relative search entries are ignored.
 - `audit` never executes files or consults host libraries, environment search paths, loader caches, or `ld.so.conf`.
 
+## Auditing iOS static archives
+
+Inspect a Rust static library without Xcode, or check it against the deployment target of the app that will link it:
+
+```sh
+cargo portable audit libprobe.a
+cargo portable audit --target aarch64-apple-ios.15.0 libprobe.a
+cargo portable audit --target aarch64-apple-ios-sim.15.0 simulator/libprobe.a
+```
+
+Every member must be an ARM64 Mach-O object for the same platform. Device and simulator objects are not interchangeable. The highest minimum iOS version among the objects determines the archive's minimum. For example, an archive requiring iOS 14 passes a check for iOS 15, but one requiring iOS 15.1 fails. Without a version suffix, `--target` uses `IPHONEOS_DEPLOYMENT_TARGET` or the [default for the platform](../reference/targets.md#ios-static-libraries).
+
 ## Auditing Mach-O binaries
 
 `cargo portable audit` parses single-architecture and universal Mach-O files, reporting each slice's architecture, minimum macOS deployment version, linked dylibs, and `LC_RPATH` entries:
@@ -153,6 +165,10 @@ Every entry includes `file`, `ok` (boolean), and `errors` (array of strings, emp
 | `dependencies` | Added with `--recursive`; each entry has a `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above on first parse. Later edges with missing versions get their own error entries. |
 
 In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal. A glibc 2.17 executable fails a 2.17 check if one of its libraries imports a `GLIBC_2.34` symbol.
+
+### iOS archive fields
+
+`format` is `"ios-archive"`, `arch` is `"aarch64"`, and `platform` is the detected device or simulator triple. `min_ios` is the archive's minimum iOS version. `target` is the requested triple with its resolved deployment version, or `null` when omitted.
 
 ### Mach-O fields
 

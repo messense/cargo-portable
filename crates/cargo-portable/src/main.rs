@@ -184,7 +184,8 @@ const AUDIT_USAGE: &str = "\
 Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
 glibc and GLIBCXX, CXXABI, GCC and FBSD version requirements; Mach-O architecture,
 minimum macOS, dylibs and rpaths per slice; or PE architecture, subsystem,
-declared subsystem version, DLL imports and runtime libraries.
+declared subsystem version, DLL imports and runtime libraries. For iOS static
+archives, report the ARM64 platform and highest deployment minimum.
 
 usage:
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
@@ -197,6 +198,8 @@ Stage the input under that root to use its $ORIGIN search paths.
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
 For *-apple-darwin[.<version>], require the requested slice (both for
 universal2) and check its deployment minimum against any explicit version.
+For aarch64-apple-ios[-sim][.<version>], check every archive member against
+the device or simulator platform and the requested iOS deployment version.
 For Linux GNU, check architecture and the target's standard interpreter path,
 and list symbols requiring newer glibc than the target's version (2.17 on
 most targets without a suffix). For musl and the BSDs, check architecture and
@@ -236,6 +239,12 @@ enum EnvFormat {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+enum AuditTarget {
+    Image(Target),
+    Ios(ios::Target),
+}
+
+#[derive(Debug, PartialEq, Eq)]
 enum CliAction {
     UsageError,
     Help(&'static str),
@@ -267,7 +276,7 @@ enum CliAction {
         targets: Vec<Target>,
     },
     Audit {
-        target: Option<Target>,
+        target: Option<AuditTarget>,
         sysroot: Option<PathBuf>,
         json: bool,
         deny_absolute_rpath: bool,
@@ -783,14 +792,18 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             files.push(PathBuf::from(a));
             continue;
         };
-        let t = Target::parse(&spec)?;
-        check_audit_target(&t)?;
-        target = Some(t);
+        target = Some(if ios::matches_spec(&spec) {
+            AuditTarget::Ios(ios::Target::parse(&spec)?)
+        } else {
+            let t = Target::parse(&spec)?;
+            check_audit_target(&t)?;
+            AuditTarget::Image(t)
+        });
     }
     if recursive && (sysroot.is_none() || target.is_none()) {
         bail!("audit --recursive requires --sysroot and --target");
     }
-    if recursive && target.as_ref().is_some_and(|t| t.glibc().is_none()) {
+    if recursive && !matches!(&target, Some(AuditTarget::Image(t)) if t.glibc().is_some()) {
         bail!("audit --recursive requires a Linux GNU target");
     }
     if !recursive && sysroot.is_some() {
@@ -1151,9 +1164,9 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
         if specs.len() != 1 {
             bail!("build each iOS device or simulator target separately");
         }
-        if !is_build || native_prefix.is_some() || build.audit {
+        if !is_build || native_prefix.is_some() {
             bail!(
-                "iOS supports only `build` for Rust staticlib crates without --native-prefix or --audit; {}",
+                "iOS supports only `build` for Rust staticlib crates without --native-prefix; {}",
                 ios::SDK_HINT
             );
         }
@@ -1576,7 +1589,7 @@ fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
 }
 
 fn run_audit(
-    target: Option<Target>,
+    requested: Option<AuditTarget>,
     sysroot: Option<PathBuf>,
     json: bool,
     deny_absolute_rpath: bool,
@@ -1585,11 +1598,17 @@ fn run_audit(
     use serde_json::json;
 
     enum Binary {
+        Ios(ios::Archive),
         Elf(cargo_portable::audit::Audit),
         MachO(cargo_portable::macho::DeploymentAudit),
         Pe(cargo_portable::pe::Audit),
     }
 
+    let (target, ios_target) = match requested {
+        Some(AuditTarget::Image(t)) => (Some(t), None),
+        Some(AuditTarget::Ios(t)) => (None, Some(t)),
+        None => (None, None),
+    };
     let resolver = sysroot
         .as_deref()
         .zip(target.as_ref())
@@ -1602,14 +1621,20 @@ fn run_audit(
         let result = std::fs::read(file)
             .with_context(|| format!("failed to read {path}"))
             .and_then(|bytes| {
-                if cargo_portable::macho::Audit::recognizes(&bytes) {
+                if bytes.starts_with(&object::archive::MAGIC) {
+                    ios::Archive::parse(&bytes).map(Binary::Ios)
+                } else if let Some(t) = &ios_target {
+                    bail!("failed to audit {path}: expected an iOS static archive for `{t}`");
+                } else if cargo_portable::macho::Audit::recognizes(&bytes) {
                     cargo_portable::macho::DeploymentAudit::parse(&bytes).map(Binary::MachO)
                 } else if cargo_portable::pe::Audit::recognizes(&bytes) {
                     cargo_portable::pe::Audit::parse(&bytes).map(Binary::Pe)
                 } else if bytes.starts_with(b"\x7fELF") {
                     cargo_portable::audit::Audit::parse(&bytes).map(Binary::Elf)
                 } else {
-                    bail!("failed to audit {path}: expected ELF, Mach-O or PE image");
+                    bail!(
+                        "failed to audit {path}: expected ELF, Mach-O, PE or an iOS static archive"
+                    );
                 }
                 .with_context(|| format!("failed to audit {path}"))
             });
@@ -1622,6 +1647,31 @@ fn run_audit(
             Err(e) => return Err(e),
         };
         let (report, errors) = match audit {
+            Binary::Ios(archive) => {
+                let mut errors = Vec::new();
+                if !json {
+                    println!(
+                        "{path}:\n  platform:     {}\n  min iOS:      {}",
+                        archive.triple, archive.min_ios
+                    );
+                }
+                if let Some(t) = &target {
+                    errors.push(format!("iOS static archive is incompatible with `{t}`"));
+                } else if let Some(t) = &ios_target {
+                    match archive.check(t, false) {
+                        Err(e) => errors.push(e.to_string()),
+                        Ok(()) if !json => println!("  target:       {t}: ok"),
+                        Ok(()) => {}
+                    }
+                }
+                let report = json.then(|| {
+                    json!({
+                        "format": "ios-archive", "arch": "aarch64", "platform": archive.triple,
+                        "min_ios": archive.min_ios.to_string(),
+                    })
+                });
+                (report, errors)
+            }
             Binary::Pe(audit) => {
                 if !json {
                     print!("{path}:\n{audit}");
@@ -1714,7 +1764,12 @@ fn run_audit(
         };
         if let Some(mut report) = report {
             report["file"] = json!(path);
-            report["target"] = json!(target.as_ref().map(ToString::to_string));
+            report["target"] = json!(
+                target
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .or_else(|| ios_target.as_ref().map(ToString::to_string))
+            );
             report["ok"] = json!(errors.is_empty());
             report["errors"] = json!(errors);
             reports.push(report);

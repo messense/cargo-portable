@@ -325,15 +325,23 @@ pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
         for (suffix, expected) in [(".15.0", 0x0f0000), ("", 0x100301)] {
             let out = Command::new(cargo_portable_bin())
                 .current_dir(dir.path())
-                .args(["portable", "build", "--lib", "--target-dir", "out"])
+                .args([
+                    "portable",
+                    "build",
+                    "--audit",
+                    "--lib",
+                    "--target-dir",
+                    "out",
+                ])
                 .arg(format!("--target={triple}{suffix}"))
                 .env("IPHONEOS_DEPLOYMENT_TARGET", "16.3.1")
                 .env_remove("SDKROOT")
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{out:?}");
-            let bytes =
-                fs::read(dir.path().join(format!("out/{triple}/debug/libprobe.a"))).unwrap();
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Audited"));
+            let path = dir.path().join(format!("out/{triple}/debug/libprobe.a"));
+            let bytes = fs::read(&path).unwrap();
             let archive = object::read::archive::ArchiveFile::parse(&*bytes).unwrap();
             let mut latest = 0;
             for member in archive.members() {
@@ -349,7 +357,33 @@ pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
                 }
             }
             assert_eq!(latest, expected);
+            let (ok, text, stderr) = audit(&format!("{triple}.16.3.0"), &path);
+            assert_eq!(ok, suffix == ".15.0", "{text}{stderr}");
+            if ok {
+                assert!(text.contains("min iOS:      15.0"), "{text}");
+            } else {
+                assert!(stderr.contains("archive requires iOS 16.3.1"), "{stderr}");
+            }
         }
+    }
+    let device = dir.path().join("out/aarch64-apple-ios/debug/libprobe.a");
+    let sim = dir
+        .path()
+        .join("out/aarch64-apple-ios-sim/debug/libprobe.a");
+    if device.exists() && sim.exists() {
+        let out = Command::new(cargo_portable_bin())
+            .args(["audit", "--json", "--target=aarch64-apple-ios-sim.16.3.1"])
+            .args([device, sim])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reports[0]["ok"], false);
+        assert_eq!(reports[0]["platform"], "aarch64-apple-ios");
+        assert_eq!(reports[1]["ok"], true);
+        assert_eq!(reports[1]["format"], "ios-archive");
+        assert_eq!(reports[1]["min_ios"], "16.3.1");
+        assert_eq!(reports[1]["target"], "aarch64-apple-ios-sim.16.3.1");
     }
 }
 
