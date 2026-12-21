@@ -50,22 +50,7 @@ run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
   QEMU needs a real --runtime for glibc, not the generated link stubs.
   Existing Cargo runners take precedence.
 
-targets: <arch>-unknown-linux-gnu*[.<glibc version>], <arch>-unknown-linux-musl*,
-         mips64-openwrt-linux-musl (use cargo +nightly portable with rust-src
-         for Linux targets without prebuilt Rust standard libraries),
-         {aarch64,x86_64,i686}-linux-android.<minSdk>,
-         {arm,armv7,thumbv7neon}-linux-androideabi.<minSdk>
-         (Rust and C JNI cdylibs; set ANDROID_NDK_HOME to NDK r28 or newer),
-         <arch>-unknown-freebsd[.<release>], <arch>-unknown-netbsd[.<release>],
-         {x86_64,aarch64,riscv64gc}-unknown-openbsd[.<release>] (nightly with rust-src),
-         x86_64-unknown-illumos, x86_64-pc-solaris,
-         wasm32-wasip1, wasm32-wasip2,
-         <arch>-apple-darwin[.<version>], {x86_64,i686}-pc-windows-gnu,
-         aarch64-apple-ios[.<version>], aarch64-apple-ios-sim[.<version>] (build: Rust staticlib only),
-         {x86_64,aarch64}-pc-windows-gnullvm,
-         {x86_64,aarch64,i686}-pc-windows-msvc (after fetch-msvc-sdk),
-         universal2-apple-darwin[.<version>] (builds both macOS targets; `build` merges
-         them into target/universal2-apple-darwin)
+Run `cargo portable targets` to list supported targets.
 ";
 
 const SELF_UPDATE_USAGE: &str = "\
