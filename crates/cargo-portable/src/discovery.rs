@@ -8,6 +8,7 @@ use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
+use crate::commands::wasm;
 use cargo_portable::ios;
 
 mod project;
@@ -65,7 +66,10 @@ pub fn list(json: bool) -> Result<ExitCode> {
         );
     }
     let mut rows = Vec::new();
-    for spec in Target::supported_triples().chain([UNIVERSAL2, ios::DEVICE, ios::SIM]) {
+    for spec in Target::supported_triples()
+        .chain([UNIVERSAL2, ios::DEVICE, ios::SIM])
+        .chain(wasm::TARGETS)
+    {
         // Show a usable example for targets without a default API.
         let android_spec;
         let spec = if cross_sysroot::android::TRIPLES.contains(&spec) {
@@ -74,12 +78,14 @@ pub fn list(json: bool) -> Result<ExitCode> {
         } else {
             spec
         };
-        let mappings: Vec<_> = if ios::matches_spec(spec) {
+        let mappings: Vec<_> = if wasm::TARGETS.contains(&spec) {
+            vec![(spec.to_owned(), None, None)]
+        } else if ios::matches_spec(spec) {
             let version = ios::floor(spec);
             let variant = if spec == ios::SIM { "-simulator" } else { "" };
             vec![(
                 spec.to_owned(),
-                format!("arm64-apple-ios{version}{variant}"),
+                Some(format!("arm64-apple-ios{version}{variant}")),
                 Some(format!("iOS {version}")),
             )]
         } else {
@@ -88,7 +94,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
                 .into_iter()
                 .map(|t| {
                     let base = baseline(&t);
-                    (t.triple.clone(), t.clang_triple(), base)
+                    (t.triple.clone(), Some(t.clang_triple()), base)
                 })
                 .collect()
         };
@@ -115,6 +121,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
             };
             for (rust, clang, base) in mappings {
                 let base = base.unwrap_or_else(|| "-".into());
+                let clang = clang.as_deref().unwrap_or("- (Rust only)");
                 print!("{spec:<36} {status:<13} {base:<14} {clang}");
                 if spec != rust {
                     print!(" (Rust: {rust})");

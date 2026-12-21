@@ -454,6 +454,16 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
   Visual Studio, and CMake's Windows-clang support needs the toolchain file's
   `CMAKE_RC_COMPILER` and `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`.
 
+### Freestanding WebAssembly
+
+The CLI routes `wasm32-unknown-unknown` and `wasm32v1-none` to
+[`commands/wasm.rs`](crates/cargo-portable/src/commands/wasm.rs) before native
+target expansion. It prepares the selected compiler's rustup packages and
+passes the triples to Cargo, preserving rustc's linker and feature defaults.
+`wasm32v1-none` ships `core` and `alloc` without `std`. Neither target has a
+`Libc` mapping, C wrappers, WASI imports supplied by cargo-portable or an
+Emscripten SDK. Build them separately from targets that need wrappers.
+
 ### WASI
 
 `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, and `wasm32-wasip1-threads` get `cc`, `c++`,

@@ -302,24 +302,17 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     }
     linker_in_rustflags(&tc, &targets, config, cmd, &rest, &mut s.env)?;
 
-    // A subcommand cargo installs, such as `nextest run`, takes `--target`
-    // only after its own subcommand words.
-    let at = if CARGO_COMMANDS.contains(&cmd) {
-        0
-    } else {
-        external_words(&rest)
-    };
-    c.args(&rest[..at]);
-    for t in &targets {
-        c.args(["--target", &t.triple]);
-    }
-    if build.isolated {
-        let dir = build::isolated_dir(&root, &targets)?;
-        c.arg("--target-dir").arg(&dir);
-        build_dir_args(&mut c, &dir, &rest[at..])?;
-    } else {
-        c.args(&rest[at..]);
-    }
+    let isolated = build
+        .isolated
+        .then(|| build::isolated_dir(&root, &targets))
+        .transpose()?;
+    target_args(
+        &mut c,
+        cmd,
+        targets.iter().map(|t| t.triple.as_str()),
+        &rest,
+        isolated.as_deref(),
+    )?;
     s.apply(&mut c);
     let (status, mut artifacts) = run_with_artifacts(c, user_message_format.is_some())?;
     // Configure scripts can bury the wrapper's stderr in config.log. Check
@@ -338,6 +331,33 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         artifacts.audit(&targets, merge)?;
     }
     Ok(cargo_portable::child_exit_code(status.code()))
+}
+
+pub(crate) fn target_args<'a>(
+    c: &mut Command,
+    cmd: &str,
+    targets: impl Iterator<Item = &'a str>,
+    rest: &[OsString],
+    isolated: Option<&Path>,
+) -> Result<()> {
+    // A subcommand cargo installs, such as `nextest run`, takes `--target`
+    // only after its own subcommand words.
+    let at = if CARGO_COMMANDS.contains(&cmd) {
+        0
+    } else {
+        external_words(rest)
+    };
+    c.args(&rest[..at]);
+    for triple in targets {
+        c.args(["--target", triple]);
+    }
+    if let Some(dir) = isolated {
+        c.arg("--target-dir").arg(dir);
+        build_dir_args(c, dir, &rest[at..])?;
+    } else {
+        c.args(&rest[at..]);
+    }
+    Ok(())
 }
 
 // A command-line build.build-dir overrides the environment. Keep OUT_DIR and

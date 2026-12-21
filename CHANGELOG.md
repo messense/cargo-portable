@@ -9,6 +9,8 @@
   `cargo portable audit --diff <previous-binary> <current-binary>` and `--json`.
   The comparison flags removed required ELF loaders and reports changes in
   Mach-O symbol coverage separately from import changes.
+- Support explicit `--target wasm32-unknown-unknown` and `--target wasm32v1-none`
+  for freestanding Rust builds without WASI or native wrappers.
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 

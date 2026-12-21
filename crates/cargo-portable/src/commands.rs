@@ -5,3 +5,4 @@ pub(crate) mod cargo;
 pub(crate) mod env;
 pub(crate) mod ios;
 pub(crate) mod sysroot;
+pub(crate) mod wasm;

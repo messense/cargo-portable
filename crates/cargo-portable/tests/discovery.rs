@@ -128,6 +128,11 @@ fn catalog_survives_missing_compiler() {
         row("wasm32-wasip3")["mappings"][0]["clang"],
         "wasm32-wasip3"
     );
+    for triple in ["wasm32-unknown-unknown", "wasm32v1-none"] {
+        let mapping = &row(triple)["mappings"][0];
+        assert_eq!(mapping["rust"], triple);
+        assert!(mapping.get("clang").unwrap().is_null());
+    }
     for (triple, clang, baseline) in [
         (
             "riscv32gc-unknown-linux-gnu",

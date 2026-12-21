@@ -10,6 +10,7 @@ mod macho;
 mod nm;
 mod offline;
 mod source_std;
+mod wasm;
 mod windows;
 mod wrappers;
 
@@ -62,8 +63,13 @@ fn hello_manifest() -> PathBuf {
     workspace_root().join("tests/fixtures/hello/Cargo.toml")
 }
 
-/// True when `rustc` has the standard library installed for `triple`.
+/// Check for core instead of std on no_std targets.
 fn target_installed(triple: &str) -> bool {
+    let prefix = if triple == "wasm32v1-none" {
+        "libcore-"
+    } else {
+        "libstd-"
+    };
     let Ok(out) = Command::new("rustc")
         .args(["--print", "target-libdir", "--target", triple])
         .output()
@@ -79,7 +85,7 @@ fn target_installed(triple: &str) -> bool {
             e.ok().is_some_and(|e| {
                 e.file_name()
                     .to_str()
-                    .is_some_and(|n| n.starts_with("libstd-") && n.ends_with(".rlib"))
+                    .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".rlib"))
             })
         })
     })

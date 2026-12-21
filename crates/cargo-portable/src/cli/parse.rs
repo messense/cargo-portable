@@ -660,6 +660,23 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
             rest.push(a);
         }
     }
+    let wasm = |s: &String| crate::commands::wasm::TARGETS.contains(&s.as_str());
+    if specs.iter().any(wasm) {
+        if !specs.iter().all(wasm) {
+            bail!("build freestanding WebAssembly targets separately from other targets");
+        }
+        if build.audit || native_prefix.is_some() || runner.is_some() || runtime.is_some() {
+            bail!(
+                "freestanding WebAssembly supports Rust builds without --audit, --native-prefix, --runner or --runtime"
+            );
+        }
+        return Ok(CliAction::FreestandingWasm {
+            subcommand: subcommand.to_owned(),
+            targets: specs,
+            build,
+            rest,
+        });
+    }
     if let Some(spec) = specs.iter().find(|s| ios::matches_spec(s)) {
         if specs.len() != 1 {
             bail!("build each iOS device or simulator target separately");

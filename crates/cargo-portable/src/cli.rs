@@ -130,6 +130,12 @@ pub(crate) enum CliAction {
         subcommand: String,
         args: Vec<OsString>,
     },
+    FreestandingWasm {
+        subcommand: String,
+        targets: Vec<String>,
+        build: BuildOptions,
+        rest: Vec<OsString>,
+    },
     IosBuild {
         target: ios::Target,
         build: BuildOptions,

@@ -69,6 +69,9 @@ fn real_main() -> Result<ExitCode> {
     let action = parse_cli(args)?;
     let config = match &action {
         CliAction::Cargo(args) => CargoConfig::load(&args.subcommand, &args.rest)?,
+        CliAction::FreestandingWasm {
+            subcommand, rest, ..
+        } => CargoConfig::load(subcommand, rest)?,
         CliAction::IosBuild { rest, .. } => CargoConfig::load("build", rest)?,
         _ if native && offline_flag.is_none() => CargoConfig::current()?,
         _ => CargoConfig::default(),
@@ -215,6 +218,12 @@ fn real_main() -> Result<ExitCode> {
                 .context("failed to run cargo")?;
             Ok(cargo_portable::child_exit_code(status.code()))
         }
+        CliAction::FreestandingWasm {
+            subcommand,
+            targets,
+            build,
+            rest,
+        } => commands::wasm::run(&subcommand, targets, build, &rest, &config),
         CliAction::IosBuild {
             target,
             build,
