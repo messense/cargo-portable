@@ -54,6 +54,78 @@ fn version_flags_offset(elf: &goblin::elf::Elf<'_>, version: &str) -> usize {
 }
 
 #[test]
+fn android_loader_api_boundaries() {
+    let dir = TempDir::new("android-loader");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    let file = dir.path().join("app.so");
+    let source = "static int value; int *addr = &value;";
+    for (flags, api, reason) in [
+        (&["--hash-style=gnu"][..], 23, "GNU hash"),
+        (&["--pack-dyn-relocs=android"][..], 23, "packed relocations"),
+        (
+            &["--pack-dyn-relocs=relr", "--use-android-relr-tags"][..],
+            28,
+            "DT_ANDROID_RELR",
+        ),
+        (&["--pack-dyn-relocs=relr"][..], 30, "DT_RELR"),
+    ] {
+        let mut args = vec!["-shared", "--hash-style=both"];
+        args.extend_from_slice(flags);
+        build("aarch64", "app.so", source, &args);
+        let (ok, _, err) = audit(&format!("aarch64-linux-android.{}", api - 1), &file);
+        assert!(!ok && err.contains(reason), "{flags:?} {err}");
+        let (ok, _, err) = audit(&format!("aarch64-linux-android.{api}"), &file);
+        assert!(ok, "{err}");
+        assert!(audit("aarch64-unknown-linux-musl", &file).0);
+    }
+    for (size, warn) in [("max-page-size=4096", true), ("max-page-size=16384", false)] {
+        build(
+            "aarch64",
+            "app.so",
+            source,
+            &["-shared", "--hash-style=both", "-z", size],
+        );
+        let (ok, text, err) = audit("aarch64-linux-android.21", &file);
+        assert!(ok, "{err}");
+        assert_eq!(text.contains("16 KiB"), warn, "{text}");
+    }
+}
+
+#[test]
+fn android_pie_and_text_relocations() {
+    let dir = TempDir::new("android-pie");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    let file = dir.path().join("image");
+    build("aarch64", "libtest.so", "void call(void) {}", &["-shared"]);
+    build(
+        "aarch64",
+        "image",
+        "extern void call(void); void _start(void) { call(); }",
+        &["--dynamic-linker=/system/bin/linker64", "libtest.so"],
+    );
+    let (ok, _, err) = audit("aarch64-linux-android.24", &file);
+    assert!(!ok && err.contains("requires PIE"), "{err}");
+    for (arch, target, directive) in [
+        ("x86_64", "x86_64-linux-android.24", ".quad"),
+        ("i686", "i686-linux-android.24", ".long"),
+    ] {
+        build(
+            arch,
+            "image",
+            &format!(r#"asm(".text\n{directive} external_symbol");"#),
+            &["-shared", "-z", "notext"],
+        );
+        let (ok, text, err) = audit(target, &file);
+        assert_eq!(ok, arch == "i686", "{text}{err}");
+        assert!(format!("{text}{err}").contains("text relocations"));
+    }
+}
+
+#[test]
 fn audit_weak_glibc_imports() {
     use goblin::elf::{Elf, symver::VER_FLG_WEAK};
     use serde_json::{Value, json};

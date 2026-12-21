@@ -2,6 +2,8 @@
 //! direct dependencies, search paths and symbol versions, without
 //! loading it or looking at the host's libraries.
 
+mod android_elf;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -35,6 +37,7 @@ pub struct Audit {
     pub interpreter: Option<String>,
     requires_interpreter: bool,
     dynamic_mapped: bool,
+    android_elf: android_elf::AndroidElf,
     pub soname: Option<String>,
     /// `DT_NEEDED` entries in order.
     pub needed: Vec<String>,
@@ -246,6 +249,7 @@ impl Audit {
             little_endian: elf.little_endian,
             interpreter,
             dynamic_mapped,
+            android_elf: android_elf::AndroidElf::parse(&elf),
             soname: elf.soname.map(str::to_owned),
             // Goblin distinguishes PIE from shared objects using DF_1_PIE.
             // Static PIE can have a dynamic section without needing a loader.
@@ -315,10 +319,16 @@ impl Audit {
         self.glibc.iter().rfind(|r| !r.optional)
     }
 
-    /// Requirements `target` may lack that static inspection cannot prove
-    /// missing: optional glibc versions above the pin, and FreeBSD versions
-    /// newer than the release, which FreeBSD backports symbols into.
+    /// Deployment risks that depend on runtime or application configuration.
     pub fn warnings(&self, target: &Target) -> Vec<String> {
+        let mut warnings = self.version_warnings(target);
+        if matches!(target.libc, Libc::Android(_)) {
+            self.android_elf.warn(self.is_64, &mut warnings);
+        }
+        warnings
+    }
+
+    fn version_warnings(&self, target: &Target) -> Vec<String> {
         match target.libc {
             Libc::Glibc(pin) => self.glibc.iter().filter(|r| r.optional && r.glibc > pin).map(|r| {
                 format!("optional {} from {} exceeds glibc {pin} ({}); missing symbols may resolve to NULL, fallback safety is unknown", r.name, r.library, r.symbols.join(", "))
@@ -366,6 +376,9 @@ impl Audit {
             }
         }
         let Libc::Glibc(pin) = target.libc else {
+            if let Libc::Android(api) = target.libc {
+                self.android_elf.check(api, self.is_64)?;
+            }
             return Ok(Vec::new());
         };
         Ok(self
