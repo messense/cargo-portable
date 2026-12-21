@@ -399,6 +399,16 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
             report.add("info", "baseline", format!("Deployment baseline: {base}"));
             report.required("baseline", check_baseline(t));
         }
+        if glibc::requires_mold(t) {
+            match toolchain::which("mold") {
+                Some(path) => report.add("ok", "mold", format!("mold: {}", path.display())),
+                None => report.add(
+                    "blocker",
+                    "mold",
+                    format!("{t} requires mold; install mold on PATH"),
+                ),
+            }
+        }
         if let Ok(tc) = &tc {
             let lib = tc.target_libdir(&t.triple);
             let installed = tc.rust_std(&t.triple).and_then(|source| {

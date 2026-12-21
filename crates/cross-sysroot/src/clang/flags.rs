@@ -88,6 +88,7 @@ fn glibc_arch(arch: &str) -> &str {
         a if a.starts_with("arm") || a.starts_with("thumb") => "arm",
         a if a.starts_with("riscv") => "riscv",
         "powerpc64le" | "powerpc64" | "powerpc" => "powerpc",
+        "sparc64" => "sparc",
         "loongarch64" => "loongarch",
         a => a,
     }

@@ -36,7 +36,8 @@ The following files come from zig 0.17.1's lib/ directory
 
 Update them with scripts/update-data.sh.
 
-powerpc.abilists holds the powerpc-linux-gnueabihf entries of zig 0.16.0's
+powerpc.abilists and powerpc64.abilists hold the powerpc-linux-gnueabihf
+and powerpc64-linux-gnu entries respectively of zig 0.16.0's
 lib/libc/glibc/abilists (https://ziglang.org/download/0.16.0/), extracted by
 scripts/update-powerpc-abilists.py.
 

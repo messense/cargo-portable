@@ -374,7 +374,12 @@ impl Toolchain {
     pub fn compile_obj(&self, triple: &str, src: &str, dir: &Path, name: &str) -> Result<PathBuf> {
         let rs = dir.join(format!("{name}.rs"));
         let mut cmd = Command::new(&self.rustc);
-        if triple.starts_with("mips") {
+        // SPARC64 ships stable std but still gates global_asm!. Only enable
+        // the feature for this generated object, never the user's build.
+        if triple == "sparc64-unknown-linux-gnu" {
+            cmd.env(crate::env_vars::RUSTC_BOOTSTRAP, name);
+        }
+        if triple.starts_with("mips") || triple == "sparc64-unknown-linux-gnu" {
             cmd.arg("-Zcrate-attr=feature(asm_experimental_arch)");
         }
         std::fs::write(&rs, src)?;

@@ -176,6 +176,45 @@ fn linux_powerpc_glibc_interpreter_and_arch() {
 }
 
 #[test]
+fn linux_big_endian_glibc_links_with_mold() {
+    if Command::new("mold").arg("--version").output().is_err() {
+        eprintln!("skipping big-endian glibc: mold is not on PATH");
+        return;
+    }
+    let dir = TempDir::new("big-endian-glibc");
+    for (triple, loader, machine) in [
+        (
+            "powerpc64-unknown-linux-gnu",
+            "/lib64/ld64.so.1",
+            elf::EM_PPC64,
+        ),
+        (
+            "sparc64-unknown-linux-gnu",
+            "/lib64/ld-linux.so.2",
+            elf::EM_SPARCV9,
+        ),
+    ] {
+        if !target_installed(triple) {
+            eprintln!("skipping {triple}: rustup target is not installed");
+            continue;
+        }
+        let bin = build_hello(triple, dir.path(), &[]);
+        let bytes = fs::read(&bin).unwrap();
+        let file = ElfFile64::<Endianness>::parse(&*bytes).unwrap();
+        assert_eq!(file.endian(), Endianness::Big);
+        assert_eq!(file.elf_header().e_machine.get(file.endian()), machine);
+        assert_eq!(elf_interp(&file, &bytes).as_deref(), Some(loader));
+        if machine == elf::EM_PPC64 {
+            // ELFv1's entry is a function descriptor, not an instruction.
+            let opd = file.section_by_name(".opd").unwrap();
+            assert!((opd.address()..opd.address() + opd.size()).contains(&file.entry()));
+        }
+        let (ok, text, stderr) = audit(triple, &bin);
+        assert!(ok, "{triple}: {text}{stderr}");
+    }
+}
+
+#[test]
 fn illumos_and_solaris_link_against_illumos_stubs() {
     use goblin::elf::dynamic::{DT_GNU_HASH, DT_HASH};
 

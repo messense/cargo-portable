@@ -273,20 +273,38 @@ pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Optio
 /// As with clang, the last `--ld-path=` takes precedence over any
 /// `-fuse-ld=`. mold and wild run only for Linux targets, and wild only on
 /// the architectures it links correctly (on powerpc64le it writes binaries
-/// that crash); everything else links with rust-lld.
+/// that crash). PowerPC64 ELFv1 and SPARC64 GNU require mold.
 pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Option<String>) {
+    let default = if cross_sysroot::glibc::requires_mold(target) {
+        Linker::Mold("mold")
+    } else {
+        Linker::RustLld
+    };
     let last = |prefix: &str| args.iter().rev().find_map(|a| a.strip_prefix(prefix));
     let Some((flag, requested)) = last("--ld-path=")
         .map(|r| ("--ld-path", r))
         .or_else(|| last("-fuse-ld=").map(|r| ("-fuse-ld", r)))
     else {
-        return (Linker::RustLld, None);
+        return (default, None);
     };
     let name = Path::new(requested)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(requested);
     let name = name.strip_prefix("ld.").unwrap_or(name);
+    // rustc adds -fuse-ld=lld by default, even for targets lld cannot link.
+    if matches!(name, "lld" | "rust-lld" | "lld-link") {
+        return (default, None);
+    }
+    if matches!(default, Linker::Mold(_)) && name != "mold" {
+        return (
+            default,
+            Some(format!(
+                "{} requires mold; ignoring {flag}={requested}",
+                target.triple
+            )),
+        );
+    }
     let linux = matches!(target.libc, Libc::Glibc(_) | Libc::Musl);
     let fallback = |why: String| {
         (
@@ -295,7 +313,6 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         )
     };
     match name {
-        "lld" | "rust-lld" | "lld-link" => (Linker::RustLld, None),
         "mold" | "wild" if !linux => fallback(format!("{name} is used only for Linux targets")),
         "mold" if powerpc_profiler(target, args).is_some() => {
             fallback("the PowerPC profile runtime requires --remap-inputs".into())
@@ -535,6 +552,18 @@ mod tests {
         let lld = ("RustLld".to_string(), false);
         let x86 = "x86_64-unknown-linux-gnu.2.17";
         assert_eq!(pick(x86, &["x.o"]), lld);
+        for spec in ["powerpc64-unknown-linux-gnu", "sparc64-unknown-linux-gnu"] {
+            let mold = (r#"Mold("mold")"#.to_string(), false);
+            assert_eq!(pick(spec, &[]), mold);
+            assert_eq!(pick(spec, &["-fuse-ld=lld"]), mold);
+            assert_eq!(pick(spec, &["-fuse-ld=wild"]), (mold.0, true));
+            assert_eq!(
+                pick(spec, &["--ld-path=/opt/mold"]),
+                (r#"Mold("/opt/mold")"#.into(), false)
+            );
+        }
+        assert_eq!(pick("powerpc64-unknown-linux-musl", &[]), lld);
+        assert_eq!(pick("powerpc64le-unknown-linux-gnu", &[]), lld);
         // rustc passes -fuse-ld=lld first; the user's link-arg comes later.
         assert_eq!(
             pick(x86, &["-fuse-ld=lld", "x.o", "-fuse-ld=mold"]),

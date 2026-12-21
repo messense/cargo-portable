@@ -85,7 +85,9 @@ cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unkn
 
 ## Faster linking with mold or wild
 
-Links use `rust-lld` by default. For Linux targets, pass `-fuse-ld=mold` or `-fuse-ld=wild` to link with [mold](https://github.com/rui314/mold) or [wild](https://github.com/davidlattimore/wild) while keeping the same sysroot and glibc pin:
+`powerpc64-unknown-linux-gnu` and `sparc64-unknown-linux-gnu` require [mold](https://github.com/rui314/mold) on the build host's `PATH` for both sysroot generation and final linking. `cargo-portable` selects it automatically. No Rust flags or cross-GCC installation are needed. Cross-language LTO is unavailable on these two targets.
+
+Other targets use `rust-lld` by default. For Linux targets, pass `-fuse-ld=mold` or `-fuse-ld=wild` to link with mold or [wild](https://github.com/davidlattimore/wild) while keeping the same sysroot and glibc pin:
 
 ```toml
 # .cargo/config.toml

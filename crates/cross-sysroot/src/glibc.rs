@@ -2,7 +2,7 @@
 //! `abilists`, plus `Scrt1.o`, `libc_nonshared.a` and a `libgcc_s.so.1` stub.
 //! The stub generation is a port of zig's `src/libs/glibc.zig`
 //! (`buildSharedObjects`). Everything is assembled by `rustc` and linked by
-//! `rust-lld`; no C compiler is involved.
+//! `rust-lld` or mold; no C compiler is involved.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -17,16 +17,34 @@ use crate::toolchain::{Toolchain, run};
 
 /// zig's `lib/libc/glibc/abilists` (zig 0.17.1), vendored.
 pub static ABILISTS: &[u8] = include_bytes!("../data/abilists");
-/// The 32-bit PowerPC part of zig 0.16.0's `abilists`, which zig 0.17
+/// The big-endian PowerPC parts of zig 0.16.0's `abilists`, which zig 0.17
 /// dropped (see `scripts/update-powerpc-abilists.py`).
 static POWERPC_ABILISTS: &[u8] = include_bytes!("../data/powerpc.abilists");
+static POWERPC64_ABILISTS: &[u8] = include_bytes!("../data/powerpc64.abilists");
 
 /// The ABI data that lists `target`'s glibc symbols.
 pub(crate) fn abilists(target: &Target) -> Result<&'static [u8]> {
     Ok(match target.gnu_arch()?.abilists {
         "powerpc-linux-gnueabihf" => POWERPC_ABILISTS,
+        "powerpc64-linux-gnu" => POWERPC64_ABILISTS,
         _ => ABILISTS,
     })
+}
+
+/// rust-lld rejects PowerPC64 ELFv1 objects and SPARC64 TLS relocations.
+pub fn requires_mold(target: &Target) -> bool {
+    matches!(
+        target.triple.as_str(),
+        "powerpc64-unknown-linux-gnu" | "sparc64-unknown-linux-gnu"
+    )
+}
+
+fn stub_linker(tc: &Toolchain, target: &Target) -> std::process::Command {
+    if requires_mold(target) {
+        std::process::Command::new("mold")
+    } else {
+        tc.lld("gnu")
+    }
 }
 
 /// The libraries in `abilists`, in its order: (name, soname major, removed in).
@@ -268,6 +286,9 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         .position(|t| *t == arch.abilists)
         .with_context(|| format!("`{}` is not in abilists", arch.abilists))?;
     let tv = version_index(&abi, target)?;
+    if requires_mold(target) && crate::toolchain::which("mold").is_none() {
+        bail!("{target} requires mold; install mold on PATH");
+    }
 
     let work_dir = out.join("work");
     let work = work_dir.as_path();
@@ -279,7 +300,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     fs::write(work.join("all.map"), map)?;
     let ldso_name = Path::new(arch.ldso).file_name().unwrap().to_str().unwrap();
 
-    // Everything below is independent; run the rustc/rust-lld jobs in parallel.
+    // Everything below is independent; run the compiler and linker jobs in parallel.
     let mut libc_symbols = BTreeSet::new();
     let mut jobs: Vec<Box<dyn FnOnce() -> Result<()> + Send + '_>> = vec![];
     for (li, &(name, sover, removed)) in LIBS.iter().enumerate() {
@@ -307,8 +328,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }
         jobs.push(Box::new(move || {
             let obj = tc.assemble(&target.triple, &asm, work, &format!("stub_{name}"))?;
-            run(tc
-                .lld("gnu")
+            run(stub_linker(tc, target)
                 .args(["-shared", "-z", "noexecstack", "--version-script"])
                 .arg(work.join("all.map"))
                 .args(["-soname", &soname, "-o"])
@@ -348,7 +368,9 @@ fn build_gcc_s(
     // GCC kept the historical glibc versions of the DWARF registration API
     // on most Linux targets. ARM EHABI has no DWARF frame registry.
     let mut symbols = arch.gcc_s.to_vec();
-    if arch.abilists.starts_with("mips") {
+    if arch.abilists.starts_with("mips")
+        || matches!(arch.abilists, "powerpc64-linux-gnu" | "sparc64-linux-gnu")
+    {
         symbols.push(("__clear_cache", "GCC_3.0"));
     }
     // Long double uses the x87 extended ABI on x86 and TFmode on these
@@ -365,7 +387,9 @@ fn build_gcc_s(
         "aarch64-linux-gnu"
         | "aarch64_be-linux-gnu"
         | "loongarch64-linux-gnu"
+        | "powerpc64-linux-gnu"
         | "powerpc64le-linux-gnu"
+        | "sparc64-linux-gnu"
         | "riscv64-linux-gnu"
         | "riscv32-linux-gnu"
         | "s390x-linux-gnu" => {
@@ -383,7 +407,10 @@ fn build_gcc_s(
         _ => {}
     }
     // Clang lowers IBM double-double arithmetic and integer conversions to libgcc calls.
-    if arch.abilists == "powerpc64le-linux-gnu" {
+    if matches!(
+        arch.abilists,
+        "powerpc64-linux-gnu" | "powerpc64le-linux-gnu"
+    ) {
         symbols.extend([
             ("__gcc_qadd", "GCC_3.4.4"),
             ("__gcc_qsub", "GCC_3.4.4"),
@@ -402,7 +429,7 @@ fn build_gcc_s(
     let frame_version = match arch.abilists {
         "arm-linux-gnueabi" | "arm-linux-gnueabihf" => None,
         "x86_64-linux-gnu" => Some("GCC_3.0"),
-        "s390x-linux-gnu" => Some("GLIBC_2.2"),
+        "s390x-linux-gnu" | "sparc64-linux-gnu" => Some("GLIBC_2.2"),
         _ => Some("GLIBC_2.0"),
     };
     if let Some(v) = frame_version {
@@ -440,8 +467,7 @@ pub(crate) fn gcc_stub(
     let map: String = versions.iter().map(|v| format!("{v} {{ }};\n")).collect();
     fs::write(work.join("gcc_s.map"), map)?;
     let obj = tc.assemble(&target.triple, &s, work, "gcc_s")?;
-    run(tc
-        .lld("gnu")
+    run(stub_linker(tc, target)
         .args(["-shared", "-z", "noexecstack", "--version-script"])
         .arg(work.join("gcc_s.map"))
         .args(["-soname", "libgcc_s.so.1", "-o"])
@@ -512,7 +538,10 @@ pub unsafe extern "C" fn __libc_csu_init(c: i32, v: *const *const u8, e: *const 
     fs::copy(obj, out.join("Scrt1.o"))?;
 
     crtbegin(tc, target, work, out, arch.ptr64)?;
-    lld_crt(tc, target, work, out, arch.ptr64)
+    if !requires_mold(target) {
+        lld_crt(tc, target, work, out, arch.ptr64)?;
+    }
+    Ok(())
 }
 
 fn dso_handle(ptr64: bool) -> String {

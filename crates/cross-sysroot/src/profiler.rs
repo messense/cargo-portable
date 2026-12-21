@@ -187,7 +187,7 @@ fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     // the target's std nor this directory once built.
     toolchain::run(
         Command::new(&tc.rustc)
-            .env("RUSTC_BOOTSTRAP", "1")
+            .env(crate::env_vars::RUSTC_BOOTSTRAP, "1")
             .args([
                 "--crate-name=profiler_builtins",
                 "--crate-type=rlib",

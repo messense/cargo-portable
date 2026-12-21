@@ -122,10 +122,12 @@ _start:
 _fp_hw: .long 3
 "#;
 
-// powerpc64le (ELFv2): __libc_start_main gets a pointer to
-// { sda_base, main, init, fini } instead of main itself. The global entry
-// point derives the TOC pointer from r12, which ld.so sets to _start.
-const PPC64LE_START: &str = r#"
+// Both PowerPC64 ABIs pass { sda_base, main, init, fini } to libc. ELFv1
+// loads the TOC from the function descriptor; ELFv2 derives it from r12.
+macro_rules! ppc64_start {
+    ($entry:literal) => {
+        concat!(
+            r#"
 .section .data.rel.ro.local,"aw"
 .balign 8
 .Lstart_addresses:
@@ -133,13 +135,9 @@ const PPC64LE_START: &str = r#"
     .quad main
     INIT_LIT
     .quad 0
-.text
-.globl _start
-.type _start,%function
-_start:
-0:  addis 2, 12, .TOC.-0b@ha
-    addi 2, 2, .TOC.-0b@l
-    .localentry _start, .-_start
+"#,
+            $entry,
+            r#"
     mr 9, 1
     clrrdi 1, 1, 4
     li 0, 0
@@ -150,6 +148,61 @@ _start:
     addi 8, 8, .Lstart_addresses@toc@l
     b __libc_start_main
     nop
+"#
+        )
+    };
+}
+
+const PPC64_START: &str = ppc64_start!(
+    r#"
+.section .opd,"aw"
+.balign 8
+.globl _start
+.type _start,%function
+_start:
+    .quad .Lentry, .TOC.@tocbase, 0
+.text
+.Lentry:
+"#
+);
+
+const PPC64LE_START: &str = ppc64_start!(
+    r#"
+.text
+.globl _start
+.type _start,%function
+_start:
+0:  addis 2, 12, .TOC.-0b@ha
+    addi 2, 2, .TOC.-0b@l
+    .localentry _start, .-_start
+"#
+);
+
+// SPARC V9: %sp has a 2047-byte bias. After reserving six argument slots,
+// argc follows the 176-byte frame. Preserve the loader's finalizer in %g1.
+const SPARC64_START: &str = r#"
+.text
+.globl _start
+.type _start,%function
+_start:
+    sethi %hi(_GLOBAL_OFFSET_TABLE_-4), %l7
+    call 1f
+    or %l7, %lo(_GLOBAL_OFFSET_TABLE_+4), %l7
+1:  add %l7, %o7, %l7
+    clr %fp
+    sub %sp, 48, %sp
+    ldx [%sp+2223], %o1
+    add %sp, 2231, %o2
+    sethi %hi(main), %o0
+    or %o0, %lo(main), %o0
+    ldx [%l7+%o0], %o0
+    INIT_LOAD
+    clr %o4
+    mov %g1, %o5
+    stx %sp, [%sp+2223]
+    call __libc_start_main
+    nop
+    unimp 0
 "#;
 
 // powerpc: __libc_start_main takes the same structure as on powerpc64le.
@@ -449,6 +502,21 @@ const AARCH64: GnuArch = GnuArch {
     min_glibc: GlibcVersion::new(2, 17, 0),
 };
 
+const PPC64: GnuArch = GnuArch {
+    rust: &["powerpc64-unknown-linux-gnu"],
+    abilists: "powerpc64-linux-gnu",
+    ldso: "/lib64/ld64.so.1",
+    ptr64: true,
+    stat_ver: 1,
+    mknod_ver: 1,
+    start: PPC64_START,
+    init_load: ("", ""),
+    init_lit: (".quad __libc_csu_init", ".quad 0"),
+    gcc_s: GCC_S,
+    nonshared_asm: &[],
+    min_glibc: GlibcVersion::new(2, 17, 0),
+};
+
 pub(crate) const GNU_ARCHES: &[GnuArch] = &[
     X86_64,
     GnuArch {
@@ -611,16 +679,27 @@ _start:
         nonshared_asm: &[],
         min_glibc: GlibcVersion::new(2, 17, 0),
     },
+    PPC64,
     GnuArch {
         rust: &["powerpc64le-unknown-linux-gnu"],
         abilists: "powerpc64le-linux-gnu",
         ldso: "/lib64/ld64.so.2",
+        start: PPC64LE_START,
+        ..PPC64
+    },
+    GnuArch {
+        rust: &["sparc64-unknown-linux-gnu"],
+        abilists: "sparc64-linux-gnu",
+        ldso: "/lib64/ld-linux.so.2",
         ptr64: true,
         stat_ver: 1,
         mknod_ver: 1,
-        start: PPC64LE_START,
-        init_load: ("", ""),
-        init_lit: (".quad __libc_csu_init", ".quad 0"),
+        start: SPARC64_START,
+        init_load: (
+            "sethi %hi(__libc_csu_init), %o3\n    or %o3, %lo(__libc_csu_init), %o3\n    ldx [%l7+%o3], %o3",
+            "clr %o3",
+        ),
+        init_lit: ("", ""),
         gcc_s: GCC_S,
         nonshared_asm: &[],
         min_glibc: GlibcVersion::new(2, 17, 0),

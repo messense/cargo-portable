@@ -29,11 +29,16 @@ pub(super) fn glibc_vfs_overlay(
             "external-contents": inc.join(format!("gnu/stubs-{abi}_hard.h"))
         }));
     }
-    // Zig keeps only PowerPC's 64-bit ELFv2 list, which matches the 32-bit one.
-    if arch == "powerpc" {
+    // The 32-bit and ELFv1 stub lists match the ELFv2 list Zig keeps.
+    if matches!(arch, "powerpc" | "powerpc64") {
+        let header = if arch == "powerpc" {
+            "stubs-32.h"
+        } else {
+            "stubs-64-v1.h"
+        };
         let gnu = pack.join("include/powerpc-linux-gnu/gnu");
         roots.push(serde_json::json!({
-            "type": "file", "name": gnu.join("stubs-32.h"),
+            "type": "file", "name": gnu.join(header),
             "external-contents": gnu.join("stubs-64-v2.h")
         }));
     }

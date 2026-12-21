@@ -24,6 +24,8 @@
   mistaking the dot in the architecture for a version suffix.
 - Support `i686-unknown-openbsd` with nightly Rust and `rust-src`.
 - Support `i686-pc-windows-gnullvm` with LLVM-MinGW's 32-bit UCRT libraries.
+- Support `powerpc64-unknown-linux-gnu` (ELFv1) and `sparc64-unknown-linux-gnu`
+  with `mold` on `PATH`, including `--runner qemu` and ELF audits.
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 

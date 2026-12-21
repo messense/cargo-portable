@@ -347,6 +347,7 @@ impl Audit {
         let big_endian = matches!(
             target.arch(),
             "s390x"
+                | "sparc64"
                 | "powerpc"
                 | "powerpc64"
                 | "aarch64_be"
@@ -603,6 +604,7 @@ fn elf_arch(machine: u16, is_64: bool) -> &'static str {
         header::EM_PPC => "powerpc",
         header::EM_PPC64 => "powerpc64",
         header::EM_S390 => "s390x",
+        header::EM_SPARCV9 => "sparc64",
         header::EM_RISCV if is_64 => "riscv64",
         header::EM_RISCV => "riscv32",
         header::EM_LOONGARCH => "loongarch64",

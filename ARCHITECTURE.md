@@ -175,12 +175,13 @@ from reusing another compiler's configuration.
   <emulation>`, since it otherwise assumes the host architecture, and runs
   only on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64` (it rejects
   other emulations, and its `powerpc64le` output crashes). Any other
-  `-fuse-ld=` value or target links with `rust-lld` and prints a note.
+  `-fuse-ld=` value or target falls back to the target's default linker:
+  mold for big-endian PowerPC64 and SPARC64 glibc, `rust-lld` elsewhere.
 - **One-step invocations** (`cc x.c -o x`, used by autoconf and CMake
   compiler probes) separate compile and link flags (including two-token
   flags such as `-I <dir>`, `-D <def>`, `-L <dir>`, `-l <lib>`, and
   `-framework <Name>`), compile each source to a temporary `.o`, and link
-  with `rust-lld`.
+  with the selected linker.
 - **`ar` and `ranlib`** are implemented in pure Rust using
   `ar_archive_writer` and `object`, supporting `@rsp` files and rejecting
   non-basename extraction paths on `ar x`.
@@ -205,7 +206,7 @@ Clang uses the ordinary GNU triple without automatic sanitizer flags.
 
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs)
 parses Zig's vendored `abilists` file and generates, per target and glibc
-version (32-bit PowerPC, which Zig 0.17 dropped, uses the part of Zig
+version (big-endian PowerPC and PowerPC64 use the parts of Zig
 0.16.0's file that `scripts/update-powerpc-abilists.py` extracts):
 
 - Stub shared libraries (`libc.so.6`, `libm.so.6`, `libpthread.so.0`,
@@ -229,6 +230,14 @@ version (32-bit PowerPC, which Zig 0.17 dropped, uses the part of Zig
   [`crates/cross-sysroot/src/rt/arm_sync.rs`](crates/cross-sysroot/src/rt/arm_sync.rs)
   on the `0xffff0fc0` and `0xffff0fa0` kernel helpers), which clang calls
   for atomics when it targets cores older than ARMv6.
+
+`glibc::requires_mold` selects mold for the stub libraries and final links on
+`powerpc64-unknown-linux-gnu` and `sparc64-unknown-linux-gnu`. `rust-lld`
+rejects ELFv1 objects and cannot relocate SPARC64 thread-local storage in
+Rust's std. ELFv1 enters through a descriptor in `.opd` that supplies the TOC.
+SPARC64 uses the V9 stack bias and passes the loader's finalizer from `%g1`.
+Its `global_asm!` still requires `asm_experimental_arch`, so the generator
+scopes `RUSTC_BOOTSTRAP` to each generated crate in its rustc subprocess.
 
 The driver selects the linker once, then uses it to build the link line and
 run the command. [`Linker::args`](crates/cargo-portable/src/link.rs) dispatches
@@ -638,8 +647,8 @@ changes never reuse stale cached sysroots.
   [ziglang/libc-abi-tools](https://codeberg.org/ziglang/libc-abi-tools) from
   glibc `.abilist` and BSD symbol lists; if a new glibc release arrives
   before Zig updates, regenerate `abilists` directly with `libc-abi-tools`.
-  `powerpc.abilists` stays at Zig 0.16.0 (glibc 2.43), the last release
-  with `powerpc-linux-gnueabihf`.
+  `powerpc.abilists` and `powerpc64.abilists` stay at Zig 0.16.0 (glibc 2.43),
+  the last release with `powerpc-linux-gnueabihf` and `powerpc64-linux-gnu`.
 - **Upstream Rust changes to watch**:
   - `rust-lang/rust#163942`: moving mingw CRT objects into `rust-mingw`.
   - `rust-lang/compiler-team#993`: switching `windows-gnu` from msvcrt to UCRT.

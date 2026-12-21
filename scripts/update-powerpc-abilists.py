@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Extract the 32-bit PowerPC glibc ABI data from zig 0.16.0.
+"""Extract big-endian PowerPC glibc ABI data from zig 0.16.0.
 
 zig 0.17 dropped powerpc-linux-gnueabi[hf] because it enforces IEEE long
 double, while glibc uses IBM double-double there, as clang does by default.
-This keeps only the powerpc-linux-gnueabihf entries of zig 0.16.0's
+This keeps the powerpc-linux-gnueabihf and powerpc64-linux-gnu entries of zig 0.16.0's
 lib/libc/glibc/abilists, in the same format, so cross-sysroot reads it like
 the main file. The zig binary is never run.
 
 usage: scripts/update-powerpc-abilists.py
-Writes crates/cross-sysroot/data/powerpc.abilists. Honors ZIG_MIRRORS, and
+Writes crates/cross-sysroot/data/powerpc*.abilists. Honors ZIG_MIRRORS, and
 verifies the download against UPSTREAM_SHA256 in scripts/build-header-pack.py.
 """
 
@@ -18,7 +18,6 @@ import os
 import tarfile
 
 ZIG_VERSION = "0.16.0"
-TARGET = "powerpc-linux-gnueabihf"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -118,10 +117,12 @@ def main():
     with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:xz") as zig:
         member = next(m for m in zig if m.name.endswith("/lib/libc/glibc/abilists"))
         data = zig.extractfile(member).read()
-    out = os.path.join(ROOT, "crates", "cross-sysroot", "data", "powerpc.abilists")
-    with open(out, "wb") as f:
-        f.write(extract(data, TARGET))
-    print(f"wrote {out} from zig {ZIG_VERSION}")
+    for target in ("powerpc-linux-gnueabihf", "powerpc64-linux-gnu"):
+        arch = target.split("-")[0]
+        out = os.path.join(ROOT, "crates", "cross-sysroot", "data", f"{arch}.abilists")
+        with open(out, "wb") as f:
+            f.write(extract(data, target))
+        print(f"wrote {out} from zig {ZIG_VERSION}")
 
 
 if __name__ == "__main__":
