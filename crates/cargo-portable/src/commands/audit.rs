@@ -1,6 +1,6 @@
 //! Format dispatch and deployment diagnostics shared by audit and build.
-use super::resolver;
-use crate::{AuditTarget, ios};
+use super::audit_resolver as resolver;
+use crate::{cli::AuditTarget, ios};
 use anyhow::{Context, Result, bail};
 use cargo_portable::{Libc, Target, audit, macho, pe};
 use serde_json::{Value, json};

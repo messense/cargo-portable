@@ -79,11 +79,11 @@ impl CargoConfig {
     pub fn load(cmd: &str, args: &[OsString]) -> Result<Self> {
         Self::load_with_overrides(
             if cmd == "install" {
-                super::cargo_flag_value(args, "--path").map(Path::new)
+                crate::cli::cargo_flag_value(args, "--path").map(Path::new)
             } else {
                 Some(Path::new("."))
             },
-            super::cargo_configs(args),
+            crate::cli::cargo_configs(args),
         )
     }
 

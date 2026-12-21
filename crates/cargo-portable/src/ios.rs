@@ -67,17 +67,17 @@ impl Target {
 
     pub fn build(
         &self,
-        options: super::BuildOptions,
+        options: crate::cli::BuildOptions,
         args: &[OsString],
         format: Option<&str>,
-        config: &super::CargoConfig,
+        config: &crate::cargo_config::CargoConfig,
     ) -> Result<ExitCode> {
         let tc = Toolchain::probe_compiler(config.rustc()?)?.into_toolchain();
         tc.prepare_std(&self.triple)?;
-        let manifest = super::cargo_flag_value(args, "--manifest-path").map(Path::new);
+        let manifest = crate::cli::cargo_flag_value(args, "--manifest-path").map(Path::new);
         let dir = options.target_dir.as_deref();
-        let (root, _) = super::cargo_dirs(&tc, None, manifest, false, dir, args)?;
-        let mut cmd = Command::new(super::cargo());
+        let (root, _) = crate::commands::cargo::cargo_dirs(&tc, None, manifest, false, dir, args)?;
+        let mut cmd = Command::new(crate::commands::cargo::cargo());
         cmd.args(["build", "--target", &self.triple])
             .env(DEPLOYMENT, self.version.to_string());
         // Cargo does not fingerprint changes to IPHONEOS_DEPLOYMENT_TARGET.
@@ -89,9 +89,10 @@ impl Target {
         } else {
             root.join(key)
         };
-        super::capture_artifacts(&mut cmd, format, "iOS archive validation")?;
-        super::build_dir_args(&mut cmd, &build_dir, args)?;
-        let (status, artifacts) = super::run_with_artifacts(cmd, format.is_some())?;
+        crate::commands::cargo::capture_artifacts(&mut cmd, format, "iOS archive validation")?;
+        crate::commands::cargo::build_dir_args(&mut cmd, &build_dir, args)?;
+        let (status, artifacts) =
+            crate::commands::cargo::run_with_artifacts(cmd, format.is_some())?;
         if !status.success() {
             eprintln!("cargo-portable: note: {SDK_HINT}");
             return Ok(cargo_portable::child_exit_code(status.code()));
