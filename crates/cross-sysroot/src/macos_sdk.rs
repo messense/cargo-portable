@@ -16,6 +16,8 @@ use flate2::read::{GzDecoder, ZlibDecoder};
 use crate::download::{self, http_agent};
 use crate::{cache, darwin_sdk_version};
 
+mod cpio;
+
 /// Apple's public merged macOS Software Update catalog URL.
 pub const DEFAULT_CATALOG_URL: &str = "https://swscan.apple.com/content/catalogs/others/index-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog";
 
@@ -405,44 +407,15 @@ fn read_partial_prefix(mut reader: impl Read, limit: usize) -> Vec<u8> {
 
 /// Scan CPIO headers in a decompressed prefix for the first `MacOSX<ver>.sdk`
 /// directory entry.
-fn find_sdk_version_in_cpio_prefix(buf: &[u8]) -> Option<String> {
-    let mut pos = 0usize;
-    while pos + 6 <= buf.len() {
-        let magic = &buf[pos..pos + 6];
-        let (hdr_len, mode, namesize, filesize, pad4) = if magic == b"070707" {
-            if pos + 76 > buf.len() {
-                break;
-            }
-            let h = &buf[pos..pos + 76];
-            let mode = parse_octal(&h[18..24]).ok()? as u32;
-            let namesize = parse_octal(&h[59..65]).ok()? as usize;
-            let filesize = parse_octal(&h[65..76]).ok()? as usize;
-            (76usize, mode, namesize, filesize, false)
-        } else if magic == b"070701" || magic == b"070702" {
-            if pos + 110 > buf.len() {
-                break;
-            }
-            let h = &buf[pos..pos + 110];
-            let mode = parse_hex(&h[14..22]).ok()? as u32;
-            let filesize = parse_hex(&h[54..62]).ok()? as usize;
-            let namesize = parse_hex(&h[94..102]).ok()? as usize;
-            (110usize, mode, namesize, filesize, true)
-        } else {
-            break;
-        };
-
-        let name_start = pos + hdr_len;
-        let name_end = name_start.checked_add(namesize)?;
-        if name_end > buf.len() {
-            break;
-        }
-        let raw = &buf[name_start..name_end];
+fn find_sdk_version_in_cpio_prefix(mut buf: &[u8]) -> Option<String> {
+    while let Some(header) = cpio::read_header(&mut buf).ok()? {
+        let raw = buf.get(..header.namesize)?;
         let trimmed_nul = raw.strip_suffix(&[0]).unwrap_or(raw);
         let name = std::str::from_utf8(trimmed_nul).ok()?;
         if name == "TRAILER!!!" {
             break;
         }
-        if (mode & S_IFMT) == S_IFDIR
+        if (header.mode & S_IFMT) == S_IFDIR
             && let Some((sdk_dir, _)) = split_sdk_entry(strip_leading_dot_slash(name))
             && let Some(ver) = sdk_dir
                 .strip_prefix("MacOSX")
@@ -452,16 +425,8 @@ fn find_sdk_version_in_cpio_prefix(buf: &[u8]) -> Option<String> {
             return Some(ver.to_string());
         }
 
-        let name_pad = if pad4 {
-            (4 - (hdr_len + namesize) % 4) % 4
-        } else {
-            0
-        };
-        let data_pad = if pad4 { (4 - filesize % 4) % 4 } else { 0 };
-        pos = name_end
-            .checked_add(name_pad)?
-            .checked_add(filesize)?
-            .checked_add(data_pad)?;
+        buf = buf.get(header.namesize + header.name_pad..)?;
+        buf = buf.get(usize::try_from(header.filesize + header.data_pad).ok()?..)?;
     }
     None
 }
@@ -798,36 +763,17 @@ impl Read for PbzxReader<'_> {
 
 fn extract_cpio_sdk(reader: impl Read, out: &Path) -> Result<()> {
     let mut reader = BufReader::with_capacity(64 * 1024, reader);
-    let mut magic = [0u8; 6];
     let mut matched_sdk: Option<String> = None;
     let mut deferred_symlinks: Vec<(PathBuf, String)> = Vec::new();
 
-    loop {
-        if !read_exact_or_eof(&mut reader, &mut magic)? {
-            break;
-        }
-        let (hdr_len, mode, namesize, filesize, pad4) = if &magic == b"070707" {
-            let mut rest = [0u8; 70];
-            reader
-                .read_exact(&mut rest)
-                .context("truncated odc CPIO header")?;
-            let mode = parse_octal(&rest[12..18])? as u32;
-            let namesize = parse_octal(&rest[53..59])? as usize;
-            let filesize = parse_octal(&rest[59..70])?;
-            (76usize, mode, namesize, filesize, false)
-        } else if &magic == b"070701" || &magic == b"070702" {
-            let mut rest = [0u8; 104];
-            reader
-                .read_exact(&mut rest)
-                .context("truncated newc CPIO header")?;
-            let mode = parse_hex(&rest[8..16])? as u32;
-            let filesize = parse_hex(&rest[48..56])?;
-            let namesize = parse_hex(&rest[88..96])? as usize;
-            (110usize, mode, namesize, filesize, true)
-        } else {
-            bail!("unsupported CPIO header magic: {:?}", magic);
-        };
-
+    while let Some(cpio::Header {
+        mode,
+        namesize,
+        filesize,
+        name_pad,
+        data_pad,
+    }) = cpio::read_header(&mut reader)?
+    {
         if namesize == 0 || namesize > MAX_CPIO_NAME_LEN {
             bail!("invalid CPIO entry name length: {namesize}");
         }
@@ -835,10 +781,7 @@ fn extract_cpio_sdk(reader: impl Read, out: &Path) -> Result<()> {
         reader
             .read_exact(&mut name_buf)
             .context("truncated CPIO entry name")?;
-        if pad4 {
-            let name_pad = (4 - (hdr_len + namesize) % 4) % 4;
-            skip_exact(&mut reader, name_pad as u64)?;
-        }
+        skip_exact(&mut reader, name_pad as u64)?;
 
         let raw_name_bytes = name_buf.strip_suffix(&[0]).unwrap_or(&name_buf);
         let raw_name =
@@ -847,7 +790,6 @@ fn extract_cpio_sdk(reader: impl Read, out: &Path) -> Result<()> {
             break;
         }
 
-        let data_pad = if pad4 { (4 - (filesize % 4)) % 4 } else { 0 };
         let clean = validate_and_clean_cpio_path(raw_name)?;
         let file_type = mode & S_IFMT;
 
@@ -1108,23 +1050,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_exact_or_eof(reader: &mut impl Read, buf: &mut [u8]) -> io::Result<bool> {
-    let mut read = 0;
-    while read < buf.len() {
-        match reader.read(&mut buf[read..])? {
-            0 if read == 0 => return Ok(false),
-            0 => {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "unexpected EOF in CPIO archive",
-                ));
-            }
-            n => read += n,
-        }
-    }
-    Ok(true)
-}
-
 fn skip_exact(reader: &mut impl Read, mut n: u64) -> io::Result<()> {
     let mut discard = [0u8; 8192];
     while n > 0 {
@@ -1139,16 +1064,6 @@ fn skip_exact(reader: &mut impl Read, mut n: u64) -> io::Result<()> {
         n -= got as u64;
     }
     Ok(())
-}
-
-fn parse_octal(bytes: &[u8]) -> Result<u64> {
-    let s = std::str::from_utf8(bytes).context("non-ASCII octal field in CPIO header")?;
-    u64::from_str_radix(s.trim(), 8).with_context(|| format!("invalid CPIO octal field `{s}`"))
-}
-
-fn parse_hex(bytes: &[u8]) -> Result<u64> {
-    let s = std::str::from_utf8(bytes).context("non-ASCII hex field in CPIO header")?;
-    u64::from_str_radix(s.trim(), 16).with_context(|| format!("invalid CPIO hex field `{s}`"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1753,6 +1668,40 @@ mod tests {
             "unexpected error: {err:#}"
         );
         let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn cpio_probe_accepts_a_complete_name_before_padding_or_payload() {
+        for (append, header_len) in [push_cpio_odc, push_cpio_newc].into_iter().zip([76, 110]) {
+            let out = temp_test_dir("prefix");
+            let mut buf = Vec::new();
+            append(&mut buf, "skip", S_IFREG, b"abc");
+            let start = buf.len();
+            let name = "./Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk";
+            append(&mut buf, name, S_IFDIR, b"");
+            let end = start + header_len + name.len() + 1;
+            assert_eq!(
+                find_sdk_version_in_cpio_prefix(&buf[..end]).as_deref(),
+                Some("15.4")
+            );
+            for n in [start + 3, start + 10, end - 1] {
+                assert_eq!(find_sdk_version_in_cpio_prefix(&buf[..n]), None);
+                let err = extract_cpio_sdk(&buf[..n], &out).unwrap_err();
+                assert_eq!(
+                    err.downcast_ref::<io::Error>().unwrap().kind(),
+                    io::ErrorKind::UnexpectedEof
+                );
+            }
+            append(
+                &mut buf,
+                &format!("{name}/SDKSettings.json"),
+                S_IFREG,
+                b"{}",
+            );
+            extract_cpio_sdk(&buf[..], &out).unwrap();
+            assert_eq!(fs::read(out.join("SDKSettings.json")).unwrap(), b"{}");
+            fs::remove_dir_all(out).unwrap();
+        }
     }
 
     #[test]
