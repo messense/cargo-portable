@@ -12,9 +12,10 @@ use cargo_config::CargoConfig;
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 use cross_sysroot::clang::Clang;
 
-#[path = "audit/cli.rs"]
-mod audit_cli;
-mod audit_elf;
+mod audit {
+    pub(crate) mod cli;
+    mod resolver;
+}
 mod build;
 mod cargo_config;
 mod config;
@@ -467,7 +468,7 @@ fn real_main() -> Result<ExitCode> {
             json,
             deny_absolute_rpath,
             files,
-        } => audit_cli::run(target, sysroot, json, deny_absolute_rpath, files),
+        } => audit::cli::run(target, sysroot, json, deny_absolute_rpath, files),
         CliAction::FetchMacosSdk {
             version,
             catalog_url,

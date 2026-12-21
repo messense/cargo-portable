@@ -1,5 +1,6 @@
 //! Format dispatch and deployment diagnostics shared by audit and build.
-use crate::{AuditTarget, audit_elf, ios};
+use super::resolver;
+use crate::{AuditTarget, ios};
 use anyhow::{Context, Result, bail};
 use cargo_portable::{Libc, Target, audit, macho, pe};
 use serde_json::{Value, json};
@@ -97,7 +98,7 @@ impl Binary {
             }
             Self::Elf(a) => {
                 if deny_absolute {
-                    d.errors = audit_elf::absolute_paths(a);
+                    d.errors = resolver::absolute_paths(a);
                 }
                 if let Some(t) = target {
                     d.warnings = a.warnings(t);
@@ -183,7 +184,7 @@ pub fn run(
     let resolver = sysroot
         .as_deref()
         .zip(target.as_ref())
-        .map(|(root, target)| audit_elf::Resolver::new(root, target))
+        .map(|(root, target)| resolver::Resolver::new(root, target))
         .transpose()?;
     let mut reports = Vec::new();
     let mut failed = Vec::new();
@@ -269,7 +270,7 @@ pub fn run(
                 } else {
                     failed.extend(diagnostics);
                     if let (Some(child), Some(path)) = (dep.audit, dep.path) {
-                        audit_elf::print_report(
+                        resolver::print_report(
                             &format!("{chain} ({path})"),
                             &child,
                             target.as_ref(),

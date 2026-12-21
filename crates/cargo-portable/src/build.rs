@@ -200,7 +200,7 @@ impl Artifacts {
                 continue;
             };
             audited = true;
-            match crate::audit_cli::check_build(&path, target) {
+            match crate::audit::cli::check_build(&path, target) {
                 Ok(()) => eprintln!("{:>12} {}: {target}: ok", "Audited", path.display()),
                 Err(err) => {
                     eprintln!(
