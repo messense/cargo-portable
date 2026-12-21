@@ -1,5 +1,49 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn env_json_keeps_path_additions_in_search_order() {
+    let targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+    if !targets.into_iter().all(target_installed) {
+        return;
+    }
+    let tmp = TempDir::new("env-json");
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(tmp.path())
+        .env("CARGO_TARGET_DIR", tmp.path().join("build dir's $tools"))
+        .args([
+            "env", "--json", "--cmake", "--target", targets[0], "--target", targets[1],
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let config: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let env = config["env"].as_object().unwrap();
+    assert!(!env.contains_key("PATH"));
+    let prepend = config["path_prepend"].as_array().unwrap();
+    assert_eq!(prepend.len(), 2);
+    for (target, dir) in targets.into_iter().zip(prepend) {
+        let key = format!("CMAKE_TOOLCHAIN_FILE_{}", target.replace('-', "_"));
+        let file = Path::new(env[&key].as_str().unwrap());
+        assert!(file.is_file());
+        assert_eq!(
+            Path::new(dir.as_str().unwrap()),
+            file.parent().unwrap().join("bin")
+        );
+    }
+    let append = config["path_append"].as_array().unwrap();
+    assert_eq!(append.len(), 1);
+    assert!(
+        Path::new(append[0].as_str().unwrap())
+            .join("xcrun")
+            .is_file()
+    );
+}
+
 #[test]
 fn broken_clang_override_fails_before_exporting_wrappers() {
     let tmp = TempDir::new("bad-clang");

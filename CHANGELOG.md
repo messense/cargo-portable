@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `cargo portable env --json` for scripts that need environment variables
+  and ordered `PATH` additions without evaluating shell commands.
+
 ## 0.9.0
 
 - Expand the built-in macOS SDK using stubs from the 0BSD-licensed osxcross Open

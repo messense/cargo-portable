@@ -7,7 +7,7 @@ When an external tool invokes `cargo` directly, export `cargo-portable`'s target
 `cargo portable env` prepares the sysroot and wrappers and prints shell commands to configure plain `cargo`, CMake, `bindgen`, and Autotools:
 
 ```sh
-cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
+cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
 ```
 
 Evaluate the output in your shell before running `cargo` or a wrapper tool:
@@ -32,6 +32,26 @@ To prepare a sysroot and print its cached path without exporting environment var
 
 ```sh
 cargo portable sysroot --target aarch64-unknown-linux-gnu.2.17
+```
+
+## Using JSON from a script
+
+Use `--json` instead of parsing shell commands. For example, this Python script keeps the caller's tools on `PATH` and applies the changes only to the build:
+
+```python
+import json
+import os
+import subprocess
+
+target = "aarch64-unknown-linux-gnu"
+config = json.loads(subprocess.check_output(
+    ["cargo", "portable", "env", "--json", "--target", target + ".2.17"]
+))
+env = {**os.environ, **config["env"]}
+env["PATH"] = os.pathsep.join([
+    *config["path_prepend"], *os.get_exec_path(), *config["path_append"]
+])
+subprocess.run(["cargo", "build", "--target", target], env=env, check=True)
 ```
 
 ## Python wheels with maturin

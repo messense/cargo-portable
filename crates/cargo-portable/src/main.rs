@@ -31,7 +31,7 @@ usage:
   cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
   cargo portable targets [--json]
   cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
-  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
   cargo portable cache <dir|list|verify|clean>
@@ -68,7 +68,10 @@ const ENV_USAGE: &str = "\
 Print environment variables to cross compile with plain cargo
 
 usage:
-  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
+
+--json prints an env object without PATH and two arrays of directories:
+path_prepend goes before the caller's PATH and path_append goes after it
 
 --native-prefix adds a dependency installation for one target, including
 its headers, libraries and pkg-config files, without replacing the sysroot
@@ -227,6 +230,12 @@ impl Shell {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+enum EnvFormat {
+    Shell(Shell),
+    Json,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 enum CliAction {
     UsageError,
     Help(&'static str),
@@ -279,7 +288,7 @@ enum CliAction {
     Env {
         targets: Vec<Target>,
         native_prefix: Option<PathBuf>,
-        shell: Shell,
+        format: EnvFormat,
         cmake: bool,
         bindgen: bool,
         manifest_path: Option<PathBuf>,
@@ -461,11 +470,18 @@ fn real_main() -> Result<ExitCode> {
         CliAction::Env {
             targets,
             native_prefix,
-            shell,
+            format,
             cmake,
             bindgen,
             manifest_path,
-        } => print_env(targets, native_prefix, shell, cmake, bindgen, manifest_path),
+        } => print_env(
+            targets,
+            native_prefix,
+            format,
+            cmake,
+            bindgen,
+            manifest_path,
+        ),
         CliAction::Cc {
             target,
             native_prefix,
@@ -921,7 +937,8 @@ fn native_prefix_arg(
 fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     let mut specs = Vec::new();
     let mut native_prefix = None;
-    let mut shell = Shell::Sh;
+    let mut shell = None;
+    let mut json = false;
     let mut cmake = false;
     let mut bindgen = false;
     let mut manifest_path = None;
@@ -936,11 +953,13 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
             specs.push(os_to_utf8(&v, "--target")?);
         } else if let Some(v) = strip_os_prefix(&a, "--target=") {
             specs.push(os_to_utf8(v, "--target")?);
+        } else if a == "--json" {
+            json = true;
         } else if a == "--shell" {
             let v = it.next().context("--shell needs a value")?;
-            shell = Shell::parse(&os_to_utf8(&v, "--shell")?)?;
+            shell = Some(Shell::parse(&os_to_utf8(&v, "--shell")?)?);
         } else if let Some(v) = strip_os_prefix(&a, "--shell=") {
-            shell = Shell::parse(&os_to_utf8(v, "--shell")?)?;
+            shell = Some(Shell::parse(&os_to_utf8(v, "--shell")?)?);
         } else if a == "--cmake" {
             cmake = true;
         } else if a == "--bindgen" {
@@ -960,11 +979,16 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     if specs.is_empty() {
         bail!("pass --target, for example --target aarch64-unknown-linux-gnu.2.17");
     }
+    let format = match (json, shell) {
+        (true, Some(_)) => bail!("--json cannot be used with --shell"),
+        (true, None) => EnvFormat::Json,
+        (false, shell) => EnvFormat::Shell(shell.unwrap_or(Shell::Sh)),
+    };
     let (targets, _) = expand_targets(&specs)?;
     Ok(CliAction::Env {
         targets,
         native_prefix,
-        shell,
+        format,
         cmake,
         bindgen,
         manifest_path,
@@ -2231,7 +2255,7 @@ fn linker_in_rustflags(
 fn print_env(
     targets: Vec<Target>,
     native_prefix: Option<PathBuf>,
-    shell: Shell,
+    format: EnvFormat,
     cmake: bool,
     bindgen: bool,
     manifest_path: Option<PathBuf>,
@@ -2265,6 +2289,17 @@ fn print_env(
     if bindgen {
         vars.extend(s.bindgen_env()?);
     }
+    let EnvFormat::Shell(shell) = format else {
+        let env: std::collections::BTreeMap<_, _> =
+            vars.into_iter().filter(|(k, _)| k != "PATH").collect();
+        let output = serde_json::json!({
+            "env": env,
+            "path_prepend": serde_json::to_value(&s.path_prepend)?,
+            "path_append": serde_json::to_value(&s.path_append)?,
+        });
+        println!("{output}");
+        return Ok(ExitCode::SUCCESS);
+    };
     let sep = if cfg!(windows) { ';' } else { ':' };
     for (k, v) in vars {
         // PATH holds this process's PATH plus our directories. Print only the
@@ -2875,6 +2910,14 @@ mod tests {
 
     #[test]
     fn parse_cli_env_validates_shell_and_unknown_args() {
+        for flags in [["--json", "--shell=sh"], ["--shell=fish", "--json"]] {
+            let err =
+                parse_cli(os(&["env", "--target=wasm32-wasip1", flags[0], flags[1]])).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("--json cannot be used with --shell")
+            );
+        }
         for (name, expected) in [
             ("sh", Shell::Sh),
             ("fish", Shell::Fish),
@@ -2895,7 +2938,7 @@ mod tests {
                 action,
                 CliAction::Env {
                     targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
-                    shell: expected,
+                    format: EnvFormat::Shell(expected),
                     cmake: true,
                     bindgen: false,
                     native_prefix: None,
@@ -2915,7 +2958,7 @@ mod tests {
             bindgen_only,
             CliAction::Env {
                 targets: vec![Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap()],
-                shell: Shell::Sh,
+                format: EnvFormat::Shell(Shell::Sh),
                 cmake: false,
                 bindgen: true,
                 native_prefix: None,
@@ -2934,7 +2977,7 @@ mod tests {
             both,
             CliAction::Env {
                 targets: vec![Target::parse("aarch64-apple-darwin").unwrap()],
-                shell: Shell::Sh,
+                format: EnvFormat::Shell(Shell::Sh),
                 cmake: true,
                 bindgen: true,
                 native_prefix: None,
@@ -3062,7 +3105,7 @@ mod tests {
             env_action,
             CliAction::Env {
                 targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
-                shell: Shell::Sh,
+                format: EnvFormat::Shell(Shell::Sh),
                 cmake: false,
                 bindgen: false,
                 native_prefix: None,

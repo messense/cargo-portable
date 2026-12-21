@@ -93,10 +93,10 @@ cargo portable doctor --target <target> [--json] [--project [--manifest-path <pa
 
 ## `cargo portable env`
 
-Prepare the sysroot and wrappers and print shell commands that configure plain Cargo and build tools.
+Prepare the sysroot and wrappers and print the environment for plain Cargo and build tools as shell commands or JSON.
 
 ```text
-cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell] [--cmake] [--bindgen] [--manifest-path <path>]
+cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
 ```
 
 | Option | Description |
@@ -104,9 +104,12 @@ cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|po
 | `--target <spec>` | Target spec to configure. |
 | `--native-prefix <dir>` | Include a target dependency prefix in wrappers, CMake, `pkg-config`, and `bindgen`. |
 | `--shell <sh\|fish\|powershell>` | Output syntax (`sh` default; `pwsh` is accepted as an alias for `powershell`). |
+| `--json` | Write one JSON object to stdout. Cannot be combined with `--shell`. |
 | `--cmake` | Export `CMAKE_TOOLCHAIN_FILE_<target>` for `cmake-rs`. |
 | `--bindgen` | Export `BINDGEN_EXTRA_CLANG_ARGS_<target>` for `bindgen`. |
 | `--manifest-path <path>` | Locate the Cargo project target directory when run outside the project root. |
+
+With `--json`, merge `env` (a map of names to unquoted string values) into the child process environment. `env` excludes `PATH`. Build the child's `PATH` from `path_prepend`, the caller's existing `PATH`, then `path_append`, in that order. Both arrays contain directory strings in search order and can be empty.
 
 ## `cargo portable sysroot`
 
