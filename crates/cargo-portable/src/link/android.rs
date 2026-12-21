@@ -1,0 +1,76 @@
+use anyhow::{Context, Result};
+
+use super::{
+    LinkEnv, compiler_builtins, defaults, filter_atomic, gnu_common, has_dynamic_linker,
+    is_relocatable,
+};
+
+pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
+    let root = env.sysroot.context("missing portable Android sysroot")?;
+    let lib = cross_sysroot::android::lib_dir(root, env.target);
+    let platform = lib.join(api.to_string());
+    let (start, libs) = defaults(args);
+    let mut user = Vec::new();
+    let (shared, is_static) = gnu_common(args, &mut user);
+    filter_atomic(env, &mut user);
+    anyhow::ensure!(
+        !is_static,
+        "portable Android has no static libc; link dynamically or use the Android NDK"
+    );
+    let page = match env.target.arch() {
+        "aarch64" | "x86_64" => 16384,
+        _ => 4096,
+    };
+    let mut out = vec![
+        "-flavor".into(),
+        "gnu".into(),
+        format!("-L{}", platform.display()),
+        format!("-L{}", lib.display()),
+    ];
+    if !is_relocatable(&user) && !user.iter().any(|a| a == "--eh-frame-hdr") {
+        out.push("--eh-frame-hdr".into());
+    }
+    let (begin, end) = if shared {
+        ("crtbegin_so.o", "crtend_so.o")
+    } else {
+        anyhow::ensure!(
+            !user.iter().any(|a| a == "--no-pie" || a == "-no-pie"),
+            "Android requires PIE executables; remove -no-pie"
+        );
+        if !has_dynamic_linker(&user) {
+            let linker = cross_sysroot::android::linker(env.target);
+            out.push(format!("--dynamic-linker={linker}"));
+        }
+        if !user.iter().any(|a| a == "-pie" || a == "--pie") {
+            out.push("-pie".into());
+        }
+        ("crtbegin_dynamic.o", "crtend_android.o")
+    };
+    if start {
+        out.push(platform.join(begin).display().to_string());
+    }
+    out.extend(user);
+    if libs {
+        out.extend(compiler_builtins(env));
+        out.extend(["-lunwind", "-ldl", "-lc", "-lm"].map(String::from));
+    }
+    if start {
+        out.push(platform.join(end).display().to_string());
+    }
+    out.extend(
+        [
+            "--exclude-libs=libunwind.a",
+            "--hash-style=both",
+            "-z",
+            "defs",
+            "-z",
+            "relro",
+            "-z",
+            "now",
+            "-z",
+        ]
+        .map(String::from),
+    );
+    out.push(format!("max-page-size={page}"));
+    Ok(out)
+}
