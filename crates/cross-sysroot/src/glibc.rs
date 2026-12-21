@@ -250,6 +250,15 @@ fn version_index(abi: &Abilists<'_>, target: &Target) -> Result<usize> {
 
 /// Build a complete glibc sysroot for `target` into `out`.
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
+    // Instrumenting crtbeginS puts ASan redzones between constructor entries
+    // and makes even a clean executable fail before main.
+    let triple = target.native_triple();
+    if triple != target.triple {
+        tc.prepare_std(triple)?;
+        let mut native = target.clone();
+        native.triple = triple.to_owned();
+        return build(tc, &native, out);
+    }
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;
     let abi = Abilists::parse(abilists(target)?)?;

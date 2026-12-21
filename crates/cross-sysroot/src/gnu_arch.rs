@@ -412,8 +412,13 @@ const MIPS64_R6: GnuArch = GnuArch {
     min_glibc: GlibcVersion::new(2, 23, 0),
     ..MIPS64
 };
-const X86_64: GnuArch = GnuArch {
-    rust: &["x86_64-unknown-linux-gnu"],
+pub(crate) const X86_64: GnuArch = GnuArch {
+    rust: &[
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnuasan",
+        "x86_64-unknown-linux-gnumsan",
+        "x86_64-unknown-linux-gnutsan",
+    ],
     abilists: "x86_64-linux-gnu",
     ldso: "/lib64/ld-linux-x86-64.so.2",
     ptr64: true,

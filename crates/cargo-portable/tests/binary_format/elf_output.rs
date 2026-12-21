@@ -338,6 +338,29 @@ fn linux_glibc_headers_interp_verneed_and_build_id() {
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn glibc_sanitizers_link_their_runtime_and_start_cleanly() {
+    let dir = TempDir::new("glibc-sanitizers");
+    for sanitizer in ["asan", "msan", "tsan"] {
+        let triple = format!("x86_64-unknown-linux-gnu{sanitizer}");
+        if !target_installed(&triple) {
+            eprintln!("skipping {triple}: target not installed");
+            continue;
+        }
+        let exe = build_hello(
+            &triple,
+            dir.path(),
+            &[("CARGO_PORTABLE_CACHE_DIR", dir.path().to_str().unwrap())],
+        );
+        let bytes = fs::read(&exe).unwrap();
+        let elf = ElfFile64::<Endianness>::parse(&*bytes).unwrap();
+        assert!(elf.symbol_by_name(&format!("__{sanitizer}_init")).is_some());
+        let out = Command::new(exe).output().unwrap();
+        assert!(out.status.success(), "{triple}: {out:?}");
+    }
+}
+
 /// `cargo portable c++` builds and links a C++ program that throws and
 /// catches, pinned to glibc 2.17, and the result runs on the host.
 #[test]

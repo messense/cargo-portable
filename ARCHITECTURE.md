@@ -191,6 +191,13 @@ through `rust-lld`.
 
 ### Linux glibc
 
+The x86-64 `gnuasan`, `gnumsan` and `gnutsan` targets keep their Rust
+triples so rustc instruments Rust code and links the matching sanitizer
+runtime. They share the ordinary `x86_64-unknown-linux-gnu` sysroot at the
+requested glibc version. Building it needs that target's `core`: instrumenting
+the startup objects would put ASan redzones in the constructor table.
+Clang uses the ordinary GNU triple without automatic sanitizer flags.
+
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs)
 parses Zig's vendored `abilists` file and generates, per target and glibc
 version (32-bit PowerPC, which Zig 0.17 dropped, uses the part of Zig

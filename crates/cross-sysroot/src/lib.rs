@@ -102,7 +102,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
         Libc::Glibc(v) => {
             let key = format!(
                 "glibc/{}-{v}-{VERSION}-{}",
-                target.triple,
+                target.native_triple(),
                 cache::hash(glibc::abilists(target)?)
             );
             Some(cache::entry(&key, |out| {
@@ -181,7 +181,7 @@ pub(crate) fn runtime_archive(
 ) -> Result<()> {
     let work = out.join("work");
     fs::create_dir_all(&work)?;
-    let obj = tc.compile_obj(&target.triple, src, &work, name)?;
+    let obj = tc.compile_obj(target.native_triple(), src, &work, name)?;
     ar::write(
         &out.join(format!("libportable_{name}.a")),
         &[(format!("{name}.o"), fs::read(obj)?)],

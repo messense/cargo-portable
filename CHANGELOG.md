@@ -13,6 +13,8 @@
   for freestanding Rust builds without WASI or native wrappers.
 - Build and audit Rust `staticlib` archives for the x86-64 iOS simulator
   (`x86_64-apple-ios`, default iOS 10.0).
+- Support Rust's `x86_64-unknown-linux-gnuasan`, `x86_64-unknown-linux-gnumsan`
+  and `x86_64-unknown-linux-gnutsan` targets with versioned glibc sysroots.
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 

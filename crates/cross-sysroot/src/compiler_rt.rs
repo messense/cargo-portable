@@ -15,7 +15,7 @@ const ARCHIVE: &str = "libcompiler_rt.a";
 fn sources(target: &Target) -> Option<&'static str> {
     TARGETS.lines().find_map(|line| {
         let (triple, names) = line.split_once(' ')?;
-        (triple == target.triple).then_some(names)
+        (triple == target.native_triple()).then_some(names)
     })
 }
 

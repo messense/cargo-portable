@@ -333,6 +333,16 @@ impl Target {
         gnu_arch(&self.triple)
     }
 
+    /// Rust's sanitizer variants share the ordinary x86-64 GNU native ABI.
+    pub(crate) fn native_triple(&self) -> &str {
+        let x86 = crate::gnu_arch::X86_64.rust;
+        if x86.contains(&self.triple.as_str()) {
+            x86[0]
+        } else {
+            &self.triple
+        }
+    }
+
     /// The triple clang should compile for.
     pub fn clang_triple(&self) -> String {
         match self.libc {
@@ -361,7 +371,7 @@ impl Target {
             _ if matches!(self.arch(), "riscv64gc" | "riscv64a23") => {
                 self.triple.replacen(self.arch(), "riscv64", 1)
             }
-            _ => self.triple.clone(),
+            _ => self.native_triple().to_owned(),
         }
     }
 
@@ -451,6 +461,22 @@ impl fmt::Display for Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitizer_targets_keep_rust_identity_and_share_the_native_abi() {
+        let base = "x86_64-unknown-linux-gnu";
+        for suffix in ["asan", "msan", "tsan"] {
+            let triple = format!("{base}{suffix}");
+            assert!(Target::supported_triples().any(|t| t == triple));
+            let target = Target::parse(&triple).unwrap();
+            assert_eq!(target.triple, triple);
+            assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 17, 0)));
+            assert_eq!(target.clang_triple(), base);
+            let pinned = Target::parse(&format!("{triple}.2.34")).unwrap();
+            assert_eq!(pinned.spec(), format!("{triple}.2.34"));
+        }
+        assert!(Target::parse("x86_64-unknown-linux-gnuubsan").is_err());
+    }
 
     #[test]
     fn android_requires_an_api_and_preserves_it_in_wrappers() {
