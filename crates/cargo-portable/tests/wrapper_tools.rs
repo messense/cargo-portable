@@ -21,7 +21,14 @@ impl Project {
         )
         .unwrap();
         fs::set_permissions(rustc, fs::Permissions::from_mode(0o755)).unwrap();
+        let noop = root.join("noop");
+        fs::write(&noop, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(noop, fs::Permissions::from_mode(0o755)).unwrap();
         Self(root)
+    }
+
+    fn noop(&self) -> PathBuf {
+        self.0.join("noop")
     }
 
     fn env(&self, target: &str) -> Command {
@@ -31,7 +38,7 @@ impl Project {
             .env_clear()
             .env("PATH", &self.0)
             .env("RUSTC", self.0.join("rustc"))
-            .env("CLANG", "/bin/true")
+            .env("CLANG", self.noop())
             .env("CARGO_TARGET_DIR", self.0.join("real project/target"))
             .env("CARGO_PORTABLE_CACHE_DIR", self.0.join("cache"));
         cmd
@@ -134,7 +141,7 @@ fn cross_strip_is_next_to_cc_only_without_user_overrides() {
     let target = "aarch64-apple-darwin";
     let project = Project::new(target);
     let strip = project.0.join("llvm-strip-18");
-    std::os::unix::fs::symlink("/bin/true", &strip).unwrap();
+    std::os::unix::fs::symlink(project.noop(), &strip).unwrap();
     let sibling = |env: &str| {
         let cc = env
             .lines()
@@ -176,7 +183,7 @@ fn msvc_appends_manifest_tool_without_exposing_host_compilers() {
     assert!(!exports(&mut cmd).contains("export PATH="));
 
     let mt = project.0.join("llvm-mt-18");
-    std::os::unix::fs::symlink("/bin/true", &mt).unwrap();
+    std::os::unix::fs::symlink(project.noop(), &mt).unwrap();
     let env = exports(&mut cmd);
     let bin = env
         .lines()

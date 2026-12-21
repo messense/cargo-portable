@@ -1,14 +1,39 @@
 //! Exercise the libcalls emitted by clang, not just their symbol names.
 use cross_sysroot::{Target, Toolchain, clang};
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+fn supports_target(cc: &clang::Clang, target: &Target) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    cc.command()
+        .arg(format!("--target={}", target.clang_triple()))
+        .args(["-x", "c", "-c", "-", "-o"])
+        .arg(dir.path().join("probe.o"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
 
 fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
     let tc = Toolchain::detect().unwrap();
     for spec in targets {
         let target = Target::parse(spec).unwrap();
-        if tc.needs_build_std(&target).is_err() || clang::find(&target).is_err() {
-            eprintln!("skipping {spec}: missing target or C compiler");
+        if tc.needs_build_std(&target).is_err() {
+            eprintln!("skipping {spec}: missing target");
+            continue;
+        }
+        let Ok(cc) = clang::find(&target) else {
+            eprintln!("skipping {spec}: missing C compiler");
+            continue;
+        };
+        if !supports_target(&cc, &target) {
+            eprintln!(
+                "skipping {spec}: C compiler {} does not support target {}",
+                cc.exe.display(),
+                target.clang_triple()
+            );
             continue;
         }
         let dir =
