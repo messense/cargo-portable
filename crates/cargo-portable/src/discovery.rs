@@ -254,6 +254,13 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         return Ok(());
     }
     report.add("optional", "clang", format!("C/C++: {description}"));
+    if t.triple == "wasm32-wasip3" {
+        report.add(
+            "optional",
+            "clang",
+            "WASIp3 C/C++ objects need cooperative threading support (e.g. Clang 23)",
+        );
+    }
     if t.libc == Libc::Msvc {
         report.add("optional", "clang", "C++ uses the MSVC SDK");
     } else if let Libc::Solarish(_) = t.libc {

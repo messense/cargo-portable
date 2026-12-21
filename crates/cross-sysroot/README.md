@@ -27,7 +27,7 @@ For each target it prepares, and caches:
   rust-mingw's import libraries checked against their published sha256,
   compat helpers for msvcrt, and on-demand import libraries generated from
   mingw-w64 `.def` files;
-- for C and C++ (including C for `wasm32-wasip1` and `wasm32-wasip2`): clang
+- for C and C++ (including WASIp1, WASIp2, and WASIp3): clang
   flags pointing at headers downloaded per OS, and libc++/libc++abi built
   once per target and compiler version.
 

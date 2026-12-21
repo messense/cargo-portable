@@ -109,6 +109,8 @@ fn build_hello(spec: &str, target_dir: &Path, extra_env: &[(&str, &str)]) -> Pat
     );
     let exe_name = if triple.contains("windows") {
         "hello.exe"
+    } else if triple.starts_with("wasm32-") {
+        "hello.wasm"
     } else {
         "hello"
     };

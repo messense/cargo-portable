@@ -801,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn build_wasm_ld_command_handles_flavor_libcxx_and_wasip2() {
+    fn build_wasm_ld_command_handles_flavor_libcxx_and_components() {
         let dir = std::env::temp_dir().join(format!("cp-wasm-ld-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let bin = dir.join("bin");
@@ -855,12 +855,16 @@ mod tests {
             s(&["-flavor", "wasm", "-L", "/cache/libcxx", "a.o", "-lc++"])
         );
 
-        // wasm32-wasip2 delegates to sibling wasm-component-ld when present.
+        // Don't silently fall back to a core module if the component linker is missing.
         let wcld = bin.join(if cfg!(windows) {
             "wasm-component-ld.exe"
         } else {
             "wasm-component-ld"
         });
+        let cfg3 = make_cfg("wasm32-wasip3");
+        let cmd = build_wasm_ld_command(&cfg3, &os(&["a.o"]), None);
+        assert_eq!(Path::new(cmd.get_program()), wcld);
+
         std::fs::write(&wcld, "").unwrap();
         let cfg2 = make_cfg("wasm32-wasip2");
         let cmd = build_wasm_ld_command(

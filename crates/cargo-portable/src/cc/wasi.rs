@@ -10,7 +10,8 @@ use super::args::requests_libcxx;
 use crate::link;
 use crate::wrapper::Config;
 
-/// WASIp2 commands need a component, not a core module with unresolved WASI imports.
+/// WASIp2 and WASIp3 require components. A missing linker must fail the link
+/// rather than silently producing a core module.
 pub(super) fn component_linker(config: &Config) -> Option<Command> {
     let wcld_name = if cfg!(windows) {
         "wasm-component-ld.exe"
@@ -18,7 +19,11 @@ pub(super) fn component_linker(config: &Config) -> Option<Command> {
         "wasm-component-ld"
     };
     let wcld = config.rust_lld.with_file_name(wcld_name);
-    (config.target.triple == "wasm32-wasip2" && wcld.is_file()).then(|| {
+    matches!(
+        config.target.triple.as_str(),
+        "wasm32-wasip2" | "wasm32-wasip3"
+    )
+    .then(|| {
         let mut c = cross_sysroot::toolchain::lld_command(&wcld);
         if let Some(gcc_ld) = config
             .rust_lld
@@ -69,7 +74,7 @@ pub(super) fn build_wasm_ld_command(
 
 /// The `wasm-ld` wrapper for WASI targets (`CARGO_TARGET_WASM32_WASIP*_LINKER`).
 /// Pure Rust and C-only links pass straight through to `rust-lld` (or
-/// `wasm-component-ld` on `wasm32-wasip2`) without touching clang; links that
+/// `wasm-component-ld` on WASIp2 and WASIp3) without touching clang; links that
 /// reference `-lc++` or `-lc++abi` lazily build and prepend `-L <libcxx_dir>`.
 pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     let expanded = link::expand_response_files(args.clone())?;

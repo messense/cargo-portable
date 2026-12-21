@@ -231,6 +231,7 @@ impl Target {
                 "x86_64-pc-solaris",
                 "wasm32-wasip1",
                 "wasm32-wasip2",
+                "wasm32-wasip3",
                 "wasm32-wasip1-threads",
             ])
     }

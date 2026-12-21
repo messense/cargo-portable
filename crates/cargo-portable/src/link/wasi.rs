@@ -33,6 +33,10 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     }
     let relocatable = is_relocatable(&user);
     let mut out = vec!["-flavor".to_string(), "wasm".to_string()];
+    // WASIp3's libc switches stacks between tasks without shared memory.
+    if env.target.triple == "wasm32-wasip3" && !relocatable {
+        out.push("--cooperative-threading".into());
+    }
     if env.target.is_wasi_threads() && !relocatable {
         for flag in ["--import-memory", "--export-memory", "--shared-memory"] {
             if !user.iter().any(|a| a == flag) {
@@ -46,7 +50,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             out.push("--max-memory=1073741824".into());
         }
     }
-    if start {
+    if start && !relocatable {
         out.push(path(sc.join("crt1-command.o")));
     }
     out.push(format!("-L{}", sc.display()));
@@ -56,7 +60,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             .map(|d| format!("-L{}", d.display())),
     );
     out.extend(user);
-    if libs {
+    if libs && !relocatable {
         if env.cxx {
             out.push("-lc++".into());
         }

@@ -2,6 +2,24 @@ use super::*;
 #[cfg(unix)]
 use object::{Architecture, Endianness, Object as _, read::elf::ElfFile64};
 
+#[test]
+fn wasi_commands_use_the_expected_binary_format() {
+    let tmp = TempDir::new("wasi");
+    let module = b"\0asm\x01\0\0\0";
+    let component = b"\0asm\x0d\0\x01\0";
+    for (triple, header) in [
+        ("wasm32-wasip1", module),
+        ("wasm32-wasip1-threads", module),
+        ("wasm32-wasip2", component),
+        ("wasm32-wasip3", component),
+    ] {
+        if target_installed(triple) {
+            let wasm = fs::read(build_hello(triple, tmp.path(), &[])).unwrap();
+            assert_eq!(&wasm[..8], header, "{triple}");
+        }
+    }
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn cargo_runner_executes_run_and_test_and_respects_overrides() {

@@ -984,6 +984,18 @@ mod tests {
         assert!(!out.contains(&"-lpthread".into()));
         assert!(!out.contains(&"-l".into()));
 
+        let p3 = Target::parse("wasm32-wasip3").unwrap();
+        let out = lld_args(&env_for(&p3), &s(&["x.o", "-o", "out.wasm"])).unwrap();
+        assert!(out.contains(&"--cooperative-threading".into()));
+        assert!(!out.contains(&"--shared-memory".into()));
+        let reloc = lld_args(&env_for(&p3), &s(&["-r", "x.o", "-o", "out.o"])).unwrap();
+        assert!(!reloc.contains(&"--cooperative-threading".into()));
+        assert!(
+            !reloc
+                .iter()
+                .any(|a| a.ends_with("crt1-command.o") || a == "-lc")
+        );
+
         // wasm32-wasip1-threads gets shared-memory flags unless relocatable or overridden.
         let threads = Target::parse("wasm32-wasip1-threads").unwrap();
         let out = lld_args(&env_for(&threads), &s(&["x.o", "-o", "out.wasm"])).unwrap();

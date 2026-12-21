@@ -456,22 +456,25 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
 
 ### WASI
 
-`wasm32-wasip1`, `wasm32-wasip2`, and `wasm32-wasip1-threads` get `cc`, `c++`,
+`wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, and `wasm32-wasip1-threads` get `cc`, `c++`,
 `ar`, `ranlib`, and `wasm-ld` wrappers using wasi-libc's headers from the
 `wasi` header pack part. `CARGO_TARGET_WASM32_WASIP*_LINKER` points to the
 `wasm-ld` wrapper in [`crates/cargo-portable/src/cc/wasi.rs`](crates/cargo-portable/src/cc/wasi.rs).
 
 - Pure-Rust and C-only links pass straight through to `rust-lld -flavor wasm`
-  (or sibling `wasm-component-ld` on `wasm32-wasip2`) without invoking clang.
+  (or sibling `wasm-component-ld` on WASIp2 and WASIp3) without invoking clang.
 - When the link line references `-lc++` or `-lc++abi`, the wrapper builds
   `libc++` and `libc++abi` once with `-fno-exceptions` (single-threaded on
-  `wasm32-wasip1` and `wasm32-wasip2`, POSIX threads enabled on
+  `wasm32-wasip1`, `wasm32-wasip2`, and `wasm32-wasip3`, POSIX threads enabled on
   `wasm32-wasip1-threads`) and prepends `-L <libcxx_dir>`.
-- Standalone `cc` and `c++` links use the same component linker for WASIp2
+- Standalone `cc` and `c++` links use the same component linker for WASIp2 and WASIp3
   commands and `rust-lld -flavor wasm` otherwise. They use rustup's
   `self-contained/crt1-command.o` and `libc.a` (plus `--import-memory`,
   `--export-memory`, `--shared-memory`, and `--max-memory=1073741824` on
   `wasm32-wasip1-threads`).
+- WASIp3 requires objects built for cooperative threading (Clang 23 works).
+  rustc passes `--cooperative-threading` itself. Standalone links add it for
+  final commands only, leaving relocatable objects as core Wasm.
 
 ## Profile runtime
 

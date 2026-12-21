@@ -124,6 +124,10 @@ fn catalog_survives_missing_compiler() {
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     assert!(rows.iter().all(|r| r.get("installed").unwrap().is_null()));
     let row = |name: &str| rows.iter().find(|r| r["target"] == name).unwrap();
+    assert_eq!(
+        row("wasm32-wasip3")["mappings"][0]["clang"],
+        "wasm32-wasip3"
+    );
     for (triple, clang, baseline) in [
         (
             "riscv32gc-unknown-linux-gnu",

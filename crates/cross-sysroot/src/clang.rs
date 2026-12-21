@@ -625,7 +625,7 @@ mod tests {
 
         let clang20 = Clang::from_parts("clang".into(), None, Some("clang version 20.1.0".into()));
 
-        for spec in ["wasm32-wasip1", "wasm32-wasip2"] {
+        for spec in ["wasm32-wasip1", "wasm32-wasip2", "wasm32-wasip3"] {
             let t = Target::parse(spec).unwrap();
             clang20.check_cxx_version(&t).unwrap();
             let defs = libcxx_defines(&t);

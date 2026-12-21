@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Recognize `wasm32-wasip3` in `targets` and `doctor` and link commands as
+  WebAssembly components. Native dependencies need a compiler with WASIp3
+  cooperative threading support, such as Clang 23.
 - Compare ELF, Mach-O and PE runtime requirements between releases with
   `cargo portable audit --diff <previous-binary> <current-binary>` and `--json`.
   The comparison flags removed required ELF loaders and reports changes in
