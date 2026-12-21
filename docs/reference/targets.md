@@ -25,7 +25,7 @@ Run `cargo portable targets` to list supported targets and check which Rust stan
 | `aarch64-apple-ios[.<version>]` | iOS 10.0 | ARM64 device, [Rust static libraries only](#ios-static-libraries). |
 | `aarch64-apple-ios-sim[.<version>]` | iOS 14.0 | ARM64 simulator, [Rust static libraries only](#ios-static-libraries). |
 | `x86_64-apple-ios[.<version>]` | iOS 10.0 | Intel simulator, [Rust static libraries only](#ios-static-libraries). |
-| `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | MinGW | Import libraries downloaded once from `static.rust-lang.org`. `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool`. For ARM64 Windows with GNU/LLVM, use `aarch64-pc-windows-gnullvm`. |
+| `{x86_64,i686}-pc-windows-gnu`, `{x86_64,i686,aarch64}-pc-windows-gnullvm` | MinGW | `i686-pc-windows-gnullvm` downloads the [LLVM-MinGW UCRT archive](../guides/offline-and-cache.md) once (84 MB). Other targets use `static.rust-lang.org`. `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool`. |
 | `{x86_64,aarch64,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Windows MSVC](../guides/windows-msvc.md). |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. |
 | `{riscv64gc,powerpc64,powerpc64le}-unknown-freebsd[.<release>]` | FreeBSD 14 | [Source-built std](#targets-without-prebuilt-std). Supports FreeBSD 14 or later. |

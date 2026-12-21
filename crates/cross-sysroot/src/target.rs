@@ -209,6 +209,7 @@ impl Target {
                 "x86_64-pc-windows-gnu",
                 "i686-pc-windows-gnu",
                 "x86_64-pc-windows-gnullvm",
+                "i686-pc-windows-gnullvm",
                 "aarch64-pc-windows-gnullvm",
                 "x86_64-pc-windows-msvc",
                 "aarch64-pc-windows-msvc",

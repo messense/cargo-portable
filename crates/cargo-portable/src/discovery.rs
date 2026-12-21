@@ -210,6 +210,9 @@ fn check_sdk(t: &Target, report: &mut Report) -> Result<()> {
                 "Using bundled macOS stubs. For a full SDK, set SDKROOT to the path from `cargo portable fetch-macos-sdk`."
             ),
         },
+        Libc::Mingw if t.triple == "i686-pc-windows-gnullvm" => report.add(
+            "info", "sdk", "The first build may download LLVM-MinGW for its i686 UCRT libraries (84 MB)."
+        ),
         Libc::Mingw => report.add("info", "sdk", "The first build may download rust-mingw import libraries."),
         _ => {}
     }

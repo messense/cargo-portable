@@ -424,7 +424,11 @@ verifies its `.sha256` file.
   `rsbegin.o` and `rsend.o` are patched so DWARF panic unwinding works under
   `rust-lld`. Links map MSYS2's `-lwinpthread` to rust-mingw's `libpthread`
   and drop `-latomic`, which rust-mingw lacks.
-- **`windows-gnullvm`**: links UCRT and `libunwind` like `llvm-mingw`. When
+- **`windows-gnullvm`**: links UCRT and `libunwind` like `llvm-mingw`.
+  Rust publishes no `rust-mingw` for `i686-pc-windows-gnullvm`, so this target
+  takes only i686 archives and `crt2.o`/`dllcrt2.o` from a SHA-256-pinned
+  LLVM-MinGW UCRT release. The startup objects must match `libmingw32.a`'s
+  private symbols. Host tools, DLL runtimes and LLVM-MinGW's libc++ are skipped. When
   a link names a Windows DLL import library absent from `rust-mingw`,
   `cross_sysroot::mingw_import_lib` generates `lib<name>.a` on demand with
   `rust-lld -flavor link /lib /def:` from the preprocessed mingw-w64 `.def`

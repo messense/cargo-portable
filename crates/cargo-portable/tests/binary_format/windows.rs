@@ -4,9 +4,10 @@ use object::{Architecture, LittleEndian, Object as _, read::pe::PeFile64};
 #[test]
 fn audit_pe_executables() {
     let dir = TempDir::new("audit-pe");
-    let mut previous = None;
+    let mut previous: Option<(PathBuf, &str)> = None;
     for (triple, arch, runtime) in [
         ("i686-pc-windows-gnu", "x86 (32-bit PE exe", "MSVCRT"),
+        ("i686-pc-windows-gnullvm", "x86 (32-bit PE exe", "UCRT"),
         ("x86_64-pc-windows-gnu", "x86_64 (64-bit PE exe", "MSVCRT"),
         (
             "aarch64-pc-windows-gnullvm",
@@ -30,18 +31,21 @@ fn audit_pe_executables() {
             "{out}"
         );
         assert!(!audit("x86_64-unknown-linux-gnu", &exe).0);
-        if let Some(old) = previous.as_deref() {
-            let report = audit_diff::diff(old, &exe);
-            assert_eq!(report["has_regressions"], true);
-            assert!(
+        if let Some((old, old_arch)) = previous {
+            let report = audit_diff::diff(&old, &exe);
+            assert_eq!(
                 report["changes"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|c| c["field"] == "architecture" && c["regression"] == true)
+                    .any(|c| c["field"] == "architecture" && c["regression"] == true),
+                old_arch != arch
             );
+            if old_arch != arch {
+                assert_eq!(report["has_regressions"], true);
+            }
         }
-        previous = Some(exe);
+        previous = Some((exe, arch));
     }
 }
 

@@ -20,6 +20,7 @@
 - Report unsupported targets such as `thumbv8m.main-none-eabi` without
   mistaking the dot in the architecture for a version suffix.
 - Support `i686-unknown-openbsd` with nightly Rust and `rust-src`.
+- Support `i686-pc-windows-gnullvm` with LLVM-MinGW's 32-bit UCRT libraries.
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 
