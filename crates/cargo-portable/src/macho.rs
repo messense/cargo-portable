@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::{Libc, Target, UNIVERSAL2};
 
+mod deployment;
+
 #[derive(Debug)]
 pub struct Audit {
     pub slices: Vec<Slice>,
@@ -158,9 +160,7 @@ pub(crate) fn check_link(file: std::fs::File, target: &Target) -> Result<()> {
         return Ok(());
     };
     if let Some((since, symbol, provider)) = imports
-        .imports
-        .iter()
-        .filter(|i| !i.weak && i.since > min)
+        .strong_after(min)
         .filter_map(|i| Some((i.since, i.symbol?, &slice.dylibs[i.library])))
         .filter(|(_, _, path)| path.starts_with("/usr/lib/"))
         .max()
@@ -202,15 +202,13 @@ impl DeploymentAudit {
             let Some(min) = s.baseline(target) else {
                 continue;
             };
-            for import in &info.imports {
-                if !import.weak && import.since > min {
-                    let provider = &s.dylibs[import.library];
-                    let name = import.symbol.unwrap_or("UniformTypeIdentifiers");
-                    warnings.push(format!(
-                        "{}: {name} from {provider} may be unavailable on macOS {min} (deployment floor {})",
-                        s.arch, import.since
-                    ));
-                }
+            for import in info.strong_after(min) {
+                let provider = &s.dylibs[import.library];
+                let name = import.symbol.unwrap_or("UniformTypeIdentifiers");
+                warnings.push(format!(
+                    "{}: {name} from {provider} may be unavailable on macOS {min} (deployment floor {})",
+                    s.arch, import.since
+                ));
             }
         }
         warnings
@@ -367,16 +365,7 @@ fn read_slice<'a, H: MachHeader>(
     let mut examined = None;
     if inspect_imports && min_macos.is_some() {
         for (library, path) in dylibs.iter().enumerate() {
-            if path
-                == "/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers"
-            {
-                imports.push(Requirement {
-                    library,
-                    symbol: None,
-                    since: MacosVersion(11, 0, 0),
-                    weak: weak_loads[library],
-                });
-            }
+            imports.extend(Requirement::framework(library, path, weak_loads[library]));
         }
     }
     // Only two-level imports identify a provider. Every dependent dylib (including
@@ -409,20 +398,10 @@ fn read_slice<'a, H: MachHeader>(
                 .get(library)
                 .context("invalid Mach-O library ordinal")?;
             checked += 1;
-            let Some(rules) = cross_sysroot::MACOS_ADDITIONS.get(path.as_str()) else {
-                continue;
-            };
-            let Ok(name) = std::str::from_utf8(sym.name(endian, table.strings())?) else {
-                continue;
-            };
-            if let Some((&symbol, since)) = rules.get_key_value(name) {
-                imports.push(Requirement {
-                    library,
-                    symbol: Some(symbol),
-                    since: since.parse()?,
-                    weak: weak_loads[library] || sym.n_desc(endian) & macho::N_WEAK_REF != 0,
-                });
-            }
+            let weak = weak_loads[library] || sym.n_desc(endian) & macho::N_WEAK_REF != 0;
+            imports.extend(Requirement::symbol(library, path, weak, || {
+                Ok(sym.name(endian, table.strings())?)
+            })?);
         }
         examined = Some(checked);
     }
