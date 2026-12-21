@@ -97,11 +97,11 @@ fn download_and_cache(pkg: &SdkPackage) -> Result<PathBuf> {
     cache::entry(&key, |out| {
         let data = download::fetch(&pkg.url)
             .with_context(|| format!("failed to download macOS SDK package {}", pkg.url))?;
-        eprintln!(
-            "cargo-portable: extracting {} ({:.1} MiB)",
+        crate::reporter::status(format_args!(
+            "extracting {} ({:.1} MiB)",
             pkg.package_name,
             data.len() as f64 / (1024.0 * 1024.0)
-        );
+        ));
         extract_pkg_sdk(&data, out)
             .with_context(|| format!("failed to extract macOS SDK from {}", pkg.url))
     })

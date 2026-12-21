@@ -313,7 +313,9 @@ pub fn fetch(
         let target = Target::parse(&format!("{arch}-pc-windows-msvc"))?;
         let dir = arch_dir(&target)?;
         roots.push(cache::entry(&format!("msvc-sdk/{id}-{dir}"), |out| {
-            eprintln!("cargo-portable: fetching Visual C++ {crt} and Windows SDK {sdk} for {dir}");
+            crate::reporter::status(format_args!(
+                "fetching Visual C++ {crt} and Windows SDK {sdk} for {dir}"
+            ));
             build(packages, &crt, &sdk, dir, out)
         })?);
     }

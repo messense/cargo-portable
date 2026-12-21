@@ -3,6 +3,8 @@
 //! the mingw import libraries. C and C++ support adds a header pack, a stock
 //! clang, and a libc++ built and cached per target.
 
+#![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
+
 pub mod android;
 pub mod ar;
 pub mod bsd;
@@ -21,6 +23,7 @@ pub mod mingw;
 pub mod msvc_sdk;
 pub mod musl;
 pub mod profiler;
+pub mod reporter;
 pub mod solarish;
 pub mod target;
 pub mod toolchain;

@@ -271,7 +271,9 @@ impl Toolchain {
                 lock.unlock()?;
                 lock.lock()?;
                 if !self.target_libdir(triple).is_dir() {
-                    eprintln!("cargo-portable: installing {triple} for {name} with rustup");
+                    crate::reporter::status(format_args!(
+                        "installing {triple} for {name} with rustup"
+                    ));
                     run(Command::new("rustup")
                         .env("RUSTUP_AUTO_INSTALL", "0")
                         .args(["target", "add", "--toolchain", &name, triple]))?;
@@ -290,7 +292,7 @@ impl Toolchain {
     fn build_std(&self, triple: &str) -> Result<PathBuf> {
         let id = crate::cache::hash(output(Command::new(&self.rustc).arg("-vV"))?.as_bytes());
         crate::cache::entry(&format!("rust-std/{triple}-{id}-v3"), |out| {
-            eprintln!("cargo-portable: building std for {triple}");
+            crate::reporter::status(format_args!("building std for {triple}"));
             let work = out.join("work");
             fs::create_dir(&work)?;
             // Like rustup's std: bitcode for LTO builds, and compiler_builtins

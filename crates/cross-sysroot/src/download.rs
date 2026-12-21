@@ -34,7 +34,7 @@ pub fn http_agent() -> Result<ureq::Agent> {
 /// Fetch a URL into memory with [`http_agent`].
 pub(crate) fn fetch(url: &str) -> Result<Vec<u8>> {
     let agent = http_agent().with_context(|| format!("cannot fetch {url}"))?;
-    eprintln!("cargo-portable: downloading {url}");
+    crate::reporter::status(format_args!("downloading {url}"));
     let mut body = agent
         .get(url)
         .call()
@@ -86,7 +86,9 @@ where
             Ok(data) => return Ok((url.clone(), data)),
             Err(err) => {
                 if idx + 1 < urls.len() {
-                    eprintln!("cargo-portable: mirror failed ({url}): {err:#}; trying next mirror");
+                    crate::reporter::status(format_args!(
+                        "mirror failed ({url}): {err:#}; trying next mirror"
+                    ));
                 }
                 errors.push(format!("{url}: {err:#}"));
             }

@@ -120,7 +120,7 @@ pub fn cached(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
         cache::hash(vv.as_bytes())
     );
     cache::entry(&key, |out| {
-        eprintln!("cargo-portable: building the profile runtime for {target}");
+        crate::reporter::status(format_args!("building the profile runtime for {target}"));
         build(tc, target, out)
     })
     .with_context(|| format!("building profiler_builtins for {target}"))
