@@ -1,0 +1,575 @@
+use super::*;
+#[cfg(feature = "embedded-clang")]
+use object::{Architecture, LittleEndian, Object as _, read::elf::ElfFile64};
+
+#[test]
+fn standalone_compile_validates_abi_before_discovery() {
+    for (target, error) in [
+        (
+            "x86_64-unknown-linux-gnu.2.99",
+            "unknown glibc version 2.99",
+        ),
+        (
+            "aarch64-unknown-linux-gnu.2.16",
+            "glibc 2.16 is older than 2.17",
+        ),
+        ("x86_64-unknown-netbsd.9", "older than every release"),
+        ("x86_64-unknown-freebsd.6", "predates FBSD_1.0"),
+        ("x86_64-unknown-openbsd.7.7", "older than every release"),
+        ("riscv64gc-unknown-netbsd.10.1", "requires release 11.0"),
+    ] {
+        let out = Command::new(cargo_portable_bin())
+            .env("RUSTC", "missing-rustc")
+            .env("CLANG", "missing-clang")
+            .args(["cc", "--target", target, "-c", "probe.c"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(error),
+            "{out:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn standalone_compile_skips_rust_and_tracks_clang_launcher() {
+    let tmp = TempDir::new("standalone");
+    let root = tmp.path();
+    fs::create_dir(root.join("parts")).unwrap();
+    fs::write(root.join("parts/linux"), []).unwrap();
+    fs::write(root.join("args.rsp"), "-c probe.c").unwrap();
+    let clang = root.join("clang");
+    // A native launcher can change its compiler without changing its own file.
+    fs::write(
+        root.join("launcher.rs"),
+        r#"fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args[0] == "--version" {
+        let Ok(major) = std::env::var("MAJOR") else { std::process::exit(1) };
+        println!("clang version {}.0.0", major);
+    } else {
+        println!("{} {}", std::process::id(), args.join(" "));
+    }
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .arg(root.join("launcher.rs"))
+        .arg("-o")
+        .arg(&clang)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut cmd = Command::new(cargo_portable_bin());
+    cmd.current_dir(root)
+        .env_clear()
+        .env("CLANG", &clang)
+        .env("RUSTC", root.join("missing-rustc"))
+        .env("CARGO_PORTABLE_DATA", root)
+        .env("CARGO_PORTABLE_CACHE_DIR", root.join("cache"))
+        .args(["cc", "--target=aarch64-unknown-linux-gnu", "@args.rsp"])
+        .stdout(std::process::Stdio::piped());
+    let mut compile = |major: &str| {
+        let child = cmd.env("MAJOR", major).spawn().unwrap();
+        let pid = child.id();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let args = String::from_utf8(out.stdout).unwrap();
+        assert!(args.starts_with(&format!("{pid} ")), "{args}");
+        assert!(args.contains("-c probe.c"));
+        args.contains("--no-default-config")
+    };
+    assert!(!compile("15"));
+    assert!(compile("20"));
+    let out = cmd.env_remove("MAJOR").output().unwrap();
+    assert!(!out.status.success(), "explicit CLANG must pass --version");
+    #[cfg(not(feature = "embedded-clang"))]
+    {
+        cmd.env_remove("CLANG").env("PATH", root);
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let args = String::from_utf8(out.stdout).unwrap();
+        assert!(args.contains("-c probe.c") && !args.contains("--no-default-config"));
+    }
+    fs::write(root.join("args.rsp"), "probe.o -o probe").unwrap();
+    let out = cmd.output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing-rustc"));
+}
+
+#[test]
+fn compiler_rt_waits_for_objects_and_only_joins_final_links() {
+    let triple = "x86_64-unknown-linux-gnu";
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    if !target_installed(triple) || cross_sysroot::clang::find(&target).is_err() {
+        return;
+    }
+    let tmp = TempDir::new("compiler-rt");
+    let root = tmp.path();
+    let cache = root.join("cache");
+    fs::create_dir(root.join("parts")).unwrap();
+    fs::write(root.join("parts/linux"), []).unwrap();
+    fs::write(
+        root.join("value.c"),
+        r#"
+extern __int128 convert(long double) __asm__("__fixxfti");
+__int128 value(void) { return convert(0x1p70L); }
+"#,
+    )
+    .unwrap();
+    let cc = |args: &[&str]| {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(root)
+            .env("CARGO_PORTABLE_DATA", root)
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .env("CARGO_PORTABLE_VERBOSE", "1")
+            .args(["cc", "--target", triple])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for flag in ["-E", "-M", "-fsyntax-only", "-###"] {
+        cc(&[flag, "-c", "value.c"]);
+    }
+    assert!(!cache.join("compiler-rt").exists());
+    cc(&["-c", "-fPIC", "-D__fixxfti=wrong", "value.c"]);
+    let link = [
+        "-shared",
+        "-nodefaultlibs",
+        "-Wl,-z,defs",
+        "value.o",
+        "-o",
+        "libvalue.so",
+    ];
+    let log = cc(&link);
+    assert_eq!(log.matches("libcompiler_rt.a").count(), 1, "{log}");
+    // Simulate Cargo retaining the object after a cache clean.
+    fs::remove_dir_all(cache.join("compiler-rt")).unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(root)
+        .env("CARGO_PORTABLE_DATA", root)
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args(["prepare", "--offline", "--compiler-rt", "--target", triple])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(cc(&link).contains("libcompiler_rt.a"));
+    for log in [
+        cc(&["-nostdlib", "-shared", "value.o", "-o", "bare.so"]),
+        cc(&[
+            "-Wl,-r",
+            "-no-pie",
+            "-nostartfiles",
+            "-nodefaultlibs",
+            "value.o",
+            "-o",
+            "partial.o",
+        ]),
+    ] {
+        assert!(!log.contains("libcompiler_rt.a"), "{log}");
+    }
+}
+
+#[cfg(feature = "embedded-clang")]
+#[test]
+fn embedded_clang_waits_for_native_wrappers() {
+    if !target_installed("wasm32-wasip1") {
+        return;
+    }
+    let tmp = TempDir::new("lazy-clang");
+    let cache = tmp.path().join("cache");
+    let mut env = Command::new(cargo_portable_bin());
+    env.current_dir(tmp.path())
+        .env_remove("CLANG")
+        .env_remove("CARGO_TARGET_DIR")
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args(["env", "--shell=sh", "--target=wasm32-wasip1", "--offline"]);
+    let out = env.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let cc = PathBuf::from(unquote_sh_value(
+        stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("export CC_wasm32_wasip1="))
+            .unwrap(),
+    ));
+    assert!(!cache.join("clang").exists());
+
+    // Exported wrappers must not rediscover the compiler in the caller's shell.
+    fs::create_dir(tmp.path().join("parts")).unwrap();
+    fs::write(tmp.path().join("parts/wasi"), []).unwrap();
+    fs::write(
+        tmp.path().join("probe.c"),
+        "#include <stddef.h>\nsize_t n;\n",
+    )
+    .unwrap();
+    let compile = |i| {
+        Command::new(&cc)
+            .current_dir(tmp.path())
+            .env("CARGO_PORTABLE_DATA", tmp.path())
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path().join("other"))
+            .env("CLANG", "missing")
+            .env("RUSTC", "missing")
+            .env("PATH", "")
+            .args(["-c", "probe.c", "-o"])
+            .arg(format!("{i}.o"))
+            .spawn()
+            .unwrap()
+    };
+    let children: Vec<_> = (0..4).map(compile).collect();
+    for (i, mut child) in children.into_iter().enumerate() {
+        assert!(child.wait().unwrap().success());
+        assert!(
+            fs::read(tmp.path().join(format!("{i}.o")))
+                .unwrap()
+                .starts_with(b"\0asm")
+        );
+    }
+    let config = cargo_portable::wrapper::Config::read(cc.parent().unwrap()).unwrap();
+    let (exe, _, version) = config.clang.unwrap();
+    let runtime =
+        cross_sysroot::compiler_rt::cached(&cache, &config.target, Some((&exe, &version))).unwrap();
+    assert!(!tmp.path().join("other/compiler-rt").exists());
+    assert!(exe.is_file() && exe.starts_with(cache.join("clang")));
+    let marker = exe.with_file_name("reuse-marker");
+    fs::write(&marker, []).unwrap();
+    assert_eq!(env.output().unwrap().stdout, stdout.as_bytes());
+    assert!(compile(4).wait().unwrap().success());
+    assert!(marker.exists(), "warm wrapper replaced the cache entry");
+    fs::remove_file(&exe).unwrap();
+    let out = Command::new(&cc)
+        .current_dir(tmp.path())
+        .env("CARGO_PORTABLE_VERBOSE", "1")
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path().join("other"))
+        .env("PATH", "")
+        .args([
+            "-nodefaultlibs",
+            "-nostartfiles",
+            "-Wl,--no-entry",
+            "0.o",
+            "-o",
+            "out.wasm",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(runtime.to_str().unwrap()),
+        "{out:?}"
+    );
+    assert!(!exe.exists(), "link re-extracted the driver");
+}
+
+#[cfg(feature = "embedded-clang")]
+#[test]
+fn embedded_clang_compiles_without_a_system_compiler() {
+    let tmp = TempDir::new("embedded-clang");
+    let mut cmd = Command::new(cargo_portable_bin());
+    #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+    cmd.env(
+        "RUSTC",
+        cargo_portable::Toolchain::detect()
+            .unwrap()
+            .sysroot
+            .join("bin/rustc"),
+    );
+    cmd.current_dir(tmp.path())
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .env("CLANG", "missing-clang")
+        .env("PATH", "")
+        .args([
+            "clang",
+            "--target=aarch64-linux-musl",
+            "-ffreestanding",
+            "-c",
+            "probe.c",
+        ]);
+    fs::write(
+        tmp.path().join("probe.c"),
+        "#include <stddef.h>\nsize_t n;\n",
+    )
+    .unwrap();
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = fs::read(tmp.path().join("probe.o")).unwrap();
+    let obj = ElfFile64::<LittleEndian>::parse(&*bytes).unwrap();
+    assert_eq!(obj.architecture(), Architecture::Aarch64);
+    let cache = |op: &str, success: bool| {
+        let out = Command::new(cargo_portable_bin())
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .args(["cache", op])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let list = cache("list", true);
+    assert!(list.starts_with("clang/"), "{list}");
+    let entry = tmp.path().join(list.trim());
+    cache("verify", true);
+    fs::remove_file(
+        entry
+            .join("bin")
+            .join(format!("clang{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
+    cache("verify", false);
+    assert!(cmd.output().unwrap().status.success());
+    cache("verify", true);
+    let major = if cfg!(any(
+        target_os = "macos",
+        all(target_os = "linux", target_env = "gnu")
+    )) {
+        23
+    } else {
+        22
+    };
+    fs::remove_file(entry.join(format!("lib/clang/{major}/include/stdarg.h"))).unwrap();
+    assert!(cmd.output().unwrap().status.success());
+    cache("verify", true);
+    assert!(
+        !cmd.arg("-invalid-option")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    #[cfg(unix)]
+    if target_installed("wasm32-wasip1") {
+        use std::os::unix::fs::PermissionsExt;
+        // An intact but incompatible driver should still allow a system fallback.
+        fs::write(
+            entry.join("bin/clang"),
+            "#!/bin/sh\necho incompatible >&2\nexit 1\n",
+        )
+        .unwrap();
+        let fallback = tmp.path().join("clang-20");
+        fs::write(&fallback, "#!/bin/sh\necho 'clang version 20 (fallback)'\n").unwrap();
+        fs::set_permissions(&fallback, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir(tmp.path().join("parts")).unwrap();
+        fs::write(tmp.path().join("parts/wasi"), []).unwrap();
+        let mut cc = Command::new(cargo_portable_bin());
+        cc.env_remove("CLANG")
+            .env(
+                "RUSTC",
+                cargo_portable::Toolchain::detect()
+                    .unwrap()
+                    .sysroot
+                    .join("bin/rustc"),
+            )
+            .env("PATH", tmp.path())
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .env("CARGO_PORTABLE_DATA", tmp.path())
+            .args(["cc", "--target=wasm32-wasip1", "--version"]);
+        let out = cc.output().unwrap();
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("(fallback)"),
+            "{out:?}"
+        );
+        let warning = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            warning
+                .matches("warning: embedded clang unavailable")
+                .count(),
+            1,
+            "{warning}"
+        );
+        assert!(
+            warning.contains("incompatible") && warning.contains("clang-20"),
+            "{warning}"
+        );
+        fs::remove_file(fallback).unwrap();
+        let out = cc.output().unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && error.contains("incompatible")
+                && error.contains("install clang"),
+            "{out:?}"
+        );
+    }
+    cache("clean", true);
+    assert!(!entry.exists());
+}
+
+#[test]
+fn glibc_header_probes_follow_the_version_pin() {
+    let triple = "x86_64-unknown-linux-gnu";
+    if !target_installed(triple)
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap()).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("glibc-headers");
+    let src = tmp.path().join("probe.c");
+    fs::write(
+        &src,
+        r#"
+        #include <features.h>
+        #if __has_include(<threads.h>) != (__GLIBC_MINOR__ >= 28)
+        #error wrong threads.h visibility
+        #endif
+        #if __has_include(<sys/single_threaded.h>) != (__GLIBC_MINOR__ >= 32)
+        #error wrong single_threaded.h visibility
+        #endif
+    "#,
+    )
+    .unwrap();
+    for minor in [27, 28, 31, 32] {
+        let out = Command::new(cargo_portable_bin())
+            .args([
+                "cc",
+                "--target",
+                &format!("{triple}.2.{minor}"),
+                "-fsyntax-only",
+            ])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "glibc 2.{minor}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn libstdcxx_uses_gcc_headers_and_static_runtime_in_exported_wrappers() {
+    let spec = "x86_64-unknown-linux-gnu.2.44";
+    let target = cargo_portable::Target::parse(spec).unwrap();
+    if Command::new("g++").arg("-dumpmachine").output().is_err()
+        || cross_sysroot::clang::find(&target).is_err()
+    {
+        eprintln!("skipping libstdc++ test: needs g++ and clang");
+        return;
+    }
+    let tmp = TempDir::new("libstdcxx");
+    let out = Command::new(cargo_portable_bin())
+        .args(["env", "--shell", "sh", "--target", spec])
+        .env("CARGO_PORTABLE_GXX", "g++")
+        .env("CARGO_TARGET_DIR", tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let vars = String::from_utf8(out.stdout).unwrap();
+    let get = |name: &str| {
+        let prefix = format!("export {name}_x86_64_unknown_linux_gnu=");
+        unquote_sh_value(vars.lines().find_map(|l| l.strip_prefix(&prefix)).unwrap())
+    };
+    assert_eq!(get("CXXSTDLIB"), "stdc++");
+    fs::write(
+        tmp.path().join("hello.cpp"),
+        r#"
+        #include <string>
+        #ifndef __GLIBCXX__
+        #error expected GCC headers
+        #endif
+        int main() { return std::string(100, 'x').size() != 100; }
+    "#,
+    )
+    .unwrap();
+    let mut direct = Command::new(cargo_portable_bin());
+    direct.args([
+        "c++",
+        "--target",
+        spec,
+        "-stdlib=libstdc++",
+        "-Werror",
+        "hello.cpp",
+        "-o",
+        "direct",
+    ]);
+    let mut compile = Command::new(get("CXX"));
+    compile.args(["-c", "hello.cpp", "-o", "hello.o"]);
+    let mut link = Command::new(get("CC"));
+    link.args(["hello.o", "-l", "stdc++", "-o", "wrapped"]);
+    for mut cmd in [direct, compile, link] {
+        let out = cmd
+            .current_dir(tmp.path())
+            .env_remove("CARGO_PORTABLE_GXX")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{cmd:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    for name in ["direct", "wrapped"] {
+        let exe = tmp.path().join(name);
+        let (ok, stdout, stderr) = audit(spec, &exe);
+        assert!(ok && !stdout.contains("libstdc++.so"), "{stdout}{stderr}");
+        assert!(Command::new(exe).status().unwrap().success());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn automatic_libstdcxx_tracks_gxx_launcher() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let tmp = TempDir::new("gxx-probes");
+    let root = tmp.path();
+    symlink(cargo_portable_bin(), root.join("c++")).unwrap();
+    fs::write(
+        root.join("config"),
+        "target=x86_64-unknown-linux-gnu\nrust_sysroot=/\nrust_lld=/unused\n\
+         clang=/usr/bin/true\nclang_version=clang version 20\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("include/c++/bits")).unwrap();
+    fs::create_dir(root.join("parts")).unwrap();
+    for file in [
+        "parts/linux",
+        "libstdc++.a",
+        "include/c++/vector",
+        "include/c++/bits/c++config.h",
+    ] {
+        fs::write(root.join(file), []).unwrap();
+    }
+    let gxx = root.join("g++");
+    fs::write(
+        &gxx,
+        r#"#!/bin/sh
+case "$1" in
+    -dumpmachine) echo "$MACHINE" ;;
+    -print-file-name=*) echo "$PWD/libstdc++.a" ;;
+    -E) echo '#include <...>' >&2; echo " $PWD/include/c++" >&2 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&gxx, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut cmd = Command::new(root.join("c++"));
+    cmd.current_dir(root)
+        .env_clear()
+        .env("PATH", root)
+        .env("CARGO_PORTABLE_DATA", root)
+        .env("CARGO_PORTABLE_CACHE_DIR", root.join("cache"))
+        // This probe tests g++ discovery. /usr/bin/true cannot produce objects.
+        .args(["-stdlib=libstdc++", "-fsyntax-only", "test.cpp"]);
+    assert!(
+        cmd.env("MACHINE", "x86_64-linux-gnu")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let out = cmd.env("MACHINE", "aarch64-linux-gnu").output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("targets aarch64-linux-gnu"));
+}

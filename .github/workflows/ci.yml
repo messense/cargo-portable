@@ -42,7 +42,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-          # Exercise the musl, glibc powerpc, illumos, Solaris, macOS and iOS tests in binary_format.rs
+          # Exercise the musl, glibc powerpc, illumos, Solaris, macOS and iOS tests in binary_format
           # and the 32-bit ARM sysroot tests.
           targets: >-
             riscv64gc-unknown-linux-musl, loongarch64-unknown-linux-musl, powerpc64-unknown-linux-musl,

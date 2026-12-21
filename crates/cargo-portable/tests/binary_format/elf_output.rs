@@ -1,0 +1,501 @@
+use super::*;
+use object::read::elf::{ElfFile64, ProgramHeader as _, SectionHeader as _};
+use object::{Architecture, Endianness, Object as _, ObjectSection as _, elf};
+
+fn elf_interp(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<String> {
+    let endian = elf.endian();
+    for ph in elf.elf_program_headers() {
+        if ph.p_type(endian) == elf::PT_INTERP {
+            let raw = ph.data(endian, data).expect("PT_INTERP data");
+            let trimmed = raw.strip_suffix(&[0]).unwrap_or(raw);
+            return Some(
+                std::str::from_utf8(trimmed)
+                    .expect("PT_INTERP UTF-8")
+                    .to_string(),
+            );
+        }
+    }
+    None
+}
+
+fn elf_gnu_build_id(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<Vec<u8>> {
+    let endian = elf.endian();
+    for ph in elf.elf_program_headers() {
+        if ph.p_type(endian) != elf::PT_NOTE {
+            continue;
+        }
+        let Some(mut notes) = ph.notes(endian, data).expect("PT_NOTE parse") else {
+            continue;
+        };
+        while let Some(note) = notes.next().expect("PT_NOTE next") {
+            if note.name() == b"GNU" && note.n_type(endian) == elf::NT_GNU_BUILD_ID {
+                return Some(note.desc().to_vec());
+            }
+        }
+    }
+    None
+}
+
+fn parse_glibc_version(name: &str) -> Option<(u32, u32, u32)> {
+    let rest = name.strip_prefix("GLIBC_")?;
+    let mut parts = rest.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().map_or(Ok(0), str::parse).ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn elf_glibc_verneed_versions(
+    elf: &ElfFile64<'_, Endianness>,
+    data: &[u8],
+) -> Vec<(u32, u32, u32)> {
+    let endian = elf.endian();
+    let sections = elf.elf_section_table();
+    let mut versions = Vec::new();
+    for sh in sections.iter() {
+        if sh.sh_type(endian) != elf::SHT_GNU_VERNEED {
+            continue;
+        }
+        let Some((mut verneeds, link)) = sh.gnu_verneed(endian, data).expect("SHT_GNU_VERNEED")
+        else {
+            continue;
+        };
+        let strings = sections
+            .strings(endian, data, link)
+            .expect("verneed string table");
+        while let Some((_verneed, mut aux_iter)) = verneeds.next().expect("verneed next") {
+            while let Some(aux) = aux_iter.next().expect("vernaux next") {
+                let name = std::str::from_utf8(aux.name(endian, strings).expect("vernaux name"))
+                    .expect("vernaux UTF-8");
+                if let Some(v) = parse_glibc_version(name) {
+                    versions.push(v);
+                }
+            }
+        }
+    }
+    versions
+}
+
+#[test]
+fn linux_musl_dynamic_defaults_and_static_override() {
+    use cargo_portable::{Target, audit::Audit};
+
+    let dir = TempDir::new("musl");
+    for (arch, loader, libc) in [
+        ("riscv64gc", "riscv64", "riscv64"),
+        ("loongarch64", "loongarch64", "loongarch64"),
+        ("powerpc64", "powerpc64", "ppc64"),
+    ] {
+        let triple = format!("{arch}-unknown-linux-musl");
+        if !target_installed(&triple) {
+            eprintln!("skipping {triple}: rustup target is not installed");
+            continue;
+        }
+        let target = Target::parse(&triple).unwrap();
+        let out = Command::new(cargo_portable_bin())
+            .args(["build", "--quiet", "--audit", "--target", &triple])
+            .arg("--manifest-path")
+            .arg(workspace_root().join("tests/fixtures/rustlib/Cargo.toml"))
+            .arg("--target-dir")
+            .arg(dir.path())
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{triple}: {out:?}");
+        let debug = dir.path().join(&triple).join("debug");
+        for name in ["rustlib", "librustlib.so"] {
+            let bytes = fs::read(debug.join(name)).unwrap();
+            let elf = Audit::parse(&bytes).unwrap();
+            elf.check_arch(&target).unwrap();
+            assert_eq!(elf.needed, [format!("libc.musl-{libc}.so.1")]);
+            assert_eq!(
+                elf.interpreter,
+                (name == "rustlib").then(|| format!("/lib/ld-musl-{loader}.so.1"))
+            );
+            if arch == "powerpc64" {
+                let header = goblin::elf::Elf::parse(&bytes).unwrap().header;
+                assert_eq!(header.e_flags & 3, 2, "expected ELFv2");
+                let le = Target::parse("powerpc64le-unknown-linux-musl").unwrap();
+                assert!(elf.check_arch(&le).is_err());
+            }
+        }
+        let exe = build_hello(
+            &triple,
+            dir.path(),
+            &[("RUSTFLAGS", "-Ctarget-feature=+crt-static")],
+        );
+        let elf = Audit::parse(&fs::read(&exe).unwrap()).unwrap();
+        elf.check_arch(&target).unwrap();
+        assert!(elf.interpreter.is_none() && elf.needed.is_empty());
+        let (ok, text, stderr) = audit(&triple, &exe);
+        assert!(ok, "{triple}: {text}{stderr}");
+    }
+}
+
+#[test]
+fn linux_powerpc_glibc_interpreter_and_arch() {
+    use cargo_portable::{Target, audit::Audit};
+
+    let triple = "powerpc-unknown-linux-gnu";
+    if !target_installed(triple) {
+        eprintln!("skipping {triple}: rustup target is not installed");
+        return;
+    }
+    let dir = TempDir::new("powerpc");
+    let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
+    let elf = Audit::parse(&bytes).unwrap();
+    elf.check_arch(&Target::parse(triple).unwrap()).unwrap();
+    assert!(
+        elf.check_arch(&Target::parse("powerpc64-unknown-linux-musl").unwrap())
+            .is_err()
+    );
+    assert_eq!(elf.interpreter.as_deref(), Some("/lib/ld.so.1"));
+}
+
+#[test]
+fn illumos_and_solaris_link_against_illumos_stubs() {
+    use goblin::elf::dynamic::{DT_GNU_HASH, DT_HASH};
+
+    let dir = TempDir::new("solarish");
+    for (triple, sysconf) in [
+        ("x86_64-unknown-illumos", "sysconf"),
+        ("x86_64-pc-solaris", "__sysconf_xpg7"),
+    ] {
+        if !target_installed(triple) {
+            eprintln!("skipping {triple}: rustup target is not installed");
+            continue;
+        }
+        let out = Command::new(cargo_portable_bin())
+            .args(["build", "--quiet", "--audit", "--target", triple])
+            .arg("--manifest-path")
+            .arg(hello_manifest())
+            .arg("--target-dir")
+            .arg(dir.path())
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{triple}: {out:?}");
+        let bytes = fs::read(dir.path().join(triple).join("debug/hello")).unwrap();
+        let elf = goblin::elf::Elf::parse(&bytes).unwrap();
+        assert_eq!(elf.interpreter, Some("/usr/lib/amd64/ld.so.1"), "{triple}");
+        assert!(
+            elf.libraries.contains(&"libc.so.1"),
+            "{triple}: {:?}",
+            elf.libraries
+        );
+        let tags: Vec<_> = elf.dynamic.unwrap().dyns.iter().map(|d| d.d_tag).collect();
+        assert!(
+            tags.contains(&DT_HASH) && !tags.contains(&DT_GNU_HASH),
+            "{triple}: ld.so.1 reads only DT_HASH"
+        );
+        let dynsym = |name: &str| {
+            elf.dynsyms
+                .iter()
+                .find(|s| elf.dynstrtab.get_at(s.st_name) == Some(name))
+        };
+        // crt1.o's values-Xa.o and values-xpg6.o objects interpose libc's.
+        for name in ["_lib_version", "__xpg4", "__xpg6"] {
+            assert!(
+                dynsym(name).is_some_and(|s| s.st_shndx != 0),
+                "{triple}: {name}"
+            );
+        }
+        assert!(
+            dynsym(sysconf).is_some_and(|s| s.st_shndx == 0),
+            "{triple}: {sysconf}"
+        );
+        assert!(
+            elf_gnu_build_id(&ElfFile64::<Endianness>::parse(&*bytes).unwrap(), &bytes).is_none()
+        );
+    }
+}
+
+#[test]
+fn linux_glibc_headers_interp_verneed_and_build_id() {
+    let cases = [
+        (
+            "x86_64-unknown-linux-gnu.2.17",
+            "x86_64-unknown-linux-gnu",
+            Architecture::X86_64,
+            "/lib64/ld-linux-x86-64.so.2",
+        ),
+        (
+            "aarch64-unknown-linux-gnu.2.17",
+            "aarch64-unknown-linux-gnu",
+            Architecture::Aarch64,
+            "/lib/ld-linux-aarch64.so.1",
+        ),
+    ];
+
+    let mut checked = 0;
+    for (spec, triple, expected_arch, expected_interp) in cases {
+        if !target_installed(triple) {
+            eprintln!("skipping {spec}: rustup target `{triple}` is not installed");
+            continue;
+        }
+        checked += 1;
+
+        // Default build: arch, PT_INTERP, max GLIBC verneed <= 2.17, SHA-1 build-id.
+        let default_dir = TempDir::new(&format!("glibc-default-{triple}"));
+        let cache = default_dir.path().join("cache");
+        let default_bin = build_hello(
+            spec,
+            default_dir.path(),
+            &[
+                ("CLANG", ""),
+                ("CARGO_PORTABLE_CACHE_DIR", cache.to_str().unwrap()),
+            ],
+        );
+        assert!(!cache.join("clang").exists(), "pure Rust unpacked Clang");
+        let bytes = fs::read(&default_bin).expect("read default ELF binary");
+        let elf = ElfFile64::<Endianness>::parse(&*bytes).expect("parse default ELF");
+        assert_eq!(elf.architecture(), expected_arch, "{spec}: architecture");
+        assert_eq!(
+            elf_interp(&elf, &bytes).as_deref(),
+            Some(expected_interp),
+            "{spec}: default PT_INTERP"
+        );
+        let glibc_versions = elf_glibc_verneed_versions(&elf, &bytes);
+        assert!(
+            !glibc_versions.is_empty(),
+            "{spec}: expected at least one GLIBC_* entry in SHT_GNU_VERNEED"
+        );
+        let max_ver = *glibc_versions.iter().max().unwrap();
+        assert!(
+            max_ver <= (2, 17, 0),
+            "{spec}: max GLIBC version {max_ver:?} exceeds 2.17.0 (all: {glibc_versions:?})"
+        );
+        let (ok, stdout, stderr) = audit(spec, &default_bin);
+        assert!(ok, "{spec}: audit failed:\n{stdout}{stderr}");
+        assert!(
+            stdout.contains(&format!("interpreter:  {expected_interp}")),
+            "{spec}: audit output:\n{stdout}"
+        );
+        let build_id = elf_gnu_build_id(&elf, &bytes)
+            .unwrap_or_else(|| panic!("{spec}: missing NT_GNU_BUILD_ID in PT_NOTE"));
+        assert_eq!(
+            build_id.len(),
+            20,
+            "{spec}: expected 20-byte SHA-1 NT_GNU_BUILD_ID, got {} bytes",
+            build_id.len()
+        );
+        assert!(
+            build_id.iter().any(|&b| b != 0),
+            "{spec}: NT_GNU_BUILD_ID is all zeroes"
+        );
+
+        // Custom dynamic linker override via -Wl,--dynamic-linker=/custom/ld.so.
+        let custom_dir = TempDir::new(&format!("glibc-custom-interp-{triple}"));
+        let custom_bin = build_hello(
+            spec,
+            custom_dir.path(),
+            &[(
+                "RUSTFLAGS",
+                "-C link-arg=-Wl,--dynamic-linker=/custom/ld.so",
+            )],
+        );
+        let custom_bytes = fs::read(&custom_bin).expect("read custom-interp ELF binary");
+        let custom_elf =
+            ElfFile64::<Endianness>::parse(&*custom_bytes).expect("parse custom-interp ELF");
+        assert_eq!(
+            elf_interp(&custom_elf, &custom_bytes).as_deref(),
+            Some("/custom/ld.so"),
+            "{spec}: custom PT_INTERP"
+        );
+        let (ok, _, stderr) = audit(spec, &custom_bin);
+        assert!(
+            !ok && stderr.contains("/custom/ld.so") && stderr.contains(expected_interp),
+            "{stderr}"
+        );
+
+        // A parser that blindly drops the last byte would accept this loader.
+        let endian = elf.endian();
+        let interp = elf
+            .elf_program_headers()
+            .iter()
+            .find(|ph| ph.p_type(endian) == elf::PT_INTERP)
+            .unwrap();
+        let end = (interp.p_offset(endian) + interp.p_filesz(endian)) as usize;
+        let mut malformed = bytes;
+        malformed[end - 1] = b'x';
+        fs::write(&custom_bin, malformed).unwrap();
+        let (ok, _, stderr) = audit(spec, &custom_bin);
+        assert!(
+            !ok && stderr.contains("invalid ELF interpreter"),
+            "{stderr}"
+        );
+    }
+
+    if checked == 0 {
+        eprintln!(
+            "skipping linux_glibc_headers_interp_verneed_and_build_id: no glibc targets installed"
+        );
+    }
+}
+
+/// `cargo portable c++` builds and links a C++ program that throws and
+/// catches, pinned to glibc 2.17, and the result runs on the host.
+#[test]
+fn standalone_cxx_links_glibc_executable_that_catches() {
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    if !(cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && target_installed("x86_64-unknown-linux-gnu"))
+    {
+        eprintln!("skipping {spec}: needs an x86_64 Linux host with the target installed");
+        return;
+    }
+    let target = cargo_portable::Target::parse(spec).unwrap();
+    if !cross_sysroot::clang::find(&target).is_ok_and(|c| c.check_cxx_version(&target).is_ok()) {
+        eprintln!("skipping {spec}: no clang that can build libc++");
+        return;
+    }
+    let tmp = TempDir::new("standalone-cxx");
+    let src = tmp.path().join("hello.cpp");
+    let exe = tmp.path().join("hello");
+    fs::write(
+        &src,
+        "#include <cstdio>\n#include <stdexcept>\nint main() { try { throw std::runtime_error(\"caught\"); } \
+         catch (const std::exception &e) { std::puts(e.what()); } }\n",
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .args(["portable", "c++", "--target", spec])
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("spawn cargo-portable c++");
+    assert!(
+        out.status.success(),
+        "cargo portable c++ failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let bytes = fs::read(&exe).expect("read ELF");
+    let elf = ElfFile64::<Endianness>::parse(&*bytes).expect("parse ELF");
+    let max = elf_glibc_verneed_versions(&elf, &bytes).into_iter().max();
+    assert!(max.is_some_and(|v| v <= (2, 17, 0)), "max GLIBC {max:?}");
+
+    let run = Command::new(&exe).output().expect("run hello");
+    assert!(run.status.success(), "hello exited with {:?}", run.status);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "caught\n");
+}
+
+/// A second globally loaded DSO must run its own CRT callbacks, not the first one's.
+#[test]
+fn glibc_legacy_ctors_and_dtors_are_local_to_each_dso() {
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        || !target_installed("x86_64-unknown-linux-gnu")
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(spec).unwrap()).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("glibc-ctors");
+    let cc = |args: &[&str]| {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .args(["cc", "--target", spec])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    fs::write(
+        tmp.path().join("lib.c"),
+        r#"
+        #include <stdio.h>
+        static void first(void) { puts(NAME "1"); }
+        static void second(void) { puts(NAME "2"); }
+        // Force padding after each pointer-sized CRT sentinel.
+        static void (*ctors[])(void) __attribute__((used, aligned(16), section(".ctors"))) = {first, second};
+        static void (*dtors[])(void) __attribute__((used, aligned(16), section(".dtors"))) = {first, second};
+        "#,
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        cc(&[
+            "-shared",
+            "-fPIC",
+            &format!("-DNAME=\"{name}\""),
+            "lib.c",
+            "-o",
+            &format!("{name}.so"),
+        ]);
+    }
+    fs::write(
+        tmp.path().join("main.c"),
+        r#"
+        #include <dlfcn.h>
+        #include <stdio.h>
+        int main(void) {
+            void *a = dlopen("./a.so", RTLD_NOW | RTLD_GLOBAL);
+            void *b = dlopen("./b.so", RTLD_NOW | RTLD_GLOBAL);
+            puts("loaded");
+            return !a || !b || dlclose(b) || dlclose(a);
+        }
+        "#,
+    )
+    .unwrap();
+    cc(&["main.c", "-ldl", "-o", "main"]);
+    let out = Command::new(tmp.path().join("main"))
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "a2\na1\nb2\nb1\nloaded\nb1\nb2\na1\na2\n"
+    );
+}
+
+/// `-Clink-arg=-fuse-ld=mold` (or wild, or `--ld-path=`) links with that linker instead of
+/// rust-lld, with the same glibc 2.17 pin, and the binary runs.
+#[test]
+fn linux_glibc_links_with_mold_and_wild() {
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    if !(cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && target_installed("x86_64-unknown-linux-gnu"))
+    {
+        eprintln!("skipping {spec}: needs an x86_64 Linux host with the target installed");
+        return;
+    }
+    for (linker, flag, comment) in [
+        ("mold", "-fuse-ld=mold", "mold "),
+        // clang's spelling, which takes precedence over rustc's -fuse-ld=lld.
+        ("mold", "--ld-path=mold", "mold "),
+        ("wild", "-fuse-ld=wild", "Wild "),
+    ] {
+        if Command::new(linker).arg("--version").output().is_err() {
+            eprintln!("skipping {linker}: not on PATH");
+            continue;
+        }
+        let tmp = TempDir::new(&format!("fuse-ld-{linker}"));
+        let flags = format!("-Clink-arg={flag}");
+        let bin = build_hello(spec, tmp.path(), &[("RUSTFLAGS", &flags)]);
+
+        let bytes = fs::read(&bin).expect("read ELF");
+        let elf = ElfFile64::<Endianness>::parse(&*bytes).expect("parse ELF");
+        let section = elf.section_by_name(".comment").expect(".comment section");
+        let text = String::from_utf8_lossy(section.data().unwrap()).into_owned();
+        assert!(
+            text.contains(comment),
+            "{linker} did not link hello: {text:?}"
+        );
+        let max = elf_glibc_verneed_versions(&elf, &bytes).into_iter().max();
+        assert!(max.is_some_and(|v| v <= (2, 17, 0)), "max GLIBC {max:?}");
+
+        let run = Command::new(&bin).output().expect("run hello");
+        assert!(run.status.success(), "hello exited with {:?}", run.status);
+        assert!(String::from_utf8_lossy(&run.stdout).starts_with("hello "));
+    }
+}

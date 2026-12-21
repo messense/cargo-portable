@@ -586,7 +586,7 @@ changes never reuse stale cached sysroots.
 - `sysdeps`: `libz-ng-sys` (CMake) and `tikv-jemalloc-sys` (autoconf).
 - `wasic`: C via `cc-rs`, one-step `cc`, and one-step `c++` (`wasicpp`) for
   `wasm32-wasip1` and `wasm32-wasip2`, run under Wasmtime in Linux CI.
-- `crates/cargo-portable/tests/binary_format.rs`: host-independent
+- `crates/cargo-portable/tests/binary_format/`: host-independent
   integration tests inspecting built ELF (`PT_INTERP`, `DT_VERNEED`, SHA-1
   `NT_GNU_BUILD_ID`), PE (`TimeDateStamp == 0`, `<Windows.h>` VFS overlay),
   and Mach-O (`LC_BUILD_VERSION` or `LC_VERSION_MIN_MACOSX`) headers directly

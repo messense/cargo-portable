@@ -1,0 +1,413 @@
+use super::*;
+#[cfg(unix)]
+use object::{Architecture, Endianness, Object as _, read::elf::ElfFile64};
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn cargo_runner_executes_run_and_test_and_respects_overrides() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("runner");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), r#"
+fn main() {
+    assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), ["two words", "--runner", "--runtime", ""]);
+    std::process::exit(37);
+}
+#[test] fn selected() {}
+#[test] fn other() { panic!() }
+"#).unwrap();
+
+    // Execute natively through a stand-in so CI needs neither QEMU nor binfmt.
+    let shim = dir.join("qemu-x86_64");
+    fs::write(
+        &shim,
+        "#!/bin/sh\ntest \"$QEMU_LD_PREFIX\" = / || exit 9\necho via-qemu\nexec \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(dir.to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let command = |cmd: &str| {
+        let mut c = Command::new(cargo_portable_bin());
+        c.current_dir(dir)
+            .env("PATH", &path)
+            .env_remove("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER")
+            .args([
+                cmd,
+                "--target=x86_64-unknown-linux-gnu.2.17",
+                "--runner",
+                "qemu",
+            ]);
+        c
+    };
+    let missing = command("run").output().unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--runtime"));
+    let invalid = command("run").arg("--runtime=src").output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("ld-linux-x86-64.so.2"));
+
+    let run = command("run")
+        .args([
+            "--runtime=/",
+            "--config=target.'cfg(windows)'.runner='wine'",
+            "--",
+            "two words",
+            "--runner",
+            "--runtime",
+            "",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(37), "{run:?}");
+    assert_eq!(run.stdout, b"via-qemu\n");
+    let test = command("test")
+        .args(["--runtime", "/", "--", "--exact", "selected"])
+        .output()
+        .unwrap();
+    assert!(test.status.success(), "{test:?}");
+    let stdout = String::from_utf8_lossy(&test.stdout);
+    assert!(
+        stdout.contains("via-qemu") && stdout.contains("1 passed"),
+        "{stdout}"
+    );
+
+    let env = command("r")
+        .env(
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
+            "echo from-env",
+        )
+        .output()
+        .unwrap();
+    assert!(
+        env.status.success() && env.stdout.starts_with(b"from-env "),
+        "{env:?}"
+    );
+    let inline = command("t")
+        .args([
+            "--config",
+            "target.x86_64-unknown-linux-gnu.runner=['echo','inline']",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        inline.status.success() && inline.stdout.starts_with(b"inline "),
+        "{inline:?}"
+    );
+    let matching = command("run")
+        .args([
+            "--config",
+            "target.'cfg(all(unix, not(windows)))'.runner=['echo','match']",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        matching.status.success() && matching.stdout.starts_with(b"match "),
+        "{matching:?}"
+    );
+    fs::create_dir(dir.join(".cargo")).unwrap();
+    fs::write(
+        dir.join(".cargo/config.toml"),
+        "[target.'cfg(unix)']\nrunner = ['echo', 'configured']\n",
+    )
+    .unwrap();
+    let file = command("run").output().unwrap();
+    assert!(
+        file.status.success() && file.stdout.starts_with(b"configured "),
+        "{file:?}"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn doctests_use_the_pinned_linker_and_invocation_config() {
+    let tmp = TempDir::new("doctest");
+    let dir = tmp.path();
+    fs::create_dir(dir.join(".cargo")).unwrap();
+    fs::create_dir_all(dir.join("nested/.cargo")).unwrap();
+    fs::create_dir(dir.join("nested/src")).unwrap();
+    fs::write(dir.join(".cargo/config.toml"), "include=['release.toml']\n").unwrap();
+    fs::write(
+        dir.join(".cargo/release.toml"),
+        "[build]\nrustflags=['--cfg','production']\nrustdocflags=['--cfg','docs_enabled']\n\
+         [target.x86_64-unknown-linux-gnu]\nlinker='unused-linker'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("nested/.cargo/config.toml"),
+        "[build]\nrustflags=['--cfg','preview']\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("nested/Cargo.toml"),
+        "[workspace]\n[package]\nname='meter'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("nested/src/lib.rs"), r#"
+#![allow(unexpected_cfgs)]
+#[cfg(all(not(doc), any(not(production), not(from_cli), not(from_env), preview)))]
+compile_error!("wrong config");
+#[cfg(all(doc, not(docs_enabled)))]
+compile_error!("lost rustdoc flags");
+/// ```
+/// std::fs::copy(std::env::current_exe().unwrap(), std::env::var_os("SAVE_TEST").unwrap()).unwrap();
+/// ```
+pub fn example() {}
+"#).unwrap();
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    let saved = dir.join("doctest");
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(dir)
+        .args([
+            "test",
+            "--target",
+            spec,
+            "--doc",
+            "--config",
+            "build.rustflags=['--cfg','from_cli']",
+            "--manifest-path",
+            "nested/Cargo.toml",
+        ])
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTDOCFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTDOCFLAGS")
+        .env("CARGO_BUILD_RUSTFLAGS", "--cfg from_env")
+        .env("SAVE_TEST", &saved)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr
+            .matches("overriding the configured linker for x86_64-unknown-linux-gnu")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    let (ok, stdout, stderr) = audit(spec, &saved);
+    assert!(ok, "{stdout}{stderr}");
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+fn host_build_scripts_keep_the_host_linker() {
+    // gettid is available to modern hosts, but not in the 2.17 sysroot.
+    let glibc = Command::new("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output()
+        .unwrap();
+    if String::from_utf8_lossy(&glibc.stdout).trim() < "glibc 2.30" {
+        return;
+    }
+    let tmp = TempDir::new("host-linker");
+    let dir = tmp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='host-linker'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+    fs::write(
+        dir.join("build.rs"),
+        r#"
+        unsafe extern "C" { fn gettid() -> i32; }
+        fn main() {
+            assert!(unsafe { gettid() } > 0);
+        }
+    "#,
+    )
+    .unwrap();
+    let arm = "aarch64-unknown-linux-gnu";
+    for args in [
+        &["build", "--config", "net.offline=true"][..],
+        &["test", "--no-run", "--target", arm],
+    ] {
+        if args.contains(&arm) && !target_installed(arm) {
+            continue;
+        }
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(dir)
+            .args(args)
+            .args(["--target", "x86_64-unknown-linux-gnu.2.17"])
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTDOCFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTDOCFLAGS")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+#[test]
+fn multi_target_build_keys_script_outputs_by_linker() {
+    let arm = "aarch64-unknown-linux-gnu";
+    let x86 = "x86_64-unknown-linux-gnu";
+    if !target_installed(arm) || !target_installed(x86) {
+        return;
+    }
+    let dir = TempDir::new("multi-pin");
+    if dir.path().as_os_str().as_encoded_bytes().contains(&b' ') {
+        return; // Target rustflags cannot encode this linker path.
+    }
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::create_dir(dir.path().join(".cargo")).unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\n[package]\nname='pins'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".cargo/config.toml"),
+        "[build]\nrustflags=['--cfg','fallback']\n[target.aarch64-unknown-linux-gnu]\nrustflags=['--cfg','arm_only']\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("src/main.rs"),
+        r#"#[cfg(target_arch="aarch64")]
+           const _: () = assert!(cfg!(arm_only) && cfg!(extra) && !cfg!(fallback));
+           #[cfg(target_arch="x86_64")]
+           const _: () = assert!(cfg!(fallback) && !cfg!(arm_only) && !cfg!(extra));
+           fn main() {}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("build.rs"),
+        "fn main() { println!(\"cargo:rerun-if-changed=build.rs\"); }",
+    )
+    .unwrap();
+    let build = |pin: &str| {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(dir.path())
+            .args(["build", "--message-format=json", "--target", x86])
+            .arg(format!("--target={arm}.{pin}"))
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("CARGO_BUILD_RUSTFLAGS")
+            .env_remove("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS")
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_BUILD_DIR")
+            .env(
+                "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+                "--cfg extra",
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let messages: Vec<serde_json::Value> = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        let script_dir = |triple: &str| {
+            messages
+                .iter()
+                .filter_map(|m| m["out_dir"].as_str())
+                .map(PathBuf::from)
+                .find(|p| p.iter().any(|part| part == triple))
+                .unwrap()
+        };
+        (script_dir(arm), script_dir(x86))
+    };
+    let old = build("2.34");
+    let new = build("2.17");
+    assert_ne!(old.0, new.0);
+    assert_eq!(old.1, new.1);
+    assert_eq!(old, build("2.34"));
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_workspace_cross_build_uses_target_headers_and_prefixed_compiler() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let triple = "aarch64-unknown-linux-gnu";
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    if !target_installed(triple)
+        || cargo_portable::Toolchain::detect().unwrap().host == triple
+        || cross_sysroot::clang::find(&target).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("nested");
+    let shadow_bin = tmp.path().join("shadow-bin");
+    fs::create_dir_all(&shadow_bin).unwrap();
+    let shadow_gcc = shadow_bin.join(format!("{triple}-gcc"));
+    fs::write(
+        &shadow_gcc,
+        "#!/bin/sh\necho \"shadowed cross-gcc ran\" >&2\nexit 42\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shadow_gcc, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![shadow_bin];
+    if let Some(existing) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    let path_env = std::env::join_paths(paths).unwrap();
+    // The outer project's lockfile says nothing about this first build.
+    fs::write(tmp.path().join("Cargo.lock"), "version = 4\n").unwrap();
+    let dir = tmp.path().join("inner");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='inner'\nversion='0.1.0'\nedition='2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+    fs::write(
+        dir.join("probe.c"),
+        "#include <features.h>\n_Static_assert(__GLIBC_MINOR__ == 17, \"wrong glibc\");\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("build.rs"),
+        r#"
+        fn main() {
+            std::env::var("BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu").unwrap();
+            // Like configure --host=$TARGET, look up the compiler by name.
+            // Like CMake, repeat the include path when linking objects.
+            assert!(std::process::Command::new("sh")
+                .args(["-ec", "
+                    $TARGET-gcc -isystem/usr/include -c probe.c -o probe.o
+                    $TARGET-gcc -isystem /usr/include -idirafter src -shared probe.o -o probe.so
+                "])
+                .status().unwrap().success());
+        }
+    "#,
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .args([
+            "portable",
+            "build",
+            "--target",
+            &format!("{triple}.2.17"),
+            "--manifest-path",
+        ])
+        .arg(dir.join("Cargo.toml"))
+        .env("PATH", &path_env)
+        .env("CARGO_TARGET_DIR", tmp.path().join("target"))
+        .env_remove("CARGO_PORTABLE_BINDGEN")
+        .env_remove("BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = fs::read(dir.join("probe.o")).unwrap();
+    let elf = ElfFile64::<Endianness>::parse(&*bytes).unwrap();
+    assert_eq!(elf.architecture(), Architecture::Aarch64);
+}

@@ -1,0 +1,138 @@
+use super::*;
+
+#[test]
+fn broken_clang_override_fails_before_exporting_wrappers() {
+    let tmp = TempDir::new("bad-clang");
+    for command in ["env", "cc"] {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .env("CLANG", tmp.path().join("missing-clang"))
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+            .args([command, "--target=x86_64-unknown-linux-gnu.2.17"])
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(
+            error.contains("CLANG=") && error.contains("missing-clang"),
+            "{error}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn project_wrappers_track_clang_upgrades_within_a_pack() {
+    use std::os::unix::fs::PermissionsExt;
+    let triple = "x86_64-unknown-linux-gnu";
+    if !target_installed(triple) {
+        return;
+    }
+    let tmp = TempDir::new("clang-upgrade");
+    let clang = tmp.path().join("clang");
+    let wrapper = |major: u8| {
+        fs::write(
+            &clang,
+            format!("#!/bin/sh\necho 'clang version {major}.0.0'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&clang, fs::Permissions::from_mode(0o755)).unwrap();
+        let out = Command::new(cargo_portable_bin())
+            .args(["env", "--shell", "sh", "--target", triple])
+            .current_dir(tmp.path())
+            .env("CLANG", "./clang")
+            .env("CARGO_TARGET_DIR", tmp.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        PathBuf::from(unquote_sh_value(
+            stdout
+                .lines()
+                .find_map(|l| l.strip_prefix("export CXX_x86_64_unknown_linux_gnu="))
+                .unwrap(),
+        ))
+    };
+    let old = wrapper(20);
+    assert_eq!(old, wrapper(20));
+    fs::create_dir(tmp.path().join("parts")).unwrap();
+    fs::write(tmp.path().join("parts/linux"), []).unwrap();
+    let out = Command::new(old.with_file_name("cc"))
+        .current_dir(old.parent().unwrap())
+        .env("CLANG", "./clang")
+        .env("CARGO_PORTABLE_DATA", tmp.path())
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("clang version 20"),
+        "{out:?}"
+    );
+    assert_ne!(old, wrapper(21));
+    assert!(
+        fs::read_to_string(old.with_file_name("config"))
+            .unwrap()
+            .contains("clang version 20.0.0")
+    );
+}
+
+/// `env` outside a project keeps wrappers in the cache directory. A second
+/// run with another `SDKROOT` must get its own wrappers and leave the first
+/// shell's config alone.
+#[test]
+fn cached_env_wrappers_are_isolated_by_sdkroot() {
+    let triple = "aarch64-apple-darwin";
+    if !target_installed(triple) {
+        eprintln!("skipping {triple}: rustup target `{triple}` is not installed");
+        return;
+    }
+    let tmp = TempDir::new("sdkroot-cache");
+    let cwd = tmp.path().join("shell");
+    fs::create_dir_all(&cwd).unwrap();
+    let env_linker = |sdkroot: Option<&Path>| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.args(["portable", "env", "--shell", "sh", "--target", triple])
+            .current_dir(&cwd)
+            .env("CARGO_PORTABLE_CACHE_DIR", tmp.path().join("cache"))
+            .env_remove("CARGO_TARGET_DIR");
+        match sdkroot {
+            Some(sdk) => cmd.env("SDKROOT", sdk),
+            None => cmd.env_remove("SDKROOT"),
+        };
+        let out = cmd.output().expect("spawn cargo-portable env");
+        assert!(
+            out.status.success(),
+            "cargo-portable env --target {triple} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).expect("env UTF-8");
+        let linker = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="))
+            .map(unquote_sh_value)
+            .unwrap_or_else(|| panic!("linker missing from env output:\n{stdout}"));
+        PathBuf::from(linker)
+    };
+    let config = |linker: &Path| fs::read_to_string(linker.with_file_name("config")).unwrap();
+
+    let (sdk_a, sdk_b) = (tmp.path().join("sdk-A"), tmp.path().join("sdk-B"));
+    let a = env_linker(Some(&sdk_a));
+    let b = env_linker(Some(&sdk_b));
+    let unset = env_linker(None);
+    assert_ne!(a, b);
+    assert_ne!(a, unset);
+    assert_ne!(b, unset);
+    let sdk_line = |sdk: &Path| format!("sdkroot={}\n", sdk.display());
+    assert!(config(&a).contains(&sdk_line(&sdk_a)), "{}", config(&a));
+    assert!(config(&b).contains(&sdk_line(&sdk_b)), "{}", config(&b));
+    assert!(!config(&unset).contains("sdkroot="), "{}", config(&unset));
+    assert_eq!(env_linker(Some(&sdk_a)), a);
+    assert!(
+        fs::read_dir(&cwd).unwrap().next().is_none(),
+        "env wrote to the current directory"
+    );
+}
