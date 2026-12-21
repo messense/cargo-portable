@@ -241,6 +241,19 @@ fn stub_asm(abi: &Abilists, syms: &LibSymbols, ptr64: bool) -> String {
     s
 }
 
+pub(crate) const SANITIZER_GLIBC: GlibcVersion = GlibcVersion::new(2, 34, 0);
+
+pub(crate) fn is_sanitizer(triple: &str) -> bool {
+    crate::gnu_arch::X86_64.rust[1..].contains(&triple)
+}
+
+/// Symbol versions cannot express which sysconf selectors libc accepts.
+pub fn sanitizer_warning(target: &Target) -> Option<String> {
+    (target.glibc()? < SANITIZER_GLIBC && is_sanitizer(&target.triple)).then(|| {
+        format!("{target}: Rust's prebuilt sanitizer runtime calls sysconf(_SC_SIGSTKSZ) and can abort at startup on glibc older than {SANITIZER_GLIBC}")
+    })
+}
+
 /// Check the requested glibc against the embedded ABI and Rust's minimum.
 pub fn check_version(target: &Target) -> Result<()> {
     version_index(&Abilists::parse(abilists(target)?)?, target).map(|_| ())

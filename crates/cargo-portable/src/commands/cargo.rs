@@ -221,6 +221,11 @@ pub(crate) fn build_sgx(rest: &[OsString], config: &CargoConfig) -> Result<ExitC
         .args(rest)
         .status()
         .context("failed to run cargo")?;
+    if !status.success() {
+        eprintln!(
+            "cargo-portable: note: Fortanix SGX supports Rust only; cargo-portable provides no C sysroot or libc for enclave dependencies"
+        );
+    }
     Ok(cargo_portable::child_exit_code(status.code()))
 }
 
@@ -306,6 +311,11 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         None => {}
     }
     for target in &targets {
+        if !build.audit
+            && let Some(warning) = cross_sysroot::glibc::sanitizer_warning(target)
+        {
+            eprintln!("cargo-portable: warning: {warning}");
+        }
         if config.has_target_setting(&tc.rustc, &target.triple, "linker")? {
             eprintln!(
                 "cargo-portable: warning: overriding the configured linker for {} with the cargo-portable wrapper to link against the target sysroot",

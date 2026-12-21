@@ -413,12 +413,18 @@ impl fmt::Display for Audit {
                 req.symbols.join(", ")
             )?;
         }
+        let android = self.android.has_metadata()
+            || self
+                .interpreter
+                .as_deref()
+                .is_some_and(android_api::is_linker);
         match self.min_glibc() {
             Some(r) => writeln!(
                 f,
                 "  min glibc:    {} ({} from {})",
                 r.glibc, r.name, r.library
             ),
+            None if android => Ok(()),
             None => writeln!(
                 f,
                 "  min glibc:    none (no mandatory GLIBC_* version requirements)"

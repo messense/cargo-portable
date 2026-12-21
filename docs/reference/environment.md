@@ -16,6 +16,7 @@
 | `CARGO_PORTABLE_GXX` | Select [libstdc++](../guides/c-and-cpp.md#using-gccs-libstdc-on-gnulinux) on GNU/Linux. Set to the target G++ executable that provides the headers and static archive. |
 | `CARGO_PORTABLE_I686_RUST_STD` | Path to `rust-std-1.99.0-i686-pc-windows-gnu.tar.xz` for the 32-bit Windows GNU startup objects. The pinned SHA-256 applies to both local and downloaded archives. |
 | `CARGO_PORTABLE_MSVC_SDK` | Path to a Visual C++ runtime and Windows SDK in `xwin splat` layout for `*-pc-windows-msvc`, used instead of the SDK downloaded by `fetch-msvc-sdk`. |
+| `CARGO_PORTABLE_MUSL_SOURCE` | Path to the pinned `musl-1.2.5.tar.gz` for musl targets without prebuilt Rust std. Cargo-portable verifies the SHA-256 before caching it. |
 | `CARGO_PORTABLE_RUST_MINGW` | Path to a local `rust-mingw-*.tar.xz` tarball or, for `i686-pc-windows-gnullvm`, the [pinned LLVM-MinGW UCRT archive](../guides/offline-and-cache.md). |
 | `CARGO_PORTABLE_VERBOSE` | When non-empty, print every `rust-lld` command line to stderr. |
 

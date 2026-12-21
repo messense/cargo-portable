@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix startup recursion on `i686-pc-windows-gnullvm` by preserving LLVM-MinGW's UCRT imports.
+- Keep `-fuse-ld=` and `--ld-path=` out of the compile step so one-step C and C++ links work with `-Werror`.
+- Check Rust-only targets in `doctor`, explain their limits in `env` and on failed SGX builds, and omit the empty glibc minimum from Android audit summaries.
+- Accept a checksum-verified local `musl-1.2.5.tar.gz` through `CARGO_PORTABLE_MUSL_SOURCE` for source-built musl targets.
 - Build and audit `arm64ec-pc-windows-msvc` binaries with Microsoft's hybrid ARM64 libraries.
 - Build for Thumbv7 NEON and 32-bit PowerPC (including SPE) on musl, ARMv6
   and ARMv7 on FreeBSD and NetBSD, PowerPC on all three BSDs, PowerPC64 on
@@ -23,6 +27,7 @@
   (`x86_64-apple-ios`, default iOS 10.0).
 - Support Rust's `x86_64-unknown-linux-gnuasan`, `x86_64-unknown-linux-gnumsan`
   and `x86_64-unknown-linux-gnutsan` targets with versioned glibc sysroots.
+  Default to glibc 2.34 and warn on older pins because Rust's sanitizer runtimes can abort at startup.
 - Report unsupported targets such as `thumbv8m.main-none-eabi` without
   mistaking the dot in the architecture for a version suffix.
 - Support `i686-unknown-openbsd` with nightly Rust and `rust-src`.

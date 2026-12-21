@@ -45,13 +45,14 @@ impl fmt::Display for Import {
     }
 }
 
+pub(super) fn is_linker(path: &str) -> bool {
+    matches!(path, "/system/bin/linker" | "/system/bin/linker64")
+}
+
 // A foreign interpreter rules out Android. Absence of PT_INTERP does not:
 // a stripped shared object can also lack .note.android.ident.
 pub(super) fn candidate(arch: &str, interpreter: Option<&str>) -> Option<usize> {
-    if !matches!(
-        interpreter,
-        None | Some("/system/bin/linker" | "/system/bin/linker64")
-    ) {
+    if interpreter.is_some_and(|path| !is_linker(path)) {
         return None;
     }
     match arch {
@@ -166,8 +167,12 @@ impl AndroidApi {
         Ok(())
     }
 
+    pub(super) fn has_metadata(&self) -> bool {
+        self.declared.is_some() || !self.imports.is_empty()
+    }
+
     pub(super) fn report(&self, report: &mut Value) {
-        if self.declared.is_some() || !self.imports.is_empty() {
+        if self.has_metadata() {
             report["android"] = json!({
                 "declared_api": self.declared,
                 "min_api": self.imports.iter().filter(|r| r.required()).map(|r| r.api).max(),

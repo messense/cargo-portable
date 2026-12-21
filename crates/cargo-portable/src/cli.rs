@@ -83,7 +83,7 @@ pub(crate) enum CliAction {
         json: bool,
     },
     Doctor {
-        targets: Vec<Target>,
+        spec: String,
         json: bool,
         project: Option<discovery::Project>,
     },

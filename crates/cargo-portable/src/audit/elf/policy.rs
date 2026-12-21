@@ -18,7 +18,7 @@ impl Audit {
             }
             Libc::Glibc(pin) => self.glibc.iter().filter(|r| r.optional && r.glibc > pin).map(|r| {
                 format!("optional {} from {} exceeds glibc {pin} ({}); missing symbols may resolve to NULL, fallback safety is unknown", r.name, r.library, r.symbols.join(", "))
-            }).collect(),
+            }).chain(cross_sysroot::glibc::sanitizer_warning(target)).collect(),
             Libc::Bsd(Bsd::FreeBsd, major, minor) => self
                 .runtime
                 .iter()

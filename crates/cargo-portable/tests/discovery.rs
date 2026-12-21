@@ -45,6 +45,43 @@ fn discovery_help_and_invalid_arguments() {
 }
 
 #[test]
+fn rust_only_targets_check_rust_without_exporting_native_tools() {
+    for target in [
+        "wasm32-unknown-unknown",
+        "wasm32v1-none",
+        "x86_64-fortanix-unknown-sgx",
+        "aarch64-apple-ios.15.0",
+    ] {
+        let out = portable()
+            .args(["doctor", "--target", target, "--json"])
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        assert!(
+            checks
+                .iter()
+                .any(|c| c["target"] == target && c["check"] == "rust-std"),
+            "{report}"
+        );
+        assert!(
+            !checks
+                .iter()
+                .any(|c| c["check"] == "clang" || c["check"] == "sdk")
+        );
+        let env = portable()
+            .args(["env", "--target", target])
+            .output()
+            .unwrap();
+        assert!(!env.status.success() && env.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&env.stderr).contains("Rust only"),
+            "{env:?}"
+        );
+    }
+}
+
+#[test]
 fn android_backend_selection_never_falls_back() {
     for (backend, target, expected) in [
         (None, "aarch64-linux-android.21", "ANDROID_NDK_HOME"),

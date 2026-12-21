@@ -113,20 +113,38 @@ fn build_nonshared(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> 
     ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
 }
 
+fn source_tarball() -> Result<Vec<u8>> {
+    const SHA256: &str = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4";
+    if let Some(path) = std::env::var_os(crate::env_vars::CARGO_PORTABLE_MUSL_SOURCE) {
+        let path = Path::new(&path);
+        let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+        let digest = crate::data::hex_sha256(&bytes);
+        if digest != SHA256 {
+            bail!(
+                "unexpected SHA-256 {digest} for {}, expected {SHA256} for musl-1.2.5.tar.gz",
+                path.display()
+            );
+        }
+        return Ok(bytes);
+    }
+    let (_, bytes) = crate::download::fetch_any_verified(
+        &[
+            "https://musl.libc.org/releases/musl-1.2.5.tar.gz".into(),
+            "https://sources.buildroot.net/musl/musl-1.2.5.tar.gz".into(),
+        ],
+        Some(SHA256),
+    )
+    .context("set CARGO_PORTABLE_MUSL_SOURCE to a local musl-1.2.5.tar.gz")?;
+    Ok(bytes)
+}
+
 // build-std supplies Rust libraries but none of rustup's self-contained
 // native objects. Build musl's archive and startup files with the same ABI
 // as native dependencies, then generate the usual libc stub from the archive.
 fn source_runtime(target: &Target, out: &Path) -> Result<()> {
     let runtime = crate::cache::entry(&format!("musl-runtime/1.2.5-{}", target.triple), |dir| {
         let source = crate::cache::entry("sources/musl-1.2.5", |dir| {
-            let (_, bytes) = crate::download::fetch_any_verified(
-                &[
-                    "https://musl.libc.org/releases/musl-1.2.5.tar.gz".into(),
-                    "https://sources.buildroot.net/musl/musl-1.2.5.tar.gz".into(),
-                ],
-                Some("a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"),
-            )?;
-            fs::write(dir.join("musl.tar.gz"), bytes)?;
+            fs::write(dir.join("musl.tar.gz"), source_tarball()?)?;
             Ok(())
         })?;
         let archive = fs::File::open(source.join("musl.tar.gz"))?;

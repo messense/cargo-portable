@@ -253,8 +253,8 @@ impl Target {
             ])
     }
 
-    /// Parse `<triple>[.<version>]`. Without a suffix, glibc targets use
-    /// the oldest version Rust supports on that architecture.
+    /// Parse `<triple>[.<version>]`. Sanitizer runtimes need a newer glibc
+    /// than the architecture's usual Rust minimum.
     pub fn parse(spec: &str) -> Result<Self> {
         // The architecture itself can contain a dot, as in thumbv8m.main.
         let arch = spec.split('-').next().unwrap();
@@ -282,6 +282,7 @@ impl Target {
             let arch = gnu_arch(triple)?;
             let v = match version {
                 Some(v) => v.parse()?,
+                None if crate::glibc::is_sanitizer(triple) => crate::glibc::SANITIZER_GLIBC,
                 None => arch.min_glibc,
             };
             Libc::Glibc(v)
@@ -325,9 +326,7 @@ impl Target {
                 "`{spec}` is not supported: illumos, whose libraries Solaris targets link against, has no SPARC sysroot"
             );
         } else {
-            bail!(
-                "unsupported target `{spec}`: cargo-portable handles *-linux-gnu[.version], *-linux-musl*, Android.minSdk, *-apple-darwin, *-pc-windows-{{gnu,gnullvm,msvc}}, wasm32-wasip*, *-unknown-{{freebsd,netbsd,openbsd}}[.version], x86_64-unknown-illumos and x86_64-pc-solaris"
-            );
+            bail!("unsupported target `{spec}`; see `cargo portable targets`");
         };
         Ok(Self {
             triple: triple.to_string(),
@@ -353,9 +352,8 @@ impl Target {
 
     /// Rust's sanitizer variants share the ordinary x86-64 GNU native ABI.
     pub(crate) fn native_triple(&self) -> &str {
-        let x86 = crate::gnu_arch::X86_64.rust;
-        if x86.contains(&self.triple.as_str()) {
-            x86[0]
+        if crate::glibc::is_sanitizer(&self.triple) {
+            crate::gnu_arch::X86_64.rust[0]
         } else {
             &self.triple
         }
@@ -497,10 +495,12 @@ mod tests {
             assert!(Target::supported_triples().any(|t| t == triple));
             let target = Target::parse(&triple).unwrap();
             assert_eq!(target.triple, triple);
-            assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 17, 0)));
+            assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 34, 0)));
+            assert!(crate::glibc::sanitizer_warning(&target).is_none());
             assert_eq!(target.clang_triple(), base);
-            let pinned = Target::parse(&format!("{triple}.2.34")).unwrap();
-            assert_eq!(pinned.spec(), format!("{triple}.2.34"));
+            let pinned = Target::parse(&format!("{triple}.2.17")).unwrap();
+            assert_eq!(pinned.spec(), format!("{triple}.2.17"));
+            assert!(crate::glibc::sanitizer_warning(&pinned).is_some());
         }
         assert!(Target::parse("x86_64-unknown-linux-gnuubsan").is_err());
     }

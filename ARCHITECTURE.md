@@ -29,6 +29,9 @@ The workspace has two crates:
 Dots in architectures such as `thumbv8m.main` belong to the triple. Explicit
 unsupported targets fail before wrapper setup. Without `--target`, Cargo
 commands pass through, even if Cargo selects a target from its configuration.
+For freestanding WebAssembly, SGX and Apple static libraries, `doctor` checks
+Rust prerequisites without probing native tools. `env` explains that these
+Rust-only builds have no wrapper environment to export.
 
 For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<target>/<key>/`.
 The key hashes the wrapper config (including Clang's path and version) and
@@ -178,7 +181,8 @@ from reusing another compiler's configuration.
   `-fuse-ld=` value or target falls back to the target's default linker:
   mold for big-endian PowerPC64 and SPARC64 glibc, `rust-lld` elsewhere.
 - **One-step invocations** (`cc x.c -o x`, used by autoconf and CMake
-  compiler probes) separate compile and link flags (including two-token
+  compiler probes) keep `-fuse-ld=` and `--ld-path=` out of the compile
+  step and separate compile and link flags (including two-token
   flags such as `-I <dir>`, `-D <def>`, `-L <dir>`, `-l <lib>`, and
   `-framework <Name>`), compile each source to a temporary `.o`, and link
   with the selected linker.
@@ -203,6 +207,10 @@ runtime. They share the ordinary `x86_64-unknown-linux-gnu` sysroot at the
 requested glibc version. Building it needs that target's `core`: instrumenting
 the startup objects would put ASan redzones in the constructor table.
 Clang uses the ordinary GNU triple without automatic sanitizer flags.
+The default is glibc 2.34 because the prebuilt runtimes call
+`sysconf(_SC_SIGSTKSZ)`. Older explicit pins trigger a warning in Cargo
+commands, `doctor` and target-aware audits. ELF symbol versions alone cannot
+express the minimum for a `sysconf` argument.
 
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs)
 parses Zig's vendored `abilists` file and generates, per target and glibc
@@ -257,7 +265,8 @@ Targets without rustup std build musl 1.2.5 and its startup objects from
 source, link dynamically and use the system `libgcc_s.so.1`. Thumbv7 NEON
 uses ARMv7 hard float with `-mthumb -mfpu=neon` and ARM EHABI unwind symbols.
 PowerPC SPE adds `-mspe` to the PowerPC triple and uses `ld-musl-powerpc-sf.so.1`
-instead of the ordinary `ld-musl-powerpc.so.1`.
+instead of the ordinary `ld-musl-powerpc.so.1`. On a source cache miss,
+`CARGO_PORTABLE_MUSL_SOURCE` supplies the same SHA-256-pinned tarball locally.
 
 Targets with prebuilt std use rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
 `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`), dropping `-lm`,
@@ -451,7 +460,9 @@ verifies its `.sha256` file.
   Rust publishes no `rust-mingw` for `i686-pc-windows-gnullvm`, so this target
   takes only i686 archives and `crt2.o`/`dllcrt2.o` from a SHA-256-pinned
   LLVM-MinGW UCRT release. The startup objects must match `libmingw32.a`'s
-  private symbols. Host tools, DLL runtimes and LLVM-MinGW's libc++ are skipped. When
+  private symbols. These archives keep their original import pointers: a
+  synthetic `__imp___fpreset` would redirect the startup wrapper to itself.
+  Host tools, DLL runtimes and LLVM-MinGW's libc++ are skipped. When
   a link names a Windows DLL import library absent from `rust-mingw`,
   `cross_sysroot::mingw_import_lib` generates `lib<name>.a` on demand with
   `rust-lld -flavor link /lib /def:` from the preprocessed mingw-w64 `.def`

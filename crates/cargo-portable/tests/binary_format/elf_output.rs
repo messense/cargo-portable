@@ -414,6 +414,10 @@ fn glibc_sanitizers_link_their_runtime_and_start_cleanly() {
         let bytes = fs::read(&exe).unwrap();
         let elf = ElfFile64::<Endianness>::parse(&*bytes).unwrap();
         assert!(elf.symbol_by_name(&format!("__{sanitizer}_init")).is_some());
+        let (ok, text, err) = audit(&triple, &exe);
+        assert!(ok && !text.contains("_SC_SIGSTKSZ"), "{text}{err}");
+        let (_, text, err) = audit(&format!("{triple}.2.17"), &exe);
+        assert!(text.contains("_SC_SIGSTKSZ"), "{text}{err}");
         let out = Command::new(exe).output().unwrap();
         assert!(out.status.success(), "{triple}: {out:?}");
     }
@@ -446,6 +450,7 @@ fn standalone_cxx_links_glibc_executable_that_catches() {
     .unwrap();
     let out = Command::new(cargo_portable_bin())
         .args(["portable", "c++", "--target", spec])
+        .args(["-Werror", "-fuse-ld=lld", "--ld-path=ld.lld"])
         .arg(&src)
         .arg("-o")
         .arg(&exe)

@@ -20,6 +20,18 @@ fn audit_pe_executables() {
             continue;
         }
         let exe = build_hello(triple, dir.path(), &[]);
+        if triple == "i686-pc-windows-gnullvm" {
+            let bytes = fs::read(&exe).unwrap();
+            let pe = object::File::parse(&*bytes).unwrap();
+            assert!(
+                pe.imports()
+                    .unwrap()
+                    .iter()
+                    .any(|import| import.name() == b"_fpreset")
+            );
+            #[cfg(windows)]
+            assert!(Command::new(&exe).status().unwrap().success());
+        }
         let (ok, out, err) = audit(triple, &exe);
         assert!(ok, "{out}{err}");
         assert!(

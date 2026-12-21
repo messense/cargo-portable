@@ -134,10 +134,10 @@ fn real_main() -> Result<ExitCode> {
         }
         CliAction::Targets { json } => discovery::list(json),
         CliAction::Doctor {
-            targets,
+            spec,
             json,
             project,
-        } => discovery::doctor(&targets, json, project.as_ref()),
+        } => discovery::doctor(&spec, json, project.as_ref()),
         CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets),
         CliAction::Prepare {
             targets,

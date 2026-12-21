@@ -75,6 +75,7 @@ fn android_api_checks_provider_binding_and_abi() {
             &["-shared", "libc.so"],
         );
         let (ok, text, err) = audit(&format!("{target}.24"), &file);
+        assert!(!text.contains("min glibc:"), "{text}");
         assert!(
             ok && text.contains("warning:      weak memfd_create@LIBC_R"),
             "{text}{err}"

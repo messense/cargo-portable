@@ -209,20 +209,20 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
             cxx,
         });
     }
-    if cmd == "doctor" && specs.len() != 1 {
-        bail!("pass exactly one --target to doctor");
-    }
-    let (targets, _) = expand_targets(&specs)?;
     if cmd == "doctor" {
+        if specs.len() != 1 {
+            bail!("pass exactly one --target to doctor");
+        }
         if !project && (options.manifest.is_some() || options.prefix.is_some()) {
             bail!("--manifest-path and --native-prefix require --project");
         }
         Ok(CliAction::Doctor {
-            targets,
+            spec: specs.remove(0),
             json,
             project: project.then_some(options),
         })
     } else {
+        let (targets, _) = expand_targets(&specs)?;
         Ok(CliAction::Sysroot { targets })
     }
 }
@@ -495,6 +495,13 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
         (true, None) => EnvFormat::Json,
         (false, shell) => EnvFormat::Shell(shell.unwrap_or(Shell::Sh)),
     };
+    for spec in &specs {
+        if discovery::rust_only(spec)?.is_some() {
+            bail!(
+                "`{spec}` supports Rust only; `env` has no native toolchain environment to export for this target"
+            );
+        }
+    }
     let (targets, _) = expand_targets(&specs)?;
     Ok(CliAction::Env {
         targets,

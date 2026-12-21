@@ -30,6 +30,11 @@ pub(crate) fn build(
         // that uses one of them fails to link, naming it.
         ar::write(&out.join("libuuid.a"), &[], ar::Kind::Gnu)?;
     }
+    // The pinned LLVM-MinGW archives already supply import pointers. Adding
+    // one for the _fpreset wrapper shadows its UCRT import and recurses.
+    if target.triple == "i686-pc-windows-gnullvm" {
+        return Ok(());
+    }
     add_imp_pointers(&[out.join("libmsvcrt.a"), out.join("libmingwex.a")])
 }
 

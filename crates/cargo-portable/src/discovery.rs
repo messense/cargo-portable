@@ -335,7 +335,45 @@ fn check_search_paths(t: &Target, native: bool, report: &mut Report) {
     }
 }
 
-pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Result<ExitCode> {
+pub(crate) fn rust_only(spec: &str) -> Result<Option<&str>> {
+    if apple::Platform::find(spec).is_some() {
+        return Ok(Some(apple::Target::parse(spec)?.platform.triple));
+    }
+    Ok((wasm::TARGETS.contains(&spec) || spec == FORTANIX_SGX).then_some(spec))
+}
+
+fn report_std(report: &mut Report, triple: &str, lib: PathBuf, installed: Result<RustStd>) {
+    match installed {
+        Ok(RustStd::Install(name)) => report.add(
+            "info",
+            "rust-std",
+            format!("Will run `rustup target add {triple} --toolchain {name}`"),
+        ),
+        Ok(RustStd::Build) => report.add(
+            "ok",
+            "rust-std",
+            "No prebuilt std; using nightly build-std with rust-src",
+        ),
+        Ok(RustStd::Installed) => report.add(
+            "ok",
+            "rust-std",
+            format!("Rust standard library: {}", lib.display()),
+        ),
+        Err(e) => report.add("blocker", "rust-std", format!("{e:#}")),
+    }
+}
+
+pub fn doctor(spec: &str, json: bool, project: Option<&Project>) -> Result<ExitCode> {
+    let rust_only = rust_only(spec)?;
+    let targets = if rust_only.is_some() {
+        ensure!(
+            project.is_none(),
+            "`{spec}` supports Rust only; --project checks require a native toolchain"
+        );
+        Vec::new()
+    } else {
+        expand_targets(&[spec])?.0
+    };
     let mut report = Report {
         checks: json.then(Vec::new),
         ..Report::default()
@@ -377,10 +415,32 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
             format!("install the selected Rust toolchain or fix RUSTC: {e:#}"),
         ),
     }
-    let cache =
-        check_cache(&mut report).context("set CARGO_PORTABLE_CACHE_DIR to a writable directory");
-    report.required("cache", cache);
-    for t in targets {
+    if let Some(triple) = rust_only {
+        report.target = Some(spec.to_owned());
+        let kind = if apple::Platform::find(spec).is_some() {
+            "Rust staticlib only"
+        } else {
+            "Rust only"
+        };
+        report.add(
+            "info",
+            "target",
+            format!("Target: {spec} ({kind}, no native wrappers)"),
+        );
+        if let Ok(tc) = &tc {
+            report_std(
+                &mut report,
+                triple,
+                tc.target_libdir(triple),
+                tc.rust_std(triple),
+            );
+        }
+    } else {
+        let cache = check_cache(&mut report)
+            .context("set CARGO_PORTABLE_CACHE_DIR to a writable directory");
+        report.required("cache", cache);
+    }
+    for t in &targets {
         report.target = Some(t.to_string());
         report.add(
             "info",
@@ -398,6 +458,9 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
         if let Some(base) = baseline(t) {
             report.add("info", "baseline", format!("Deployment baseline: {base}"));
             report.required("baseline", check_baseline(t));
+            if let Some(warning) = glibc::sanitizer_warning(t) {
+                report.add("warning", "baseline", warning);
+            }
         }
         if glibc::requires_mold(t) {
             match toolchain::which("mold") {
@@ -431,27 +494,7 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
                 }
                 Ok(source)
             });
-            match installed {
-                Ok(RustStd::Install(name)) => report.add(
-                    "info",
-                    "rust-std",
-                    format!(
-                        "Will run `rustup target add {} --toolchain {name}`",
-                        t.triple
-                    ),
-                ),
-                Ok(RustStd::Build) => report.add(
-                    "ok",
-                    "rust-std",
-                    "No prebuilt std; using nightly build-std with rust-src",
-                ),
-                Ok(RustStd::Installed) => report.add(
-                    "ok",
-                    "rust-std",
-                    format!("Rust standard library: {}", lib.display()),
-                ),
-                Err(e) => report.add("blocker", "rust-std", format!("{e:#}")),
-            }
+            report_std(&mut report, &t.triple, lib, installed);
         }
         let sdk = check_sdk(t, &mut report);
         report.required("sdk", sdk);
