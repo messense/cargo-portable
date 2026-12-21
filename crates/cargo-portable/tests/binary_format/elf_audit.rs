@@ -90,6 +90,10 @@ fn android_loader_api_boundaries() {
         let (ok, text, err) = audit("aarch64-linux-android.21", &file);
         assert!(ok, "{err}");
         assert_eq!(text.contains("16 KiB"), warn, "{text}");
+        let (ok, text, err) = audit("aarch64-unknown-linux-musl", &file);
+        assert!(ok && !text.contains("16 KiB"), "{text}{err}");
+        let (ok, text, err) = audit("x86_64-linux-android.21", &file);
+        assert!(!ok && !text.contains("16 KiB"), "{text}{err}");
     }
 }
 
