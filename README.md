@@ -96,6 +96,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | [Freestanding WebAssembly](docs/reference/targets.md#freestanding-webassembly) | `wasm32-unknown-unknown` and `wasm32v1-none` (Rust only) |
 | WASI | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, and `wasm32-wasip1-threads` |
 | [Android and iOS](docs/guides/mobile.md) | Android JNI `cdylib` and SDK-free Rust `staticlib` for iOS devices and simulators |
+| [Mac Catalyst, tvOS, watchOS and visionOS](docs/reference/targets.md#other-apple-static-libraries) | Rust `staticlib` builds and archive audits only |
 
 See [Supported targets](docs/reference/targets.md) for the exact triples, per-architecture baselines, source-built std targets, and SDK requirements.
 

@@ -1,6 +1,6 @@
 # Auditing binaries
 
-`cargo portable audit` inspects ELF, Mach-O, Windows PE files, and iOS static archives without executing them or loading host libraries. Because it only parses the binary headers and symbol tables, it works on any host OS for any target architecture.
+`cargo portable audit` inspects ELF, Mach-O, Windows PE files, and Apple static archives without executing them or loading host libraries. Because it only parses the binary headers and symbol tables, it works on any host OS for any target architecture.
 
 You can also pass `--audit` to `cargo portable build` to audit every executable and shared library Cargo produces. See [Auditing during builds](building.md#auditing-during-builds).
 
@@ -121,6 +121,8 @@ cargo portable audit --target x86_64-apple-ios.15.0 intel-simulator/libprobe.a
 
 Every Mach-O member must match the same architecture and platform: ARM64 device, ARM64 simulator, or x86-64 simulator. The highest minimum iOS version among the objects determines the archive's minimum. For example, an archive requiring iOS 14 passes a check for iOS 15, but one requiring iOS 15.1 fails. Without a version suffix, `--target` uses `IPHONEOS_DEPLOYMENT_TARGET` or the [default for the platform](../reference/targets.md#ios-static-libraries).
 
+The same checks apply to [Mac Catalyst, tvOS, watchOS and visionOS](../reference/targets.md#other-apple-static-libraries). For example, `cargo portable audit --target aarch64-apple-tvos-sim.15.0 libprobe.a` rejects an ARM64 tvOS device library even if its deployment minimum is low enough.
+
 ## Auditing Mach-O binaries
 
 `cargo portable audit` parses single-architecture and universal Mach-O files, reporting each slice's architecture, minimum macOS deployment version, linked dylibs, and `LC_RPATH` entries:
@@ -183,6 +185,8 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 ### iOS archive fields
 
 `format` is `"ios-archive"`, `arch` is `"aarch64"` or `"x86_64"`, and `platform` is the detected device or simulator triple. `min_ios` is the archive's minimum iOS version. `target` is the requested triple with its resolved deployment version, or `null` when omitted.
+
+Mac Catalyst, tvOS, watchOS and visionOS archives use `"apple-archive"` for `format` and `min_version` in place of `min_ios`. `platform` identifies the exact Rust triple, including `-macabi` or `-sim` where applicable.
 
 ### Mach-O fields
 

@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use cargo_portable::{Target, UNIVERSAL2, expand_targets, ios};
+use cargo_portable::{Target, UNIVERSAL2, apple, expand_targets};
 
 use super::usage::*;
 use super::{
@@ -273,8 +273,8 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             files.push(PathBuf::from(a));
             continue;
         };
-        target = Some(if ios::matches_spec(&spec) {
-            AuditTarget::Ios(ios::Target::parse(&spec)?)
+        target = Some(if apple::Platform::find(&spec).is_some() {
+            AuditTarget::Apple(apple::Target::parse(&spec)?)
         } else {
             let t = Target::parse(&spec)?;
             check_audit_target(&t)?;
@@ -687,18 +687,18 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
         }
         return Ok(CliAction::SdkBuild { target, rest });
     }
-    if let Some(spec) = specs.iter().find(|s| ios::matches_spec(s)) {
+    if let Some(spec) = specs.iter().find(|s| apple::Platform::find(s).is_some()) {
         if specs.len() != 1 {
-            bail!("build each iOS device or simulator target separately");
+            bail!("build each Apple static library target separately");
         }
         if !is_build || native_prefix.is_some() {
             bail!(
-                "iOS supports only `build` for Rust staticlib crates without --native-prefix; {}",
-                ios::SDK_HINT
+                "{spec} supports only `build` for Rust staticlib crates without --native-prefix; {}",
+                crate::commands::apple::SDK_HINT
             );
         }
-        return Ok(CliAction::IosBuild {
-            target: ios::Target::parse(spec)?,
+        return Ok(CliAction::AppleBuild {
+            target: apple::Target::parse(spec)?,
             build,
             rest,
             user_message_format,

@@ -7,7 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use cargo_portable::{Target, ios};
+use cargo_portable::{Target, apple};
 
 use crate::{discovery, runner};
 
@@ -46,7 +46,7 @@ pub(crate) enum EnvFormat {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AuditTarget {
     Image(Target),
-    Ios(ios::Target),
+    Apple(apple::Target),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -140,8 +140,8 @@ pub(crate) enum CliAction {
         build: BuildOptions,
         rest: Vec<OsString>,
     },
-    IosBuild {
-        target: ios::Target,
+    AppleBuild {
+        target: apple::Target,
         build: BuildOptions,
         rest: Vec<OsString>,
         user_message_format: Option<String>,

@@ -4,7 +4,7 @@ pub mod diff;
 use crate::cli::AuditTarget;
 use anyhow::{Context, Result, bail};
 use cargo_portable::audit::resolver;
-use cargo_portable::{Libc, Target, audit, ios, macho, pe};
+use cargo_portable::{Libc, Target, apple, audit, ios, macho, pe};
 use serde_json::{Value, json};
 use std::{
     fmt,
@@ -13,7 +13,7 @@ use std::{
 };
 
 enum Binary {
-    Ios(ios::Archive),
+    Apple(apple::Archive),
     Elf(audit::Audit),
     MachO(macho::DeploymentAudit),
     Pe(pe::Audit),
@@ -41,14 +41,14 @@ impl Diagnostics<'_> {
 }
 
 impl Binary {
-    fn read(path: &Path, ios: Option<&ios::Target>) -> Result<Self> {
+    fn read(path: &Path, apple: Option<&apple::Target>) -> Result<Self> {
         let bytes =
             std::fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
-        if let Some(t) = ios
+        if let Some(t) = apple
             && !bytes.starts_with(&object::archive::MAGIC)
         {
             bail!(
-                "failed to audit {}: expected an iOS static archive for `{t}`",
+                "failed to audit {}: expected an Apple static archive for `{t}`",
                 path.display()
             );
         }
@@ -69,12 +69,12 @@ impl Binary {
                 _ => Format::Elf,
             },
             None if bytes.starts_with(&object::archive::MAGIC) => {
-                return ios::Archive::parse(bytes).map(Self::Ios);
+                return apple::Archive::parse(bytes).map(Self::Apple);
             }
             None if macho::Audit::recognizes(bytes) => Format::MachO,
             None if pe::Audit::recognizes(bytes) => Format::Pe,
             None if bytes.starts_with(b"\x7fELF") => Format::Elf,
-            None => bail!("expected ELF, Mach-O, PE or an iOS static archive"),
+            None => bail!("expected ELF, Mach-O, PE or an Apple static archive"),
         };
         match format {
             Format::MachO => macho::DeploymentAudit::parse(bytes).map(Self::MachO),
@@ -86,16 +86,18 @@ impl Binary {
     fn check(
         &self,
         target: Option<&Target>,
-        ios: Option<&ios::Target>,
+        apple: Option<&apple::Target>,
         deny_absolute: bool,
     ) -> Diagnostics<'_> {
         let mut d = Diagnostics::default();
         match self {
-            Self::Ios(a) => {
+            Self::Apple(a) => {
                 if let Some(t) = target {
-                    d.errors
-                        .push(format!("iOS static archive is incompatible with `{t}`"));
-                } else if let Some(t) = ios
+                    d.errors.push(format!(
+                        "{} static archive is incompatible with `{t}`",
+                        a.platform.name
+                    ));
+                } else if let Some(t) = apple
                     && let Err(e) = a.check(t, false)
                 {
                     d.errors.push(e.to_string());
@@ -130,9 +132,13 @@ impl Binary {
 
     fn json(&self, target: Option<&Target>, diagnostics: &Diagnostics<'_>) -> Value {
         match self {
-            Self::Ios(a) => {
-                let arch = a.triple.split('-').next().unwrap();
-                json!({"format":"ios-archive", "arch":arch, "platform":a.triple, "min_ios":a.min_ios.to_string()})
+            Self::Apple(a) => {
+                let (format, minimum) = if ios::matches_spec(a.platform.triple) {
+                    ("ios-archive", "min_ios")
+                } else {
+                    ("apple-archive", "min_version")
+                };
+                json!({"format":format, "arch":a.platform.arch(), "platform":a.platform.triple, (minimum):a.minimum.to_string()})
             }
             Self::Pe(a) => a.json(),
             Self::MachO(a) => a.json_for_target(target),
@@ -148,10 +154,12 @@ impl Binary {
 impl fmt::Display for Binary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Ios(a) => writeln!(
+            Self::Apple(a) => writeln!(
                 f,
-                "  platform:     {}\n  min iOS:      {}",
-                a.triple, a.min_ios
+                "  platform:     {}\n  {:<13} {}",
+                a.platform.triple,
+                format!("min {}:", a.platform.name),
+                a.minimum
             ),
             Self::Pe(a) => a.fmt(f),
             Self::MachO(a) => a.headers().fmt(f),
@@ -193,9 +201,9 @@ pub fn run(
     deny_absolute_rpath: bool,
     files: Vec<PathBuf>,
 ) -> Result<ExitCode> {
-    let (target, ios_target) = match requested {
+    let (target, apple_target) = match requested {
         Some(AuditTarget::Image(t)) => (Some(t), None),
-        Some(AuditTarget::Ios(t)) => (None, Some(t)),
+        Some(AuditTarget::Apple(t)) => (None, Some(t)),
         None => (None, None),
     };
     let resolver = sysroot
@@ -207,7 +215,7 @@ pub fn run(
     let mut failed = Vec::new();
     for file in &files {
         let path = file.display().to_string();
-        let audit = match Binary::read(file, ios_target.as_ref()) {
+        let audit = match Binary::read(file, apple_target.as_ref()) {
             Ok(audit) => audit,
             Err(e) if json => {
                 reports.push(json!({"file": path, "ok": false, "errors": [format!("{e:#}")]}));
@@ -215,7 +223,7 @@ pub fn run(
             }
             Err(e) => return Err(e),
         };
-        let mut d = audit.check(target.as_ref(), ios_target.as_ref(), deny_absolute_rpath);
+        let mut d = audit.check(target.as_ref(), apple_target.as_ref(), deny_absolute_rpath);
         let mut report = json.then(|| audit.json(target.as_ref(), &d));
         if !json {
             print!("{path}:\n{audit}");
@@ -239,7 +247,7 @@ pub fn run(
                     if let Some(t) = &target {
                         println!("  target:       {t}: ok");
                     }
-                    if let Some(t) = &ios_target {
+                    if let Some(t) = &apple_target {
                         println!("  target:       {t}: ok");
                     }
                 }
@@ -295,7 +303,7 @@ pub fn run(
                 target
                     .as_ref()
                     .map(ToString::to_string)
-                    .or_else(|| ios_target.as_ref().map(ToString::to_string))
+                    .or_else(|| apple_target.as_ref().map(ToString::to_string))
             );
             report["ok"] = json!(errors.is_empty());
             report["errors"] = json!(errors);

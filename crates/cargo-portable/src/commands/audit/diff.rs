@@ -14,8 +14,8 @@ fn compare(previous: &Path, current: &Path) -> Result<(&'static str, Vec<Change>
         (Binary::Elf(a), Binary::Elf(b)) => Ok(("elf", diff::elf(a, b))),
         (Binary::MachO(a), Binary::MachO(b)) => Ok(("macho", diff::macho(a, b)?)),
         (Binary::Pe(a), Binary::Pe(b)) => Ok(("pe", diff::pe(a, b))),
-        (Binary::Ios(_), _) | (_, Binary::Ios(_)) => {
-            bail!("audit --diff does not support iOS static archives")
+        (Binary::Apple(_), _) | (_, Binary::Apple(_)) => {
+            bail!("audit --diff does not support Apple static archives")
         }
         _ => bail!("audit --diff requires two binaries of the same format (ELF, Mach-O or PE)"),
     }

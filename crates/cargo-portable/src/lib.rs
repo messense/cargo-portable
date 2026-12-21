@@ -19,7 +19,7 @@ mod setup;
 mod universal2;
 pub mod wrapper;
 
-pub use audit::{ios, macho, pe};
+pub use audit::{apple, ios, macho, pe};
 pub use libstdcxx::Libstdcxx;
 pub use pkg_config::{find_real as find_pkg_config, libdir as pkg_config_libdir};
 pub use setup::{Setup, expand_targets, target_env_keys};

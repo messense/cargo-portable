@@ -21,6 +21,8 @@ TARGETS=(
     riscv64gc-unknown-linux-gnu loongarch64-unknown-linux-gnu armv5te-unknown-linux-gnueabi
     powerpc-unknown-linux-gnu thumbv7neon-unknown-linux-gnueabihf arm-unknown-linux-gnueabi
     x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+    aarch64-apple-ios-macabi x86_64-apple-ios-macabi aarch64-apple-tvos aarch64-apple-tvos-sim
+    aarch64-apple-watchos aarch64-apple-watchos-sim aarch64-apple-visionos aarch64-apple-visionos-sim
     x86_64-pc-windows-gnu i686-pc-windows-gnu
     x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
     x86_64-unknown-freebsd aarch64-unknown-freebsd i686-unknown-freebsd x86_64-unknown-netbsd

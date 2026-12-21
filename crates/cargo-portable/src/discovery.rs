@@ -9,7 +9,7 @@ use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
 use crate::commands::{sdk, wasm};
-use cargo_portable::ios;
+use cargo_portable::apple;
 
 mod project;
 pub use project::Project;
@@ -68,7 +68,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
     let mut rows = Vec::new();
     for spec in Target::supported_triples()
         .chain([UNIVERSAL2])
-        .chain(ios::TRIPLES)
+        .chain(apple::PLATFORMS.iter().map(|p| p.triple))
         .chain(wasm::TARGETS)
         .chain(sdk::TARGETS.map(|t| t.triple))
     {
@@ -83,22 +83,11 @@ pub fn list(json: bool) -> Result<ExitCode> {
         let sdk = sdk::find(spec);
         let mappings: Vec<_> = if wasm::TARGETS.contains(&spec) || sdk.is_some() {
             vec![(spec.to_owned(), None, None)]
-        } else if ios::matches_spec(spec) {
-            let version = ios::floor(spec);
-            let arch = if spec == ios::X86_SIM {
-                "x86_64"
-            } else {
-                "arm64"
-            };
-            let variant = if spec == ios::DEVICE {
-                ""
-            } else {
-                "-simulator"
-            };
+        } else if let Some(platform) = apple::Platform::find(spec) {
             vec![(
                 spec.to_owned(),
-                Some(format!("{arch}-apple-ios{version}{variant}")),
-                Some(format!("iOS {version}")),
+                Some(platform.clang_triple()),
+                Some(format!("{} {}", platform.name, platform.floor)),
             )]
         } else {
             expand_targets(&[spec])?
@@ -137,7 +126,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
                 print!("{spec:<36} {status:<13} {base:<14} {clang}");
                 if spec != rust {
                     print!(" (Rust: {rust})");
-                } else if ios::matches_spec(spec) {
+                } else if apple::Platform::find(spec).is_some() {
                     print!(" (Rust staticlib only)");
                 } else if let Some(target) = sdk {
                     print!(" (build only, {})", target.requirement());

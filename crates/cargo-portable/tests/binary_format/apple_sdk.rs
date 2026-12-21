@@ -292,9 +292,8 @@ fn ios_rejects_invalid_deployment_and_combined_platforms() {
     }
 }
 
-#[test]
-fn ios_staticlib_tracks_platform_and_deployment_changes() {
-    let dir = TempDir::new("ios");
+pub(super) fn staticlib_fixture() -> TempDir {
+    let dir = TempDir::new("apple-staticlib");
     fs::write(
         dir.path().join("Cargo.toml"),
         r#"
@@ -319,6 +318,12 @@ pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
 "#,
     )
     .unwrap();
+    dir
+}
+
+#[test]
+fn ios_staticlib_tracks_platform_and_deployment_changes() {
+    let dir = staticlib_fixture();
     let mut simulators = Vec::new();
     for (triple, platform, arch) in [
         ("aarch64-apple-ios", 2, Architecture::Aarch64),
@@ -409,7 +414,7 @@ pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
         cross_sysroot::ar::write(&mixed, &simulators, cross_sysroot::ar::Kind::Darwin).unwrap();
         let (ok, text, stderr) = audit("aarch64-apple-ios-sim.16.3.1", &mixed);
         assert!(
-            !ok && stderr.contains("mixed iOS objects"),
+            !ok && stderr.contains("mixed Apple objects"),
             "{text}{stderr}"
         );
     }

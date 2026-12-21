@@ -16,6 +16,9 @@ pub const IPHONEOS_DEPLOYMENT_TARGET: &str = "IPHONEOS_DEPLOYMENT_TARGET";
 pub const FUCHSIA_SDK: &str = "FUCHSIA_SDK";
 pub const OHOS_NDK_HOME: &str = "OHOS_NDK_HOME";
 pub const REDOX_TOOLCHAIN: &str = "REDOX_TOOLCHAIN";
+pub const TVOS_DEPLOYMENT_TARGET: &str = "TVOS_DEPLOYMENT_TARGET";
+pub const WATCHOS_DEPLOYMENT_TARGET: &str = "WATCHOS_DEPLOYMENT_TARGET";
+pub const XROS_DEPLOYMENT_TARGET: &str = "XROS_DEPLOYMENT_TARGET";
 
 pub fn is_verbose() -> bool {
     std::env::var_os(CARGO_PORTABLE_VERBOSE).is_some_and(|v| !v.is_empty())

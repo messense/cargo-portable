@@ -164,7 +164,7 @@ pub(crate) const AUDIT_USAGE: &str = "\
 Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
 glibc and GLIBCXX, CXXABI, GCC and FBSD version requirements; Mach-O architecture,
 minimum macOS, dylibs and rpaths per slice; or PE architecture, subsystem,
-declared subsystem version, DLL imports and runtime libraries. For iOS static
+declared subsystem version, DLL imports and runtime libraries. For Apple static
 archives, report the target triple and highest deployment minimum.
 
 usage:
@@ -181,8 +181,8 @@ Without --diff, --json writes an array of per-file reports even on check failure
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
 For *-apple-darwin[.<version>], require the requested slice (both for
 universal2) and check its deployment minimum against any explicit version.
-For aarch64-apple-ios[-sim] or x86_64-apple-ios (optional .<version>), check
-each member's architecture, device or simulator platform and iOS minimum.
+For iOS, Mac Catalyst, tvOS, watchOS and visionOS static libraries, check
+each member's architecture, platform and deployment minimum (.<version>).
 For Linux GNU, check architecture and the target's standard interpreter path,
 and list symbols requiring newer glibc than the target's version (2.17 on
 most targets without a suffix). For musl, Android and the BSDs, check architecture and

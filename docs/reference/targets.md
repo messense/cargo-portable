@@ -25,6 +25,10 @@ Run `cargo portable targets` to list supported targets and check which Rust stan
 | `aarch64-apple-ios[.<version>]` | iOS 10.0 | ARM64 device, [Rust static libraries only](#ios-static-libraries). |
 | `aarch64-apple-ios-sim[.<version>]` | iOS 14.0 | ARM64 simulator, [Rust static libraries only](#ios-static-libraries). |
 | `x86_64-apple-ios[.<version>]` | iOS 10.0 | Intel simulator, [Rust static libraries only](#ios-static-libraries). |
+| `{aarch64,x86_64}-apple-ios-macabi[.<version>]` | Mac Catalyst 14.0 (ARM64), 13.1 (Intel) | [Rust static libraries only](#other-apple-static-libraries). |
+| `aarch64-apple-tvos[-sim][.<version>]` | tvOS 10.0 (device), 14.0 (simulator) | [Rust static libraries only](#other-apple-static-libraries). |
+| `aarch64-apple-watchos[-sim][.<version>]` | watchOS 26.0 (device), 7.0 (simulator) | [Rust static libraries only](#other-apple-static-libraries). |
+| `aarch64-apple-visionos[-sim][.<version>]` | visionOS 1.0 | [Rust static libraries only](#other-apple-static-libraries). |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,i686,aarch64}-pc-windows-gnullvm` | MinGW | `i686-pc-windows-gnullvm` downloads the [LLVM-MinGW UCRT archive](../guides/offline-and-cache.md) once (84 MB). Other targets use `static.rust-lang.org`. `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool`. |
 | `{x86_64,aarch64,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Windows MSVC](../guides/windows-msvc.md). |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. |
@@ -112,7 +116,7 @@ These targets accept version suffixes:
 
 - Android: `<triple>.<minSdk>` (required, for example `aarch64-linux-android.24`).
 - Linux glibc: `<triple>.<major>.<minor>` (for example `aarch64-unknown-linux-gnu.2.17`).
-- macOS and iOS: `<triple>.<major>.<minor>` or `<triple>.<major>.<minor>.<patch>` (for example `aarch64-apple-darwin.13.0`).
+- Apple targets: `<triple>.<major>.<minor>` or `<triple>.<major>.<minor>.<patch>` (for example `aarch64-apple-darwin.13.0`).
 - FreeBSD, NetBSD and OpenBSD: `<triple>.<major>` or `<triple>.<major>.<minor>` (for example `x86_64-unknown-freebsd.15`, `x86_64-unknown-netbsd.10.1`, `x86_64-unknown-openbsd.7.8`).
 
 If you prefer to install the target with `rustup target add`, pass the plain Rust triple without a version suffix.
@@ -173,3 +177,18 @@ cargo portable build --lib --release --target x86_64-apple-ios.15.0
 Use `target/<triple>/release/lib<name>.a` for the matching device or simulator. The version suffix overrides `IPHONEOS_DEPLOYMENT_TARGET`; otherwise the defaults in the table apply. Set the consuming app's minimum version at least as high as the library's. Cargo-portable checks the archive members' architecture, platform, and deployment versions. Use `--isolated` to keep outputs for multiple versions. If passing `--message-format`, use JSON so cargo-portable can find the archives.
 
 Only `build` (`b`) supports iOS. Native dependencies that use Apple headers or `xcrun` may need the matching Xcode SDK even for a static library. Link binaries, dynamic libraries, and required frameworks such as CoreFoundation in Xcode. The macOS stubs and `fetch-macos-sdk` do not provide iOS SDKs. Cargo-portable does not package XCFrameworks; see [Apple's XCFramework instructions](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle) to package the archives with your C headers.
+
+## Other Apple static libraries
+
+Use the same `staticlib` crate type as for iOS. Install the exact Rust target with `rustup target add <triple>`, then build one target at a time:
+
+```sh
+cargo portable build --lib --release --audit --target x86_64-apple-ios-macabi.14.0
+cargo portable build --lib --release --audit --target aarch64-apple-tvos.15.0
+cargo portable build --lib --release --audit --target aarch64-apple-watchos.26.0
+cargo portable build --lib --release --audit --target aarch64-apple-visionos-sim.2.0
+```
+
+A version suffix takes precedence over `IPHONEOS_DEPLOYMENT_TARGET` for Mac Catalyst, `TVOS_DEPLOYMENT_TARGET` for tvOS, `WATCHOS_DEPLOYMENT_TARGET` for watchOS and `XROS_DEPLOYMENT_TARGET` for visionOS. Without either setting, the defaults in the table apply. The ARM64 watchOS device target starts at 26.0. It does not cover older `arm64_32` watches.
+
+Pure Rust archives can be built on Linux without an Apple SDK. Keep device, simulator and Catalyst outputs separate. These targets support `build` and archive `audit` only. Use Xcode and the matching SDK for native dependencies that need Apple headers, final linking and runtime testing.
