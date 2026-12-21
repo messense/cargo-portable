@@ -45,20 +45,31 @@ impl fmt::Display for Import {
     }
 }
 
+// A foreign interpreter rules out Android. Absence of PT_INTERP does not:
+// a stripped shared object can also lack .note.android.ident.
+pub(super) fn candidate(arch: &str, interpreter: Option<&str>) -> Option<usize> {
+    if !matches!(
+        interpreter,
+        None | Some("/system/bin/linker" | "/system/bin/linker64")
+    ) {
+        return None;
+    }
+    match arch {
+        "aarch64" => Some(0),
+        "arm" => Some(1),
+        "x86" => Some(2),
+        "x86_64" => Some(3),
+        _ => None,
+    }
+}
+
 impl AndroidApi {
     pub(super) fn parse(
         elf: &Elf<'_>,
         bytes: &[u8],
-        arch: &str,
+        abi: usize,
         providers: &BTreeMap<u16, (&str, &str)>,
     ) -> Self {
-        let abi = match arch {
-            "aarch64" => 0,
-            "arm" => 1,
-            "x86" => 2,
-            "x86_64" => 3,
-            _ => return Self::default(),
-        };
         let declared = elf
             .iter_note_headers(bytes)
             .into_iter()
@@ -76,10 +87,13 @@ impl AndroidApi {
             declared,
             imports: Vec::new(),
         };
-        if !elf
-            .libraries
-            .iter()
-            .any(|lib| matches!(*lib, "libc.so" | "libdl.so" | "libm.so" | "liblog.so"))
+        // Bare libc.so is also used by musl. An unversioned name alone
+        // cannot identify Android, so skip the symbol table entirely.
+        if (declared.is_none() && providers.is_empty())
+            || !elf
+                .libraries
+                .iter()
+                .any(|lib| matches!(*lib, "libc.so" | "libdl.so" | "libm.so" | "liblog.so"))
         {
             return result;
         }
@@ -108,9 +122,6 @@ impl AndroidApi {
                     }
                     Some(version.to_owned())
                 }
-                // Bare libc.so is also used by musl. Don't identify Android
-                // from an unversioned name alone.
-                _ if declared.is_none() && providers.is_empty() => continue,
                 _ => None,
             };
             result.imports.push(Import {
