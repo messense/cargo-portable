@@ -317,15 +317,19 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
     }
 }
 
-/// Build the `rust-lld` command line for this link.
-pub fn lld_args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
-    match env.target.libc {
-        Libc::Android(api) => android::args(env, args, api),
-        Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Solarish(_) => elf::args(env, args),
-        Libc::Mingw => mingw::args(env, args),
-        Libc::Darwin => darwin::args(env, args),
-        Libc::Wasi => wasi::args(env, args),
-        Libc::Msvc => msvc::args(env, args),
+impl Linker<'_> {
+    /// Translate the driver arguments using the same linker that will run them.
+    pub fn args(&self, env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+        match env.target.libc {
+            Libc::Android(api) => android::args(env, args, api),
+            Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Solarish(_) => {
+                elf::args(env, args, self)
+            }
+            Libc::Mingw => mingw::args(env, args),
+            Libc::Darwin => darwin::args(env, args),
+            Libc::Wasi => wasi::args(env, args),
+            Libc::Msvc => msvc::args(env, args),
+        }
     }
 }
 
@@ -441,6 +445,11 @@ fn filter_atomic(env: &LinkEnv, user: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lld_args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+        let (linker, _) = select_linker(env.target, args);
+        linker.args(env, args)
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

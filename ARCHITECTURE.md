@@ -212,8 +212,10 @@ version (32-bit PowerPC, which Zig 0.17 dropped, uses the part of Zig
   on the `0xffff0fc0` and `0xffff0fa0` kernel helpers), which clang calls
   for atomics when it targets cores older than ARMv6.
 
-Platform-specific link adjustments in
-[`crates/cargo-portable/src/link.rs`](crates/cargo-portable/src/link.rs):
+The driver selects the linker once, then uses it to build the link line and
+run the command. [`Linker::args`](crates/cargo-portable/src/link.rs) dispatches
+to [platform-specific argument builders](crates/cargo-portable/src/link).
+For example:
 
 - On 32-bit ARM with glibc < 2.23, `rust-lld` places `.ARM.exidx` between
   `.rel.dyn` and `.rel.plt`, which breaks `BIND_NOW` in older `ld.so`
