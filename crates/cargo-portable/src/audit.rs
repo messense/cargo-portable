@@ -2,15 +2,13 @@
 //! direct dependencies, search paths and symbol versions, without
 //! loading it or looking at the host's libraries.
 
-mod android_elf;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use anyhow::{Context, Result, bail, ensure};
 use goblin::container::Ctx;
 use goblin::elf::{
-    Elf, ProgramHeader, SectionHeader,
+    Elf, SectionHeader,
     dynamic::{DT_NULL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM},
     header,
     program_header::{PT_DYNAMIC, PT_INTERP, PT_LOAD},
@@ -20,9 +18,11 @@ use goblin::elf::{
 };
 use serde_json::{Value, json};
 
-use crate::{GlibcVersion, Libc, Target, cross_sysroot::Bsd};
+use crate::{GlibcVersion, Libc, Target};
 
 mod android_api;
+mod android_elf;
+mod policy;
 
 /// Android produces ELF even when the NDK handles linking instead of rust-lld.
 pub fn supports_target(target: &Target) -> bool {
@@ -39,9 +39,7 @@ pub struct Audit {
     pub interpreter: Option<String>,
     requires_interpreter: bool,
     dynamic_mapped: bool,
-    file_type: u16,
-    program_headers: Vec<ProgramHeader>,
-    dynamic_tags: Vec<goblin::elf::dynamic::Dyn>,
+    loader: android_elf::LoaderFacts,
     pub soname: Option<String>,
     /// `DT_NEEDED` entries in order.
     pub needed: Vec<String>,
@@ -105,6 +103,8 @@ impl Audit {
                     .to_owned(),
             );
         }
+        let arch = elf_arch(elf.header.e_machine, elf.is_64);
+        let android_abi = android_api::candidate(arch, interpreter.as_deref());
         let str_at = |offset| elf.dynstrtab.get_at(offset).unwrap_or("").to_string();
 
         // Join version needs to imported symbols by version index (vna_other).
@@ -151,7 +151,9 @@ impl Audit {
                         .dynstrtab
                         .get_at(aux.vna_name)
                         .context("invalid ELF version need name")?;
-                    if name.starts_with("LIBC") || name.starts_with("LIBLOG") {
+                    if android_abi.is_some()
+                        && (name.starts_with("LIBC") || name.starts_with("LIBLOG"))
+                    {
                         providers.insert(aux.vna_other & 0x7fff, (library, name));
                     }
                     let name = name.to_owned();
@@ -252,19 +254,22 @@ impl Audit {
                 .collect()
         };
 
-        let arch = elf_arch(elf.header.e_machine, elf.is_64);
+        let (android, loader) = android_abi
+            .map(|abi| {
+                (
+                    android_api::AndroidApi::parse(&elf, bytes, abi, &providers),
+                    android_elf::LoaderFacts::collect(&elf),
+                )
+            })
+            .unwrap_or_default();
         Ok(Self {
             arch,
-            android: android_api::AndroidApi::parse(&elf, bytes, arch, &providers),
+            android,
+            loader,
             is_64: elf.is_64,
             little_endian: elf.little_endian,
             interpreter,
             dynamic_mapped,
-            // Keep Goblin's existing tables for target-specific checks without
-            // scanning them or deciding which platform this ELF belongs to.
-            file_type: elf.header.e_type,
-            program_headers: elf.program_headers,
-            dynamic_tags: elf.dynamic.map(|d| d.dyns).unwrap_or_default(),
             soname: elf.soname.map(str::to_owned),
             // Goblin distinguishes PIE from shared objects using DF_1_PIE.
             // Static PIE can have a dynamic section without needing a loader.
@@ -334,87 +339,6 @@ impl Audit {
     /// The oldest glibc that has every mandatory version in this file.
     pub fn min_glibc(&self) -> Option<&GlibcRequirement> {
         self.glibc.iter().rfind(|r| !r.optional)
-    }
-
-    /// Deployment risks that depend on runtime or application configuration.
-    pub fn warnings(&self, target: &Target) -> Vec<String> {
-        let mut warnings = self.version_warnings(target);
-        if matches!(target.libc, Libc::Android(_))
-            && self.check_arch(target).is_ok()
-            && self.matches_interpreter(cross_sysroot::android::linker(target))
-        {
-            self.android_loader_warnings(&mut warnings);
-        }
-        warnings
-    }
-
-    fn version_warnings(&self, target: &Target) -> Vec<String> {
-        match target.libc {
-            Libc::Android(pin) => self.android.warnings(pin),
-            Libc::Glibc(pin) => self.glibc.iter().filter(|r| r.optional && r.glibc > pin).map(|r| {
-                format!("optional {} from {} exceeds glibc {pin} ({}); missing symbols may resolve to NULL, fallback safety is unknown", r.name, r.library, r.symbols.join(", "))
-            }).collect(),
-            Libc::Bsd(Bsd::FreeBsd, major, minor) => self
-                .runtime
-                .iter()
-                .filter_map(|r| {
-                    let release = freebsd_release(&r.name).filter(|&release| release > major)?;
-                    Some(format!(
-                        "{} from {} ({}) first appeared in FreeBSD {release}.0; {major}.{minor} has it only if backported",
-                        r.name,
-                        r.library,
-                        r.symbols.join(", ")
-                    ))
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn matches_interpreter(&self, expected: &str) -> bool {
-        match self.interpreter.as_deref() {
-            Some(path) => path == expected,
-            None => !self.requires_interpreter,
-        }
-    }
-
-    /// Check the platform and loader, returning mandatory glibc requirements above the pin.
-    pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
-        if !supports_target(target) {
-            bail!(
-                "ELF audit requires a Linux, Android, BSD, illumos or Solaris target, not `{target}`"
-            );
-        }
-        self.check_arch(target)?;
-        if self.requires_interpreter || self.interpreter.is_some() {
-            let expected = match target.libc {
-                Libc::Glibc(_) => cross_sysroot::glibc::ldso(target)?.to_owned(),
-                Libc::Android(_) => cross_sysroot::android::linker(target).to_owned(),
-                Libc::Bsd(os, ..) => cross_sysroot::bsd::ldso(os).to_owned(),
-                Libc::Solarish(_) => cross_sysroot::solarish::LDSO.to_owned(),
-                _ => cross_sysroot::musl::ldso(target)?,
-            };
-            if !self.matches_interpreter(&expected) {
-                bail!(
-                    "ELF interpreter is {}, expected {expected} for `{target}`",
-                    self.interpreter.as_deref().unwrap_or("missing")
-                );
-            }
-        }
-        if let Libc::Android(pin) = target.libc {
-            self.android.check(pin)?;
-        }
-        let Libc::Glibc(pin) = target.libc else {
-            if let Libc::Android(api) = target.libc {
-                self.check_android_loader(api)?;
-            }
-            return Ok(Vec::new());
-        };
-        Ok(self
-            .glibc
-            .iter()
-            .filter(|r| !r.optional && r.glibc > pin)
-            .collect())
     }
 
     /// Check an ELF object independently of its libc version requirements.
