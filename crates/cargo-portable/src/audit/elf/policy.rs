@@ -1,7 +1,7 @@
 //! Deployment policy applied to an already parsed ELF image.
 use super::{Audit, GlibcRequirement, Libc, Target, freebsd_release, supports_target};
-use crate::cross_sysroot::Bsd;
 use anyhow::{Result, bail};
+use cross_sysroot::Bsd;
 
 impl Audit {
     /// Deployment risks that depend on runtime or application configuration.

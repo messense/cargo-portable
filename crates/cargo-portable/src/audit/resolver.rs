@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::Audit;
 use anyhow::{Context, Result, ensure};
-use cargo_portable::{Target, audit::Audit};
+use cross_sysroot::Target;
 use lddtree::{DependencyAnalyzer, RejectedCandidate, RejectionReason};
 use serde_json::{Value, json};
 

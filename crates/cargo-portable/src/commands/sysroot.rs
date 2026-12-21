@@ -1,0 +1,169 @@
+//! Sysroot, cache, prepare, and SDK fetching subcommands.
+
+use std::process::ExitCode;
+
+use anyhow::{Context, Result, bail};
+use cargo_portable::{Target, Toolchain, cross_sysroot};
+
+use crate::cargo_config::CargoConfig;
+use crate::cli::CacheCommand;
+
+pub(crate) fn configured_toolchain() -> Result<Toolchain> {
+    Ok(Toolchain::probe_compiler(CargoConfig::current()?.rustc()?)?.into_toolchain())
+}
+
+pub(crate) fn run_prepare(targets: Vec<Target>, compiler_rt: bool, cxx: bool) -> Result<ExitCode> {
+    let tc = configured_toolchain()?;
+    for target in &targets {
+        let sr = cross_sysroot::prepare_for_targets(&tc, target, &targets)?;
+        anyhow::ensure!(
+            !cxx || !matches!(target.libc, cross_sysroot::Libc::Android(_)),
+            "Android support is limited to Rust and C"
+        );
+        cross_sysroot::clang::bindgen_args(target, None, sr.dir.as_deref())
+            .with_context(|| format!("preparing headers for {target}"))?;
+        if compiler_rt {
+            cross_sysroot::compiler_rt::warm(&tc, target)?;
+        }
+        if cxx
+            && cargo_portable::Libstdcxx::from_env(target)?.is_none()
+            && target.libc != cross_sysroot::Libc::Msvc
+        {
+            let clang = cross_sysroot::clang::find(target)?;
+            cross_sysroot::libcxx::prepare(&clang, target)?;
+        }
+        println!("prepared {target}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn run_cache(command: CacheCommand) -> Result<ExitCode> {
+    use cross_sysroot::cache;
+    if command == CacheCommand::Dir {
+        println!("{}", cache::root()?.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let entries = cache::entries()?;
+    if entries.is_empty() {
+        println!("no managed cache entries");
+    }
+    let mut failed = false;
+    for entry in entries {
+        let key = entry.key();
+        match command {
+            CacheCommand::Dir => unreachable!(),
+            CacheCommand::List => println!("{key}"),
+            CacheCommand::Verify => match entry.verify() {
+                Ok(()) => println!("ok {key}"),
+                Err(e) => {
+                    eprintln!("invalid {key}: {e:#}");
+                    failed = true;
+                }
+            },
+            CacheCommand::Clean => {
+                entry.remove()?;
+                println!("removed {key}");
+            }
+        }
+    }
+    if failed {
+        bail!("cache verification failed; run `cargo portable cache clean` and prepare again");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
+    let tc = configured_toolchain()?;
+    for t in &targets {
+        let sr = cross_sysroot::prepare_for_targets(&tc, t, &targets)?;
+        match sr.dir {
+            Some(d) => println!("{}", d.display()),
+            None => println!(
+                "{}",
+                sr.rust_sysroot
+                    .join("lib/rustlib")
+                    .join(&t.triple)
+                    .join("lib/self-contained")
+                    .display()
+            ),
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn run_fetch_macos_sdk(
+    version: Option<String>,
+    catalog_url: Option<String>,
+    list: bool,
+) -> Result<ExitCode> {
+    if list {
+        let url = catalog_url
+            .as_deref()
+            .unwrap_or(cross_sysroot::macos_sdk::DEFAULT_CATALOG_URL);
+        for pkg in cross_sysroot::macos_sdk::list_catalog(url)? {
+            println!("{}\t{}\t{}", pkg.package_name, pkg.hash_id, pkg.url);
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    eprintln!(
+        "cargo-portable: downloading Apple Command Line Tools macOS SDK from swcdn.apple.com \
+         (subject to Apple's Xcode/SDK license terms)"
+    );
+    let sdk = cross_sysroot::macos_sdk::fetch(version.as_deref(), catalog_url.as_deref())?;
+    println!("{}", sdk.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn run_fetch_msvc_sdk(
+    arches: Vec<String>,
+    crt_version: Option<String>,
+    sdk_version: Option<String>,
+    accept_license: bool,
+    list: bool,
+) -> Result<ExitCode> {
+    use cross_sysroot::msvc_sdk;
+    use std::io::IsTerminal;
+    if list {
+        let packages = msvc_sdk::Packages::load()?;
+        let default = packages.default_crt_version();
+        println!("Visual C++ runtime versions:");
+        for v in packages.crt_versions() {
+            let mark = if Some(&v) == default.as_ref() {
+                " (default)"
+            } else {
+                ""
+            };
+            println!("  {v}{mark}");
+        }
+        println!("Windows SDK versions:");
+        for (i, v) in packages.sdk_versions().iter().enumerate() {
+            println!("  {v}{}", if i == 0 { " (default)" } else { "" });
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !accept_license {
+        let question = format!(
+            "The Visual C++ runtime and Windows SDK come under Microsoft's license at\n  {}\n",
+            msvc_sdk::LICENSE_URL
+        );
+        if !std::io::stdin().is_terminal() {
+            bail!("{question}Pass --accept-license to accept it.");
+        }
+        eprint!("{question}Do you accept it (yes/no)? ");
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if answer.trim() != "yes" {
+            bail!("the license was not accepted");
+        }
+    }
+    let packages = msvc_sdk::Packages::load()?;
+    for root in msvc_sdk::fetch(
+        &packages,
+        &arches,
+        crt_version.as_deref(),
+        sdk_version.as_deref(),
+    )? {
+        println!("{}", root.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}

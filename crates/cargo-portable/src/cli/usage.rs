@@ -1,0 +1,191 @@
+//! Usage text for `cargo portable` and its subcommands.
+
+pub(crate) const USAGE: &str = "\
+cargo-portable: cross-compile portable Rust binaries without Docker, gcc, or preinstalled cross-compiler sysroots
+
+usage:
+  cargo portable build --target <target> [--audit] [--isolated] [cargo args]
+  cargo portable <build|check|clippy|test|run|rustc|doc|install> [--target <target> [--native-prefix <dir>]] [cargo args]
+  cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
+  cargo portable targets [--json]
+  cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
+  cargo portable sysroot --target <target>
+  cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
+  cargo portable cache <dir|list|verify|clean>
+  cargo portable self update [--dry-run] [--version <version>]
+  cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
+  cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
+  cargo portable <cc|c++> --target <target> [--native-prefix <dir>] [clang/gcc args]
+  cargo portable clang [clang args] (with the embedded-clang feature)
+  cargo portable nm [options] <file>...
+  cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
+  cargo portable --licenses  Show bundled third-party notices
+
+Without --target, Cargo subcommands run without cross-compilation setup.
+
+run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
+  QEMU needs a real --runtime for glibc, not the generated link stubs.
+  Existing Cargo runners take precedence.
+
+Run `cargo portable targets` to list supported targets.
+";
+
+pub(crate) const SELF_UPDATE_USAGE: &str = "\
+Update cargo-portable installed by the GitHub release shell or PowerShell installer
+Installation requires an authenticated GitHub CLI (gh) to verify build attestations.
+
+usage:
+  cargo portable self update [--dry-run] [--version <version>]
+
+  --dry-run            Report the update without installing it
+  --version <version>  Install a specific release, even an older one (default: latest stable)
+";
+
+pub(crate) const ENV_USAGE: &str = "\
+Print environment variables to cross compile with plain cargo
+
+usage:
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
+
+--json prints an env object without PATH and two arrays of directories:
+path_prepend goes before the caller's PATH and path_append goes after it
+
+--native-prefix adds a dependency installation for one target, including
+its headers, libraries and pkg-config files, without replacing the sysroot
+
+--cmake also sets CMAKE_TOOLCHAIN_FILE_<target> to a CMake toolchain file
+for the `cmake` crate, which stops CMake from finding the host's headers
+and libraries
+
+--bindgen also sets BINDGEN_EXTRA_CLANG_ARGS_<target> with the target and
+header pack flags for bindgen
+";
+
+pub(crate) const PREPARE_USAGE: &str = "\
+Warm sysroots and C headers, optionally building compiler builtins or the C++ runtime
+
+usage:
+  cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
+
+Install Rust targets first. For MSVC, run fetch-msvc-sdk separately.
+";
+
+pub(crate) const CACHE_USAGE: &str = "\
+Manage cargo-portable's cache, independently of Cargo and rustup
+
+usage:
+  cargo portable cache dir      Print the cache directory
+  cargo portable cache list     List managed entries
+  cargo portable cache verify   Check cached contents without downloading
+  cargo portable cache clean    Remove managed entries, including cached SDKs
+";
+
+pub(crate) const TARGETS_USAGE: &str =
+    "List supported mappings and Rust standard library installation status
+
+usage:
+  cargo portable targets [--json]
+";
+
+pub(crate) const DOCTOR_USAGE: &str =
+    "Check build prerequisites without preparing a sysroot or downloading assets
+
+usage:
+  cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
+
+--project checks Cargo metadata and native dependencies without running build scripts.
+Blockers return a nonzero exit status. Optional tools and project findings do not.
+";
+
+pub(crate) const SYSROOT_USAGE: &str = "\
+Prepare and print the sysroot path for each target
+
+usage:
+  cargo portable sysroot --target <target>
+";
+
+pub(crate) const FETCH_MACOS_SDK_USAGE: &str = "\
+Fetch and cache an official macOS SDK from Apple's Software Update catalog
+
+usage:
+  cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
+
+Prints the cached SDK path to stdout, suitable for:
+  export SDKROOT=\"$(cargo portable fetch-macos-sdk)\"
+
+options:
+  --version <ver>      Select a specific SDK version (e.g. 15.4, 15, or MacOSX15.4.sdk)
+  --catalog-url <url>  Override Apple's Software Update catalog URL
+  --list               List available SDK packages from the catalog without downloading
+";
+
+pub(crate) const FETCH_MSVC_SDK_USAGE: &str = "\
+Fetch Microsoft's Visual C++ runtime and Windows SDK, which
+*-pc-windows-msvc targets build with, from Microsoft's Visual Studio servers
+
+usage:
+  cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
+
+The files come under the Visual Studio Build Tools license, which asks to be
+accepted first. Builds then use the SDK this fetched last for their
+architecture; set CARGO_PORTABLE_MSVC_SDK to use another one, such as an
+`xwin splat` output. Prints each fetched SDK's path to stdout.
+
+options:
+  --accept-license     Accept Microsoft's license without asking
+  --arch <arch>        x86_64 (default), aarch64, or i686; repeat or separate with commas
+  --crt-version <ver>  Pin the Visual C++ runtime (e.g. 14.44); default: 14.51, the newest clang 20 can use
+  --sdk-version <ver>  Pin the Windows SDK (e.g. 10.0.26100); default: the newest
+  --list               List the available versions without downloading them
+";
+
+pub(crate) const CC_USAGE: &str = "\
+Compile and link C or C++ for a target, as Cargo builds do
+
+usage:
+  cargo portable cc --target <target> [--native-prefix <dir>] [clang/gcc args]
+  cargo portable c++ --target <target> [--native-prefix <dir>] [clang/gcc args]
+
+Runs the same driver as the `cc` and `c++` wrappers that `cargo portable`
+gives Cargo, with the same sysroot, headers, and rust-lld link, for example:
+  cargo portable cc --target aarch64-unknown-linux-gnu.2.17 hello.c -o hello
+  cargo portable c++ --target x86_64-pc-windows-gnullvm hello.cpp -o hello.exe
+
+For GNU/Linux, use -stdlib=libstdc++ to select g++'s headers and static
+runtime, or set CARGO_PORTABLE_GXX to the target's g++ executable.
+
+Every other argument goes to the driver. Pass exactly one target;
+universal2-apple-darwin is not supported here.
+";
+
+pub(crate) const AUDIT_USAGE: &str = "\
+Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
+glibc and GLIBCXX, CXXABI, GCC and FBSD version requirements; Mach-O architecture,
+minimum macOS, dylibs and rpaths per slice; or PE architecture, subsystem,
+declared subsystem version, DLL imports and runtime libraries. For iOS static
+archives, report the ARM64 platform and highest deployment minimum.
+
+usage:
+  cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
+
+--recursive checks PT_INTERP and follows DT_NEEDED inside --sysroot only.
+It checks required versions against each versioned library it resolves.
+Requires a Linux GNU --target.
+Stage the input under that root to use its $ORIGIN search paths.
+--json writes one array of per-file reports to stdout, even on check failures.
+--deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
+For *-apple-darwin[.<version>], require the requested slice (both for
+universal2) and check its deployment minimum against any explicit version.
+For aarch64-apple-ios[-sim][.<version>], check every archive member against
+the device or simulator platform and the requested iOS deployment version.
+For Linux GNU, check architecture and the target's standard interpreter path,
+and list symbols requiring newer glibc than the target's version (2.17 on
+most targets without a suffix). For musl, Android and the BSDs, check architecture and
+the standard interpreter path; for FreeBSD, warn about symbol versions newer
+than the target's release, which may be backported. Android requires a minSdk
+suffix (e.g. aarch64-linux-android.24). Check known strong Android imports
+against minSdk; warn about weak imports and newer declared API levels.
+For Windows, check format and architecture. PE imports do not establish
+a compiler or minimum Windows version. Files are only read, never executed.
+";

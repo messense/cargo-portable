@@ -24,7 +24,7 @@ pub fn install_profile(args: &mut Vec<OsString>, targets: &[Target]) {
     let spec = deployment_spec(target);
     let flags = args.iter().take_while(|a| *a != "--");
     if spec == target.triple
-        || super::cargo_flag_value(args, "--path").is_some()
+        || crate::cli::cargo_flag_value(args, "--path").is_some()
         || flags.clone().any(|a| a == "--list" || a == "--no-track")
     {
         return;
@@ -35,7 +35,8 @@ pub fn install_profile(args: &mut Vec<OsString>, targets: &[Target]) {
         .enumerate()
         .find(|(_, a)| *a == "--profile" || a.as_encoded_bytes().starts_with(b"--profile="))
     {
-        let Some(name) = super::cargo_flag_value(args, "--profile").and_then(|s| s.to_str()) else {
+        let Some(name) = crate::cli::cargo_flag_value(args, "--profile").and_then(|s| s.to_str())
+        else {
             return;
         };
         let count = if arg == "--profile" { 2 } else { 1 };
@@ -200,7 +201,7 @@ impl Artifacts {
                 continue;
             };
             audited = true;
-            match crate::audit::cli::check_build(&path, target) {
+            match crate::commands::audit::check_build(&path, target) {
                 Ok(()) => eprintln!("{:>12} {}: {target}: ok", "Audited", path.display()),
                 Err(err) => {
                     eprintln!(

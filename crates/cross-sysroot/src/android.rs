@@ -21,7 +21,7 @@ pub const TRIPLES: [&str; 6] = [
 ];
 
 pub fn portable() -> Result<bool> {
-    match env::var_os("CARGO_PORTABLE_ANDROID_BACKEND").as_deref() {
+    match env::var_os(crate::env_vars::CARGO_PORTABLE_ANDROID_BACKEND).as_deref() {
         None => Ok(false),
         Some(name) if name == "ndk" => Ok(false),
         Some(name) if name == "portable" => Ok(true),
@@ -68,7 +68,7 @@ fn local_root(api: u32) -> Result<Option<PathBuf>> {
         (21..=37).contains(&api),
         "Android minSdk {api} outside portable range 21..=37"
     );
-    env::var_os("CARGO_PORTABLE_ANDROID_SYSROOT")
+    env::var_os(crate::env_vars::CARGO_PORTABLE_ANDROID_SYSROOT)
         .map(|dir| {
             ensure!(!dir.is_empty(), "CARGO_PORTABLE_ANDROID_SYSROOT is empty");
             Ok(std::path::absolute(dir)?)
@@ -81,7 +81,7 @@ fn pack_key() -> String {
 }
 
 fn local_pack(target: &crate::Target) -> Result<Option<Vec<u8>>> {
-    if let Some(dir) = env::var_os("CARGO_PORTABLE_DATA") {
+    if let Some(dir) = env::var_os(crate::env_vars::CARGO_PORTABLE_DATA) {
         let path = Path::new(&dir).join(ASSET);
         let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
         let got = data::hex_sha256(&bytes);
@@ -209,7 +209,7 @@ pub(crate) fn add_abi_flags(flags: &mut Vec<String>, target: &crate::Target) -> 
 /// Locate the host toolchain and check the requested API before Clang can
 /// silently select a different platform for an out-of-range request.
 pub fn locate(api: u32) -> Result<PathBuf> {
-    let root = env::var_os("ANDROID_NDK_HOME")
+    let root = env::var_os(crate::env_vars::ANDROID_NDK_HOME)
         .filter(|p| !p.is_empty())
         .context("set ANDROID_NDK_HOME to an installed Android NDK r28 or newer")?;
     let root = std::path::absolute(root)?;

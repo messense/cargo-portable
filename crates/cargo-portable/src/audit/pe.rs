@@ -8,7 +8,7 @@ use object::read::pe::{ImageNtHeaders, ImageOptionalHeader, PeFile, optional_hea
 use object::{LittleEndian as LE, pe};
 use serde_json::{Value, json};
 
-use crate::{Libc, Target};
+use cross_sysroot::{Libc, Target};
 
 #[derive(Debug)]
 pub struct Audit {

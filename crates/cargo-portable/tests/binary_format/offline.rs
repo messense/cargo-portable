@@ -31,7 +31,11 @@ fn offline_config_applies_before_header_downloads() {
         "{out:?}"
     );
 
-    for config in ["net.offline=true", ".cargo/config.toml"] {
+    for config in [
+        "net.offline=true",
+        ".cargo/config.toml",
+        "include=['.cargo/config.toml']",
+    ] {
         let out = command()
             .env("CARGO_NET_OFFLINE", "false")
             .env("CARGO_PORTABLE_BINDGEN", "1")

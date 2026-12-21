@@ -57,7 +57,7 @@ impl Project {
     }
 
     fn dependencies(&self, t: &Target, report: &mut Report) -> Result<BTreeSet<String>> {
-        let mut cmd = Command::new(crate::cargo());
+        let mut cmd = Command::new(crate::commands::cargo::cargo());
         cmd.env("RUSTUP_AUTO_INSTALL", "0").args([
             "metadata",
             "--format-version",
@@ -279,8 +279,8 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
     let override_key = target_env_keys("BINDGEN_EXTRA_CLANG_ARGS", t, native)
         .into_iter()
         .find(|k| env::var_os(k).is_some());
-    let enabled =
-        env::var_os("CARGO_PORTABLE_BINDGEN").map_or(!native, |v| crate::env_flag(Some(&v)));
+    let enabled = env::var_os(cargo_portable::env_vars::CARGO_PORTABLE_BINDGEN)
+        .map_or(!native, |v| cargo_portable::env_vars::parse_flag(Some(&v)));
     if !enabled && !native {
         report.add("warning", "bindgen", "Target header flags disabled; set CARGO_PORTABLE_BINDGEN=1 or supply target flags to avoid parsing host headers");
     } else if let Some(key) = override_key

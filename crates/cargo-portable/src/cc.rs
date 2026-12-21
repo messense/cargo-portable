@@ -1,331 +1,34 @@
 //! The `cc`/`c++` driver. Link lines go to `rust-lld`; anything that
 //! compiles goes to clang with the header pack's include directories.
 
+mod args;
+mod diagnostics;
+mod msvc;
+mod wasi;
+
+pub use msvc::{run_clang_cl, run_lld_link};
+pub use wasi::run_wasm_ld;
+
 use std::ffi::OsString;
-use std::io::{Read, Seek, Write};
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result};
 use cross_sysroot::clang::Clang;
 use cross_sysroot::toolchain::Probe;
 use cross_sysroot::{Libc, Target, Toolchain, cache, compiler_rt};
 
+use args::{
+    OneStep, defer_host_headers, is_compile_only, link_args, no_object, one_step, raw_assembly,
+    requests_libcxx, take_stdlib, takes_link_value, without_target,
+};
+use diagnostics::{MACOS_SDK_HINT, exec_compile, exec_lld};
+use msvc::msvc_runtime;
+use wasi::component_linker;
+
 use crate::link::{self, LinkEnv};
 use crate::wrapper::Config;
-
-const SOURCE_EXTS: &[&str] = &[
-    "c", "cc", "cpp", "cxx", "c++", "C", "m", "mm", "s", "S", "asm", "i", "ii",
-];
-
-/// Whether this invocation only compiles, preprocesses or queries, so clang
-/// handles all of it.
-fn is_compile_only(args: &[String]) -> bool {
-    // Let the compiler diagnose a missing input without preparing a linker.
-    if args.is_empty() {
-        return true;
-    }
-    // `-v` with inputs, as in CMake's ABI check, still links.
-    let inputs = args.iter().any(|a| a == "-" || !a.starts_with('-'));
-    args.iter()
-        .any(|a| a == "-c" || (!inputs && a == "-v") || no_object(a))
-}
-
-fn no_object(a: &str) -> bool {
-    matches!(
-        a,
-        "-E" | "-S"
-            | "-M"
-            | "-MM"
-            | "-fsyntax-only"
-            | "--version"
-            | "-###"
-            | "-dumpmachine"
-            | "-dumpversion"
-    ) || a.starts_with("-print-")
-        || a.starts_with("--print-")
-}
-
-/// Compile options whose value is the next argument.
-fn takes_compile_value(a: &str) -> bool {
-    matches!(
-        a,
-        "-x" | "-I"
-            | "-Xclang"
-            | "-D"
-            | "-U"
-            | "-F"
-            | "-include"
-            | "-imacros"
-            | "-isystem"
-            | "-iquote"
-            | "-idirafter"
-            | "-iframework"
-            | "-isysroot"
-            | "-MF"
-            | "-MT"
-            | "-MQ"
-            | "-arch"
-    )
-}
-
-/// Link options whose value is the next argument.
-fn takes_link_value(a: &str) -> bool {
-    matches!(
-        a,
-        "-o" | "-Xlinker"
-            | "-u"
-            | "-L"
-            | "-l"
-            | "-framework"
-            | "-weak_framework"
-            | "-reexport_framework"
-            | "-rpath"
-            | "-dependency_info"
-            | "-install_name"
-            | "-e"
-            | "-T"
-            | "-z"
-            | "-soname"
-            | "-exported_symbols_list"
-    )
-}
-
-/// Options whose value is the next argument.
-fn takes_value(a: &str) -> bool {
-    a == "-target" || a == "--target" || takes_compile_value(a) || takes_link_value(a)
-}
-
-/// `args` without any `--target`: ours names the target, and cc-rs's can
-/// differ (it passes `arm-unknown-linux-gnueabihf` for armv7).
-fn without_target(args: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "-target" || a == "--target" {
-            it.next();
-        } else if !a.starts_with("--target=") {
-            out.push(a.clone());
-        }
-    }
-    out
-}
-
-/// Whether an argument only matters when linking.
-fn is_link_only(a: &str) -> bool {
-    a.starts_with("-l")
-        || a.starts_with("-L")
-        || a.starts_with("-o")
-        || a.starts_with("-Wl,")
-        || a.starts_with("--plugin-opt=")
-        || a.starts_with("-plugin-opt=")
-        || a.starts_with("--thinlto-")
-        || a.starts_with("--lto-")
-        || matches!(
-            a,
-            "-shared"
-                | "-static"
-                | "-static-pie"
-                | "-pie"
-                | "-no-pie"
-                | "-rdynamic"
-                | "-dynamiclib"
-                | "-nostdlib"
-                | "-nodefaultlibs"
-                | "-nostartfiles"
-        )
-        || (!a.starts_with('-')
-            && [".o", ".obj", ".a", ".lib", ".so", ".dylib", ".tbd"]
-                .iter()
-                .any(|e| a.ends_with(e) || a.contains(".so.")))
-}
-
-#[derive(Default)]
-struct OneStep<'a> {
-    // Argument index and the language in force at that position.
-    sources: Vec<(usize, Option<&'a str>)>,
-    compile: Vec<&'a str>,
-    deps: Dependencies<'a>,
-}
-
-#[derive(Default)]
-struct Dependencies<'a> {
-    enabled: bool,
-    explicit_file: bool,
-    explicit_target: bool,
-    output: Option<&'a str>,
-}
-
-impl Dependencies<'_> {
-    // Clang normally derives both defaults from -o. Our -c command instead
-    // names a temporary object, so restore the original driver's defaults.
-    fn add_defaults(&self, cmd: &mut Command, source: &str) {
-        if !self.enabled {
-            return;
-        }
-        let target = match self.output {
-            Some(output) => Path::new(output).to_owned(),
-            None => {
-                Path::new(Path::new(source).file_name().unwrap_or_default()).with_extension("o")
-            }
-        };
-        if !self.explicit_file {
-            cmd.arg("-MF").arg(target.with_extension("d"));
-        }
-        if !self.explicit_target {
-            cmd.arg("-MQ").arg(target);
-        }
-    }
-}
-
-/// Split `cc x.c ... -o x` into inputs and their common compile flags.
-/// Unlike other flags, `-x` applies only to subsequent inputs until reset.
-fn one_step(args: &[String]) -> OneStep<'_> {
-    let mut out = OneStep::default();
-    let mut language = None;
-    let mut it = args.iter().map(String::as_str).enumerate();
-    while let Some((i, a)) = it.next() {
-        out.deps.enabled |= matches!(a, "-MD" | "-MMD");
-        out.deps.explicit_file |= a.starts_with("-MF");
-        out.deps.explicit_target |= a.starts_with("-MT") || a.starts_with("-MQ");
-        if let Some(output) = a.strip_prefix("-o") {
-            out.deps.output = if output.is_empty() {
-                it.next().map(|(_, v)| v)
-            } else {
-                Some(output)
-            };
-        } else if let Some(lang) = a.strip_prefix("-x") {
-            language = if lang.is_empty() {
-                it.next().map(|(_, v)| v)
-            } else {
-                Some(lang)
-            }
-            .filter(|&v| v != "none");
-        } else if a == "-target" || a == "--target" || takes_link_value(a) {
-            it.next();
-        } else if takes_compile_value(a) {
-            out.compile.push(a);
-            out.compile.extend(it.next().map(|(_, v)| v));
-        } else if a == "-"
-            || (!a.starts_with('-')
-                && (language.is_some()
-                    || Path::new(a)
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| SOURCE_EXTS.contains(&e))))
-        {
-            out.sources.push((i, language));
-        } else if !a.starts_with("--target=") && !is_link_only(a) {
-            out.compile.push(a);
-        }
-    }
-    out
-}
-
-/// CMake can add the host's /usr/include as a system directory. Search it
-/// after the target headers so features.h cannot override the glibc pin.
-fn defer_host_headers(args: &mut [String]) {
-    let mut it = args.iter_mut();
-    while let Some(a) = it.next() {
-        if a == "-isystem" {
-            if it
-                .next()
-                .is_some_and(|p| Path::new(p) == Path::new("/usr/include"))
-            {
-                *a = "-idirafter".into();
-            }
-        } else if takes_value(a) {
-            it.next();
-        } else if a
-            .strip_prefix("-isystem")
-            .is_some_and(|p| Path::new(p) == Path::new("/usr/include"))
-        {
-            *a = "-idirafter/usr/include".into();
-        }
-    }
-}
-
-/// CMake repeats CFLAGS even on commands that only link objects.
-fn link_args(args: Vec<String>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut it = args.into_iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            _ if takes_link_value(&a) => {
-                out.push(a);
-                out.extend(it.next());
-            }
-            "-x" | "-I" | "-D" | "-U" | "-include" | "-imacros" | "-isystem" | "-iquote"
-            | "-idirafter" | "-iframework" | "-MF" | "-MT" | "-MQ" | "-Xclang" => {
-                it.next();
-            }
-            "-MD" | "-MMD" | "-MP" => {}
-            _ if a.starts_with("-x")
-                || a.starts_with("-MF")
-                || a.starts_with("-MQ")
-                || a.starts_with("-MT")
-                || a.starts_with("-idirafter")
-                || a.starts_with("-isystem") => {}
-            _ => out.push(a),
-        }
-    }
-    out
-}
-
-/// Use Clang's native CL frontend for cc-rs and CMake. Pass our GNU-only
-/// SDK flags through /clang: without reinterpreting the caller's CL flags.
-pub fn run_clang_cl(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    let clang = config.clang()?;
-    let mut cmd = clang.command();
-    cmd.arg("--driver-mode=cl");
-    if let Some(prefix) = &config.native_prefix {
-        cmd.arg("/external:I").arg(prefix.join("include"));
-    }
-    for flag in clang.target_flags(&config.target, None)? {
-        if flag.starts_with("--") {
-            cmd.arg(flag);
-        } else {
-            cmd.arg(format!("/clang:{flag}"));
-        }
-    }
-    // Keep the GNU driver's default C++ exception support. Explicit CL
-    // options from the build script take precedence over these defaults.
-    cmd.arg("/EHsc");
-    cmd.arg(if link::msvc_static_crt(&[]) {
-        "/MT"
-    } else {
-        "/MD"
-    });
-    for arg in args {
-        if let Some(flag) = arg.to_str()
-            && (flag.starts_with("-std=") || flag.starts_with("-march="))
-        {
-            cmd.arg(format!("/clang:{flag}"));
-        } else {
-            cmd.arg(arg);
-        }
-    }
-    crate::run_child(&mut cmd, false)
-}
-
-// Clang would warn about an unused -stdlib with our explicit include paths.
-fn take_stdlib(args: &mut Vec<String>) -> Option<String> {
-    let mut stdlib = None;
-    let mut value = false;
-    args.retain(|a| {
-        if value {
-            value = false;
-            return true;
-        }
-        value = takes_value(a);
-        if let Some(name) = a.strip_prefix("-stdlib=") {
-            stdlib = Some(name.to_owned());
-            return false;
-        }
-        true
-    });
-    stdlib
-}
 
 struct CompileSettings<'a> {
     target: &'a Target,
@@ -507,14 +210,6 @@ fn prepare_runtime(settings: &CompileSettings<'_>, clang: &Clang) -> Result<()> 
     )
 }
 
-fn raw_assembly(target: &Target, input: &str, language: Option<&str>) -> bool {
-    // Darwin's driver preprocesses even lowercase .s by default.
-    match language {
-        Some(lang) => lang == "assembler",
-        None => target.libc != Libc::Darwin && (input.ends_with(".s") || input.ends_with(".asm")),
-    }
-}
-
 fn compile(
     settings: &CompileSettings<'_>,
     clang: &Clang,
@@ -665,66 +360,6 @@ fn drive_link(
     result
 }
 
-/// Clang compiles for MSVC's static runtime (`/MT`) unless told otherwise,
-/// but Rust links the DLL one (`/MD`) unless `+crt-static` is set, as
-/// cc-rs does for MSVC's `cl.exe`. Callers that choose one themselves,
-/// such as CMake with `--dependent-lib=`, keep theirs.
-fn msvc_runtime(target: &Target, args: &[String]) -> Option<&'static str> {
-    let chosen = args
-        .iter()
-        .any(|a| a.starts_with("-fms-runtime-lib") || a.starts_with("--dependent-lib="));
-    (target.libc == Libc::Msvc && !chosen).then(|| {
-        if link::msvc_static_crt(args) {
-            "-fms-runtime-lib=static"
-        } else {
-            "-fms-runtime-lib=dll"
-        }
-    })
-}
-
-/// The `lld-link` wrapper for MSVC targets (`CARGO_TARGET_<T>_LINKER`):
-/// rustc's link.exe-style arguments go to `rust-lld -flavor link`, with the
-/// SDK's library directories after its own. Response files pass through, as
-/// lld-link reads rustc's UTF-16 ones itself.
-pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    let rust_libdir = config.target_libdir();
-    let env = LinkEnv {
-        target: &config.target,
-        sysroot: config.sysroot.as_deref(),
-        sdkroot: None,
-        rust_libdir: &rust_libdir,
-        extra_lib_dirs: Vec::new(),
-        late_lib_dirs: Vec::new(),
-        cxx: false,
-        libstdcxx: None,
-    };
-    // rustc passes `-flavor link` itself, taking `lld-link` for rust-lld.
-    let rest = match args.as_slice() {
-        [f, l, rest @ ..] if f == "-flavor" && l == "link" => rest,
-        _ => &args[..],
-    };
-    let mut cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
-    cmd.args(["-flavor", "link"])
-        .args(rest)
-        .args(
-            config
-                .native_lib_dirs()
-                .map(|p| format!("/libpath:{}", p.display())),
-        )
-        // LNK4099: Microsoft's static runtime names PDBs it does not ship.
-        .args(["/Brepro", "/ignore:4099"])
-        .args(link::msvc_libpaths(&env)?);
-    if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
-        let rendered: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
-        eprintln!(
-            "cargo-portable: {} {}",
-            Path::new(cmd.get_program()).display(),
-            rendered.join(" ")
-        );
-    }
-    exec_lld(cmd, config)
-}
-
 /// A clang command for the target. With a macOS SDK from `SDKROOT`, the
 /// SDK's frameworks and its own headers (such as `libDER`, which
 /// `Security.h` includes) come after the header pack's.
@@ -772,105 +407,6 @@ fn compile_command(
             .arg(sdk.join("usr/include"));
     }
     Ok(cmd)
-}
-
-/// Whether a linker argument list references `libc++` or `libc++abi`. On
-/// OpenBSD, `libc++abi` is the system unwinder that rustc links.
-fn requests_libcxx(args: &[String], target: &Target) -> bool {
-    let abi = target.bsd() != Some(cross_sysroot::Bsd::OpenBsd);
-    let mut it = args.iter().map(String::as_str);
-    while let Some(a) = it.next() {
-        let lib = match a.strip_prefix("-l") {
-            Some("") => it.next().unwrap_or_default(),
-            Some(lib) => lib,
-            None => continue,
-        };
-        if lib == "c++" || (abi && lib == "c++abi") {
-            return true;
-        }
-    }
-    false
-}
-
-/// WASIp2 commands need a component, not a core module with unresolved WASI imports.
-fn component_linker(config: &Config) -> Option<Command> {
-    let wcld_name = if cfg!(windows) {
-        "wasm-component-ld.exe"
-    } else {
-        "wasm-component-ld"
-    };
-    let wcld = config.rust_lld.with_file_name(wcld_name);
-    (config.target.triple == "wasm32-wasip2" && wcld.is_file()).then(|| {
-        let mut c = cross_sysroot::toolchain::lld_command(&wcld);
-        if let Some(gcc_ld) = config
-            .rust_lld
-            .parent()
-            .map(|d| d.join("gcc-ld"))
-            .filter(|d| d.is_dir())
-        {
-            let mut paths = vec![gcc_ld];
-            if let Some(existing) = std::env::var_os("PATH") {
-                paths.extend(std::env::split_paths(&existing));
-            }
-            if let Ok(joined) = std::env::join_paths(paths) {
-                c.env("PATH", joined);
-            }
-        }
-        c
-    })
-}
-
-/// Insert `-L <libcxx_dir>` when C++ is linked while keeping `@rsp` files intact.
-fn build_wasm_ld_command(config: &Config, args: &[OsString], libcxx_dir: Option<&Path>) -> Command {
-    let has_flavor = args.len() >= 2 && args[0] == "-flavor" && args[1] == "wasm";
-    let rest = if has_flavor { &args[2..] } else { args };
-    let mut cmd = if let Some(mut c) = component_linker(config) {
-        if has_flavor {
-            c.args(["-flavor", "wasm"]);
-        }
-        c
-    } else {
-        let mut c = cross_sysroot::toolchain::lld_command(&config.rust_lld);
-        c.args(["-flavor", "wasm"]);
-        c
-    };
-
-    if let Some(dir) = libcxx_dir {
-        cmd.arg("-L").arg(dir);
-    }
-    cmd.args(rest);
-    for dir in config.native_lib_dirs() {
-        cmd.arg("-L").arg(dir);
-    }
-    cmd
-}
-
-/// The `wasm-ld` wrapper for WASI targets (`CARGO_TARGET_WASM32_WASIP*_LINKER`).
-/// Pure Rust and C-only links pass straight through to `rust-lld` (or
-/// `wasm-component-ld` on `wasm32-wasip2`) without touching clang; links that
-/// reference `-lc++` or `-lc++abi` lazily build and prepend `-L <libcxx_dir>`.
-pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    let expanded = link::expand_response_files(args.clone())?;
-    let libcxx_dir = if requests_libcxx(&expanded, &config.target) {
-        let clang = config.clang()?;
-        Some(cross_sysroot::libcxx::prepare(&clang, &config.target)?)
-    } else {
-        None
-    };
-    let mut cmd = build_wasm_ld_command(config, &args, libcxx_dir.as_deref());
-    cmd.args(config.cached_runtime(&expanded));
-    if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
-        let rendered: Vec<_> = cmd
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        eprintln!(
-            "cargo-portable: {} {}",
-            Path::new(cmd.get_program()).display(),
-            rendered.join(" ")
-        );
-    }
-    crate::run_child(&mut cmd, false)
 }
 
 fn link<'a>(
@@ -969,7 +505,7 @@ fn link<'a>(
             (Command::new(program), args, 2)
         }
     };
-    if std::env::var_os("CARGO_PORTABLE_VERBOSE").is_some_and(|v| !v.is_empty()) {
+    if crate::env_vars::is_verbose() {
         eprintln!(
             "cargo-portable: {} {}",
             Path::new(cmd.get_program()).display(),
@@ -1121,185 +657,10 @@ impl DarwinOutput {
     }
 }
 
-/// Whether `rust-lld` stderr indicates an LLVM bitcode/LTO incompatibility
-/// between clang and rustc's bundled LLVM.
-fn is_lto_bitcode_error(stderr: &str) -> bool {
-    let lower = stderr.to_ascii_lowercase();
-    lower.contains("bitcode")
-        || stderr.contains("LLVM ERROR:")
-        || stderr.contains("Invalid record")
-        || stderr.contains("Unknown attribute kind")
-        || stderr.contains("Malformed block")
-}
-
-fn is_macos_sdk_error(stderr: &str) -> bool {
-    stderr.lines().any(|line| {
-        if let Some((_, symbol)) = line.split_once("undefined symbol: _") {
-            // A framework stub can resolve even if it lacks a particular API.
-            return [
-                "CF", "kCF", "Sec", "kSec", "SC", "kSC", "IO", "kIO", "FSEvent", "NS", "OBJC_",
-                "objc_", "OD", "kOD", "iconv", "CG", "kCG", "CT", "kCT", "Audio", "kAudio", "UT",
-            ]
-            .iter()
-            .any(|prefix| symbol.starts_with(prefix));
-        }
-        line.contains("framework not found for -framework ")
-            || line.ends_with("library not found for -lobjc")
-    })
-}
-
-/// A static link for a glibc target, which fails first on `-lc`: the
-/// sysroot has glibc's shared libraries only.
-fn is_static_glibc_error(stderr: &str) -> bool {
-    stderr.lines().any(|line| {
-        let line = line.trim_end();
-        line.ends_with("unable to find library -lc")
-            || line.ends_with("unable to find library -lgcc_eh")
-    })
-}
-
-/// Recognize framework headers and known gaps in the bundled system headers.
-/// Missing project headers like config.h do not call for a different SDK.
-fn missing_sdk_header(stderr: &str) -> Option<&str> {
-    stderr.lines().find_map(|line| {
-        // Clang inserts color resets between the severity and the quote.
-        let message = line.split_once("fatal error: ")?.1;
-        let header = message.split_once('\'')?.1;
-        let (header, _) = header.split_once("' file not found")?;
-        let (dir, _) = header.split_once('/')?;
-        (matches!(header, "sys/syscall.h" | "mach/mach_vm.h")
-            || dir.starts_with(|c: char| c.is_ascii_uppercase()))
-        .then_some(header)
-    })
-}
-
-/// Run `cmd`, passing its stderr through once it exits, and return its
-/// status with that stderr.
-fn run_capturing_stderr(mut cmd: Command) -> Result<(std::process::ExitStatus, Vec<u8>)> {
-    let mut child = cmd
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("failed to run {:?}", cmd.get_program()))?;
-    let mut stderr = Vec::new();
-    if let Some(mut err) = child.stderr.take() {
-        err.read_to_end(&mut stderr)?;
-    }
-    let status = child
-        .wait()
-        .with_context(|| format!("failed to wait on {:?}", cmd.get_program()))?;
-    if !stderr.is_empty() {
-        let _ = std::io::stderr().write_all(&stderr);
-    }
-    Ok((status, stderr))
-}
-
-const MACOS_SDK_HINT: &str = "Set SDKROOT to a full macOS SDK and retry. \
-     To download one, run `cargo portable fetch-macos-sdk` and use the path it prints.";
-
-/// With the generated macOS SDK, explain how to get missing SDK headers.
-fn exec_compile(
-    mut cmd: Command,
-    config: &CompileSettings<'_>,
-    replace_process: bool,
-) -> Result<ExitCode> {
-    if config.target.libc != Libc::Darwin || config.sdkroot.is_some() {
-        return crate::run_child(&mut cmd, replace_process);
-    }
-    // Clang colors only diagnostics written to a terminal.
-    if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
-        cmd.arg("-fcolor-diagnostics");
-    }
-    let (status, stderr) = run_capturing_stderr(cmd)?;
-    if !status.success()
-        && let Some(header) = missing_sdk_header(&String::from_utf8_lossy(&stderr))
-    {
-        eprintln!(
-            "cargo-portable: note: the default macOS SDK does not include {header}. \
-             {MACOS_SDK_HINT}"
-        );
-    }
-    Ok(crate::child_exit_code(status.code()))
-}
-
-fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
-    let (status, stderr) = run_capturing_stderr(cmd)?;
-    if !status.success() {
-        let stderr = String::from_utf8_lossy(&stderr);
-        if config.libstdcxx.is_some()
-            && stderr.contains("undefined symbol")
-            && stderr.contains("libstdc++.a")
-        {
-            eprintln!(
-                "cargo-portable: note: the selected libstdc++.a may require newer glibc symbols. Set CARGO_PORTABLE_GXX to a toolchain built for {} or earlier.",
-                config.target
-            );
-        }
-        if is_lto_bitcode_error(&stderr) {
-            eprintln!(
-                "cargo-portable: note: LTO link failed while reading LLVM bitcode; \
-                 ensure clang and rustc use compatible LLVM versions (or disable C/C++ -flto)"
-            );
-        }
-        if config.target.libc == Libc::Darwin && config.sdkroot.is_none() {
-            let min = config.target.macos_deployment_target();
-            let minimum = min.parse::<cross_sysroot::target::MacosVersion>()?;
-            let gated = stderr
-                .lines()
-                .filter_map(|line| {
-                    let (_, symbol) = line.split_once("undefined symbol: ")?;
-                    let since = cross_sysroot::MACOS_ADDITIONS
-                        .iter()
-                        .filter(|(path, _)| path.starts_with("/System/Library/Frameworks/"))
-                        .find_map(|(_, rules)| rules.get(symbol))?
-                        .parse::<cross_sysroot::target::MacosVersion>()
-                        .ok()?;
-                    Some((since, symbol))
-                })
-                .max();
-            if let Some((since, symbol)) = gated
-                && since > minimum
-            {
-                eprintln!(
-                    "cargo-portable: note: the default macOS SDK provides {symbol} starting at macOS {since}. Use `--target {}.{since}` or avoid the system import, for example by bundling the dependency.",
-                    crate::macho::hint_triple(&config.target)
-                );
-            } else if config
-                .sysroot
-                .as_ref()
-                .is_some_and(|root| root.join(cross_sysroot::DARWIN_WEAK_UTI).is_file())
-                && stderr.lines().any(|line| {
-                    line.contains("undefined symbol: _UTType")
-                        || line.ends_with("undefined symbol: _OBJC_CLASS_$_UTType")
-                        || line.ends_with("undefined symbol: _OBJC_METACLASS_$_UTType")
-                        || line
-                            .ends_with("framework not found for -framework UniformTypeIdentifiers")
-                })
-            {
-                eprintln!(
-                    "cargo-portable: note: UniformTypeIdentifiers requires macOS 11.0 or later. \
-                    If you can drop support for macOS {min}, use `--target x86_64-apple-darwin.11.0`; \
-                    otherwise avoid direct imports from this framework."
-                );
-            } else if is_macos_sdk_error(&stderr) {
-                eprintln!(
-                    "cargo-portable: note: the default macOS SDK provides a subset of framework APIs for macOS {min}. \
-                     If the API requires a newer macOS release, raise the deployment target. {MACOS_SDK_HINT}"
-                );
-            }
-        }
-        if matches!(config.target.libc, Libc::Glibc(_)) && is_static_glibc_error(&stderr) {
-            eprintln!(
-                "cargo-portable: note: glibc targets link glibc dynamically, and the generated glibc sysroot has no static libc. \
-                 For a static binary, build for a musl target such as `{}`, which links statically by default.",
-                config.target.triple.replacen("-gnu", "-musl", 1)
-            );
-        }
-    }
-    Ok(crate::child_exit_code(status.code()))
-}
-
 #[cfg(test)]
 mod tests {
+    use super::diagnostics::{is_lto_bitcode_error, is_static_glibc_error, missing_sdk_header};
+    use super::wasi::build_wasm_ld_command;
     use super::*;
 
     fn s(v: &[&str]) -> Vec<String> {

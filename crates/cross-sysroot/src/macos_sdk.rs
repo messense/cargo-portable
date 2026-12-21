@@ -5,7 +5,6 @@
 //! directly in pure Rust (`xar` -> `pbzx` -> `cpio`) with no external tools,
 //! and caches the extracted SDK root under [`crate::cache`].
 
-use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
@@ -16,158 +15,21 @@ use flate2::read::{GzDecoder, ZlibDecoder};
 use crate::download::{self, http_agent};
 use crate::{cache, darwin_sdk_version};
 
+mod catalog;
 mod cpio;
+mod pbzx;
+mod xar;
+mod xml;
 
-/// Apple's public merged macOS Software Update catalog URL.
-pub const DEFAULT_CATALOG_URL: &str = "https://swscan.apple.com/content/catalogs/others/index-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog";
+pub use catalog::{DEFAULT_CATALOG_URL, SdkPackage, list_catalog, parse_catalog};
 
-const XZ_MAGIC: &[u8; 6] = &[0xFD, b'7', b'z', b'X', b'Z', 0x00];
-const MAX_XAR_TOC_UNCOMPRESSED: usize = 64 * 1024 * 1024;
 const MAX_CPIO_NAME_LEN: usize = 65_536;
-const PROBE_HEADER_BYTES: u64 = 16 * 1024;
-// An LZMA2 compressed chunk is at most 64 KiB (`u16::MAX + 1`); 96 KiB covers
-// the PBZX + XZ block header + full first LZMA2 chunk so `XzReader` can decode it.
-const PROBE_PAYLOAD_BYTES: u64 = 96 * 1024;
 const SDK_DIR_PREFIX: &str = "Library/Developer/CommandLineTools/SDKs/";
 
 const S_IFMT: u32 = 0o170_000;
 const S_IFDIR: u32 = 0o040_000;
 const S_IFREG: u32 = 0o100_000;
 const S_IFLNK: u32 = 0o120_000;
-
-/// An official Apple Command Line Tools macOS SDK package entry from a `.sucatalog`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SdkPackage {
-    pub url: String,
-    pub package_name: String,
-    pub hash_id: String,
-}
-
-/// Fetch and parse Apple's `.sucatalog` XML for `CLTools_macOS*_SDK.pkg` entries,
-/// ordered newest-first by `PostDate` and deduplicated.
-pub fn list_catalog(catalog_url: &str) -> Result<Vec<SdkPackage>> {
-    let raw = download::fetch(catalog_url)
-        .with_context(|| format!("failed to fetch Apple software catalog from {catalog_url}"))?;
-    let xml = String::from_utf8(raw).context("Apple software catalog is not valid UTF-8")?;
-    Ok(parse_catalog(&xml))
-}
-
-/// Parse a `.sucatalog` plist XML document into deduplicated [`SdkPackage`]s,
-/// sorted newest-first by `PostDate` (with `CLTools_macOSNMOS_SDK` preferred
-/// over `CLTools_macOSLMOS_SDK` and `CLTools_macOS_SDK` within the same product).
-pub fn parse_catalog(xml: &str) -> Vec<SdkPackage> {
-    #[derive(Default)]
-    struct DictFrame {
-        pending_key: Option<String>,
-        post_date: Option<String>,
-        url: Option<String>,
-        packages: Vec<SdkPackage>,
-    }
-
-    let mut stack: Vec<DictFrame> = Vec::new();
-    let mut entries: Vec<(String, SdkPackage)> = Vec::new();
-    let mut cursor = XmlCursor::new(xml);
-
-    while let Some(tok) = cursor.next_tag() {
-        match tok {
-            XmlTag::Open {
-                name: "dict",
-                self_closing: false,
-                ..
-            } => stack.push(DictFrame::default()),
-            XmlTag::Close("dict") => {
-                let Some(frame) = stack.pop() else {
-                    continue;
-                };
-                if let Some(url) = frame.url
-                    && let Some((package_name, hash_id)) = parse_sdk_url(&url)
-                {
-                    let pkg = SdkPackage {
-                        url,
-                        package_name,
-                        hash_id,
-                    };
-                    if frame.post_date.is_some() || stack.is_empty() {
-                        entries.push((frame.post_date.clone().unwrap_or_default(), pkg));
-                    } else if let Some(parent) = stack.last_mut() {
-                        parent.packages.push(pkg);
-                    }
-                }
-                if !frame.packages.is_empty() {
-                    let post_date = frame.post_date.unwrap_or_default();
-                    for pkg in frame.packages {
-                        entries.push((post_date.clone(), pkg));
-                    }
-                }
-            }
-            XmlTag::Open {
-                name: "key",
-                self_closing: false,
-                ..
-            } => {
-                let text = cursor.read_text_until_close("key");
-                if let Some(frame) = stack.last_mut() {
-                    frame.pending_key = Some(text.trim().to_string());
-                }
-            }
-            XmlTag::Open {
-                name: "string",
-                self_closing: false,
-                ..
-            } => {
-                let text = cursor.read_text_until_close("string");
-                if let Some(frame) = stack.last_mut() {
-                    if frame.pending_key.as_deref() == Some("URL") {
-                        frame.url = Some(xml_unescape(text.trim()));
-                    }
-                    frame.pending_key = None;
-                }
-            }
-            XmlTag::Open {
-                name: "date",
-                self_closing: false,
-                ..
-            } => {
-                let text = cursor.read_text_until_close("date");
-                if let Some(frame) = stack.last_mut() {
-                    if frame.pending_key.as_deref() == Some("PostDate") {
-                        frame.post_date = Some(text.trim().to_string());
-                    }
-                    frame.pending_key = None;
-                }
-            }
-            XmlTag::Open {
-                name: "integer" | "real" | "true" | "false" | "data" | "array",
-                ..
-            } => {
-                if let Some(frame) = stack.last_mut() {
-                    frame.pending_key = None;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    entries.sort_by(|(date_a, pkg_a), (date_b, pkg_b)| {
-        date_b
-            .cmp(date_a)
-            .then_with(|| {
-                package_priority(&pkg_a.package_name).cmp(&package_priority(&pkg_b.package_name))
-            })
-            .then_with(|| pkg_a.url.cmp(&pkg_b.url))
-    });
-
-    let mut seen_urls = HashSet::new();
-    let mut seen_ids = HashSet::new();
-    let mut result = Vec::with_capacity(entries.len());
-    for (_, pkg) in entries {
-        let key = (pkg.package_name.clone(), pkg.hash_id.clone());
-        if seen_urls.insert(pkg.url.clone()) && seen_ids.insert(key) {
-            result.push(pkg);
-        }
-    }
-    result
-}
 
 /// Fetch, extract, and cache an official macOS SDK from Apple's catalog.
 ///
@@ -185,8 +47,8 @@ pub fn fetch(version: Option<&str>, catalog_url: Option<&str>) -> Result<PathBuf
         bail!("no macOS SDK packages found in catalog {catalog}");
     }
 
-    let candidates = filter_full_sdk_candidates(&packages);
-    let want = version.map(normalize_sdk_version);
+    let candidates = catalog::filter_full_sdk_candidates(&packages);
+    let want = version.map(catalog::normalize_sdk_version);
 
     if let Some(ref want) = want {
         // Fast path: reuse an already-cached SDK matching the requested version.
@@ -195,7 +57,7 @@ pub fn fetch(version: Option<&str>, catalog_url: Option<&str>) -> Result<PathBuf
                 let dir = root.join(cache_key(pkg));
                 if dir.join("SDKSettings.json").is_file()
                     && let Ok(cached_ver) = darwin_sdk_version(&dir)
-                    && sdk_version_matches(&cached_ver, want)
+                    && catalog::sdk_version_matches(&cached_ver, want)
                 {
                     return Ok(dir);
                 }
@@ -204,8 +66,8 @@ pub fn fetch(version: Option<&str>, catalog_url: Option<&str>) -> Result<PathBuf
 
         let agent = http_agent()?;
         for pkg in &candidates {
-            match probe_sdk_version(&agent, &pkg.url) {
-                Ok(Some(probed)) if sdk_version_matches(&probed, want) => {
+            match catalog::probe_sdk_version(&agent, &pkg.url) {
+                Ok(Some(probed)) if catalog::sdk_version_matches(&probed, want) => {
                     return download_and_cache(pkg);
                 }
                 Ok(_) => continue,
@@ -235,200 +97,14 @@ fn download_and_cache(pkg: &SdkPackage) -> Result<PathBuf> {
     cache::entry(&key, |out| {
         let data = download::fetch(&pkg.url)
             .with_context(|| format!("failed to download macOS SDK package {}", pkg.url))?;
-        eprintln!(
-            "cargo-portable: extracting {} ({:.1} MiB)",
+        crate::reporter::status(format_args!(
+            "extracting {} ({:.1} MiB)",
             pkg.package_name,
             data.len() as f64 / (1024.0 * 1024.0)
-        );
+        ));
         extract_pkg_sdk(&data, out)
             .with_context(|| format!("failed to extract macOS SDK from {}", pkg.url))
     })
-}
-
-/// Skip modern `CLTools_macOS_SDK.pkg` symlink stubs when the same build
-/// (`hash_id`) also provides `CLTools_macOSNMOS_SDK` or `CLTools_macOSLMOS_SDK`.
-fn filter_full_sdk_candidates(packages: &[SdkPackage]) -> Vec<&SdkPackage> {
-    let split_hashes: HashSet<&str> = packages
-        .iter()
-        .filter(|p| {
-            matches!(
-                p.package_name.as_str(),
-                "CLTools_macOSNMOS_SDK" | "CLTools_macOSLMOS_SDK"
-            )
-        })
-        .map(|p| p.hash_id.as_str())
-        .collect();
-
-    packages
-        .iter()
-        .filter(|p| {
-            !(p.package_name == "CLTools_macOS_SDK" && split_hashes.contains(p.hash_id.as_str()))
-        })
-        .collect()
-}
-
-fn normalize_sdk_version(raw: &str) -> String {
-    let s = raw.trim();
-    let s = s.strip_prefix("MacOSX").unwrap_or(s);
-    let s = s.strip_suffix(".sdk").unwrap_or(s);
-    s.to_string()
-}
-
-fn sdk_version_matches(actual: &str, requested: &str) -> bool {
-    actual == requested || actual.starts_with(&format!("{requested}."))
-}
-
-fn package_priority(name: &str) -> u8 {
-    match name {
-        "CLTools_macOSNMOS_SDK" => 0,
-        "CLTools_macOSLMOS_SDK" => 1,
-        "CLTools_macOS_SDK" => 2,
-        _ => 3,
-    }
-}
-
-fn parse_sdk_url(url: &str) -> Option<(String, String)> {
-    let clean = url.split(['?', '#']).next()?;
-    let after_scheme = clean
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(clean);
-    let segments: Vec<&str> = after_scheme.split('/').filter(|s| !s.is_empty()).collect();
-    let filename = *segments.last()?;
-    let package_name = filename.strip_suffix(".pkg")?;
-    if !matches!(
-        package_name,
-        "CLTools_macOS_SDK" | "CLTools_macOSLMOS_SDK" | "CLTools_macOSNMOS_SDK"
-    ) {
-        return None;
-    }
-    // Apple URLs look like `swcdn.apple.com/.../<product>/<hash_id>/<pkg>.pkg`.
-    // Require at least 3 segments (host, hash_id, filename) to treat the parent as hash_id.
-    let hash_id = if segments.len() >= 3 {
-        segments[segments.len() - 2].to_string()
-    } else {
-        cache::hash(url.as_bytes())
-    };
-    Some((package_name.to_string(), hash_id))
-}
-
-fn fetch_range(agent: &ureq::Agent, url: &str, start: u64, len: u64) -> Result<Vec<u8>> {
-    let end = start.saturating_add(len.saturating_sub(1));
-    let mut body = agent
-        .get(url)
-        .header("Range", &format!("bytes={start}-{end}"))
-        .call()
-        .with_context(|| format!("range request failed for {url}"))?
-        .into_body();
-    let mut buf = Vec::with_capacity(len.min(64 * 1024) as usize);
-    body.as_reader().take(len).read_to_end(&mut buf)?;
-    Ok(buf)
-}
-
-/// Probe the `MacOSX<ver>.sdk` version inside a remote `.pkg` using two small
-/// HTTP Range requests (XAR header/TOC + start of `Payload`), avoiding a full download.
-fn probe_sdk_version(agent: &ureq::Agent, url: &str) -> Result<Option<String>> {
-    let mut head = fetch_range(agent, url, 0, PROBE_HEADER_BYTES)?;
-    let hdr = parse_xar_header(&head)?;
-    if head.len() < hdr.heap_offset {
-        head = fetch_range(agent, url, 0, hdr.heap_offset as u64)?;
-    }
-    let toc = decompress_xar_toc(&head, &hdr)?;
-    let payloads = find_xar_payloads(&toc)?;
-    let Some(payload) = payloads.iter().max_by_key(|p| p.length) else {
-        return Ok(None);
-    };
-    let payload_start = (hdr.heap_offset as u64)
-        .checked_add(payload.offset)
-        .context("XAR payload offset overflow")?;
-    let probe_len = payload.length.min(PROBE_PAYLOAD_BYTES);
-
-    let slice_owned;
-    let payload_head: &[u8] = if payload_start
-        .checked_add(probe_len)
-        .is_some_and(|end| end <= head.len() as u64)
-    {
-        let s = payload_start as usize;
-        &head[s..s + probe_len as usize]
-    } else {
-        slice_owned = fetch_range(agent, url, payload_start, probe_len)?;
-        &slice_owned
-    };
-
-    probe_sdk_version_from_payload_head(payload_head, &payload.encoding)
-}
-
-fn probe_sdk_version_from_payload_head(
-    payload_head: &[u8],
-    encoding: &str,
-) -> Result<Option<String>> {
-    let decoded = if encoding.contains("gzip") {
-        read_partial_prefix(GzDecoder::new(payload_head), 4096)
-    } else if encoding.contains("zlib") {
-        read_partial_prefix(ZlibDecoder::new(payload_head), 4096)
-    } else if payload_head.starts_with(b"pbzx") {
-        if payload_head.len() < 28 {
-            return Ok(None);
-        }
-        let uncomp_sz = u64::from_be_bytes(payload_head[12..20].try_into().unwrap());
-        let comp_sz = u64::from_be_bytes(payload_head[20..28].try_into().unwrap());
-        let chunk_head = &payload_head[28..];
-        if comp_sz == uncomp_sz {
-            chunk_head[..chunk_head.len().min(4096)].to_vec()
-        } else {
-            read_partial_prefix(lzma_rust2::XzReader::new(chunk_head, false), 4096)
-        }
-    } else if payload_head.starts_with(&[0x1F, 0x8B]) {
-        read_partial_prefix(GzDecoder::new(payload_head), 4096)
-    } else if payload_head.starts_with(XZ_MAGIC) {
-        read_partial_prefix(lzma_rust2::XzReader::new(payload_head, false), 4096)
-    } else {
-        payload_head[..payload_head.len().min(4096)].to_vec()
-    };
-
-    Ok(find_sdk_version_in_cpio_prefix(&decoded))
-}
-
-/// Read up to `limit` bytes from a streaming decompressor backed by a truncated
-/// buffer, returning whatever prefix decompressed before hitting EOF.
-fn read_partial_prefix(mut reader: impl Read, limit: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(limit);
-    let mut tmp = [0u8; 512];
-    while out.len() < limit {
-        let want = tmp.len().min(limit - out.len());
-        match reader.read(&mut tmp[..want]) {
-            Ok(0) => break,
-            Ok(n) => out.extend_from_slice(&tmp[..n]),
-            Err(_) => break,
-        }
-    }
-    out
-}
-
-/// Scan CPIO headers in a decompressed prefix for the first `MacOSX<ver>.sdk`
-/// directory entry.
-fn find_sdk_version_in_cpio_prefix(mut buf: &[u8]) -> Option<String> {
-    while let Some(header) = cpio::read_header(&mut buf).ok()? {
-        let raw = buf.get(..header.namesize)?;
-        let trimmed_nul = raw.strip_suffix(&[0]).unwrap_or(raw);
-        let name = std::str::from_utf8(trimmed_nul).ok()?;
-        if name == "TRAILER!!!" {
-            break;
-        }
-        if (header.mode & S_IFMT) == S_IFDIR
-            && let Some((sdk_dir, _)) = split_sdk_entry(strip_leading_dot_slash(name))
-            && let Some(ver) = sdk_dir
-                .strip_prefix("MacOSX")
-                .and_then(|s| s.strip_suffix(".sdk"))
-            && !ver.is_empty()
-        {
-            return Some(ver.to_string());
-        }
-
-        buf = buf.get(header.namesize + header.name_pad..)?;
-        buf = buf.get(usize::try_from(header.filesize + header.data_pad).ok()?..)?;
-    }
-    None
 }
 
 // ---------------------------------------------------------------------------
@@ -438,9 +114,9 @@ fn find_sdk_version_in_cpio_prefix(mut buf: &[u8]) -> Option<String> {
 /// Extract the `MacOSX*.sdk` tree from a macOS `.pkg` (`xar` + `pbzx` + `cpio`)
 /// directly into `out` (stripping `Library/Developer/CommandLineTools/SDKs/MacOSX*.sdk/`).
 pub fn extract_pkg_sdk(pkg: &[u8], out: &Path) -> Result<()> {
-    let hdr = parse_xar_header(pkg)?;
-    let toc_xml = decompress_xar_toc(pkg, &hdr)?;
-    let payloads = find_xar_payloads(&toc_xml)?;
+    let hdr = xar::parse_xar_header(pkg)?;
+    let toc_xml = xar::decompress_xar_toc(pkg, &hdr)?;
+    let payloads = xar::find_xar_payloads(&toc_xml)?;
     if payloads.is_empty() {
         bail!("XAR package contains no Payload entry");
     }
@@ -484,7 +160,7 @@ fn extract_xar_payload_sdk(raw: &[u8], encoding: &str, out: &Path) -> Result<()>
         raw
     };
 
-    let reader = open_payload_reader(payload_bytes)?;
+    let reader = pbzx::open_payload_reader(payload_bytes)?;
     extract_cpio_sdk(reader, out)
 }
 
@@ -492,273 +168,6 @@ fn read_all(mut r: impl Read) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     r.read_to_end(&mut buf)?;
     Ok(buf)
-}
-
-#[derive(Debug)]
-struct XarHeader {
-    header_size: usize,
-    toc_compressed_len: usize,
-    toc_uncompressed_len: usize,
-    heap_offset: usize,
-}
-
-#[derive(Debug)]
-struct XarPayload {
-    offset: u64,
-    length: u64,
-    encoding: String,
-}
-
-fn parse_xar_header(data: &[u8]) -> Result<XarHeader> {
-    if data.len() < 28 || &data[0..4] != b"xar!" {
-        bail!("invalid XAR header: missing `xar!` magic");
-    }
-    let header_size = u16::from_be_bytes([data[4], data[5]]) as usize;
-    if header_size < 28 {
-        bail!("invalid XAR header size: {header_size}");
-    }
-    let version = u16::from_be_bytes([data[6], data[7]]);
-    if version != 1 {
-        bail!("unsupported XAR version: {version}");
-    }
-    let toc_compressed_len = usize::try_from(u64::from_be_bytes(data[8..16].try_into().unwrap()))
-        .context("XAR compressed TOC length overflow")?;
-    let toc_uncompressed_len =
-        usize::try_from(u64::from_be_bytes(data[16..24].try_into().unwrap()))
-            .context("XAR uncompressed TOC length overflow")?;
-    if toc_uncompressed_len > MAX_XAR_TOC_UNCOMPRESSED {
-        bail!("XAR uncompressed TOC too large: {toc_uncompressed_len} bytes");
-    }
-    let heap_offset = header_size
-        .checked_add(toc_compressed_len)
-        .context("XAR TOC offset overflow")?;
-    Ok(XarHeader {
-        header_size,
-        toc_compressed_len,
-        toc_uncompressed_len,
-        heap_offset,
-    })
-}
-
-fn decompress_xar_toc(data: &[u8], hdr: &XarHeader) -> Result<String> {
-    let compressed = data
-        .get(hdr.header_size..hdr.header_size + hdr.toc_compressed_len)
-        .context("truncated XAR TOC")?;
-    let mut out = Vec::with_capacity(hdr.toc_uncompressed_len);
-    ZlibDecoder::new(compressed)
-        .take(hdr.toc_uncompressed_len as u64 + 1)
-        .read_to_end(&mut out)
-        .context("failed to zlib-decompress XAR TOC")?;
-    if out.len() > MAX_XAR_TOC_UNCOMPRESSED {
-        bail!("XAR TOC exceeded size limit during decompression");
-    }
-    String::from_utf8(out).context("XAR TOC is not valid UTF-8")
-}
-
-fn find_xar_payloads(toc_xml: &str) -> Result<Vec<XarPayload>> {
-    #[derive(Default)]
-    struct FileFrame {
-        name: Option<String>,
-        in_data: bool,
-        offset: Option<u64>,
-        length: Option<u64>,
-        encoding: Option<String>,
-    }
-
-    let mut stack: Vec<FileFrame> = Vec::new();
-    let mut payloads = Vec::new();
-    let mut cursor = XmlCursor::new(toc_xml);
-
-    while let Some(tok) = cursor.next_tag() {
-        match tok {
-            XmlTag::Open {
-                name: "file",
-                self_closing: false,
-                ..
-            } => stack.push(FileFrame::default()),
-            XmlTag::Close("file") => {
-                let Some(frame) = stack.pop() else {
-                    continue;
-                };
-                if frame.name.as_deref() == Some("Payload")
-                    && let (Some(offset), Some(length)) = (frame.offset, frame.length)
-                {
-                    payloads.push(XarPayload {
-                        offset,
-                        length,
-                        encoding: frame.encoding.unwrap_or_default(),
-                    });
-                }
-            }
-            XmlTag::Open {
-                name: "data",
-                self_closing: false,
-                ..
-            } => {
-                if let Some(frame) = stack.last_mut() {
-                    frame.in_data = true;
-                }
-            }
-            XmlTag::Close("data") => {
-                if let Some(frame) = stack.last_mut() {
-                    frame.in_data = false;
-                }
-            }
-            XmlTag::Open {
-                name: "name",
-                self_closing: false,
-                ..
-            } => {
-                let text = cursor.read_text_until_close("name");
-                if let Some(frame) = stack.last_mut()
-                    && !frame.in_data
-                {
-                    frame.name = Some(text.trim().to_string());
-                }
-            }
-            XmlTag::Open {
-                name: "offset",
-                self_closing: false,
-                ..
-            } => {
-                let text = cursor.read_text_until_close("offset");
-                if let Some(frame) = stack.last_mut()
-                    && frame.in_data
-                {
-                    frame.offset = text.trim().parse().ok();
-                }
-            }
-            XmlTag::Open {
-                name: "length",
-                self_closing: false,
-                ..
-            } => {
-                let text = cursor.read_text_until_close("length");
-                if let Some(frame) = stack.last_mut()
-                    && frame.in_data
-                {
-                    frame.length = text.trim().parse().ok();
-                }
-            }
-            XmlTag::Open {
-                name: "encoding",
-                attrs,
-                ..
-            } => {
-                if let Some(frame) = stack.last_mut()
-                    && frame.in_data
-                    && let Some(style) = extract_xml_attr(attrs, "style")
-                {
-                    frame.encoding = Some(style.to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-
-    Ok(payloads)
-}
-
-fn open_payload_reader<'a>(payload: &'a [u8]) -> Result<Box<dyn Read + 'a>> {
-    if payload.starts_with(b"pbzx") {
-        Ok(Box::new(PbzxReader::new(payload)?))
-    } else if payload.starts_with(&[0x1F, 0x8B]) {
-        Ok(Box::new(GzDecoder::new(payload)))
-    } else if payload.starts_with(XZ_MAGIC) {
-        Ok(Box::new(lzma_rust2::XzReader::new(payload, false)))
-    } else if payload.starts_with(b"070707")
-        || payload.starts_with(b"070701")
-        || payload.starts_with(b"070702")
-    {
-        Ok(Box::new(payload))
-    } else {
-        bail!("unrecognized Payload format (expected pbzx, gzip, xz, or cpio)");
-    }
-}
-
-enum PbzxChunk<'a> {
-    None,
-    Raw(&'a [u8]),
-    Xz(Box<lzma_rust2::XzReader<&'a [u8]>>),
-}
-
-struct PbzxReader<'a> {
-    data: &'a [u8],
-    pos: usize,
-    chunk: PbzxChunk<'a>,
-}
-
-impl<'a> PbzxReader<'a> {
-    fn new(data: &'a [u8]) -> Result<Self> {
-        if data.len() < 12 || &data[0..4] != b"pbzx" {
-            bail!("invalid pbzx header");
-        }
-        Ok(Self {
-            data,
-            pos: 12,
-            chunk: PbzxChunk::None,
-        })
-    }
-}
-
-impl Read for PbzxReader<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            match &mut self.chunk {
-                PbzxChunk::Raw(slice) => {
-                    let n = slice.read(buf)?;
-                    if n > 0 {
-                        return Ok(n);
-                    }
-                    self.chunk = PbzxChunk::None;
-                }
-                PbzxChunk::Xz(xz) => {
-                    let n = xz.read(buf)?;
-                    if n > 0 {
-                        return Ok(n);
-                    }
-                    self.chunk = PbzxChunk::None;
-                }
-                PbzxChunk::None => {
-                    if self.pos >= self.data.len() {
-                        return Ok(0);
-                    }
-                    if self.pos + 16 > self.data.len() {
-                        return Err(io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            "truncated pbzx chunk header",
-                        ));
-                    }
-                    let uncompressed_size =
-                        u64::from_be_bytes(self.data[self.pos..self.pos + 8].try_into().unwrap());
-                    let compressed_size = u64::from_be_bytes(
-                        self.data[self.pos + 8..self.pos + 16].try_into().unwrap(),
-                    );
-                    self.pos += 16;
-                    let comp_len = usize::try_from(compressed_size).map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, "pbzx chunk size overflow")
-                    })?;
-                    let end = self.pos.checked_add(comp_len).ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidData, "pbzx chunk offset overflow")
-                    })?;
-                    if end > self.data.len() {
-                        return Err(io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            "truncated pbzx chunk body",
-                        ));
-                    }
-                    let slice = &self.data[self.pos..end];
-                    self.pos = end;
-                    if compressed_size == uncompressed_size {
-                        self.chunk = PbzxChunk::Raw(slice);
-                    } else {
-                        self.chunk =
-                            PbzxChunk::Xz(Box::new(lzma_rust2::XzReader::new(slice, false)));
-                    }
-                }
-            }
-        }
-    }
 }
 
 fn extract_cpio_sdk(reader: impl Read, out: &Path) -> Result<()> {
@@ -883,7 +292,7 @@ fn extract_cpio_sdk(reader: impl Read, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn strip_leading_dot_slash(path: &str) -> &str {
+pub(super) fn strip_leading_dot_slash(path: &str) -> &str {
     let mut s = path;
     while let Some(rest) = s.strip_prefix("./") {
         s = rest;
@@ -910,7 +319,7 @@ fn validate_and_clean_cpio_path(raw: &str) -> Result<&str> {
     Ok(clean)
 }
 
-fn split_sdk_entry(clean: &str) -> Option<(&str, &str)> {
+pub(super) fn split_sdk_entry(clean: &str) -> Option<(&str, &str)> {
     let rest = clean.strip_prefix(SDK_DIR_PREFIX)?;
     let (sdk_dir, inner) = match rest.split_once('/') {
         Some((dir, inner)) => (dir, inner),
@@ -1066,141 +475,13 @@ fn skip_exact(reader: &mut impl Read, mut n: u64) -> io::Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Minimal zero-dependency XML scanner for Apple plist & XAR TOC XML
-// ---------------------------------------------------------------------------
-
-enum XmlTag<'a> {
-    Open {
-        name: &'a str,
-        attrs: &'a str,
-        self_closing: bool,
-    },
-    Close(&'a str),
-}
-
-struct XmlCursor<'a> {
-    src: &'a str,
-    pos: usize,
-}
-
-impl<'a> XmlCursor<'a> {
-    fn new(src: &'a str) -> Self {
-        Self { src, pos: 0 }
-    }
-
-    fn next_tag(&mut self) -> Option<XmlTag<'a>> {
-        let bytes = self.src.as_bytes();
-        while self.pos < bytes.len() {
-            let rel_lt = self.src[self.pos..].find('<')?;
-            self.pos += rel_lt;
-            let rest = &self.src[self.pos..];
-            if rest.starts_with("<!--") {
-                if let Some(end) = rest.find("-->") {
-                    self.pos += end + 3;
-                    continue;
-                }
-                self.pos = bytes.len();
-                return None;
-            }
-            if rest.starts_with("<![CDATA[") {
-                if let Some(end) = rest.find("]]>") {
-                    self.pos += end + 3;
-                    continue;
-                }
-                self.pos = bytes.len();
-                return None;
-            }
-            if rest.starts_with("<?") {
-                if let Some(end) = rest.find("?>") {
-                    self.pos += end + 2;
-                    continue;
-                }
-                self.pos = bytes.len();
-                return None;
-            }
-            if rest.starts_with("<!") {
-                if let Some(end) = rest.find('>') {
-                    self.pos += end + 1;
-                    continue;
-                }
-                self.pos = bytes.len();
-                return None;
-            }
-            let end = rest.find('>')?;
-            let inside = &rest[1..end];
-            self.pos += end + 1;
-            let trimmed = inside.trim();
-            if let Some(name) = trimmed.strip_prefix('/') {
-                return Some(XmlTag::Close(name.trim()));
-            }
-            let (body, self_closing) = match trimmed.strip_suffix('/') {
-                Some(b) => (b.trim_end(), true),
-                None => (trimmed, false),
-            };
-            let (name, attrs) = match body.find(|c: char| c.is_ascii_whitespace()) {
-                Some(idx) => (&body[..idx], body[idx..].trim()),
-                None => (body, ""),
-            };
-            return Some(XmlTag::Open {
-                name,
-                attrs,
-                self_closing,
-            });
-        }
-        None
-    }
-
-    fn read_text_until_close(&mut self, tag: &str) -> &'a str {
-        let start = self.pos;
-        let close = format!("</{tag}>");
-        if let Some(rel) = self.src[self.pos..].find(&close) {
-            let text = &self.src[start..self.pos + rel];
-            self.pos += rel + close.len();
-            text
-        } else {
-            let text = &self.src[start..];
-            self.pos = self.src.len();
-            text
-        }
-    }
-}
-
-fn extract_xml_attr<'a>(attrs: &'a str, key: &str) -> Option<&'a str> {
-    let mut rest = attrs;
-    while !rest.is_empty() {
-        rest = rest.trim_start();
-        let eq = rest.find('=')?;
-        let name = rest[..eq].trim();
-        rest = rest[eq + 1..].trim_start();
-        let quote = rest.as_bytes().first().copied()?;
-        if quote != b'"' && quote != b'\'' {
-            return None;
-        }
-        rest = &rest[1..];
-        let end = rest.find(quote as char)?;
-        let val = &rest[..end];
-        rest = &rest[end + 1..];
-        if name == key {
-            return Some(val);
-        }
-    }
-    None
-}
-
-fn xml_unescape(s: &str) -> String {
-    if !s.contains('&') {
-        return s.to_string();
-    }
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-}
-
 #[cfg(test)]
 mod tests {
+    use super::catalog::{
+        filter_full_sdk_candidates, find_sdk_version_in_cpio_prefix, normalize_sdk_version,
+        probe_sdk_version, probe_sdk_version_from_payload_head, sdk_version_matches,
+    };
+    use super::pbzx::XZ_MAGIC;
     use super::*;
     use flate2::{Compression, Crc, write::GzEncoder, write::ZlibEncoder};
     use std::io::Write;

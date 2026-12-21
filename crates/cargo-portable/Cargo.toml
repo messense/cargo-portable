@@ -25,27 +25,27 @@ self-update = ["dep:dirs", "dep:semver", "dep:ureq", "dep:tar", "dep:lzma-rust2"
 
 [dependencies]
 anyhow.workspace = true
-dirs = { version = "7", optional = true }
+dirs = { workspace = true, optional = true }
 semver = { version = "1", optional = true }
 tempfile = "3"
-sha2 = "0.11"
-ureq = { version = "3", default-features = false, optional = true }
+sha2.workspace = true
+ureq = { workspace = true, optional = true }
 cargo-config2 = "0.1.49"
 cargo-platform = "0.3.1"
-toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+toml.workspace = true
 cross-sysroot.workspace = true
 fat-macho.workspace = true
-goblin = { version = "0.10.7", default-features = false, features = ["std", "elf32", "elf64", "endian_fd", "mach32", "mach64"] }
+goblin.workspace = true
 lddtree = "0.6.1"
 implib = { version = "0.7", default-features = false }
-ar_archive_writer = "0.5"
-object = { version = "0.39.1", default-features = false, features = ["read_core", "archive", "macho", "pe", "std"] }
-serde_json = "1"
-lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"], optional = true }
+ar_archive_writer.workspace = true
+object = { workspace = true, features = ["read_core", "archive", "macho", "pe", "std"] }
+serde_json.workspace = true
+lzma-rust2 = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
-tar = { version = "0.4", default-features = false, optional = true }
+tar = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
@@ -53,4 +53,7 @@ zip = { version = "6", default-features = false, features = ["deflate-flate2"], 
 self-replace = { version = "1.5", optional = true }
 
 [dev-dependencies]
-object = { version = "0.39.1", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "pe", "std"] }
+object = { workspace = true, features = ["read_core", "archive", "elf", "macho", "coff", "pe", "std"] }
+
+[lints]
+workspace = true

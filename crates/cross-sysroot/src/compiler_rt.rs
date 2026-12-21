@@ -22,7 +22,7 @@ fn sources(target: &Target) -> Option<&'static str> {
 /// Wrapper setup pins the driver path and version, even before extraction.
 /// Standalone cc has no wrapper file, so remember its last successful choice.
 fn selection(target: &Target) -> String {
-    let driver = std::env::var_os("CLANG").unwrap_or_default();
+    let driver = std::env::var_os(crate::env_vars::CLANG).unwrap_or_default();
     format!(
         "compiler-rt/driver-{}-{VERSION}-{}",
         target.spec(),

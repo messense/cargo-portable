@@ -51,7 +51,7 @@ Use the same explicit minSdk suffix as the build, for example `cargo portable au
 
 `audit` and `build --audit` reject strong imports that bind to a known Android system library above the requested minSdk. For example, `memfd_create@LIBC_R` from `libc.so` requires API 30. A newer Android identification note, a weak import, or an unversioned name with an uncertain provider produces a warning instead. Check that your code handles missing symbols.
 
-The offline table covers `libc.so`, `libdl.so`, `libm.so` and `liblog.so` in the portable Android stubs for APIs 21–37. It does not cover unknown symbols, runtime lookups or transitive dependencies. When updating the pack, regenerate it with `python3 scripts/android-api.py <unpacked-sysroot> > crates/cargo-portable/src/audit/android_symbols.rs`.
+The offline table covers `libc.so`, `libdl.so`, `libm.so` and `liblog.so` in the portable Android stubs for APIs 21–37. It does not cover unknown symbols, runtime lookups or transitive dependencies. When updating the pack, regenerate it with `python3 scripts/android-api.py <unpacked-sysroot> > crates/cargo-portable/src/audit/elf/android_symbols.rs`.
 
 ### Auditing musl, BSD, illumos, and Solaris binaries
 

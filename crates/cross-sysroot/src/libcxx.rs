@@ -211,10 +211,10 @@ fn build(
         ));
     }
 
-    eprintln!(
-        "cargo-portable: building libc++ for {target} ({} files, once)",
+    crate::reporter::status(format_args!(
+        "building libc++ for {target} ({} files, once)",
         jobs.len()
-    );
+    ));
     let queue = Mutex::new(jobs.iter());
     let errors = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism()

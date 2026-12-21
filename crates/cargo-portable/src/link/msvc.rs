@@ -14,7 +14,8 @@ pub fn msvc_static_crt(args: &[String]) -> bool {
     {
         return a.starts_with("static");
     }
-    std::env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"))
+    std::env::var(crate::env_vars::CARGO_CFG_TARGET_FEATURE)
+        .is_ok_and(|f| f.split(',').any(|f| f == "crt-static"))
 }
 
 /// The SDK's library directories, as `lld-link` options.

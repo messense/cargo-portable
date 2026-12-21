@@ -104,13 +104,13 @@ pub fn part(name: &str) -> Result<PathBuf> {
         .find(|p| p.0 == name)
         .with_context(|| format!("the header pack has no part `{name}`"))?
         .1;
-    if let Some(dir) = std::env::var_os("CARGO_PORTABLE_DATA").map(PathBuf::from) {
+    if let Some(dir) = std::env::var_os(crate::env_vars::CARGO_PORTABLE_DATA).map(PathBuf::from) {
         if dir.join("parts").join(name).is_file() {
             return Ok(dir);
         }
         return local_archive(&dir, name, pinned);
     }
-    let data_url = std::env::var("CARGO_PORTABLE_DATA_URL").ok();
+    let data_url = std::env::var(crate::env_vars::CARGO_PORTABLE_DATA_URL).ok();
     #[cfg(feature = "embedded-headers")]
     if let Some(data) = embedded(name)
         && data_url
@@ -127,7 +127,7 @@ pub fn part(name: &str) -> Result<PathBuf> {
             unpack(data, name, out)
         });
     }
-    let unverified = std::env::var("CARGO_PORTABLE_DATA_UNVERIFIED").ok();
+    let unverified = std::env::var(crate::env_vars::CARGO_PORTABLE_DATA_UNVERIFIED).ok();
     let plan = resolve_download_plan(data_url.as_deref(), unverified.as_deref(), name, pinned);
     cache::entry(&plan.cache_key, |out| {
         if download::offline() {

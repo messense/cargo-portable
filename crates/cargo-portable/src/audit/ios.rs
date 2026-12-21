@@ -1,10 +1,6 @@
-//! Rust archives need neither the Darwin linker wrappers nor a macOS sysroot.
-use std::ffi::OsString;
-use std::path::Path;
-use std::process::{Command, ExitCode};
+//! iOS staticlib deployment target and archive auditing.
 
 use anyhow::{Context, Result, bail, ensure};
-use cargo_portable::Toolchain;
 use cross_sysroot::target::MacosVersion as Version;
 use object::macho;
 use object::read::archive::ArchiveFile;
@@ -13,7 +9,7 @@ use object::read::macho::{LoadCommandVariant, MachHeader};
 pub const DEVICE: &str = "aarch64-apple-ios";
 pub const SIM: &str = "aarch64-apple-ios-sim";
 pub const SDK_HINT: &str = "native dependencies using Apple headers or xcrun and final links (binaries or cdylibs) need Xcode's matching iPhoneOS or iPhoneSimulator SDK; cargo-portable only builds Rust staticlib archives for iOS";
-const DEPLOYMENT: &str = "IPHONEOS_DEPLOYMENT_TARGET";
+pub const DEPLOYMENT_ENV: &str = "IPHONEOS_DEPLOYMENT_TARGET";
 
 pub fn matches_spec(spec: &str) -> bool {
     matches!(spec.split('.').next(), Some(DEVICE | SIM))
@@ -29,8 +25,8 @@ pub fn floor(triple: &str) -> Version {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Target {
-    triple: String,
-    version: Version,
+    pub triple: String,
+    pub version: Version,
 }
 
 impl std::fmt::Display for Target {
@@ -46,15 +42,17 @@ impl Target {
         let floor = floor(triple);
         let value = match parts.next() {
             Some(s) => s.to_owned(),
-            None => match std::env::var(DEPLOYMENT) {
+            None => match std::env::var(DEPLOYMENT_ENV) {
                 Ok(s) => s,
                 Err(std::env::VarError::NotPresent) => floor.to_string(),
-                Err(e) => return Err(e).context(DEPLOYMENT),
+                Err(e) => return Err(e).context(DEPLOYMENT_ENV),
             },
         };
-        let version = value.parse::<Version>().map_err(|_| anyhow::anyhow!(
-            "invalid iOS deployment target `{value}`; use major.minor[.patch] in the suffix or {DEPLOYMENT}"
-        ))?;
+        let version = value.parse::<Version>().map_err(|_| {
+            anyhow::anyhow!(
+                "invalid iOS deployment target `{value}`; use major.minor[.patch] in the suffix or {DEPLOYMENT_ENV}"
+            )
+        })?;
         ensure!(
             version >= floor,
             "{triple} requires iOS {floor} or later, requested {version}"
@@ -63,59 +61,6 @@ impl Target {
             triple: triple.into(),
             version,
         })
-    }
-
-    pub fn build(
-        &self,
-        options: super::BuildOptions,
-        args: &[OsString],
-        format: Option<&str>,
-    ) -> Result<ExitCode> {
-        let tc =
-            Toolchain::probe_compiler(super::cargo_config("build", args)?.rustc)?.into_toolchain();
-        tc.prepare_std(&self.triple)?;
-        let manifest = super::cargo_flag_value(args, "--manifest-path").map(Path::new);
-        let dir = options.target_dir.as_deref();
-        let (root, _) = super::cargo_dirs(&tc, None, manifest, false, dir, args)?;
-        let mut cmd = Command::new(super::cargo());
-        cmd.args(["build", "--target", &self.triple])
-            .env(DEPLOYMENT, self.version.to_string());
-        // Cargo does not fingerprint changes to IPHONEOS_DEPLOYMENT_TARGET.
-        let key = self.to_string();
-        let build_dir = if options.isolated {
-            let dir = root.join("isolated").join(key);
-            cmd.arg("--target-dir").arg(&dir);
-            dir
-        } else {
-            root.join(key)
-        };
-        super::capture_artifacts(&mut cmd, format, "iOS archive validation")?;
-        super::build_dir_args(&mut cmd, &build_dir, args)?;
-        let (status, artifacts) = super::run_with_artifacts(cmd, format.is_some())?;
-        if !status.success() {
-            eprintln!("cargo-portable: note: {SDK_HINT}");
-            return Ok(cargo_portable::child_exit_code(status.code()));
-        }
-        ensure!(artifacts.images.is_empty(), "{SDK_HINT}");
-        let mut found = false;
-        for path in artifacts
-            .files
-            .iter()
-            .filter(|p| p.extension().is_some_and(|e| e == "a"))
-        {
-            Archive::parse(&std::fs::read(path)?)
-                .and_then(|archive| archive.check(self, true))
-                .with_context(|| format!("invalid {} archive {}", self.triple, path.display()))?;
-            if options.audit {
-                eprintln!("{:>12} {}: {self}: ok", "Audited", path.display());
-            }
-            found = true;
-        }
-        ensure!(
-            found,
-            "no iOS static library produced; set [lib] crate-type = [\"staticlib\"] in Cargo.toml"
-        );
-        Ok(ExitCode::SUCCESS)
     }
 }
 
@@ -211,7 +156,8 @@ mod tests {
             macho::PLATFORM_IOSSIMULATOR,
             macho::PLATFORM_MACOS,
         ] {
-            let object: Vec<_> = [
+            let mut obj = Vec::new();
+            for word in [
                 macho::MH_MAGIC_64,
                 macho::CPU_TYPE_ARM64,
                 0,
@@ -223,25 +169,26 @@ mod tests {
                 macho::LC_BUILD_VERSION,
                 24,
                 platform,
-                0x0f0000,
+                (15 << 16),
                 0,
                 0,
-            ]
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect();
-            assert_eq!(
-                Archive::parse_object(&object)
-                    .and_then(|a| a.check(&device, true))
-                    .is_ok(),
-                platform == macho::PLATFORM_IOS
-            );
-            assert_eq!(
-                Archive::parse_object(&object)
-                    .and_then(|a| a.check(&simulator, true))
-                    .is_ok(),
-                platform == macho::PLATFORM_IOSSIMULATOR
-            );
+            ] {
+                obj.extend_from_slice(&word.to_le_bytes());
+            }
+            let parsed = Archive::parse_object(&obj);
+            match platform {
+                macho::PLATFORM_IOS => {
+                    let archive = parsed.unwrap();
+                    assert!(archive.check(&device, true).is_ok());
+                    assert!(archive.check(&simulator, false).is_err());
+                }
+                macho::PLATFORM_IOSSIMULATOR => {
+                    let archive = parsed.unwrap();
+                    assert!(archive.check(&simulator, true).is_ok());
+                    assert!(archive.check(&device, false).is_err());
+                }
+                _ => assert!(parsed.is_err()),
+            }
         }
     }
 }

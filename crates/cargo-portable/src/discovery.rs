@@ -8,7 +8,7 @@ use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
-use crate::ios;
+use cargo_portable::ios;
 
 mod project;
 pub use project::Project;
@@ -54,7 +54,7 @@ fn baseline(t: &Target) -> Option<String> {
 }
 
 pub fn list(json: bool) -> Result<ExitCode> {
-    let tc = super::configured_toolchain();
+    let tc = crate::commands::sysroot::configured_toolchain();
     if let Err(e) = &tc {
         eprintln!("Rust installation status unknown: {e:#}");
     }
@@ -327,8 +327,9 @@ pub fn doctor(targets: &[Target], json: bool, project: Option<&Project>) -> Resu
             "--native-prefix requires a single build target; check each architecture separately",
         );
     }
-    let rust = super::CargoConfig::current()
-        .and_then(|config| toolchain::Toolchain::probe_compiler(config.rustc));
+    let rust = crate::cargo_config::CargoConfig::current()
+        .and_then(|config| config.rustc())
+        .and_then(toolchain::Toolchain::probe_compiler);
     let tc = rust.as_ref().map(|probe| probe.toolchain());
     match tc {
         Ok(tc) => {
