@@ -5,7 +5,7 @@ use cross_sysroot::{Bsd, GlibcVersion, Libc};
 
 use super::{
     LinkEnv, Linker, compiler_builtins, defaults, filter_atomic, gnu_common, has_dynamic_linker,
-    is_compiler_builtins, is_relocatable, path, rename_lib, select_linker,
+    is_compiler_builtins, is_relocatable, path, rename_lib,
 };
 
 /// rustc passes Solaris ld's `-z ignore` and `-z record`, which are GNU
@@ -26,7 +26,7 @@ fn solaris_as_needed(user: &mut Vec<String>) {
     }
 }
 
-pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     let pie = args.iter().any(|a| a == "-pie" || a == "-static-pie");
     let mut user = Vec::new();
@@ -46,7 +46,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         Libc::Glibc(_) => {
             // rust-lld, unlike GNU ld, mold and wild, leaves .ctors and .dtors
             // out of .init_array and .fini_array, so its crtbeginS.o runs them.
-            let lld = matches!(select_linker(env.target, args).0, Linker::RustLld);
+            let lld = matches!(linker, Linker::RustLld);
             if let Some(sr) = env.sysroot {
                 if !shared {
                     if start {

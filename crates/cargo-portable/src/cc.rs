@@ -908,7 +908,8 @@ fn link<'a>(
         cxx,
         libstdcxx: config.libstdcxx.as_ref().map(|lib| lib.archive.as_path()),
     };
-    let mut lld_args = link::lld_args(&env, args)?;
+    let (linker, note) = link::select_linker(&config.target, args);
+    let mut lld_args = linker.args(&env, args)?;
     if let Some(name) = link::powerpc_profiler(&config.target, args)
         && rust_libdir.join(name).is_file()
     {
@@ -931,7 +932,7 @@ fn link<'a>(
             }
         }
         if !env.late_lib_dirs.is_empty() {
-            lld_args = link::lld_args(&env, args)?;
+            lld_args = linker.args(&env, args)?;
         }
     }
     // Keep this archive last and lazy. rustc passes -nodefaultlibs even for
@@ -942,7 +943,6 @@ fn link<'a>(
         lld_args.push(runtime.display().to_string());
     }
     let mingw = config.target.libc == Libc::Mingw;
-    let (linker, note) = link::select_linker(&config.target, args);
     if let Some(note) = note {
         eprintln!("cargo-portable: note: {note}");
     }
@@ -1556,7 +1556,7 @@ mod tests {
             cxx: false,
             libstdcxx: None,
         };
-        let lld = link::lld_args(&env, &link_in).unwrap();
+        let lld = link::Linker::RustLld.args(&env, &link_in).unwrap();
         assert!(!lld.iter().any(|a| a.starts_with("-flto")));
         assert!(lld.contains(&"-plugin-opt=O2".into()));
         assert!(lld.contains(&"-plugin-opt=mcpu=generic".into()));
@@ -1717,17 +1717,18 @@ mod tests {
             cxx: false,
             libstdcxx: None,
         };
-        let lld_args = link::lld_args(
-            &env,
-            &s(&[
-                "-flto=thin",
-                "-Wl,-plugin-opt=O2,-plugin-opt=mcpu=generic",
-                &obj.display().to_string(),
-                "-o",
-                &bin.display().to_string(),
-            ]),
-        )
-        .unwrap();
+        let lld_args = link::Linker::RustLld
+            .args(
+                &env,
+                &s(&[
+                    "-flto=thin",
+                    "-Wl,-plugin-opt=O2,-plugin-opt=mcpu=generic",
+                    &obj.display().to_string(),
+                    "-o",
+                    &bin.display().to_string(),
+                ]),
+            )
+            .unwrap();
         let link_out = cross_sysroot::toolchain::lld_command(&rust_lld)
             .args(&lld_args)
             .output()
