@@ -3976,6 +3976,52 @@ fn macos_default_frameworks_follow_the_deployment_target() {
 }
 
 #[test]
+fn macos_builtin_sdk_links_camera_constants_and_application_services_reexports() {
+    let dir = TempDir::new("macos-framework-imports");
+    // The hello fixture links CoreGraphics and CoreText directly, masking missing re-exports.
+    let src = dir.path().join("main.c");
+    fs::write(&src, "int main(void) { return 0; }\n").unwrap();
+    for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        let target = cross_sysroot::Target::parse(triple).unwrap();
+        if !target_installed(triple) || cross_sysroot::clang::find(&target).is_err() {
+            continue;
+        }
+        for (framework, symbols) in [
+            (
+                "AVFoundation",
+                &[
+                    "_AVCaptureExposureDurationCurrent",
+                    "_AVCaptureExposureTargetBiasCurrent",
+                    "_AVCaptureISOCurrent",
+                    "_AVMediaTypeMetadataObject",
+                ][..],
+            ),
+            (
+                "ApplicationServices",
+                &[
+                    "_CGMainDisplayID",
+                    "_CTGetCoreTextVersion",
+                    "_CGImageSourceGetTypeID",
+                ][..],
+            ),
+        ] {
+            let out = Command::new(cargo_portable_bin())
+                .args(["cc", "--target", triple, "-framework", framework])
+                .args(symbols.iter().map(|s| format!("-Wl,-u,{s}")))
+                .arg(&src)
+                .arg("-o")
+                .arg(dir.path().join("main"))
+                .env("CARGO_PORTABLE_CACHE_DIR", dir.path())
+                .env_remove("SDKROOT")
+                .env_remove("MACOSX_DEPLOYMENT_TARGET")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{triple} {framework}: {out:?}");
+        }
+    }
+}
+
+#[test]
 fn macos_intel_uniform_types_only_weak_loads_before_big_sur() {
     let triple = "x86_64-apple-darwin";
     if !target_installed(triple) {
