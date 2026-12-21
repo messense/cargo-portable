@@ -239,13 +239,14 @@ impl Target {
     /// Parse `<triple>[.<version>]`. Without a suffix, glibc targets use
     /// the oldest version Rust supports on that architecture.
     pub fn parse(spec: &str) -> Result<Self> {
-        let (triple, version) = match spec.split_once('.') {
-            Some((t, v)) => (t, Some(v)),
+        // The architecture itself can contain a dot, as in thumbv8m.main.
+        let arch = spec.split('-').next().unwrap();
+        let (triple, version) = match spec[arch.len()..].find('.') {
+            Some(i) => (&spec[..arch.len() + i], Some(&spec[arch.len() + i + 1..])),
             None => (spec, None),
         };
         let mut macos_version = None;
         let libc = if let Some(os) = Bsd::from_triple(triple) {
-            let arch = triple.split('-').next().unwrap();
             let (major, minor) = match version {
                 Some(v) => {
                     let (a, b) = v.split_once('.').unwrap_or((v, "0"));
@@ -269,7 +270,7 @@ impl Target {
             Libc::Glibc(v)
         } else if triple.ends_with("-apple-darwin") {
             macos_version = version.map(str::parse).transpose()?;
-            let floor = MacosVersion::floor(triple.split('-').next().unwrap());
+            let floor = MacosVersion::floor(arch);
             if macos_version.is_some_and(|v| v < floor) {
                 bail!("`{spec}`: {triple} requires macOS {floor} or newer");
             }
@@ -476,6 +477,22 @@ mod tests {
             assert_eq!(pinned.spec(), format!("{triple}.2.34"));
         }
         assert!(Target::parse("x86_64-unknown-linux-gnuubsan").is_err());
+    }
+
+    #[test]
+    fn dotted_architectures_are_not_version_suffixes() {
+        for spec in [
+            "thumbv8m.base-none-eabi",
+            "thumbv8m.main-none-eabi",
+            "thumbv8m.main-none-eabihf",
+            "thumbv8m.main-nuttx-eabi",
+        ] {
+            let err = Target::parse(spec).unwrap_err().to_string();
+            assert!(
+                err.starts_with(&format!("unsupported target `{spec}`")),
+                "{err}"
+            );
+        }
     }
 
     #[test]

@@ -25,6 +25,11 @@ The workspace has two crates:
 
 ## Wrapper model and environment scoping
 
+`Target::parse` looks for a version suffix after the architecture component.
+Dots in architectures such as `thumbv8m.main` belong to the triple. Explicit
+unsupported targets fail before wrapper setup. Without `--target`, Cargo
+commands pass through, even if Cargo selects a target from its configuration.
+
 For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<target>/<key>/`.
 The key hashes the wrapper config (including Clang's path and version) and
 the driver's version, path, size and modification time. This makes `cc-rs`

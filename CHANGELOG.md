@@ -15,6 +15,8 @@
   (`x86_64-apple-ios`, default iOS 10.0).
 - Support Rust's `x86_64-unknown-linux-gnuasan`, `x86_64-unknown-linux-gnumsan`
   and `x86_64-unknown-linux-gnutsan` targets with versioned glibc sysroots.
+- Report unsupported targets such as `thumbv8m.main-none-eabi` without
+  mistaking the dot in the architecture for a version suffix.
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 
