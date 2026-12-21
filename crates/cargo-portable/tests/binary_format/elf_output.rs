@@ -18,6 +18,25 @@ fn elf_interp(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<String> {
     None
 }
 
+#[test]
+fn fortanix_sgx_links_enclave_without_host_loader() {
+    let triple = "x86_64-fortanix-unknown-sgx";
+    if !target_installed(triple) {
+        return;
+    }
+    let dir = TempDir::new("sgx");
+    let data = fs::read(build_hello(
+        triple,
+        dir.path(),
+        &[("CARGO_NET_OFFLINE", "true")],
+    ))
+    .unwrap();
+    let elf = ElfFile64::parse(&*data).unwrap();
+    assert_eq!(elf.architecture(), Architecture::X86_64);
+    assert_eq!(elf_interp(&elf, &data), None);
+    assert!(elf.symbol_by_name("ENCLAVE_SIZE").is_some());
+}
+
 fn elf_gnu_build_id(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<Vec<u8>> {
     let endian = elf.endian();
     for ph in elf.elf_program_headers() {

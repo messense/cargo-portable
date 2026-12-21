@@ -660,6 +660,15 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
             rest.push(a);
         }
     }
+    if specs.iter().any(|s| s == super::FORTANIX_SGX) {
+        if !is_build || specs.len() != 1 || native_prefix.is_some() || build.audit || build.isolated
+        {
+            bail!(
+                "Fortanix SGX supports only single-target Rust `build` without --native-prefix, --audit or --isolated"
+            );
+        }
+        return Ok(CliAction::SgxBuild { rest });
+    }
     let wasm = |s: &String| crate::commands::wasm::TARGETS.contains(&s.as_str());
     if specs.iter().any(wasm) {
         if !specs.iter().all(wasm) {

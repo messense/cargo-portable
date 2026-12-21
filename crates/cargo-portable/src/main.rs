@@ -72,7 +72,9 @@ fn real_main() -> Result<ExitCode> {
         CliAction::FreestandingWasm {
             subcommand, rest, ..
         } => CargoConfig::load(subcommand, rest)?,
-        CliAction::IosBuild { rest, .. } => CargoConfig::load("build", rest)?,
+        CliAction::IosBuild { rest, .. } | CliAction::SgxBuild { rest } => {
+            CargoConfig::load("build", rest)?
+        }
         _ if native && offline_flag.is_none() => CargoConfig::current()?,
         _ => CargoConfig::default(),
     };
@@ -224,6 +226,7 @@ fn real_main() -> Result<ExitCode> {
             build,
             rest,
         } => commands::wasm::run(&subcommand, targets, build, &rest, &config),
+        CliAction::SgxBuild { rest } => commands::cargo::build_sgx(&rest, &config),
         CliAction::IosBuild {
             target,
             build,

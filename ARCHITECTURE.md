@@ -477,6 +477,14 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
   Visual Studio, and CMake's Windows-clang support needs the toolchain file's
   `CMAKE_RC_COMPILER` and `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`.
 
+### Fortanix SGX
+
+`cargo portable build --target x86_64-fortanix-unknown-sgx` prepares the
+selected compiler's standard library and leaves linking to rustc's `rust-lld`.
+This CLI-only route bypasses `Setup`: the Rust target supplies the enclave
+runtime and linker options, and there is no C sysroot or driver mapping.
+The build stops at the ELF file, before SGXS conversion and signing.
+
 ### Freestanding WebAssembly
 
 The CLI routes `wasm32-unknown-unknown` and `wasm32v1-none` to

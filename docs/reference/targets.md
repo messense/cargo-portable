@@ -1,6 +1,6 @@
 # Supported targets
 
-Run `cargo portable targets` to list every supported Rust-to-clang mapping and check which Rust standard libraries are installed for your active toolchain.
+Run `cargo portable targets` to list supported targets and check which Rust standard libraries are installed for your active toolchain. A dash in the Clang column means there is no C/C++ wrapper.
 
 ## Target matrix
 
@@ -35,6 +35,7 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 | `{x86_64,aarch64,riscv64gc}-unknown-openbsd[.<release>]` | OpenBSD 8.0 | [Source-built std](#targets-without-prebuilt-std). Supports OpenBSD 7.8 or later, but the current standard library needs 8.0. |
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the libraries of the illumos sysroot Rust's own illumos builds use. C only: libc++ does not support illumos. |
 | `x86_64-pc-solaris` | Solaris 11.4 | Links against the same illumos libraries and headers, which Solaris 11.4 runs binaries for. C functions illumos added after the fork link but may be missing at run time. C only. `sparcv9-sun-solaris` is not supported. |
+| `x86_64-fortanix-unknown-sgx` | Fortanix SGX | Rust `build` only, one target at a time, without `--audit`, `--isolated` or `--native-prefix`. Convert the resulting ELF with `ftxsgx-elf2sgxs` before [running an enclave](https://doc.rust-lang.org/rustc/platform-support/x86_64-fortanix-unknown-sgx.html). |
 | `wasm32-unknown-unknown`, `wasm32v1-none` | [Freestanding WebAssembly](#freestanding-webassembly) | Rust only. `wasm32v1-none` requires `#![no_std]`. |
 | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, `wasm32-wasip1-threads` | WASI | WASIp2 and WASIp3 commands are components. C++ uses `-fno-exceptions` and enables POSIX threads only for `wasip1-threads`. For WASIp3 C/C++ dependencies, use a compiler with cooperative threading support, such as Clang 23. Older Apple Clang lacks the `wasm32` target; use Homebrew LLVM or `zig` on macOS. |
 
