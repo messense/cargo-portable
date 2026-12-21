@@ -477,7 +477,19 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
   Visual Studio, and CMake's Windows-clang support needs the toolchain file's
   `CMAKE_RC_COMPILER` and `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`.
 
-### Fortanix SGX
+### Local SDKs and Fortanix SGX
+
+[`commands/sdk.rs`](crates/cargo-portable/src/commands/sdk.rs) handles single-target
+Rust builds before native target expansion. It checks local SDK files before
+preparing Rust std. Cargo gets the SDK flags and the user's effective rustflags
+as encoded arguments, so paths with spaces survive and host build scripts and
+proc macros keep their own toolchain. No SDK is downloaded or cached.
+
+- OpenHarmony uses the NDK's Clang and sysroot with the target's ABI flags.
+- Fuchsia uses rust-lld with the SDK's architecture-specific library directories.
+- Redox uses rust-lld with relibc, startup objects and the GCC runtime from
+  the extracted target toolchain, without executing its GCC driver.
+- Emscripten uses the activated SDK's `emcc` to produce JavaScript and Wasm.
 
 `cargo portable build --target x86_64-fortanix-unknown-sgx` prepares the
 selected compiler's standard library and leaves linking to rustc's `rust-lld`.

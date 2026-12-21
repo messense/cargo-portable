@@ -660,15 +660,6 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
             rest.push(a);
         }
     }
-    if specs.iter().any(|s| s == super::FORTANIX_SGX) {
-        if !is_build || specs.len() != 1 || native_prefix.is_some() || build.audit || build.isolated
-        {
-            bail!(
-                "Fortanix SGX supports only single-target Rust `build` without --native-prefix, --audit or --isolated"
-            );
-        }
-        return Ok(CliAction::SgxBuild { rest });
-    }
     let wasm = |s: &String| crate::commands::wasm::TARGETS.contains(&s.as_str());
     if specs.iter().any(wasm) {
         if !specs.iter().all(wasm) {
@@ -685,6 +676,16 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
             build,
             rest,
         });
+    }
+    if let Some(target) = specs.iter().find_map(|s| crate::commands::sdk::find(s)) {
+        if !is_build || specs.len() != 1 || native_prefix.is_some() || build.audit || build.isolated
+        {
+            bail!(
+                "{} supports only single-target Rust `build` without --native-prefix, --audit or --isolated",
+                target.triple
+            );
+        }
+        return Ok(CliAction::SdkBuild { target, rest });
     }
     if let Some(spec) = specs.iter().find(|s| ios::matches_spec(s)) {
         if specs.len() != 1 {

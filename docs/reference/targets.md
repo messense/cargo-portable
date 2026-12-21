@@ -36,8 +36,32 @@ Run `cargo portable targets` to list supported targets and check which Rust stan
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the libraries of the illumos sysroot Rust's own illumos builds use. C only: libc++ does not support illumos. |
 | `x86_64-pc-solaris` | Solaris 11.4 | Links against the same illumos libraries and headers, which Solaris 11.4 runs binaries for. C functions illumos added after the fork link but may be missing at run time. C only. `sparcv9-sun-solaris` is not supported. |
 | `x86_64-fortanix-unknown-sgx` | Fortanix SGX | Rust `build` only, one target at a time, without `--audit`, `--isolated` or `--native-prefix`. Convert the resulting ELF with `ftxsgx-elf2sgxs` before [running an enclave](https://doc.rust-lang.org/rustc/platform-support/x86_64-fortanix-unknown-sgx.html). |
+| `{aarch64,armv7,x86_64}-unknown-linux-ohos` | OpenHarmony | [Local SDK](#local-sdk-builds), `OHOS_NDK_HOME` |
+| `{aarch64,x86_64}-unknown-fuchsia` | Fuchsia | [Local SDK](#local-sdk-builds), `FUCHSIA_SDK` |
+| `x86_64-unknown-redox` | Redox | [Local toolchain](#local-sdk-builds), `REDOX_TOOLCHAIN` |
+| `wasm32-unknown-emscripten` | Emscripten | [Local SDK](#local-sdk-builds), `emcc` on `PATH` |
 | `wasm32-unknown-unknown`, `wasm32v1-none` | [Freestanding WebAssembly](#freestanding-webassembly) | Rust only. `wasm32v1-none` requires `#![no_std]`. |
 | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, `wasm32-wasip1-threads` | WASI | WASIp2 and WASIp3 commands are components. C++ uses `-fno-exceptions` and enables POSIX threads only for `wasip1-threads`. For WASIp3 C/C++ dependencies, use a compiler with cooperative threading support, such as Clang 23. Older Apple Clang lacks the `wasm32` target; use Homebrew LLVM or `zig` on macOS. |
+
+## Local SDK builds
+
+These seven targets support Rust `build` one target at a time. Cargo-portable prepares Rust's standard library but does not download an SDK, configure C/C++ dependencies, package apps or run them. `--native-prefix`, `--audit` and `--isolated` do not apply. The `installed` status in `targets` covers Rust, not the SDK.
+
+Use the command for your installed SDK:
+
+```sh
+OHOS_NDK_HOME=/path/to/ohos-sdk/linux/native cargo portable build --target aarch64-unknown-linux-ohos
+FUCHSIA_SDK=/path/to/fuchsia-sdk cargo portable build --target x86_64-unknown-fuchsia
+REDOX_TOOLCHAIN=/path/to/gcc-install cargo portable build --target x86_64-unknown-redox
+
+# After activating emsdk and sourcing emsdk_env.sh:
+cargo portable build --target wasm32-unknown-emscripten
+```
+
+- [OpenHarmony](https://doc.rust-lang.org/rustc/platform-support/openharmony.html): point to the native directory containing `llvm/bin/clang` and `sysroot`. Tested with API 12 (5.0.0.71).
+- [Fuchsia](https://doc.rust-lang.org/rustc/platform-support/fuchsia.html): use the SDK root containing `arch/arm64` or `arch/x64`. The linker needs `lib/libfdio.so` and `sysroot/lib/{Scrt1.o,libc.so,libzircon.so}` under that architecture. Tested with SDK 20.20240412.3.1.
+- [Redox](https://static.redox-os.org/toolchain/x86_64-unknown-redox/): extract `gcc-install.tar.gz` and point to the directory containing `x86_64-unknown-redox/lib` and `lib/gcc/x86_64-unknown-redox/<version>`. Keep one GCC runtime version in this directory. Rust's linker uses the target files without running GCC.
+- [Emscripten](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-emscripten.html): activate a version compatible with your Rust standard library. Tested with emcc 3.1.68. Keep the `.js` and `.wasm` files together.
 
 ## Freestanding WebAssembly
 

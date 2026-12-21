@@ -13,6 +13,9 @@ pub const CARGO_BUILD_RUSTC: &str = "CARGO_BUILD_RUSTC";
 pub const CARGO_CFG_TARGET_FEATURE: &str = "CARGO_CFG_TARGET_FEATURE";
 pub const LIBCLANG_PATH: &str = "LIBCLANG_PATH";
 pub const IPHONEOS_DEPLOYMENT_TARGET: &str = "IPHONEOS_DEPLOYMENT_TARGET";
+pub const FUCHSIA_SDK: &str = "FUCHSIA_SDK";
+pub const OHOS_NDK_HOME: &str = "OHOS_NDK_HOME";
+pub const REDOX_TOOLCHAIN: &str = "REDOX_TOOLCHAIN";
 
 pub fn is_verbose() -> bool {
     std::env::var_os(CARGO_PORTABLE_VERBOSE).is_some_and(|v| !v.is_empty())

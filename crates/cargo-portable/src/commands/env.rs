@@ -104,7 +104,7 @@ fn profiler_env(
     let mut global = cargo_config::global_flags("RUSTFLAGS");
     let mut extended = false;
     for t in targets {
-        let prefix = target_prefix(t);
+        let prefix = target_prefix(&t.triple);
         let key = format!("{prefix}_RUSTFLAGS");
         let cfgs = config.matching_cfgs(&tc.rustc, &t.triple, &["rustflags"])?;
         let flags = config.user_flags(&t.triple, &cfgs, &prefix, "rustflags");

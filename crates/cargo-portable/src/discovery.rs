@@ -8,8 +8,7 @@ use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
-use crate::cli::FORTANIX_SGX;
-use crate::commands::wasm;
+use crate::commands::{sdk, wasm};
 use cargo_portable::ios;
 
 mod project;
@@ -71,7 +70,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
         .chain([UNIVERSAL2])
         .chain(ios::TRIPLES)
         .chain(wasm::TARGETS)
-        .chain([FORTANIX_SGX])
+        .chain(sdk::TARGETS.map(|t| t.triple))
     {
         // Show a usable example for targets without a default API.
         let android_spec;
@@ -81,7 +80,8 @@ pub fn list(json: bool) -> Result<ExitCode> {
         } else {
             spec
         };
-        let mappings: Vec<_> = if wasm::TARGETS.contains(&spec) || spec == FORTANIX_SGX {
+        let sdk = sdk::find(spec);
+        let mappings: Vec<_> = if wasm::TARGETS.contains(&spec) || sdk.is_some() {
             vec![(spec.to_owned(), None, None)]
         } else if ios::matches_spec(spec) {
             let version = ios::floor(spec);
@@ -139,8 +139,8 @@ pub fn list(json: bool) -> Result<ExitCode> {
                     print!(" (Rust: {rust})");
                 } else if ios::matches_spec(spec) {
                     print!(" (Rust staticlib only)");
-                } else if spec == FORTANIX_SGX {
-                    print!(" (build only, enclave ELF)");
+                } else if let Some(target) = sdk {
+                    print!(" (build only, {})", target.requirement());
                 }
                 println!();
             }

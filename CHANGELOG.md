@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Build Rust enclave ELF files for `x86_64-fortanix-unknown-sgx` with rustup alone.
+- Build Rust programs for OpenHarmony, Fuchsia, Redox and Emscripten with local SDKs.
 - Recognize `wasm32-wasip3` in `targets` and `doctor` and link commands as
   WebAssembly components. Native dependencies need a compiler with WASIp3
   cooperative threading support, such as Clang 23.

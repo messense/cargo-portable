@@ -211,19 +211,6 @@ fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> 
     Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
 }
 
-// rustc supplies the enclave runtime and invokes rust-lld directly.
-pub(crate) fn build_sgx(rest: &[OsString], config: &CargoConfig) -> Result<ExitCode> {
-    let triple = crate::cli::FORTANIX_SGX;
-    let tc = Toolchain::probe_compiler(config.rustc()?)?.into_toolchain();
-    tc.prepare_std(triple)?;
-    let status = Command::new(cargo())
-        .args(["build", "--target", triple])
-        .args(rest)
-        .status()
-        .context("failed to run cargo")?;
-    Ok(cargo_portable::child_exit_code(status.code()))
-}
-
 pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     let CargoArgs {
         build,
@@ -425,10 +412,10 @@ pub(crate) fn external_words(rest: &[OsString]) -> usize {
         .count()
 }
 
-pub(crate) fn target_prefix(t: &Target) -> String {
+pub(crate) fn target_prefix(triple: &str) -> String {
     format!(
         "CARGO_TARGET_{}",
-        t.triple.to_uppercase().replace(['-', '.'], "_")
+        triple.to_uppercase().replace(['-', '.'], "_")
     )
 }
 
@@ -445,7 +432,7 @@ fn multi_target_sysroot(
     }
     let mut dirs = Vec::new();
     for t in targets {
-        let key = format!("{}_RUSTFLAGS", target_prefix(t));
+        let key = format!("{}_RUSTFLAGS", target_prefix(&t.triple));
         let root = env
             .iter()
             .find(|(k, _)| *k == key)
@@ -538,7 +525,7 @@ fn linker_in_rustflags(
         let mut runtimes = Vec::new();
         if let Some(flags) = &global_rust {
             for t in targets {
-                let key = format!("{}_RUSTFLAGS", target_prefix(t));
+                let key = format!("{}_RUSTFLAGS", target_prefix(&t.triple));
                 let sysroot = env.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
                 runtimes.extend(profiler_flag(tc, t, sysroot, forwarded, &flags.flags)?);
             }
@@ -568,7 +555,7 @@ fn linker_in_rustflags(
         }
     }
     for t in targets {
-        let prefix = target_prefix(t);
+        let prefix = target_prefix(&t.triple);
         let key = format!("{prefix}_LINKER");
         let target_key = format!("{prefix}_RUSTFLAGS");
         let sysroot = env
