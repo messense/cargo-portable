@@ -290,7 +290,10 @@ on this port bind lazily because NetBSD's RISC-V ld.elf_so fails when it
 eagerly binds a PLT slot to an undefined weak function.
 
 OpenBSD has no rustup standard library, so it uses the source-built std of
-tier-three Linux targets. Zig's lists end at OpenBSD 7.9, and the standard
+tier-three Linux targets. On i686, `_start` reads argc, argv and envp from
+the original stack and passes ld.so's cleanup function from `%edx` as the
+fourth argument to `___start` on a 16-byte aligned stack.
+Zig's lists end at OpenBSD 7.9, and the standard
 library calls `getexecpath` from 8.0, which `bsd/openbsd.rs` adds along with
 8.0's other libc changes. Rust's unwinder links the system `libc++abi.so`,
 which gets a stub with LLVM libunwind's `_Unwind_*` functions, and

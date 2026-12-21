@@ -89,7 +89,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | [macOS](docs/guides/macos.md) | `x86_64`, `aarch64`, and `universal2` with built-in framework stubs or a full SDK |
 | Windows | `gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md) |
 | FreeBSD and NetBSD | FreeBSD 14+ and NetBSD 10.1+ with optional release pinning |
-| OpenBSD | OpenBSD 8.0+ on `x86_64`, `aarch64`, and `riscv64gc`, with std built from source on nightly |
+| OpenBSD | OpenBSD 8.0+ on `x86_64`, `i686`, `aarch64`, and `riscv64gc`, with std built from source on nightly |
 | illumos and Solaris | `x86_64` Rust and C targets (no C++) |
 | Fortanix SGX | `x86_64-fortanix-unknown-sgx` (Rust `build` only, produces an enclave ELF) |
 | [Local SDKs](docs/reference/targets.md#local-sdk-builds) | OpenHarmony, Fuchsia, Redox and Emscripten (Rust `build` only) |

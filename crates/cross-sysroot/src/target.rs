@@ -225,6 +225,7 @@ impl Target {
                 "i686-unknown-netbsd",
                 "riscv64gc-unknown-netbsd",
                 "x86_64-unknown-openbsd",
+                "i686-unknown-openbsd",
                 "aarch64-unknown-openbsd",
                 "riscv64gc-unknown-openbsd",
                 "x86_64-unknown-illumos",

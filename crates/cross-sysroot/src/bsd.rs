@@ -881,6 +881,30 @@ _start:
 .size _start, . - _start
 "#
         }
+        // OpenBSD lib/csu/i386/md_init.h: save the initial stack before
+        // alignment and pass ld.so's cleanup from %edx as argument four.
+        (Bsd::OpenBsd, "i686") => {
+            r#"
+.att_syntax prefix
+.text
+.align 4
+.globl _start
+.type _start, @function
+_start:
+    movl %esp, %ecx
+    andl $-16, %esp
+    pushl %edx
+    movl (%ecx), %eax
+    leal 8(%ecx,%eax,4), %edx
+    pushl %edx
+    addl $4, %ecx
+    pushl %ecx
+    pushl %eax
+    xorl %ebp, %ebp
+    calll ___start
+.size _start, . - _start
+"#
+        }
         // OpenBSD lib/csu/amd64/md_init.h: ld.so passes the cleanup
         // function in %rdx.
         (Bsd::OpenBsd, "x86_64") => {

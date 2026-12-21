@@ -19,6 +19,7 @@
   and `x86_64-unknown-linux-gnutsan` targets with versioned glibc sysroots.
 - Report unsupported targets such as `thumbv8m.main-none-eabi` without
   mistaking the dot in the architecture for a version suffix.
+- Support `i686-unknown-openbsd` with nightly Rust and `rust-src`.
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 

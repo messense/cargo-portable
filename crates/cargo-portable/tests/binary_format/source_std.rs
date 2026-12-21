@@ -1,5 +1,5 @@
 use super::*;
-use object::read::elf::{ElfFile64, ProgramHeader as _};
+use object::read::elf::{FileHeader, ProgramHeader as _};
 use object::{LittleEndian, elf};
 
 #[test]
@@ -113,10 +113,22 @@ fn linux_source_std_abis() {
 #[ignore = "requires nightly with rust-src"]
 fn openbsd_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};
-    const PT_OPENBSD_NOBTCFI: u32 = 0x65a3_dbe8;
+    fn check_headers<H: FileHeader<Endian = LittleEndian>>(bytes: &[u8]) {
+        const PT_OPENBSD_NOBTCFI: u32 = 0x65a3_dbe8;
+        let header = H::parse(bytes).unwrap();
+        assert_eq!(header.e_ident().os_abi, elf::ELFOSABI_OPENBSD);
+        assert!(
+            header
+                .program_headers(LittleEndian, bytes)
+                .unwrap()
+                .iter()
+                .any(|ph| ph.p_type(LittleEndian) == PT_OPENBSD_NOBTCFI)
+        );
+    }
     let dir = TempDir::new("openbsd");
     for triple in [
         "x86_64-unknown-openbsd",
+        "i686-unknown-openbsd",
         "aarch64-unknown-openbsd",
         "riscv64gc-unknown-openbsd",
     ] {
@@ -125,14 +137,11 @@ fn openbsd_source_std_elf() {
         audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
         assert_eq!(audit.interpreter.as_deref(), Some("/usr/libexec/ld.so"));
         assert!(audit.needed.iter().any(|n| n == "libc++abi.so"), "{triple}");
-        let elf = ElfFile64::<LittleEndian>::parse(&*bytes).unwrap();
-        assert_eq!(elf.elf_header().e_ident.os_abi, elf::ELFOSABI_OPENBSD);
-        assert!(
-            elf.elf_program_headers()
-                .iter()
-                .any(|ph| ph.p_type(LittleEndian) == PT_OPENBSD_NOBTCFI),
-            "{triple}"
-        );
+        if triple == "i686-unknown-openbsd" {
+            check_headers::<elf::FileHeader32<LittleEndian>>(&bytes);
+        } else {
+            check_headers::<elf::FileHeader64<LittleEndian>>(&bytes);
+        }
     }
 }
 
