@@ -8,16 +8,18 @@ use object::read::macho::{LoadCommandVariant, MachHeader};
 
 pub const DEVICE: &str = "aarch64-apple-ios";
 pub const SIM: &str = "aarch64-apple-ios-sim";
+pub const X86_SIM: &str = "x86_64-apple-ios";
+pub const TRIPLES: [&str; 3] = [DEVICE, SIM, X86_SIM];
 pub const SDK_HINT: &str = "native dependencies using Apple headers or xcrun and final links (binaries or cdylibs) need Xcode's matching iPhoneOS or iPhoneSimulator SDK; cargo-portable only builds Rust staticlib archives for iOS";
 pub const DEPLOYMENT_ENV: &str = crate::env_vars::IPHONEOS_DEPLOYMENT_TARGET;
 
 pub fn matches_spec(spec: &str) -> bool {
-    matches!(spec.split('.').next(), Some(DEVICE | SIM))
+    TRIPLES.contains(&spec.split('.').next().unwrap())
 }
 
 pub fn floor(triple: &str) -> Version {
     match triple {
-        DEVICE => Version(10, 0, 0),
+        DEVICE | X86_SIM => Version(10, 0, 0),
         SIM => Version(14, 0, 0),
         _ => unreachable!("checked by matches_spec"),
     }
@@ -79,7 +81,9 @@ impl Archive {
             if let Some(current) = &mut archive {
                 ensure!(
                     current.triple == object.triple,
-                    "mixed iOS device and simulator objects"
+                    "mixed iOS objects: {} and {}",
+                    current.triple,
+                    object.triple
                 );
                 // Prebuilt std objects can have an older minimum than the crate itself.
                 current.min_ios = current.min_ios.max(object.min_ios);
@@ -110,29 +114,38 @@ impl Archive {
     fn parse_object(bytes: &[u8]) -> Result<Self> {
         let header = macho::MachHeader64::<object::LittleEndian>::parse(bytes, 0)?;
         let endian = header.endian()?;
+        let cpu = header.cputype(endian);
         ensure!(
-            header.cputype(endian) == macho::CPU_TYPE_ARM64
-                && header.filetype(endian) == macho::MH_OBJECT,
-            "expected ARM64 Mach-O object"
+            header.filetype(endian) == macho::MH_OBJECT,
+            "expected Mach-O object"
         );
         let mut commands = header.load_commands(endian, bytes, 0)?;
         while let Some(cmd) = commands.next()? {
-            let (platform, v) = match cmd.variant()? {
+            let (triple, v) = match cmd.variant()? {
                 LoadCommandVariant::BuildVersion(b) => {
-                    (b.platform.get(endian), b.minos.get(endian))
+                    let triple = match (cpu, b.platform.get(endian)) {
+                        (macho::CPU_TYPE_ARM64, macho::PLATFORM_IOS) => DEVICE,
+                        (macho::CPU_TYPE_ARM64, macho::PLATFORM_IOSSIMULATOR) => SIM,
+                        (macho::CPU_TYPE_X86_64, macho::PLATFORM_IOSSIMULATOR) => X86_SIM,
+                        (_, platform) => {
+                            bail!("unsupported iOS Mach-O CPU {cpu:#x} and platform {platform}")
+                        }
+                    };
+                    (triple, b.minos.get(endian))
                 }
-                // ARM64 predates the simulator on older iOS deployment targets.
+                // Older objects (including prebuilt std) have no platform ID.
+                // The simulator was Intel-only when this command was used.
                 LoadCommandVariant::VersionMin(v)
                     if v.cmd.get(endian) == macho::LC_VERSION_MIN_IPHONEOS =>
                 {
-                    (macho::PLATFORM_IOS, v.version.get(endian))
+                    let triple = match cpu {
+                        macho::CPU_TYPE_ARM64 => DEVICE,
+                        macho::CPU_TYPE_X86_64 => X86_SIM,
+                        _ => bail!("unsupported iOS Mach-O CPU {cpu:#x}"),
+                    };
+                    (triple, v.version.get(endian))
                 }
                 _ => continue,
-            };
-            let triple = match platform {
-                macho::PLATFORM_IOS => DEVICE,
-                macho::PLATFORM_IOSSIMULATOR => SIM,
-                _ => bail!("expected iOS device or simulator, found Mach-O platform {platform}"),
             };
             return Ok(Self {
                 triple,
@@ -148,18 +161,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arm64_alone_does_not_identify_the_platform() {
-        let device = Target::parse("aarch64-apple-ios.15.0").unwrap();
-        let simulator = Target::parse("aarch64-apple-ios-sim.15.0").unwrap();
-        for platform in [
-            macho::PLATFORM_IOS,
-            macho::PLATFORM_IOSSIMULATOR,
-            macho::PLATFORM_MACOS,
+    fn build_version_requires_a_supported_cpu_and_platform_pair() {
+        use macho::{CPU_TYPE_ARM64 as ARM, CPU_TYPE_X86_64 as INTEL};
+        for (cpu, platform, expected) in [
+            (ARM, macho::PLATFORM_IOS, Some(DEVICE)),
+            (ARM, macho::PLATFORM_IOSSIMULATOR, Some(SIM)),
+            (ARM, macho::PLATFORM_MACOS, None),
+            (INTEL, macho::PLATFORM_IOSSIMULATOR, Some(X86_SIM)),
+            (INTEL, macho::PLATFORM_IOS, None),
+            (INTEL, macho::PLATFORM_MACOS, None),
+            (INTEL, macho::PLATFORM_MACCATALYST, None),
         ] {
             let mut obj = Vec::new();
             for word in [
                 macho::MH_MAGIC_64,
-                macho::CPU_TYPE_ARM64,
+                cpu,
                 0,
                 macho::MH_OBJECT,
                 1,
@@ -175,20 +191,7 @@ mod tests {
             ] {
                 obj.extend_from_slice(&word.to_le_bytes());
             }
-            let parsed = Archive::parse_object(&obj);
-            match platform {
-                macho::PLATFORM_IOS => {
-                    let archive = parsed.unwrap();
-                    assert!(archive.check(&device, true).is_ok());
-                    assert!(archive.check(&simulator, false).is_err());
-                }
-                macho::PLATFORM_IOSSIMULATOR => {
-                    let archive = parsed.unwrap();
-                    assert!(archive.check(&simulator, true).is_ok());
-                    assert!(archive.check(&device, false).is_err());
-                }
-                _ => assert!(parsed.is_err()),
-            }
+            assert_eq!(Archive::parse_object(&obj).ok().map(|a| a.triple), expected);
         }
     }
 }

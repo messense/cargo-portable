@@ -116,9 +116,10 @@ Inspect a Rust static library without Xcode, or check it against the deployment 
 cargo portable audit libprobe.a
 cargo portable audit --target aarch64-apple-ios.15.0 libprobe.a
 cargo portable audit --target aarch64-apple-ios-sim.15.0 simulator/libprobe.a
+cargo portable audit --target x86_64-apple-ios.15.0 intel-simulator/libprobe.a
 ```
 
-Every member must be an ARM64 Mach-O object for the same platform. Device and simulator objects are not interchangeable. The highest minimum iOS version among the objects determines the archive's minimum. For example, an archive requiring iOS 14 passes a check for iOS 15, but one requiring iOS 15.1 fails. Without a version suffix, `--target` uses `IPHONEOS_DEPLOYMENT_TARGET` or the [default for the platform](../reference/targets.md#ios-static-libraries).
+Every Mach-O member must match the same architecture and platform: ARM64 device, ARM64 simulator, or x86-64 simulator. The highest minimum iOS version among the objects determines the archive's minimum. For example, an archive requiring iOS 14 passes a check for iOS 15, but one requiring iOS 15.1 fails. Without a version suffix, `--target` uses `IPHONEOS_DEPLOYMENT_TARGET` or the [default for the platform](../reference/targets.md#ios-static-libraries).
 
 ## Auditing Mach-O binaries
 
@@ -181,7 +182,7 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 
 ### iOS archive fields
 
-`format` is `"ios-archive"`, `arch` is `"aarch64"`, and `platform` is the detected device or simulator triple. `min_ios` is the archive's minimum iOS version. `target` is the requested triple with its resolved deployment version, or `null` when omitted.
+`format` is `"ios-archive"`, `arch` is `"aarch64"` or `"x86_64"`, and `platform` is the detected device or simulator triple. `min_ios` is the archive's minimum iOS version. `target` is the requested triple with its resolved deployment version, or `null` when omitted.
 
 ### Mach-O fields
 

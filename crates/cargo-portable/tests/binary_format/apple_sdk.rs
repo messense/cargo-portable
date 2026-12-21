@@ -269,6 +269,7 @@ fn missing_macos_framework_suggests_sdkroot() {
 fn ios_rejects_invalid_deployment_and_combined_platforms() {
     for (spec, extra, expected) in [
         ("aarch64-apple-ios.9.3", "--lib", "requires iOS 10.0"),
+        ("x86_64-apple-ios.9.3", "--lib", "requires iOS 10.0"),
         ("aarch64-apple-ios-sim.13.9", "--lib", "requires iOS 14.0"),
         ("aarch64-apple-ios.15.256", "--lib", "invalid iOS"),
         ("aarch64-apple-ios", "--lib", "IPHONEOS_DEPLOYMENT_TARGET"),
@@ -318,11 +319,19 @@ pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
 "#,
     )
     .unwrap();
-    for (triple, platform) in [("aarch64-apple-ios", 2), ("aarch64-apple-ios-sim", 7)] {
+    let mut simulators = Vec::new();
+    for (triple, platform, arch) in [
+        ("aarch64-apple-ios", 2, Architecture::Aarch64),
+        ("aarch64-apple-ios-sim", 7, Architecture::Aarch64),
+        ("x86_64-apple-ios", 7, Architecture::X86_64),
+    ] {
         if !target_installed(triple) {
             continue;
         }
-        for (suffix, expected) in [(".15.0", 0x0f0000), ("", 0x100301)] {
+        for (suffix, expected) in [(".10.0", 0x0a0000), (".15.0", 0x0f0000), ("", 0x100301)] {
+            if suffix == ".10.0" && arch != Architecture::X86_64 {
+                continue;
+            }
             let out = Command::new(cargo_portable_bin())
                 .current_dir(dir.path())
                 .args([
@@ -347,24 +356,62 @@ pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
             for member in archive.members() {
                 let data = member.unwrap().data(&bytes[..]).unwrap();
                 let file = MachOFile64::<LittleEndian>::parse(data).unwrap();
-                assert_eq!(file.architecture(), Architecture::Aarch64);
+                assert_eq!(file.architecture(), arch);
                 let mut commands = file.macho_load_commands().unwrap();
                 while let Some(cmd) = commands.next().unwrap() {
-                    if let LoadCommandVariant::BuildVersion(v) = cmd.variant().unwrap() {
-                        assert_eq!(v.platform.get(LittleEndian), platform);
-                        latest = latest.max(v.minos.get(LittleEndian));
-                    }
+                    let version = match cmd.variant().unwrap() {
+                        LoadCommandVariant::BuildVersion(v) => {
+                            assert_eq!(v.platform.get(LittleEndian), platform);
+                            v.minos.get(LittleEndian)
+                        }
+                        LoadCommandVariant::VersionMin(v) => {
+                            assert_eq!(cmd.cmd(), macho::LC_VERSION_MIN_IPHONEOS);
+                            v.version.get(LittleEndian)
+                        }
+                        _ => continue,
+                    };
+                    latest = latest.max(version);
                 }
             }
             assert_eq!(latest, expected);
             let (ok, text, stderr) = audit(&format!("{triple}.16.3.0"), &path);
-            assert_eq!(ok, suffix == ".15.0", "{text}{stderr}");
+            assert_eq!(ok, !suffix.is_empty(), "{text}{stderr}");
             if ok {
-                assert!(text.contains("min iOS:      15.0"), "{text}");
+                assert!(
+                    text.contains(&format!("min iOS:      {}", &suffix[1..])),
+                    "{text}"
+                );
             } else {
                 assert!(stderr.contains("archive requires iOS 16.3.1"), "{stderr}");
+                if platform == 7 {
+                    let member = archive.members().next().unwrap().unwrap();
+                    simulators.push((
+                        format!("{triple}.o"),
+                        member.data(&bytes[..]).unwrap().to_vec(),
+                    ));
+                }
+                if arch == Architecture::X86_64 {
+                    let out = Command::new(cargo_portable_bin())
+                        .args(["audit", "--json", "--target=aarch64-apple-ios-sim.16.3.1"])
+                        .arg(&path)
+                        .output()
+                        .unwrap();
+                    assert!(!out.status.success());
+                    let reports: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+                    assert_eq!(reports[0]["arch"], "x86_64");
+                    assert_eq!(reports[0]["platform"], triple);
+                }
             }
         }
+    }
+    if simulators.len() == 2 {
+        let mixed = dir.path().join("mixed.a");
+        cross_sysroot::ar::write(&mixed, &simulators, cross_sysroot::ar::Kind::Darwin).unwrap();
+        let (ok, text, stderr) = audit("aarch64-apple-ios-sim.16.3.1", &mixed);
+        assert!(
+            !ok && stderr.contains("mixed iOS objects"),
+            "{text}{stderr}"
+        );
     }
     let device = dir.path().join("out/aarch64-apple-ios/debug/libprobe.a");
     let sim = dir

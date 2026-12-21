@@ -67,7 +67,8 @@ pub fn list(json: bool) -> Result<ExitCode> {
     }
     let mut rows = Vec::new();
     for spec in Target::supported_triples()
-        .chain([UNIVERSAL2, ios::DEVICE, ios::SIM])
+        .chain([UNIVERSAL2])
+        .chain(ios::TRIPLES)
         .chain(wasm::TARGETS)
     {
         // Show a usable example for targets without a default API.
@@ -82,10 +83,19 @@ pub fn list(json: bool) -> Result<ExitCode> {
             vec![(spec.to_owned(), None, None)]
         } else if ios::matches_spec(spec) {
             let version = ios::floor(spec);
-            let variant = if spec == ios::SIM { "-simulator" } else { "" };
+            let arch = if spec == ios::X86_SIM {
+                "x86_64"
+            } else {
+                "arm64"
+            };
+            let variant = if spec == ios::DEVICE {
+                ""
+            } else {
+                "-simulator"
+            };
             vec![(
                 spec.to_owned(),
-                Some(format!("arm64-apple-ios{version}{variant}")),
+                Some(format!("{arch}-apple-ios{version}{variant}")),
                 Some(format!("iOS {version}")),
             )]
         } else {

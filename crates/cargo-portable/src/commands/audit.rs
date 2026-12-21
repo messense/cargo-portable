@@ -131,7 +131,8 @@ impl Binary {
     fn json(&self, target: Option<&Target>, diagnostics: &Diagnostics<'_>) -> Value {
         match self {
             Self::Ios(a) => {
-                json!({"format":"ios-archive", "arch":"aarch64", "platform":a.triple, "min_ios":a.min_ios.to_string()})
+                let arch = a.triple.split('-').next().unwrap();
+                json!({"format":"ios-archive", "arch":arch, "platform":a.triple, "min_ios":a.min_ios.to_string()})
             }
             Self::Pe(a) => a.json(),
             Self::MachO(a) => a.json_for_target(target),

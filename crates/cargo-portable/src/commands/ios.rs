@@ -1,4 +1,4 @@
-//! `cargo portable build --target aarch64-apple-ios[-sim]`: Rust staticlib
+//! `cargo portable build` for iOS: Rust staticlib
 //! builds need neither Darwin linker wrappers nor a macOS sysroot.
 
 use std::ffi::OsString;

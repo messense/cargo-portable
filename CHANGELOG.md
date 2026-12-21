@@ -11,6 +11,8 @@
   Mach-O symbol coverage separately from import changes.
 - Support explicit `--target wasm32-unknown-unknown` and `--target wasm32v1-none`
   for freestanding Rust builds without WASI or native wrappers.
+- Build and audit Rust `staticlib` archives for the x86-64 iOS simulator
+  (`x86_64-apple-ios`, default iOS 10.0).
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 

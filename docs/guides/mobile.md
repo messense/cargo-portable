@@ -45,7 +45,7 @@ Call `System.loadLibrary("probe")` before `Probe.answer()`. If loading fails, ch
 
 ## Call Rust from iOS
 
-For a pure Rust library, you can build both ARM64 archives on Linux without an Apple SDK. In `Cargo.toml`, request a static library:
+For a pure Rust library, you can build device and simulator archives on Linux without an Apple SDK. In `Cargo.toml`, request a static library:
 
 ```toml
 [lib]
@@ -66,9 +66,10 @@ Build each platform separately, using a deployment target no higher than the app
 ```sh
 cargo portable build --lib --release --target aarch64-apple-ios.15.0
 cargo portable build --lib --release --target aarch64-apple-ios-sim.15.0
+cargo portable build --lib --release --target x86_64-apple-ios.15.0
 ```
 
-Link `target/aarch64-apple-ios/release/libprobe.a` for devices and `target/aarch64-apple-ios-sim/release/libprobe.a` for the simulator. Both contain ARM64 code, so `lipo` cannot combine them. Use an XCFramework to distribute both together.
+Link `target/<triple>/release/libprobe.a` using `aarch64-apple-ios` for devices, `aarch64-apple-ios-sim` for ARM64 simulators, or `x86_64-apple-ios` for Intel simulators. Keep device and simulator builds separate. Use an XCFramework to distribute them together.
 
 In Xcode, include this declaration in the app's bridging header, then call `probe_answer()` from Swift:
 

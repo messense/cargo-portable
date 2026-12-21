@@ -24,6 +24,7 @@ Run `cargo portable targets` to list every supported Rust-to-clang mapping and c
 | `universal2-apple-darwin[.<version>]` | macOS 11.0 | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. |
 | `aarch64-apple-ios[.<version>]` | iOS 10.0 | ARM64 device, [Rust static libraries only](#ios-static-libraries). |
 | `aarch64-apple-ios-sim[.<version>]` | iOS 14.0 | ARM64 simulator, [Rust static libraries only](#ios-static-libraries). |
+| `x86_64-apple-ios[.<version>]` | iOS 10.0 | Intel simulator, [Rust static libraries only](#ios-static-libraries). |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,aarch64}-pc-windows-gnullvm` | MinGW | Import libraries downloaded once from `static.rust-lang.org`. `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool`. For ARM64 Windows with GNU/LLVM, use `aarch64-pc-windows-gnullvm`. |
 | `{x86_64,aarch64,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Windows MSVC](../guides/windows-msvc.md). |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. |
@@ -136,13 +137,14 @@ You can build a Rust library on Linux without Xcode or an Apple SDK. Set the cra
 crate-type = ["staticlib"]
 ```
 
-Build one platform at a time. Both use ARM64, but they have different Mach-O platform IDs and cannot share a `lipo` archive.
+Build one target at a time. Keep device and simulator archives separate, even when both use ARM64.
 
 ```sh
 cargo portable build --lib --release --target aarch64-apple-ios.15.0
 cargo portable build --lib --release --target aarch64-apple-ios-sim.15.0
+cargo portable build --lib --release --target x86_64-apple-ios.15.0
 ```
 
-Use `target/aarch64-apple-ios/release/lib<name>.a` for a device and `target/aarch64-apple-ios-sim/release/lib<name>.a` for the simulator. The version suffix overrides `IPHONEOS_DEPLOYMENT_TARGET`; otherwise the defaults in the table apply. Set the consuming app's minimum version at least as high as the library's. Cargo-portable checks the archive members' architecture, platform, and deployment versions. Use `--isolated` to keep outputs for multiple versions. If passing `--message-format`, use JSON so cargo-portable can find the archives.
+Use `target/<triple>/release/lib<name>.a` for the matching device or simulator. The version suffix overrides `IPHONEOS_DEPLOYMENT_TARGET`; otherwise the defaults in the table apply. Set the consuming app's minimum version at least as high as the library's. Cargo-portable checks the archive members' architecture, platform, and deployment versions. Use `--isolated` to keep outputs for multiple versions. If passing `--message-format`, use JSON so cargo-portable can find the archives.
 
 Only `build` (`b`) supports iOS. Native dependencies that use Apple headers or `xcrun` may need the matching Xcode SDK even for a static library. Link binaries, dynamic libraries, and required frameworks such as CoreFoundation in Xcode. The macOS stubs and `fetch-macos-sdk` do not provide iOS SDKs. Cargo-portable does not package XCFrameworks; see [Apple's XCFramework instructions](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle) to package the archives with your C headers.

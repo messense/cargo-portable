@@ -333,6 +333,17 @@ rustc's own illumos and Solaris links. C compiles target
 C++ is rejected: libc++ supports neither OS. SPARC Solaris is not supported,
 as the illumos sysroot covers only x86.
 
+### iOS static libraries
+
+`crates/cargo-portable/src/commands/ios.rs` builds Rust `staticlib` crates
+without macOS wrappers or an SDK. It sets `IPHONEOS_DEPLOYMENT_TARGET` and
+separates Cargo build directories by triple and deployment version.
+`crates/cargo-portable/src/audit/ios.rs` checks every Mach-O member. Modern
+objects identify the platform in `LC_BUILD_VERSION`; for legacy
+`LC_VERSION_MIN_IPHONEOS`, ARM64 means device and x86-64 means simulator.
+All members must resolve to one triple. The highest minimum must equal the
+build target, or be no higher than the requested standalone audit target.
+
 ### macOS
 
 [`crates/cross-sysroot/src/darwin.rs`](crates/cross-sysroot/src/darwin.rs) builds

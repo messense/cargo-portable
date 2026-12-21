@@ -165,7 +165,7 @@ Report ELF architecture, interpreter, dependencies, RPATH/RUNPATH, minimum
 glibc and GLIBCXX, CXXABI, GCC and FBSD version requirements; Mach-O architecture,
 minimum macOS, dylibs and rpaths per slice; or PE architecture, subsystem,
 declared subsystem version, DLL imports and runtime libraries. For iOS static
-archives, report the ARM64 platform and highest deployment minimum.
+archives, report the target triple and highest deployment minimum.
 
 usage:
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
@@ -181,8 +181,8 @@ Without --diff, --json writes an array of per-file reports even on check failure
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
 For *-apple-darwin[.<version>], require the requested slice (both for
 universal2) and check its deployment minimum against any explicit version.
-For aarch64-apple-ios[-sim][.<version>], check every archive member against
-the device or simulator platform and the requested iOS deployment version.
+For aarch64-apple-ios[-sim] or x86_64-apple-ios (optional .<version>), check
+each member's architecture, device or simulator platform and iOS minimum.
 For Linux GNU, check architecture and the target's standard interpreter path,
 and list symbols requiring newer glibc than the target's version (2.17 on
 most targets without a suffix). For musl, Android and the BSDs, check architecture and
