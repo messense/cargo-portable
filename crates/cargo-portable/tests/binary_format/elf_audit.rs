@@ -35,6 +35,55 @@ fn elf_builder(host: &Path) -> Option<impl Fn(&str, &str, &str, &[&str]) + '_> {
     })
 }
 
+#[test]
+fn android_api_checks_provider_binding_and_abi() {
+    let dir = TempDir::new("android-api");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    fs::write(
+        dir.path().join("versions"),
+        "LIBC { global: prlimit; }; LIBC_R { global: memfd_create; } LIBC;",
+    )
+    .unwrap();
+    let file = dir.path().join("consumer.so");
+    for (arch, target) in [
+        ("aarch64", "aarch64-linux-android"),
+        ("i686", "i686-linux-android"),
+    ] {
+        for lib in ["libc.so", "libother.so"] {
+            build(
+                arch,
+                lib,
+                "void memfd_create(void) {} void prlimit(void) {}",
+                &["-shared", "--version-script=versions"],
+            );
+            build(
+                arch,
+                "consumer.so",
+                "extern void memfd_create(void); void call(void) { memfd_create(); }",
+                &["-shared", lib],
+            );
+            let (ok, _, err) = audit(&format!("{target}.29"), &file);
+            assert_eq!(ok, lib != "libc.so", "{err}");
+            assert!(audit(&format!("{target}.30"), &file).0);
+        }
+        build(
+            arch,
+            "consumer.so",
+            "extern void memfd_create(void) __attribute__((weak)); extern void prlimit(void); void call(void) { if (memfd_create) memfd_create(); prlimit(); }",
+            &["-shared", "libc.so"],
+        );
+        let (ok, text, err) = audit(&format!("{target}.24"), &file);
+        assert!(
+            ok && text.contains("warning:      weak memfd_create@LIBC_R"),
+            "{text}{err}"
+        );
+        let (ok, _, err) = audit(&format!("{target}.23"), &file);
+        assert_eq!(ok, arch == "aarch64", "{err}");
+    }
+}
+
 // These fixtures each import from one versioned provider.
 fn version_flags_offset(elf: &goblin::elf::Elf<'_>, version: &str) -> usize {
     let need = elf.verneed.as_ref().unwrap().iter().next().unwrap();

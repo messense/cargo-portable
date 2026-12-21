@@ -45,6 +45,10 @@ If `audit` can read a requirement but cannot confirm that it is optional, it cou
 
 Use the same explicit minSdk suffix as the build, for example `cargo portable audit --target aarch64-linux-android.24 libapp.so`. The check verifies the ELF architecture and expects `/system/bin/linker64` for 64-bit executables or `/system/bin/linker` for 32-bit executables. Shared libraries can omit the interpreter. The check does not establish whether every imported API exists at the requested minSdk.
 
+`audit` and `build --audit` reject strong imports that bind to a known Android system library above the requested minSdk. For example, `memfd_create@LIBC_R` from `libc.so` requires API 30. A newer Android identification note, a weak import, or an unversioned name with an uncertain provider produces a warning instead. Check that your code handles missing symbols.
+
+The offline table covers `libc.so`, `libdl.so`, `libm.so` and `liblog.so` in the portable Android stubs for APIs 21–37. It does not cover unknown symbols, runtime lookups or transitive dependencies. When updating the pack, regenerate it with `python3 scripts/android-api.py <unpacked-sysroot> > crates/cargo-portable/src/audit/android_symbols.rs`.
+
 ### Auditing musl, BSD, illumos, and Solaris binaries
 
 A musl, FreeBSD, NetBSD, OpenBSD, illumos, or Solaris `--target` checks the architecture and the target's standard loader path: `/lib/ld-musl-<arch>.so.1` for musl (for example `/lib/ld-musl-x86_64.so.1`), `/libexec/ld-elf.so.1` for FreeBSD, `/usr/libexec/ld.elf_so` for NetBSD, `/usr/libexec/ld.so` for OpenBSD, and `/usr/lib/amd64/ld.so.1` for illumos and Solaris. Static binaries and shared libraries can omit the loader.
@@ -165,7 +169,8 @@ Every entry includes `file`, `ok` (boolean), and `errors` (array of strings, emp
 | `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and checked target; each is a string or `null` |
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent |
 | `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.39","symbols":["pidfd_spawnp"],"optional":true}`; glibc entries include `optional`. Imported symbols are sorted and may be empty. |
-| `warnings` | Optional glibc versions above the pin, or FreeBSD symbol versions newer than the release, for this file, as diagnostic strings. Empty without `--target`. |
+| `android` | When detected, `declared_api` from the Android note, `min_api` from strong versioned imports above API 21 (each `null` if unknown), and `imports` with `symbol`, `library`, `version`, `api` and `weak`. A `null` version means the provider is uncertain. |
+| `warnings` | Optional glibc versions, Android API warnings or FreeBSD symbol versions newer than the release, as diagnostic strings. Empty without `--target`. |
 | `dependencies` | Added with `--recursive`; each entry has a `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above on first parse. Later edges with missing versions get their own error entries. |
 
 In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal. A glibc 2.17 executable fails a 2.17 check if one of its libraries imports a `GLIBC_2.34` symbol.

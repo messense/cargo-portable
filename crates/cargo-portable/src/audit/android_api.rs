@@ -1,0 +1,182 @@
+//! Android version labels do not uniquely identify a symbol's first API level.
+use std::collections::BTreeMap;
+use std::fmt;
+
+use anyhow::{Result, ensure};
+use goblin::elf::{Elf, sym::STB_WEAK};
+use serde_json::{Value, json};
+
+const SYMBOLS: &[(&str, &str, [u8; 4])] = include!("android_symbols.rs");
+
+#[derive(Debug, Default)]
+pub(super) struct AndroidApi {
+    declared: Option<u32>,
+    imports: Vec<Import>,
+}
+
+#[derive(Debug)]
+struct Import {
+    symbol: &'static str,
+    library: &'static str,
+    version: Option<String>,
+    api: u32,
+    weak: bool,
+}
+
+impl Import {
+    fn required(&self) -> bool {
+        // An unversioned name might resolve to a bundled library instead.
+        !self.weak && self.version.is_some()
+    }
+}
+
+impl fmt::Display for Import {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.weak {
+            write!(f, "weak ")?;
+        }
+        write!(f, "{}", self.symbol)?;
+        if let Some(version) = &self.version {
+            write!(f, "@{version} ({})", self.library)?;
+        } else {
+            write!(f, " (unversioned, possibly {})", self.library)?;
+        }
+        write!(f, " introduced in Android API {}", self.api)
+    }
+}
+
+impl AndroidApi {
+    pub(super) fn parse(
+        elf: &Elf<'_>,
+        bytes: &[u8],
+        arch: &str,
+        providers: &BTreeMap<u16, (&str, &str)>,
+    ) -> Self {
+        let abi = match arch {
+            "aarch64" => 0,
+            "arm" => 1,
+            "x86" => 2,
+            "x86_64" => 3,
+            _ => return Self::default(),
+        };
+        let declared = elf
+            .iter_note_headers(bytes)
+            .into_iter()
+            .flatten()
+            .chain(
+                elf.iter_note_sections(bytes, Some(".note.android.ident"))
+                    .into_iter()
+                    .flatten(),
+            )
+            .filter_map(Result::ok)
+            .filter(|n| n.name == "Android" && n.n_type == 1)
+            .filter_map(|n| n.desc.first_chunk().copied().map(u32::from_le_bytes))
+            .max();
+        let mut result = Self {
+            declared,
+            imports: Vec::new(),
+        };
+        if !elf
+            .libraries
+            .iter()
+            .any(|lib| matches!(*lib, "libc.so" | "libdl.so" | "libm.so" | "liblog.so"))
+        {
+            return result;
+        }
+        for (i, sym) in elf.dynsyms.iter().enumerate() {
+            if sym.st_shndx != 0 {
+                continue;
+            }
+            let Some(name) = elf.dynstrtab.get_at(sym.st_name) else {
+                continue;
+            };
+            let Ok(index) = SYMBOLS.binary_search_by_key(&name, |row| row.0) else {
+                continue;
+            };
+            let (symbol, library, levels) = SYMBOLS[index];
+            let api = u32::from(levels[abi]);
+            if api <= 21 || !elf.libraries.contains(&library) {
+                continue;
+            }
+            let version = match elf.versym.as_ref().and_then(|v| v.get_at(i)) {
+                Some(v) if v.version() > 1 => {
+                    let Some(&(provider, version)) = providers.get(&v.version()) else {
+                        continue;
+                    };
+                    if provider != library {
+                        continue;
+                    }
+                    Some(version.to_owned())
+                }
+                // Bare libc.so is also used by musl. Don't identify Android
+                // from an unversioned name alone.
+                _ if declared.is_none() && providers.is_empty() => continue,
+                _ => None,
+            };
+            result.imports.push(Import {
+                symbol,
+                library,
+                version,
+                api,
+                weak: sym.st_bind() == STB_WEAK,
+            });
+        }
+        result.imports.sort_by_key(|r| (r.api, r.symbol));
+        result
+    }
+
+    pub(super) fn warnings(&self, pin: u32) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if let Some(api) = self.declared.filter(|&api| api > pin) {
+            warnings.push(format!("declared Android API {api} exceeds minSdk {pin}"));
+        }
+        for r in &self.imports {
+            if !r.required() && r.api > pin {
+                warnings.push(format!(
+                    "{r} exceeds minSdk {pin}; check provider and fallback"
+                ));
+            }
+        }
+        warnings
+    }
+
+    pub(super) fn check(&self, pin: u32) -> Result<()> {
+        let errors: Vec<_> = self
+            .imports
+            .iter()
+            .filter(|r| r.required() && r.api > pin)
+            .map(ToString::to_string)
+            .collect();
+        ensure!(
+            errors.is_empty(),
+            "imports exceed Android minSdk {pin}: {}",
+            errors.join("; ")
+        );
+        Ok(())
+    }
+
+    pub(super) fn report(&self, report: &mut Value) {
+        if self.declared.is_some() || !self.imports.is_empty() {
+            report["android"] = json!({
+                "declared_api": self.declared,
+                "min_api": self.imports.iter().filter(|r| r.required()).map(|r| r.api).max(),
+                "imports": self.imports.iter().map(|r| json!({
+                    "symbol": r.symbol, "library": r.library, "version": r.version,
+                    "api": r.api, "weak": r.weak
+                })).collect::<Vec<_>>()
+            });
+        }
+    }
+}
+
+impl fmt::Display for AndroidApi {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(api) = self.declared {
+            writeln!(f, "  Android API:  {api} (declared)")?;
+        }
+        for import in &self.imports {
+            writeln!(f, "  Android API:  {import}")?;
+        }
+        Ok(())
+    }
+}
