@@ -276,7 +276,8 @@ fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
                 }
                 _ => anyhow::bail!("expected a macOS SDK query or `xcrun libtool -static`"),
             };
-            let sdk = std::env::var("SDKROOT").context("macOS SDK query requires SDKROOT")?;
+            let sdk =
+                std::env::var(env_vars::SDKROOT).context("macOS SDK query requires SDKROOT")?;
             match query.to_str() {
                 Some("--show-sdk-path") => println!("{sdk}"),
                 Some("--show-sdk-version") => {

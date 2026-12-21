@@ -9,7 +9,7 @@ use object::read::macho::{LoadCommandVariant, MachHeader};
 pub const DEVICE: &str = "aarch64-apple-ios";
 pub const SIM: &str = "aarch64-apple-ios-sim";
 pub const SDK_HINT: &str = "native dependencies using Apple headers or xcrun and final links (binaries or cdylibs) need Xcode's matching iPhoneOS or iPhoneSimulator SDK; cargo-portable only builds Rust staticlib archives for iOS";
-pub const DEPLOYMENT_ENV: &str = "IPHONEOS_DEPLOYMENT_TARGET";
+pub const DEPLOYMENT_ENV: &str = crate::env_vars::IPHONEOS_DEPLOYMENT_TARGET;
 
 pub fn matches_spec(spec: &str) -> bool {
     matches!(spec.split('.').next(), Some(DEVICE | SIM))

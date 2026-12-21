@@ -322,7 +322,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn emutls_shares_state_across_elf_objects() -> Result<()> {
-        let clang = std::env::var_os("CLANG").unwrap_or_else(|| "clang".into());
+        let clang = std::env::var_os(env_vars::CLANG).unwrap_or_else(|| "clang".into());
         if Command::new(&clang).arg("--version").output().is_err() {
             return Ok(());
         }

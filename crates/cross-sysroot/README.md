@@ -59,7 +59,7 @@ cache directory plus `cargo-portable`.
   add the curated imports it lacks. To move to a newer release, update
   `RELEASE`, `SDK` and `SHA256` in the script. It checks that each stub is one
   of the Open SDK's own 0BSD files, that the 0BSD terms match `data/LICENSES`,
-  and that `DARWIN_STUBS` and `DARWIN_LIB_ALIASES` in `src/lib.rs` match the
+  and that `DARWIN_STUBS` and `DARWIN_LIB_ALIASES` in `src/darwin.rs` match the
   release.
 - **Checking macOS stubs against real systems:** a declaration in a stub
   doesn't prove that a macOS release exports the symbol. Two local checks

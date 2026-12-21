@@ -108,7 +108,7 @@ well (`target-applies-to-host` is unstable), which would rebuild every host
 artifact whenever you alternate between the host triple and another target.
 When `cargo portable <cmd>` builds a single target (with no `--config`
 CLI flags), `linker_in_rustflags` in
-[`crates/cargo-portable/src/main.rs`](crates/cargo-portable/src/main.rs)
+[`crates/cargo-portable/src/commands/cargo.rs`](crates/cargo-portable/src/commands/cargo.rs)
 reads the user's effective rustflags from the invocation directory with
 `cargo-config2` and passes `-Clinker=<wrapper>` ahead of them in
 `CARGO_ENCODED_RUSTFLAGS`. Tests also pass the linker and sysroot to rustdoc
@@ -329,7 +329,7 @@ as the illumos sysroot covers only x86.
 
 ### macOS
 
-[`crates/cross-sysroot/src/lib.rs`](crates/cross-sysroot/src/lib.rs) builds
+[`crates/cross-sysroot/src/darwin.rs`](crates/cross-sysroot/src/darwin.rs) builds
 a minimal SDK from Zig's `libSystem.tbd` (with aliases for `libc`, `libm`,
 `libpthread`, `libdl`, `libinfo`, and `librpcsvc`) and `SDKSettings.json`.
 `arm64e.x1-*` entries are stripped from `targets:` lists so `rust-lld` in
@@ -453,7 +453,7 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
 `wasm32-wasip1`, `wasm32-wasip2`, and `wasm32-wasip1-threads` get `cc`, `c++`,
 `ar`, `ranlib`, and `wasm-ld` wrappers using wasi-libc's headers from the
 `wasi` header pack part. `CARGO_TARGET_WASM32_WASIP*_LINKER` points to the
-`wasm-ld` wrapper in [`crates/cargo-portable/src/cc.rs`](crates/cargo-portable/src/cc.rs).
+`wasm-ld` wrapper in [`crates/cargo-portable/src/cc/wasi.rs`](crates/cargo-portable/src/cc/wasi.rs).
 
 - Pure-Rust and C-only links pass straight through to `rust-lld -flavor wasm`
   (or sibling `wasm-component-ld` on `wasm32-wasip2`) without invoking clang.

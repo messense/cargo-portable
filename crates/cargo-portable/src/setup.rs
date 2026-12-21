@@ -10,7 +10,8 @@ use cross_sysroot::{Libc, Target, Toolchain, clang::Clang, toolchain::Probe};
 use crate::cmake::write_cmake_toolchain;
 use crate::universal2::UNIVERSAL2;
 use crate::{
-    Libstdcxx, Tool, native_prefix, pkg_config, resolve_native_prefix, warn_fallback, wrapper,
+    Libstdcxx, Tool, env_vars, native_prefix, pkg_config, resolve_native_prefix, warn_fallback,
+    wrapper,
 };
 
 /// Parse target specs, expanding `universal2-apple-darwin` into both macOS
@@ -173,7 +174,7 @@ impl Setup {
             .max_by_key(|t| t.arch() == "aarch64")
         {
             env.push((
-                "MACOSX_DEPLOYMENT_TARGET".into(),
+                env_vars::MACOSX_DEPLOYMENT_TARGET.into(),
                 target.macos_deployment_target(),
             ));
         }
@@ -372,11 +373,11 @@ impl Setup {
             // scripts) need Xcode's SDK, so leave SDKROOT alone there.
             if t.libc == Libc::Darwin
                 && !cfg!(target_os = "macos")
-                && std::env::var_os("SDKROOT").is_none()
-                && !env.iter().any(|(k, _)| k == "SDKROOT")
+                && std::env::var_os(env_vars::SDKROOT).is_none()
+                && !env.iter().any(|(k, _)| k == env_vars::SDKROOT)
             {
                 env.push((
-                    "SDKROOT".into(),
+                    env_vars::SDKROOT.into(),
                     sysroot.dir.as_ref().unwrap().display().to_string(),
                 ));
             }
@@ -680,8 +681,8 @@ mod tests {
             fn drop(&mut self) {
                 unsafe {
                     match &self.0 {
-                        Some(v) => std::env::set_var("CARGO_PORTABLE_DATA", v),
-                        None => std::env::remove_var("CARGO_PORTABLE_DATA"),
+                        Some(v) => std::env::set_var(env_vars::CARGO_PORTABLE_DATA, v),
+                        None => std::env::remove_var(env_vars::CARGO_PORTABLE_DATA),
                     }
                 }
             }
@@ -694,9 +695,9 @@ mod tests {
         std::fs::create_dir_all(dir.join("include/generic-glibc")).unwrap();
         std::fs::write(dir.join("parts/linux"), "0.17.1-3\n").unwrap();
 
-        let _guard = EnvGuard(std::env::var_os("CARGO_PORTABLE_DATA"));
+        let _guard = EnvGuard(std::env::var_os(env_vars::CARGO_PORTABLE_DATA));
         unsafe {
-            std::env::set_var("CARGO_PORTABLE_DATA", &dir);
+            std::env::set_var(env_vars::CARGO_PORTABLE_DATA, &dir);
         }
 
         let target = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();

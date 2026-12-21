@@ -11,14 +11,17 @@ step() {
 }
 done_step() { echo "    took ${SECONDS}s"; }
 
-# The Rust targets CI builds for (.github/workflows/ci.yml).
+# The Rust targets CI builds and tests for (.github/workflows/ci.yml).
 TARGETS=(
     aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf
     x86_64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-unknown-linux-musl
     i686-unknown-linux-musl armv7-unknown-linux-musleabihf powerpc64le-unknown-linux-musl
+    riscv64gc-unknown-linux-musl loongarch64-unknown-linux-musl powerpc64-unknown-linux-musl
     i686-unknown-linux-gnu powerpc64le-unknown-linux-gnu s390x-unknown-linux-gnu
     riscv64gc-unknown-linux-gnu loongarch64-unknown-linux-gnu armv5te-unknown-linux-gnueabi
-    x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-gnu i686-pc-windows-gnu
+    powerpc-unknown-linux-gnu thumbv7neon-unknown-linux-gnueabihf arm-unknown-linux-gnueabi
+    x86_64-apple-darwin aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+    x86_64-pc-windows-gnu i686-pc-windows-gnu
     x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
     x86_64-unknown-freebsd aarch64-unknown-freebsd i686-unknown-freebsd x86_64-unknown-netbsd
     x86_64-unknown-illumos x86_64-pc-solaris

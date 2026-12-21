@@ -316,9 +316,9 @@ impl Toolchain {
                         .join(format!("cargo{}", std::env::consts::EXE_SUFFIX)),
                 )
                 .current_dir(&work)
-                .env("RUSTC", &self.rustc)
+                .env(crate::env_vars::RUSTC, &self.rustc)
                 .env("CARGO_PROFILE_DEV_OPT_LEVEL", opt)
-                .env("CARGO_ENCODED_RUSTFLAGS", "")
+                .env(crate::env_vars::CARGO_ENCODED_RUSTFLAGS, "")
                 .env("CARGO_BUILD_BUILD_DIR", work.join("target"))
                 .args([
                     "build",

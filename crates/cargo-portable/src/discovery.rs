@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail, ensure};
-use cargo_portable::{Libc, Target, UNIVERSAL2, expand_targets};
+use cargo_portable::{Libc, Target, UNIVERSAL2, env_vars, expand_targets};
 use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
@@ -176,7 +176,7 @@ fn check_sdk(t: &Target, report: &mut Report) -> Result<()> {
             }
             report.add("ok", "sdk", format!("MSVC SDK: {}", root.display()));
         }
-        Libc::Darwin => match std::env::var_os("SDKROOT").map(PathBuf::from) {
+        Libc::Darwin => match std::env::var_os(env_vars::SDKROOT).map(PathBuf::from) {
             Some(root) => {
                 ensure!(
                     root.join("usr/lib/libSystem.tbd").is_file(),

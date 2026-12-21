@@ -31,7 +31,7 @@ pub const CHANNEL_URL: &str = "https://aka.ms/vs/18/stable/channel";
 pub const LICENSE_URL: &str = "https://go.microsoft.com/fwlink/?LinkId=2327714";
 /// Names a directory with an SDK in `xwin splat`'s layout, used instead of
 /// a fetched one.
-pub const SDK_ENV: &str = "CARGO_PORTABLE_MSVC_SDK";
+pub const SDK_ENV: &str = crate::env_vars::CARGO_PORTABLE_MSVC_SDK;
 
 /// The Visual C++ runtime fetched unless another is asked for: the newest
 /// whose STL accepts clang 20 (14.52 and later require clang 22).

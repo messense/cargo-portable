@@ -6,8 +6,8 @@ use std::{env, fs};
 
 use anyhow::{Context, Result, bail, ensure};
 use cargo_portable::{
-    Target, audit::Audit, find_pkg_config, macho, pe, pkg_config_libdir, resolve_native_prefix,
-    target_env_keys,
+    Target, audit::Audit, env_vars, find_pkg_config, macho, pe, pkg_config_libdir,
+    resolve_native_prefix, target_env_keys,
 };
 use object::read::archive::ArchiveFile;
 use serde_json::Value;
@@ -303,7 +303,7 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
             ),
         );
     }
-    if let Some(path) = env::var_os("LIBCLANG_PATH") {
+    if let Some(path) = env::var_os(env_vars::LIBCLANG_PATH) {
         let path = PathBuf::from(path);
         let libclang = |p: &Path| {
             p.is_file()

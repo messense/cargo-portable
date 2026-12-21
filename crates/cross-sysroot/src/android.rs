@@ -131,7 +131,7 @@ pub fn portable_root(target: &crate::Target, api: u32) -> Result<PathBuf> {
             let bytes = match local_pack(target)? {
                 Some(bytes) => bytes,
                 None => {
-                    let mirrors = env::var("CARGO_PORTABLE_DATA_URL").ok();
+                    let mirrors = env::var(crate::env_vars::CARGO_PORTABLE_DATA_URL).ok();
                     let urls: Vec<_> = data::parse_base_urls(mirrors.as_deref(), BASE_URL)
                         .into_iter()
                         .map(|base| format!("{base}/{ASSET}"))
