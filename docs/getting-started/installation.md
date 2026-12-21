@@ -79,7 +79,7 @@ Use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-po
 
 ```yaml
 - uses: dtolnay/rust-toolchain@stable
-- uses: messense/setup-cargo-portable@main
+- uses: messense/setup-cargo-portable@dfcc66289a2ea28690d5c7132cfdb337d13951ba
   with:
     targets: aarch64-unknown-linux-gnu.2.17
     prepare: 'true'

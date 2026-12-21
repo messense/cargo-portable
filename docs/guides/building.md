@@ -95,6 +95,14 @@ The linker must be on `PATH`, or given as an explicit path (`-fuse-ld=/path/to/m
 
 `mold` works on Linux targets except when replacing the PowerPC profile runtime [below](#profile-guided-optimization). `wild` works on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64`. Other targets fall back to `rust-lld` and print a note. Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
 
+## Strict linker warnings
+
+After a successful link, rustc reports linker output through `linker_messages`. Both `RUSTFLAGS=-Dlinker-messages` and `CARGO_BUILD_WARNINGS=deny` can therefore fail a build. Leave `CARGO_PORTABLE_VERBOSE` unset and check the diagnostic before changing flags:
+
+- On 32-bit ARM with glibc before 2.23, the wrapper replaces immediate binding (`-z now`) with lazy binding to avoid a loader crash. If you accept partial RELRO, set `-Crelro-level=partial` for that target and remove explicit `-z now` flags. If you require full RELRO, target glibc 2.23 or newer.
+- MinGW ignores ELF-only `-z nodelete`, `-z now`, `-z relro` and `-z noexecstack` flags. Scope these flags to ELF targets. Cargo's `target_env = "gnu"` also matches Windows GNU.
+- If the wrapper reports that it fell back to `rust-lld`, remove the unsupported linker request or select a supported linker for that target.
+
 ## Profile-guided optimization
 
 `-C profile-generate` and `-C instrument-coverage` link LLVM's profile runtime, the `profiler_builtins` crate. rustup's standard library lacks it on many targets, among them `i686-unknown-linux-musl`, `armv5te-unknown-linux-gnueabi`, `thumbv7neon-unknown-linux-gnueabihf`, the soft-float ARM and `armv7-unknown-linux-musleabihf` targets, `i686-unknown-freebsd`, `x86_64-unknown-netbsd`, illumos and Solaris, so rustc fails with `can't find crate for profiler_builtins`. When the target's rustflags ask for either option and its standard library has no runtime, `cargo-portable` builds one with Clang and the selected `rustc`, caches it, and points rustc at it with `-L all=`. rustup's installation stays unchanged.

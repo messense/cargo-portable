@@ -231,6 +231,9 @@ jobs:
       - name: Check native dependency search paths
         if: matrix.host == 'linux-1'
         run: scripts/check-native-prefix.sh
+      - name: Check linker diagnostics and macOS system SQLite
+        if: matrix.host == 'linux-1'
+        run: scripts/check-linker-diagnostics.sh
       - name: Test offline builds with libc++ 18
         if: matrix.host == 'linux-1'
         env:
