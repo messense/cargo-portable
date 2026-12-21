@@ -334,7 +334,7 @@ fn audit_weak_glibc_loader_tables() {
 }
 
 #[test]
-fn audit_checks_musl_and_bsd_loaders_and_freebsd_versions() {
+fn audit_checks_elf_loaders_and_freebsd_versions() {
     use serde_json::Value;
 
     let dir = TempDir::new("audit-elf-targets");
@@ -385,6 +385,7 @@ fn audit_checks_musl_and_bsd_loaders_and_freebsd_versions() {
     assert!(out.status.success(), "{report}");
     assert_eq!(report[0]["warnings"], serde_json::json!([warning]));
     for (target, error) in [
+        ("x86_64-linux-android.24", "expected /system/bin/linker64"),
         ("x86_64-unknown-netbsd", "expected /usr/libexec/ld.elf_so"),
         (
             "x86_64-unknown-linux-musl",

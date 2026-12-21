@@ -199,9 +199,10 @@ For *-apple-darwin[.<version>], require the requested slice (both for
 universal2) and check its deployment minimum against any explicit version.
 For Linux GNU, check architecture and the target's standard interpreter path,
 and list symbols requiring newer glibc than the target's version (2.17 on
-most targets without a suffix). For musl and the BSDs, check architecture and
+most targets without a suffix). For musl, Android and the BSDs, check architecture and
 the standard interpreter path; for FreeBSD, warn about symbol versions newer
-than the target's release, which may be backported.
+than the target's release, which may be backported. Android requires a minSdk
+suffix (e.g. aarch64-linux-android.24) but audit does not verify API availability.
 For Windows, check format and architecture. PE imports do not establish
 a compiler or minimum Windows version. Files are only read, never executed.
 ";
@@ -1039,9 +1040,11 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
 
 fn check_audit_target(t: &Target) -> Result<()> {
     use cargo_portable::Libc;
-    if !t.is_elf() && !matches!(t.libc, Libc::Darwin | Libc::Mingw | Libc::Msvc) {
+    if !cargo_portable::audit::supports_target(t)
+        && !matches!(t.libc, Libc::Darwin | Libc::Mingw | Libc::Msvc)
+    {
         bail!(
-            "audit --target takes a Linux (GNU or musl), BSD, illumos, Solaris, macOS or Windows target, not `{t}`"
+            "audit --target takes a Linux (GNU or musl), Android, BSD, illumos, Solaris, macOS or Windows target, not `{t}`"
         );
     }
     Ok(())
@@ -2462,7 +2465,7 @@ mod tests {
             ("x86_64-unknown-netbsd", true),
             ("aarch64-apple-darwin", true),
             ("x86_64-pc-windows-msvc", true),
-            ("aarch64-linux-android.24", false),
+            ("aarch64-linux-android.24", true),
             ("wasm32-wasip1", false),
         ] {
             let target = format!("--target={target}");

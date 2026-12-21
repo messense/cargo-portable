@@ -20,6 +20,11 @@ use serde_json::{Value, json};
 
 use crate::{GlibcVersion, Libc, Target, cross_sysroot::Bsd};
 
+/// Android produces ELF even when the NDK handles linking instead of rust-lld.
+pub fn supports_target(target: &Target) -> bool {
+    target.is_elf() || matches!(target.libc, Libc::Android(_))
+}
+
 /// What `audit` reads from one ELF file.
 #[derive(Debug)]
 pub struct Audit {
@@ -335,17 +340,20 @@ impl Audit {
         }
     }
 
-    /// Check the file against a Linux, BSD, illumos or Solaris target: the architecture and
+    /// Check the file against an ELF target: the architecture and
     /// interpreter must match and no mandatory glibc requirement may exceed
     /// the pin. Returns the glibc requirements that exceed it.
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
-        if !target.is_elf() {
-            bail!("ELF audit requires a Linux, BSD, illumos or Solaris target, not `{target}`");
+        if !supports_target(target) {
+            bail!(
+                "ELF audit requires a Linux, Android, BSD, illumos or Solaris target, not `{target}`"
+            );
         }
         self.check_arch(target)?;
         if self.requires_interpreter || self.interpreter.is_some() {
             let expected = match target.libc {
                 Libc::Glibc(_) => cross_sysroot::glibc::ldso(target)?.to_owned(),
+                Libc::Android(_) => cross_sysroot::android::linker(target).to_owned(),
                 Libc::Bsd(os, ..) => cross_sysroot::bsd::ldso(os).to_owned(),
                 Libc::Solarish(_) => cross_sysroot::solarish::LDSO.to_owned(),
                 _ => cross_sysroot::musl::ldso(target)?,
@@ -383,7 +391,7 @@ impl Audit {
         );
         let bits32 = matches!(want, "arm" | "x86" | "riscv32" | "mips" | "powerpc")
             || target.triple.ends_with("gnux32");
-        if !target.is_elf()
+        if !supports_target(target)
             || self.arch != want
             || self.little_endian == big_endian
             || self.is_64 == bits32

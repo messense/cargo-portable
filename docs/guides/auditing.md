@@ -41,6 +41,10 @@ If `audit` can read a requirement but cannot confirm that it is optional, it cou
 
 `audit` also lists imported `GLIBCXX_*`, `CXXABI_*`, and `GCC_*` symbol versions and the libraries that provide them. Those versions do not count toward the glibc pin.
 
+### Auditing Android binaries
+
+Use the same explicit minSdk suffix as the build, for example `cargo portable audit --target aarch64-linux-android.24 libapp.so`. The check verifies the ELF architecture and expects `/system/bin/linker64` for 64-bit executables or `/system/bin/linker` for 32-bit executables. Shared libraries can omit the interpreter. The check does not establish whether every imported API exists at the requested minSdk.
+
 ### Auditing musl, BSD, illumos, and Solaris binaries
 
 A musl, FreeBSD, NetBSD, OpenBSD, illumos, or Solaris `--target` checks the architecture and the target's standard loader path: `/lib/ld-musl-<arch>.so.1` for musl (for example `/lib/ld-musl-x86_64.so.1`), `/libexec/ld-elf.so.1` for FreeBSD, `/usr/libexec/ld.elf_so` for NetBSD, `/usr/libexec/ld.so` for OpenBSD, and `/usr/lib/amd64/ld.so.1` for illumos and Solaris. Static binaries and shared libraries can omit the loader.
