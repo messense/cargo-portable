@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare ELF, Mach-O and PE runtime requirements between releases with
+  `cargo portable audit --diff <previous-binary> <current-binary>` and `--json`.
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 

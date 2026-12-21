@@ -228,6 +228,7 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
 }
 
 fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
+    let mut diff = false;
     let mut target = None;
     let mut recursive = false;
     let mut sysroot = None;
@@ -238,6 +239,12 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
     while let Some(a) = it.next() {
         let spec = if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(AUDIT_USAGE));
+        } else if a == "--diff" {
+            if diff {
+                bail!("pass --diff only once");
+            }
+            diff = true;
+            continue;
         } else if a == "--recursive" {
             recursive = true;
             continue;
@@ -272,6 +279,23 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             let t = Target::parse(&spec)?;
             check_audit_target(&t)?;
             AuditTarget::Image(t)
+        });
+    }
+    if diff {
+        if recursive || sysroot.is_some() || target.is_some() || deny_absolute_rpath {
+            bail!(
+                "audit --diff cannot be combined with --recursive, --sysroot, --target or --deny-absolute-rpath"
+            );
+        }
+        let [previous, current] = files.try_into().map_err(|_| {
+            anyhow::anyhow!(
+                "audit --diff requires exactly two files: <previous-binary> <current-binary>"
+            )
+        })?;
+        return Ok(CliAction::AuditDiff {
+            previous,
+            current,
+            json,
         });
     }
     if recursive && (sysroot.is_none() || target.is_none()) {

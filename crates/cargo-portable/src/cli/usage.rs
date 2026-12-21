@@ -20,6 +20,7 @@ usage:
   cargo portable clang [clang args] (with the embedded-clang feature)
   cargo portable nm [options] <file>...
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
+  cargo portable audit [--json] --diff <previous-binary> <current-binary>
   cargo portable --licenses  Show bundled third-party notices
 
 Without --target, Cargo subcommands run without cross-compilation setup.
@@ -168,12 +169,15 @@ archives, report the ARM64 platform and highest deployment minimum.
 
 usage:
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
+  cargo portable audit [--json] --diff <previous-binary> <current-binary>
 
+--diff compares two ELF, Mach-O or PE files of the same format. It reports
+regressions without failing. With --json it writes one comparison object.
 --recursive checks PT_INTERP and follows DT_NEEDED inside --sysroot only.
 It checks required versions against each versioned library it resolves.
 Requires a Linux GNU --target.
 Stage the input under that root to use its $ORIGIN search paths.
---json writes one array of per-file reports to stdout, even on check failures.
+Without --diff, --json writes an array of per-file reports even on check failures.
 --deny-absolute-rpath fails on any RPATH or RUNPATH entry starting with /.
 For *-apple-darwin[.<version>], require the requested slice (both for
 universal2) and check its deployment minimum against any explicit version.

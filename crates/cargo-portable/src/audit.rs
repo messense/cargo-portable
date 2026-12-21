@@ -2,6 +2,7 @@
 //! Android, BSD, illumos/Solaris), Mach-O (macOS), PE (Windows), iOS static
 //! archives, and recursive `DT_NEEDED` resolution inside a staged sysroot.
 
+pub mod diff;
 mod elf;
 pub mod ios;
 pub mod macho;

@@ -147,6 +147,11 @@ fn real_main() -> Result<ExitCode> {
             deny_absolute_rpath,
             files,
         } => commands::audit::run(target, sysroot, json, deny_absolute_rpath, files),
+        CliAction::AuditDiff {
+            previous,
+            current,
+            json,
+        } => commands::audit::diff::run(&previous, &current, json),
         CliAction::FetchMacosSdk {
             version,
             catalog_url,

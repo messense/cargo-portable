@@ -95,6 +95,11 @@ pub(crate) enum CliAction {
         deny_absolute_rpath: bool,
         files: Vec<PathBuf>,
     },
+    AuditDiff {
+        previous: PathBuf,
+        current: PathBuf,
+        json: bool,
+    },
     FetchMacosSdk {
         version: Option<String>,
         catalog_url: Option<String>,

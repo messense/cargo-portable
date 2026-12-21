@@ -161,6 +161,7 @@ Inspect ELF, Mach-O, and PE binaries without executing them.
 
 ```text
 cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
+cargo portable audit [--json] --diff <previous-binary> <current-binary>
 ```
 
 | Option | Description |
@@ -169,7 +170,8 @@ cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <ro
 | `--deny-absolute-rpath` | Fail if any ELF `DT_RPATH`/`DT_RUNPATH` or Mach-O `LC_RPATH` entry starts with `/`. No effect on PE. |
 | `--recursive` | Check the ELF interpreter and traverse `DT_NEEDED` libraries breadth-first inside `--sysroot`. Requires `--sysroot` and a Linux GNU `--target`. |
 | `--sysroot <root>` | Staged target root filesystem containing real runtime libraries for `--recursive`. |
-| `--json` | Write a JSON array of per-file audit reports to stdout in input order. |
+| `--diff` | Compare two binaries of the same format. Report regressions without failing. Only `--json` can accompany this option. |
+| `--json` | Write a JSON array of per-file audit reports in input order, or one comparison object with `--diff`. |
 
 See [Auditing binaries](../guides/auditing.md) for JSON schemas.
 

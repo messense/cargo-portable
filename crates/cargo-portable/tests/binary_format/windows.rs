@@ -97,6 +97,24 @@ fn audit_pe_delay_load_and_json_errors() {
     let dll = dir.path().join("plugin.dll");
     assert!(audit("x86_64-pc-windows-gnu", &dll).0);
     assert!(!audit("aarch64-pc-windows-msvc", &dll).0);
+    run(tc.lld("link").args([
+        "/dll",
+        "/noentry",
+        "/nodefaultlib",
+        "plugin.obj",
+        "libwinpthread-1.lib",
+        "VCRUNTIME140_1.lib",
+        "/out:eager.dll",
+    ]));
+    let report = audit_diff::diff(&dll, &dir.path().join("eager.dll"));
+    assert_eq!(report["has_regressions"], false);
+    assert_eq!(
+        report["changes"],
+        json!([
+            {"field":"imports", "arch":null, "from":null, "to":"vcruntime140_1.dll", "regression":false},
+            {"field":"delay_imports", "arch":null, "from":"vcruntime140_1.dll", "to":null, "regression":false}
+        ])
+    );
     // Corrupt only the delay descriptor's DLL name RVA.
     let mut bytes = fs::read(&dll).unwrap();
     let pe = PeFile64::parse(&*bytes).unwrap();

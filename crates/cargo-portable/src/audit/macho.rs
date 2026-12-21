@@ -12,6 +12,7 @@ use crate::UNIVERSAL2;
 use cross_sysroot::{Libc, Target};
 
 mod deployment;
+pub(super) mod diff;
 
 #[derive(Debug)]
 pub struct Audit {
@@ -502,12 +503,13 @@ mod tests {
         let pin = Target::parse("aarch64-apple-darwin.13.0").unwrap();
         assert!(audit.warnings(Some(&pin)).is_empty());
         bytes[80..84].copy_from_slice(&macho::LC_LOAD_WEAK_DYLIB.to_le_bytes());
-        assert!(
-            DeploymentAudit::parse(&bytes)
-                .unwrap()
-                .warnings(None)
-                .is_empty()
-        );
+        let weak = DeploymentAudit::parse(&bytes).unwrap();
+        assert!(weak.warnings(None).is_empty());
+        let changes = diff::macho(&weak, &audit).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].regression);
+        assert_eq!(changes[0].to["symbol"], "_sqlite3_error_offset");
+        assert!(!diff::macho(&audit, &weak).unwrap()[0].regression);
     }
 
     #[test]

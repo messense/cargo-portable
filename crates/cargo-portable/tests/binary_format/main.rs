@@ -1,6 +1,7 @@
 //! Integration tests for the cargo-portable binary and its build outputs.
 
 mod apple_sdk;
+mod audit_diff;
 mod cargo;
 mod compiler;
 mod elf_audit;

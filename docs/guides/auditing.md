@@ -203,6 +203,36 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 
 ## Detecting portability regressions between releases
 
+Pass the previous binary first. Both files must be ELF, both Mach-O, or both PE. The comparison reads direct requirements only. Run a separate audit for `--target`, `--deny-absolute-rpath` or recursive checks.
+
+```console
+$ cargo portable audit --diff previous/app current/app
+previous/app -> current/app (elf):
+  regression: min glibc: 2.17 -> 2.34
+  info: needed: added "libcodec.so"
+```
+
+| Format | Regression | Informational change |
+| --- | --- | --- |
+| ELF | New or higher mandatory glibc minimum, new or changed interpreter, changed architecture (including bitness or byte order) | Lower or removed minimum, removed interpreter, `DT_NEEDED`, ordered RPATH or RUNPATH |
+| Mach-O | Removed slice, higher declared macOS minimum, new strong system import above the previous slice's known floor | Added slice, lower or unknown minimum, other known imports including weak imports, dylibs and ordered rpaths |
+| PE | Changed machine or bitness | Direct and delay-loaded DLLs, compared separately and case-insensitively |
+
+Mach-O matches slices by architecture. The previous floor includes both the declared minimum and known strong imports. Import coverage depends on the [Mach-O audit](#auditing-mach-o-binaries). Review library changes even when no regression is reported: the binary alone cannot tell whether a library ships with the application.
+
+A successful comparison exits zero even with regressions. To fail a CI job on regressions or an unreadable or incompatible input, use:
+
+```bash
+set -o pipefail
+cargo portable audit --json --diff previous/app current/app | jq -e '.ok and (.has_regressions == false)'
+```
+
+The JSON object contains `previous`, `current`, `ok` and `errors`. A completed comparison adds `format`, `has_regressions` and `changes`. Each change includes `field`, `arch` (Mach-O slice or `null`), `from`, `to` and `regression`. A `null` endpoint means absent or unknown. Identical requirements produce an empty `changes` array. Input errors set `ok` to `false` and exit nonzero.
+
+### Checking additional ELF runtime versions
+
+`--diff` compares the mandatory glibc minimum. To also check `GLIBCXX`, `CXXABI` and `GCC` versions, use the ordinary audit reports below.
+
 A glibc pin can miss a change in the C++ runtime. For example, `@parcel/watcher-linux-x64-glibc` 2.4.1 and 2.5.0 both require glibc 2.14 and list the same five shared libraries. But 2.5.0 raised the highest `GLIBCXX` requirement from 3.4.19 to 3.4.22 and `CXXABI` from 1.3.5 to 1.3.9. Debian 8's `libstdc++.so.6` provides all the versions the older addon needs and lacks several the newer one needs.
 
 In CI, compare the same ELF executable or shared library from two releases, **previous release first**. This Bash example requires `jq`. Replace the target and paths with yours:

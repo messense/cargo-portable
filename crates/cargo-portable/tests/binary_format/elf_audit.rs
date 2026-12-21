@@ -3,7 +3,7 @@ mod recursive;
 use super::*;
 use object::{LittleEndian, elf};
 
-fn elf_builder(host: &Path) -> Option<impl Fn(&str, &str, &str, &[&str]) + '_> {
+pub(super) fn elf_builder(host: &Path) -> Option<impl Fn(&str, &str, &str, &[&str]) + '_> {
     use cargo_portable::{Target, Toolchain, cross_sysroot::clang};
 
     let Ok(cc) = clang::find(&Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap()) else {

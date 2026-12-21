@@ -15,7 +15,10 @@ The workspace has two crates:
 - [`crates/cargo-portable`](crates/cargo-portable): CLI (`cargo portable`)
   and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`, `nm`, `wasm-ld`),
   plus universal2 Mach-O merging via `fat-macho` and `cargo portable audit`,
-  which reads ELF symbol version requirements with `goblin`.
+  which reads ELF symbol version requirements with `goblin`. The audit CLI
+  parses each input once. `audit --diff` passes two same-format reports to
+  `audit::diff` instead of applying target or recursive checks. Mach-O compares
+  known imports by architecture before filtering them for deployment warnings.
 
 ## Wrapper model and environment scoping
 

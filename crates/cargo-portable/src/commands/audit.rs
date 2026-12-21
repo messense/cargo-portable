@@ -1,4 +1,6 @@
 //! Format dispatch and deployment diagnostics shared by audit and build.
+pub mod diff;
+
 use crate::cli::AuditTarget;
 use anyhow::{Context, Result, bail};
 use cargo_portable::audit::resolver;
@@ -39,6 +41,20 @@ impl Diagnostics<'_> {
 }
 
 impl Binary {
+    fn read(path: &Path, ios: Option<&ios::Target>) -> Result<Self> {
+        let bytes =
+            std::fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+        if let Some(t) = ios
+            && !bytes.starts_with(&object::archive::MAGIC)
+        {
+            bail!(
+                "failed to audit {}: expected an iOS static archive for `{t}`",
+                path.display()
+            );
+        }
+        Self::parse(&bytes, None).with_context(|| format!("failed to audit {}", path.display()))
+    }
+
     fn parse(bytes: &[u8], build: Option<&Target>) -> Result<Self> {
         // Cargo promises a specific format. Only standalone audit sniffs the input.
         enum Format {
@@ -190,17 +206,7 @@ pub fn run(
     let mut failed = Vec::new();
     for file in &files {
         let path = file.display().to_string();
-        let result = std::fs::read(file)
-            .with_context(|| format!("failed to read {path}"))
-            .and_then(|bytes| {
-                if let Some(t) = &ios_target
-                    && !bytes.starts_with(&object::archive::MAGIC)
-                {
-                    bail!("failed to audit {path}: expected an iOS static archive for `{t}`");
-                }
-                Binary::parse(&bytes, None).with_context(|| format!("failed to audit {path}"))
-            });
-        let audit = match result {
+        let audit = match Binary::read(file, ios_target.as_ref()) {
             Ok(audit) => audit,
             Err(e) if json => {
                 reports.push(json!({"file": path, "ok": false, "errors": [format!("{e:#}")]}));

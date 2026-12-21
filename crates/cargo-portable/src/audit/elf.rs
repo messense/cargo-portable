@@ -370,7 +370,7 @@ impl Audit {
         Ok(())
     }
 
-    fn arch_description(&self) -> String {
+    pub(super) fn arch_description(&self) -> String {
         format!(
             "{} (ELF{}, {}-endian)",
             self.arch,
