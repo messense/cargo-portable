@@ -19,6 +19,7 @@ Run `cargo portable targets` to list supported targets and check which Rust stan
 | `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.36 | Supports glibc 2.36 to 2.44. |
 | `{x86_64,aarch64,i586,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv5te,armv7}-unknown-linux-musleabi`, `{arm,armv7}-unknown-linux-musleabihf` | Static musl | Static linking via rustup's self-contained musl; `cdylib` and `-C target-feature=-crt-static` binaries link dynamically. |
 | `{aarch64_be,mips,mipsel,riscv32gc,s390x}-unknown-linux-musl`, `{mips64,mips64el}-unknown-linux-muslabi64`, `mips64-openwrt-linux-musl` | Dynamic musl | [Source-built std](#targets-without-prebuilt-std). MIPS32 and OpenWrt use soft float. The other MIPS64 targets use hard float. |
+| `thumbv7neon-unknown-linux-musleabihf`, `powerpc-unknown-linux-musl`, `powerpc-unknown-linux-muslspe` | Dynamic musl | [Source-built std](#targets-without-prebuilt-std). Thumb needs ARMv7 hard float and NEON. PowerPC SPE needs an SPE runtime with `ld-musl-powerpc-sf.so.1`. |
 | `{riscv64gc,loongarch64,powerpc64}-unknown-linux-musl` | Dynamic musl | Rust executables and `cdylib` link dynamically by default. Use `-C target-feature=+crt-static` for static executables. |
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
@@ -34,11 +35,11 @@ Run `cargo portable targets` to list supported targets and check which Rust stan
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,i686,aarch64}-pc-windows-gnullvm` | MinGW | `i686-pc-windows-gnullvm` downloads the [LLVM-MinGW UCRT archive](../guides/offline-and-cache.md) once (84 MB). Other targets use `static.rust-lang.org`. `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool`. |
 | `{x86_64,aarch64,arm64ec,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Windows MSVC](../guides/windows-msvc.md). |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. |
-| `{riscv64gc,powerpc64,powerpc64le}-unknown-freebsd[.<release>]` | FreeBSD 14 | [Source-built std](#targets-without-prebuilt-std). Supports FreeBSD 14 or later. |
+| `{armv6,armv7,riscv64gc,powerpc,powerpc64,powerpc64le}-unknown-freebsd[.<release>]` | FreeBSD 14 | [Source-built std](#targets-without-prebuilt-std). Supports FreeBSD 14 or later. |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 | Supports NetBSD 10.1 or later. |
-| `{aarch64,i586,i686}-unknown-netbsd[.<release>]` | NetBSD 10.1 | [Source-built std](#targets-without-prebuilt-std). Supports NetBSD 10.1 or later. |
+| `{aarch64,aarch64_be,i586,i686,mipsel,powerpc}-unknown-netbsd[.<release>]`, `{armv6,armv7}-unknown-netbsd-eabihf[.<release>]` | NetBSD 10.1 | [Source-built std](#targets-without-prebuilt-std). Supports NetBSD 10.1 or later. |
 | `riscv64gc-unknown-netbsd[.<release>]` | NetBSD 11.0 | Source-built std. Supports NetBSD 11.0 or later. |
-| `{x86_64,i686,aarch64,riscv64gc}-unknown-openbsd[.<release>]` | OpenBSD 8.0 | [Source-built std](#targets-without-prebuilt-std). Supports OpenBSD 7.8 or later, but the current standard library needs 8.0. |
+| `{x86_64,i686,aarch64,powerpc,powerpc64,riscv64gc}-unknown-openbsd[.<release>]` | OpenBSD 8.0 | [Source-built std](#targets-without-prebuilt-std). Supports OpenBSD 7.8 or later, but the current standard library needs 8.0. |
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the libraries of the illumos sysroot Rust's own illumos builds use. C only: libc++ does not support illumos. |
 | `x86_64-pc-solaris` | Solaris 11.4 | Links against the same illumos libraries and headers, which Solaris 11.4 runs binaries for. C functions illumos added after the fork link but may be missing at run time. C only. `sparcv9-sun-solaris` is not supported. |
 | `x86_64-fortanix-unknown-sgx` | Fortanix SGX | Rust `build` only, one target at a time, without `--audit`, `--isolated` or `--native-prefix`. Convert the resulting ELF with `ftxsgx-elf2sgxs` before [running an enclave](https://doc.rust-lang.org/rustc/platform-support/x86_64-fortanix-unknown-sgx.html). |

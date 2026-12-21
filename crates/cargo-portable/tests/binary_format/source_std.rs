@@ -1,6 +1,6 @@
 use super::*;
 use object::read::elf::{FileHeader, ProgramHeader as _};
-use object::{LittleEndian, elf};
+use object::{Endianness, Object as _, elf};
 
 #[test]
 #[ignore = "requires nightly with rust-src"]
@@ -110,19 +110,55 @@ fn linux_source_std_abis() {
 }
 
 #[test]
+#[ignore = "requires nightly with rust-src, clang, make and network access for musl"]
+fn musl_32bit_source_std_elf() {
+    use cargo_portable::{Target, audit::Audit};
+    let dir = TempDir::new("musl32");
+    for (triple, loader) in [
+        (
+            "thumbv7neon-unknown-linux-musleabihf",
+            "/lib/ld-musl-armhf.so.1",
+        ),
+        ("powerpc-unknown-linux-musl", "/lib/ld-musl-powerpc.so.1"),
+        (
+            "powerpc-unknown-linux-muslspe",
+            "/lib/ld-musl-powerpc-sf.so.1",
+        ),
+    ] {
+        let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
+        let audit = Audit::parse(&bytes).unwrap();
+        audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
+        assert_eq!(audit.interpreter.as_deref(), Some(loader), "{triple}");
+        assert!(
+            audit.needed.iter().any(|n| n == "libgcc_s.so.1"),
+            "{triple}"
+        );
+        if triple.starts_with("thumb") {
+            let header = elf::FileHeader32::<Endianness>::parse(&*bytes).unwrap();
+            assert_ne!(
+                header.e_flags(header.endian().unwrap()) & elf::EF_ARM_ABI_FLOAT_HARD,
+                0
+            );
+            assert_eq!(header.e_entry(header.endian().unwrap()) & 1, 1);
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires nightly with rust-src"]
 fn openbsd_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};
-    fn check_headers<H: FileHeader<Endian = LittleEndian>>(bytes: &[u8]) {
+    fn check_headers<H: FileHeader>(bytes: &[u8]) {
         const PT_OPENBSD_NOBTCFI: u32 = 0x65a3_dbe8;
         let header = H::parse(bytes).unwrap();
+        let endian = header.endian().unwrap();
         assert_eq!(header.e_ident().os_abi, elf::ELFOSABI_OPENBSD);
         assert!(
             header
-                .program_headers(LittleEndian, bytes)
+                .program_headers(endian, bytes)
                 .unwrap()
                 .iter()
-                .any(|ph| ph.p_type(LittleEndian) == PT_OPENBSD_NOBTCFI)
+                .any(|ph| ph.p_type(endian) == PT_OPENBSD_NOBTCFI)
         );
     }
     let dir = TempDir::new("openbsd");
@@ -130,6 +166,8 @@ fn openbsd_source_std_elf() {
         "x86_64-unknown-openbsd",
         "i686-unknown-openbsd",
         "aarch64-unknown-openbsd",
+        "powerpc-unknown-openbsd",
+        "powerpc64-unknown-openbsd",
         "riscv64gc-unknown-openbsd",
     ] {
         let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
@@ -137,10 +175,10 @@ fn openbsd_source_std_elf() {
         audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
         assert_eq!(audit.interpreter.as_deref(), Some("/usr/libexec/ld.so"));
         assert!(audit.needed.iter().any(|n| n == "libc++abi.so"), "{triple}");
-        if triple == "i686-unknown-openbsd" {
-            check_headers::<elf::FileHeader32<LittleEndian>>(&bytes);
+        if audit.is_64 {
+            check_headers::<elf::FileHeader64<Endianness>>(&bytes);
         } else {
-            check_headers::<elf::FileHeader64<LittleEndian>>(&bytes);
+            check_headers::<elf::FileHeader32<Endianness>>(&bytes);
         }
     }
 }
@@ -151,6 +189,9 @@ fn freebsd_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};
     let dir = TempDir::new("freebsd");
     for triple in [
+        "armv6-unknown-freebsd",
+        "armv7-unknown-freebsd",
+        "powerpc-unknown-freebsd",
         "riscv64gc-unknown-freebsd",
         "powerpc64-unknown-freebsd",
         "powerpc64le-unknown-freebsd",
@@ -169,11 +210,19 @@ fn netbsd_source_std_elf() {
     let dir = TempDir::new("netbsd");
     for triple in [
         "aarch64-unknown-netbsd",
+        "aarch64_be-unknown-netbsd",
+        "armv6-unknown-netbsd-eabihf",
+        "armv7-unknown-netbsd-eabihf",
+        "mipsel-unknown-netbsd",
+        "powerpc-unknown-netbsd",
         "i586-unknown-netbsd",
         "i686-unknown-netbsd",
         "riscv64gc-unknown-netbsd",
     ] {
-        let audit = Audit::parse(&fs::read(build_hello(triple, dir.path(), &[])).unwrap()).unwrap();
+        let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
+        // MIPS lld expects __start and can silently leave e_entry at zero.
+        assert_ne!(object::File::parse(&*bytes).unwrap().entry(), 0, "{triple}");
+        let audit = Audit::parse(&bytes).unwrap();
         audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
         assert_eq!(audit.interpreter.as_deref(), Some("/usr/libexec/ld.elf_so"));
         assert!(audit.needed.iter().any(|n| n == "libc.so.12"), "{triple}");

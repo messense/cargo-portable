@@ -253,7 +253,13 @@ For example:
 
 ### Linux musl
 
-Uses rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
+Targets without rustup std build musl 1.2.5 and its startup objects from
+source, link dynamically and use the system `libgcc_s.so.1`. Thumbv7 NEON
+uses ARMv7 hard float with `-mthumb -mfpu=neon` and ARM EHABI unwind symbols.
+PowerPC SPE adds `-mspe` to the PowerPC triple and uses `ld-musl-powerpc-sf.so.1`
+instead of the ordinary `ld-musl-powerpc.so.1`.
+
+Targets with prebuilt std use rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
 `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`), dropping `-lm`,
 `-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv`, `-lxnet`, and
 `-latomic` because musl folds them into `libc.a`. On 32-bit x86 and 32-bit
@@ -290,8 +296,12 @@ BSD while binaries link PIE. FreeBSD supplements Zig's lists with `libgeom`,
 `libkvm`, `libmemstat`, `libprocstat`, and `libdevstat` from the FreeBSD
 public APIs. The linker drops `-latomic` and the `-lgcc` rustc names on
 `powerpc64le` FreeBSD because `compiler_builtins` supplies those helpers.
-FreeBSD's `riscv64gc` and `powerpc64*` ports build std from source. On
-`powerpc64*`, Rust implements FreeBSD's C `_start`.
+FreeBSD's ARMv6, ARMv7, RISC-V and PowerPC ports build std from source.
+PowerPC enters Rust's implementation of the C `_start` directly. ARM passes
+the stack arguments and loader registers through a shim to the same routine.
+[`bsd/start.rs`](crates/cross-sysroot/src/bsd/start.rs) also handles the
+NetBSD ARM, MIPS and PowerPC and OpenBSD PowerPC entry conventions. MIPS
+exports `__start` as well as `_start` for rust-lld's default entry point.
 
 NetBSD ports other than `x86_64` build std from source. Zig's RISC-V lists
 start at NetBSD 11.0, so `riscv64gc` defaults to that release. Executables

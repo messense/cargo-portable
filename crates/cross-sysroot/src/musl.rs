@@ -46,6 +46,8 @@ fn arch_names(target: &Target) -> Result<(&'static str, &'static str)> {
         "mips64el" => ("mips64el", "mips64el"),
         "riscv32gc" => ("riscv32", "riscv32"),
         "i686" | "i586" => ("i386", "x86"),
+        "powerpc" if target.triple.ends_with("muslspe") => ("powerpc-sf", "ppcspe"),
+        "powerpc" => ("powerpc", "ppc"),
         "powerpc64le" => ("powerpc64le", "ppc64le"),
         // No big-endian Alpine port. Use the musllinux spelling; upstream
         // musl resolves any libc.* dependency to the loader itself.
@@ -174,8 +176,16 @@ fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Resul
     if tc.target_root.is_some() {
         source_runtime(target, out)?;
         libc_a = out.join("libc.a");
-        glibc::gcc_stub(tc, target, work, out, crate::target::GCC_S)?;
-        let ptr64 = !matches!(target.arch(), "mips" | "mipsel" | "riscv32gc");
+        let gcc_s = if target.arch() == "thumbv7neon" {
+            crate::gnu_arch::GCC_S_ARM
+        } else {
+            crate::target::GCC_S
+        };
+        glibc::gcc_stub(tc, target, work, out, gcc_s)?;
+        let ptr64 = !matches!(
+            target.arch(),
+            "mips" | "mipsel" | "riscv32gc" | "thumbv7neon" | "powerpc"
+        );
         glibc::crtbegin(tc, target, work, out, ptr64)?;
     }
     // name -> (is a function, size, weak); a strong definition wins.

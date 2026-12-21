@@ -6,7 +6,7 @@ use anyhow::Result;
 
 use super::Clang;
 use super::vfs::{glibc_vfs_overlay, msvc_vfs_overlay, windows_vfs_overlay};
-use crate::{Libc, Target, cache, data, libcxx::Pack};
+use crate::{Bsd, Libc, Target, cache, data, libcxx::Pack};
 
 /// Clang flags `bindgen` (`BINDGEN_EXTRA_CLANG_ARGS_<target>`) needs to parse
 /// C headers for `target`. Works with a resolved [`Clang`] (carrying zig
@@ -109,24 +109,18 @@ fn musl_arch(arch: &str) -> &str {
 }
 
 /// zig's arch name in BSD header directories.
-fn bsd_arch(arch: &str) -> &str {
-    match arch {
-        "i686" | "i586" => "x86",
-        "riscv64gc" => "riscv64",
-        // FreeBSD's powerpc headers serve both byte orders.
-        "powerpc64le" => "powerpc64",
-        a if a.starts_with("arm") => "arm",
-        a => a,
-    }
-}
-
-/// zig's ABI in BSD header directories: `none`, except on 32-bit ARM and
-/// powerpc, whose directories differ per OS; `generic-*` covers them.
-fn bsd_abi(arch: &str) -> &str {
-    if arch.starts_with("arm") {
-        "eabihf"
-    } else {
-        "none"
+fn bsd_headers(os: Bsd, arch: &str) -> (&str, &'static str) {
+    match (os, arch) {
+        (_, "i686" | "i586") => ("x86", "none"),
+        (_, "riscv64gc") => ("riscv64", "none"),
+        (Bsd::FreeBsd, "powerpc" | "powerpc64le") => ("powerpc64", "none"),
+        (Bsd::FreeBsd, "armv6" | "armv7") => ("arm", "eabihf"),
+        (Bsd::NetBsd, "armv6" | "armv7") => ("arm", "eabi"),
+        (Bsd::NetBsd, "mipsel") => ("mips", "eabi"),
+        (Bsd::NetBsd, "aarch64_be") => ("aarch64", "none"),
+        (Bsd::NetBsd, "powerpc") => ("powerpc", "eabi"),
+        (Bsd::OpenBsd, "powerpc") => ("powerpc", "eabihf"),
+        _ => (arch, "none"),
     }
 }
 
@@ -165,15 +159,13 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
         Libc::Msvc => crate::msvc_sdk::INCLUDE_DIRS.map(String::from).into(),
         Libc::Wasi => vec!["wasm-wasi-musl".into(), "generic-musl".into()],
         Libc::Bsd(os, ..) => {
+            let (machine, abi) = bsd_headers(os, arch);
             let os = match os {
                 crate::Bsd::FreeBsd => "freebsd",
                 crate::Bsd::NetBsd => "netbsd",
                 crate::Bsd::OpenBsd => "openbsd",
             };
-            vec![
-                format!("{}-{os}-{}", bsd_arch(arch), bsd_abi(arch)),
-                format!("generic-{os}"),
-            ]
+            vec![format!("{machine}-{os}-{abi}"), format!("generic-{os}")]
         }
         // The headers of the illumos sysroot, for both illumos and Solaris.
         Libc::Solarish(_) => vec!["illumos".into()],
@@ -401,6 +393,10 @@ pub(crate) fn linux_abi_flags(target: &Target) -> &'static [&'static str] {
         // soft float (emitting legacy 64-bit sync calls) and v7 for hard float.
         // Android's ARM targets compile for the NDK's ARMv7 instead.
         "arm" if !matches!(target.libc, Libc::Android(_)) => &["-march=armv6"],
+        "thumbv7neon" if target.libc == Libc::Musl => &["-mthumb", "-mfpu=neon"],
+        "armv6" if target.bsd().is_some() => &["-mfloat-abi=hard", "-mfpu=vfpv2"],
+        "armv7" if target.bsd().is_some() => &["-mfloat-abi=hard", "-mfpu=vfpv3-d16"],
+        "mipsel" if target.bsd() == Some(Bsd::NetBsd) => &["-march=mips32", "-msoft-float"],
         "mipsisa32r6" | "mipsisa32r6el" => &["-march=mips32r6", "-mnan=2008"],
         "mipsisa64r6" | "mipsisa64r6el" => &["-march=mips64r6", "-mnan=2008"],
         "mips" | "mipsel" if target.libc == Libc::Musl => &["-march=mips32r2", "-msoft-float"],
@@ -411,6 +407,7 @@ pub(crate) fn linux_abi_flags(target: &Target) -> &'static [&'static str] {
         "mips64" | "mips64el" => &["-march=mips64r2"],
         "riscv32gc" => &["-march=rv32gc", "-mabi=ilp32d"],
         // Rust uses the secure PLT, the only kind rust-lld links.
+        "powerpc" if target.triple.ends_with("muslspe") => &["-msecure-plt", "-mspe"],
         "powerpc" => &["-msecure-plt"],
         _ => &[],
     }

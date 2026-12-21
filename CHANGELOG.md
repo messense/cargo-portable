@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Build and audit `arm64ec-pc-windows-msvc` binaries with Microsoft's hybrid ARM64 libraries.
+- Build for Thumbv7 NEON and 32-bit PowerPC (including SPE) on musl, ARMv6
+  and ARMv7 on FreeBSD and NetBSD, PowerPC on all three BSDs, PowerPC64 on
+  OpenBSD, and big-endian AArch64 and little-endian MIPS on NetBSD with nightly
+  Rust and `rust-src`.
 - Build Rust enclave ELF files for `x86_64-fortanix-unknown-sgx` with rustup alone.
 - Build and audit Rust `staticlib` archives for Mac Catalyst (ARM64 and
   x86-64) and tvOS, watchOS and visionOS (ARM64 devices and simulators).

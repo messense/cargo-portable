@@ -324,7 +324,7 @@ pub(crate) const GCC_S: &[(&str, &str)] = &[
 ];
 
 // ARM EHABI: most symbols are GCC_3.0, the EHABI-specific ones GCC_3.5.
-const GCC_S_ARM: &[(&str, &str)] = &[
+pub(crate) const GCC_S_ARM: &[(&str, &str)] = &[
     ("_Unwind_Backtrace", "GCC_4.3.0"),
     ("_Unwind_Complete", "GCC_3.5"),
     ("_Unwind_DeleteException", "GCC_3.0"),
@@ -350,7 +350,7 @@ const GCC_S_ARM: &[(&str, &str)] = &[
 // __aeabi_read_tp normally comes from libgcc.a; compiler_builtins lacks it.
 // `.arm` because Thumb targets otherwise assemble Thumb code under a symbol
 // marked as ARM, which callers enter in the wrong state.
-const ARM_NONSHARED: &[(&str, &str)] = &[(
+pub(crate) const ARM_NONSHARED: &[(&str, &str)] = &[(
     "__aeabi_read_tp",
     ".arm\n.text\n.globl __aeabi_read_tp\n.hidden __aeabi_read_tp\n.type __aeabi_read_tp,%function\n__aeabi_read_tp:\n    mrc p15, 0, r0, c13, c0, 3\n    bx lr\n",
 )];

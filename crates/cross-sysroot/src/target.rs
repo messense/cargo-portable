@@ -94,7 +94,8 @@ impl Bsd {
     fn from_triple(triple: &str) -> Option<Self> {
         if triple.ends_with("-unknown-freebsd") {
             Some(Self::FreeBsd)
-        } else if triple.ends_with("-unknown-netbsd") {
+        } else if triple.ends_with("-unknown-netbsd") || triple.ends_with("-unknown-netbsd-eabihf")
+        {
             Some(Self::NetBsd)
         } else if triple.ends_with("-unknown-openbsd") {
             Some(Self::OpenBsd)
@@ -198,12 +199,15 @@ impl Target {
                 "riscv32gc-unknown-linux-musl",
                 "s390x-unknown-linux-musl",
                 "i686-unknown-linux-musl",
+                "powerpc-unknown-linux-musl",
+                "powerpc-unknown-linux-muslspe",
                 "powerpc64le-unknown-linux-musl",
                 "powerpc64-unknown-linux-musl",
                 "riscv64gc-unknown-linux-musl",
                 "loongarch64-unknown-linux-musl",
                 "arm-unknown-linux-musleabihf",
                 "armv7-unknown-linux-musleabihf",
+                "thumbv7neon-unknown-linux-musleabihf",
                 "aarch64-apple-darwin",
                 "x86_64-apple-darwin",
                 "x86_64-pc-windows-gnu",
@@ -217,18 +221,28 @@ impl Target {
                 "i686-pc-windows-msvc",
                 "x86_64-unknown-freebsd",
                 "aarch64-unknown-freebsd",
+                "armv6-unknown-freebsd",
+                "armv7-unknown-freebsd",
+                "powerpc-unknown-freebsd",
                 "i686-unknown-freebsd",
                 "riscv64gc-unknown-freebsd",
                 "powerpc64-unknown-freebsd",
                 "powerpc64le-unknown-freebsd",
                 "x86_64-unknown-netbsd",
                 "aarch64-unknown-netbsd",
+                "aarch64_be-unknown-netbsd",
+                "armv6-unknown-netbsd-eabihf",
+                "armv7-unknown-netbsd-eabihf",
+                "mipsel-unknown-netbsd",
+                "powerpc-unknown-netbsd",
                 "i586-unknown-netbsd",
                 "i686-unknown-netbsd",
                 "riscv64gc-unknown-netbsd",
                 "x86_64-unknown-openbsd",
                 "i686-unknown-openbsd",
                 "aarch64-unknown-openbsd",
+                "powerpc-unknown-openbsd",
+                "powerpc64-unknown-openbsd",
                 "riscv64gc-unknown-openbsd",
                 "x86_64-unknown-illumos",
                 "x86_64-pc-solaris",
@@ -360,7 +374,16 @@ impl Target {
                 format!("{arch}-apple-macosx{}", self.macos_deployment_target())
             }
             Libc::Mingw => format!("{}-w64-windows-gnu", self.arch()),
+            // musl configure and Clang need the base triple plus ISA flags.
+            Libc::Musl if self.arch() == "thumbv7neon" => "armv7-unknown-linux-musleabihf".into(),
+            Libc::Musl if self.triple.ends_with("muslspe") => "powerpc-unknown-linux-musl".into(),
             // The OS release sets __FreeBSD__ and the like.
+            Libc::Bsd(Bsd::FreeBsd, major, minor) if matches!(self.arch(), "armv6" | "armv7") => {
+                format!("{}-unknown-freebsd{major}.{minor}-gnueabihf", self.arch())
+            }
+            Libc::Bsd(Bsd::NetBsd, major, minor) if self.triple.ends_with("-eabihf") => {
+                format!("{}-unknown-netbsd{major}.{minor}-eabihf", self.arch())
+            }
             Libc::Bsd(_, major, minor) => format!(
                 "{}{major}.{minor}",
                 self.triple.replacen("riscv64gc-", "riscv64-", 1)

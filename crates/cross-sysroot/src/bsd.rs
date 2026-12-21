@@ -14,6 +14,7 @@ use crate::toolchain::{Toolchain, run};
 
 mod freebsd;
 mod openbsd;
+mod start;
 
 /// zig's `lib/libc/{freebsd,netbsd,openbsd}/abilists` (zig 0.17.1), vendored.
 static FREEBSD_ABILISTS: &[u8] = include_bytes!("../data/freebsd.abilists");
@@ -337,6 +338,7 @@ fn abilists_target(target: &Target, os: Bsd) -> String {
     let arch = match target.arch() {
         "i686" | "i586" => "x86",
         "riscv64gc" => "riscv64",
+        "armv6" | "armv7" => "arm",
         a => a,
     };
     let os_name = match os {
@@ -344,7 +346,12 @@ fn abilists_target(target: &Target, os: Bsd) -> String {
         Bsd::NetBsd => "netbsd",
         Bsd::OpenBsd => "openbsd",
     };
-    format!("{arch}-{os_name}-none")
+    let abi = match arch {
+        "arm" | "powerpc" => "eabihf",
+        "mipsel" => "eabi",
+        _ => "none",
+    };
+    format!("{arch}-{os_name}-{abi}")
 }
 
 /// The version index in `abilists` for the target's OS release: FreeBSD N
@@ -406,7 +413,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let (os_major, _) = target.bsd_version().unwrap();
     let ptr64 = matches!(
         target.arch(),
-        "x86_64" | "aarch64" | "riscv64gc" | "powerpc64" | "powerpc64le" | "sparc64"
+        "x86_64" | "aarch64" | "aarch64_be" | "riscv64gc" | "powerpc64" | "powerpc64le" | "sparc64"
     );
 
     let work_dir = out.join("work");
@@ -505,13 +512,20 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         } else {
             "libc_nonshared.a"
         };
-        let members = members
+        let mut members = members
             .into_iter()
             .map(|(m, src)| {
                 let obj = tc.compile_obj(&target.triple, src, work, m)?;
                 Ok((format!("{m}.o"), fs::read(obj)?))
             })
             .collect::<Result<Vec<_>>>()?;
+        // FreeBSD ARM uses the same TPIDRURO helper as Linux ARMv6+.
+        if os == Bsd::FreeBsd && matches!(target.arch(), "armv6" | "armv7") {
+            for (m, asm) in crate::gnu_arch::ARM_NONSHARED {
+                let obj = tc.assemble(&target.triple, asm, work, m)?;
+                members.push((format!("{m}.o"), fs::read(obj)?));
+            }
+        }
         crate::ar::write(&out.join(name), &members, crate::ar::Kind::Gnu)
     }));
     jobs.push(Box::new(|| build_unwinder(tc, target, os, work, out)));
@@ -529,7 +543,10 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 /// ABI). OpenBSD's is `libc++abi.so`, which holds LLVM libunwind's
 /// unversioned `_Unwind_*` functions but not `__gcc_personality_v0`.
 fn build_unwinder(tc: &Toolchain, target: &Target, os: Bsd, work: &Path, out: &Path) -> Result<()> {
-    let gcc_s = crate::target::GCC_S;
+    let gcc_s = match target.arch() {
+        "armv6" | "armv7" => crate::gnu_arch::GCC_S_ARM,
+        _ => crate::target::GCC_S,
+    };
     let mut s = String::from(".text\n");
     if os == Bsd::OpenBsd {
         for (n, _) in gcc_s.iter().filter(|(n, _)| n.starts_with("_Unwind_")) {
@@ -549,25 +566,7 @@ fn build_unwinder(tc: &Toolchain, target: &Target, os: Bsd, work: &Path, out: &P
             .arg(out.join("libc++abi.so"))
             .arg(obj));
     }
-    for (n, v) in gcc_s {
-        let _ = writeln!(
-            s,
-            ".globl {n}_s\n.type {n}_s, %function\n.symver {n}_s, {n}@@{v}, remove\n{n}_s: .long 0"
-        );
-    }
-    let versions: std::collections::BTreeSet<_> = gcc_s.iter().map(|x| x.1).collect();
-    let map: String = versions.iter().map(|v| format!("{v} {{ }};\n")).collect();
-    fs::write(work.join("gcc_s.map"), map)?;
-    let obj = tc.assemble(&target.triple, &s, work, "gcc_s")?;
-    run(tc
-        .lld("gnu")
-        .args(["-shared", "-z", "noexecstack", "--version-script"])
-        .arg(work.join("gcc_s.map"))
-        .args(["-soname", "libgcc_s.so.1", "-o"])
-        .arg(out.join("libgcc_s.so.1"))
-        .arg(obj))?;
-    fs::write(out.join("libgcc_s.so"), "INPUT ( libgcc_s.so.1 )\n")?;
-    Ok(())
+    crate::glibc::gcc_stub(tc, target, work, out, gcc_s)
 }
 
 /// `Scrt1.o`: the OS's `_start` for PIE executables, `environ` and
@@ -621,7 +620,9 @@ fn build_crt(
     let src = match (os, target.arch()) {
         (Bsd::NetBsd, _) => format!("{NETBSD_START}{asm}"),
         (Bsd::OpenBsd, _) => format!("{OPENBSD_START}{asm}"),
-        (Bsd::FreeBsd, "powerpc64" | "powerpc64le") => format!("{FREEBSD_PPC64_START}{asm}"),
+        (Bsd::FreeBsd, "powerpc" | "powerpc64" | "powerpc64le" | "armv6" | "armv7") => {
+            format!("{FREEBSD_REGISTER_START}{asm}")
+        }
         (Bsd::FreeBsd, _) => format!("#![no_std]\n{asm}"),
     };
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
@@ -659,10 +660,9 @@ fn build_crt(
     Ok(())
 }
 
-/// FreeBSD's lib/csu/powerpc64/crt1_c.c: ld-elf.so.1 passes argc, argv,
-/// env, its object, the cleanup function and ps_strings in registers, and
-/// Rust gives `_start` the ELFv2 entry that sets up the TOC.
-const FREEBSD_PPC64_START: &str = r#"#![no_std]
+/// FreeBSD's lib/csu/powerpc{,64}/crt1_c.c. ARM's entry shim arranges
+/// the same arguments, while Rust supplies the ELFv2 TOC setup on PPC64.
+const FREEBSD_REGISTER_START: &str = r#"#![no_std]
 type F = unsafe extern "C" fn();
 type Main = unsafe extern "C" fn(i32, *mut *mut u8, *mut *mut u8) -> i32;
 unsafe extern "C" {
@@ -670,7 +670,8 @@ unsafe extern "C" {
     fn __libc_start1(argc: i32, argv: *mut *mut u8, env: *mut *mut u8, cleanup: Option<F>, main: Main) -> !;
 }
 #[unsafe(no_mangle)] pub static mut __ps_strings: *mut u8 = core::ptr::null_mut();
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "arm", unsafe(export_name = "__start"))]
+#[cfg_attr(not(target_arch = "arm"), unsafe(no_mangle))]
 pub unsafe extern "C" fn _start(argc: i32, argv: *mut *mut u8, env: *mut *mut u8, _obj: *const u8, cleanup: Option<F>, ps_strings: *mut u8) -> ! {
     unsafe {
         if !ps_strings.is_null() {
@@ -691,6 +692,7 @@ core::arch::global_asm!(
     ".section .eh_frame,\"a\",%progbits\n.globl __EH_FRAME_LIST__\n.hidden __EH_FRAME_LIST__\n__EH_FRAME_LIST__:\n\
      .weak __register_frame_info\n.weak __deregister_frame_info\n\
      .section .data.rel,\"aw\",%progbits\n.balign 8\n\
+     .globl REGISTER, DEREGISTER\n.hidden REGISTER, DEREGISTER\n\
      REGISTER: .quad __register_frame_info\nDEREGISTER: .quad __deregister_frame_info\n.text",
     options(raw)
 );
@@ -818,8 +820,14 @@ _start:
 .size _start, . - _start
 "#
         }
-        // FREEBSD_PPC64_START.
-        (Bsd::FreeBsd, "powerpc64" | "powerpc64le") => "",
+        // FREEBSD_REGISTER_START.
+        (Bsd::FreeBsd, "powerpc" | "powerpc64" | "powerpc64le") => "",
+        (Bsd::FreeBsd, "armv6" | "armv7") => start::FREEBSD_ARM,
+        (Bsd::NetBsd, "armv6" | "armv7") => start::NETBSD_ARM,
+        (Bsd::NetBsd, "mipsel") => start::NETBSD_MIPS,
+        (Bsd::NetBsd, "powerpc") => start::NETBSD_PPC,
+        (Bsd::OpenBsd, "powerpc") => start::OPENBSD_PPC,
+        (Bsd::OpenBsd, "powerpc64") => start::OPENBSD_PPC64,
         // NetBSD lib/csu/arch/x86_64/crt0.S: ld.elf_so passes the cleanup
         // function in %rdx and ps_strings in %rbx.
         (Bsd::NetBsd, "x86_64") => {
@@ -838,7 +846,7 @@ _start:
 "#
         }
         // lib/csu/arch/aarch64/crt0.S: cleanup in x0, ps_strings in x2.
-        (Bsd::NetBsd, "aarch64") => {
+        (Bsd::NetBsd, "aarch64" | "aarch64_be") => {
             r#"
 .text
 .globl _start

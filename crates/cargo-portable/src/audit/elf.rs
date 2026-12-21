@@ -616,7 +616,7 @@ fn elf_arch(machine: u16, is_64: bool) -> &'static str {
 fn target_arch(arch: &str) -> &str {
     match arch {
         "i586" | "i686" => "x86",
-        "armv5te" | "armv7" | "thumbv7neon" => "arm",
+        "armv5te" | "armv6" | "armv7" | "thumbv7neon" => "arm",
         "powerpc64le" => "powerpc64",
         "aarch64_be" => "aarch64",
         "mipsel" | "mipsisa32r6" | "mipsisa32r6el" => "mips",
