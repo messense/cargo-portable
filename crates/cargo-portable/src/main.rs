@@ -1419,9 +1419,12 @@ fn cargo_dirs(
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let json = String::from_utf8(out.stdout)?;
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&out.stdout).context("invalid `cargo metadata` JSON")?;
     let dir = |key| {
-        json_string_field(&json, key)
+        metadata
+            .get(key)
+            .and_then(serde_json::Value::as_str)
             .map(PathBuf::from)
             .with_context(|| format!("`cargo metadata` printed no {key}"))
     };
@@ -1433,66 +1436,13 @@ fn cargo_dirs(
     Ok((wrapper_root(&base)?, Some(dir("workspace_root")?)))
 }
 
-/// Read a top-level string field from cargo's JSON without a JSON parser.
-/// Nested objects, such as a package's `metadata`, may use the same key.
+#[cfg(test)]
 fn json_string_field(json: &str, key: &str) -> Option<String> {
-    let mut depth = 0;
-    let mut rest = json;
-    while let Some(c) = rest.chars().next() {
-        rest = &rest[c.len_utf8()..];
-        match c {
-            '{' | '[' => depth += 1,
-            '}' | ']' => depth -= 1,
-            '"' => {
-                let (s, after) = json_string(rest)?;
-                rest = after;
-                if depth == 1 && s == key {
-                    let value = rest.trim_start().strip_prefix(':')?.trim_start();
-                    return json_string(value.strip_prefix('"')?).map(|(v, _)| v);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Decode the JSON string starting just after its opening quote; returns it
-/// and the text after its closing quote.
-fn json_string(json: &str) -> Option<(String, &str)> {
-    let mut out = String::new();
-    let mut chars = json.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some((out, chars.as_str())),
-            '\\' => match chars.next()? {
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                'r' => out.push('\r'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                'u' => {
-                    fn unit(chars: &mut std::str::Chars) -> Option<u32> {
-                        let hex: String = chars.by_ref().take(4).collect();
-                        u32::from_str_radix(&hex, 16).ok()
-                    }
-                    let mut c = unit(&mut chars)?;
-                    // A UTF-16 surrogate pair: \uD83D\uDE00.
-                    if (0xD800..0xDC00).contains(&c) {
-                        if chars.next()? != '\\' || chars.next()? != 'u' {
-                            return None;
-                        }
-                        let low = unit(&mut chars)?;
-                        c = 0x10000 + ((c - 0xD800) << 10) + low.checked_sub(0xDC00)?;
-                    }
-                    out.push(char::from_u32(c)?);
-                }
-                c => out.push(c),
-            },
-            c => out.push(c),
-        }
-    }
-    None
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()?
+        .get(key)?
+        .as_str()
+        .map(str::to_owned)
 }
 
 fn cargo_config(cmd: &str, args: &[OsString]) -> Result<CargoConfig> {

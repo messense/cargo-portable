@@ -675,15 +675,12 @@ fn coff_sections(d: &[u8]) -> Result<Vec<(usize, String)>> {
 
 /// The `SDKSettings.json` version, used as the SDK version for ld64.
 pub fn darwin_sdk_version(sdk: &Path) -> Result<String> {
-    let s = fs::read_to_string(sdk.join("SDKSettings.json"))?;
-    let v = s
-        .split("\"Version\"")
-        .nth(1)
-        .context("no Version in SDKSettings.json")?;
-    Ok(v.split('"')
-        .nth(1)
-        .context("bad SDKSettings.json")?
-        .to_string())
+    let data = fs::read(sdk.join("SDKSettings.json"))?;
+    let settings: serde_json::Value = serde_json::from_slice(&data)?;
+    settings["Version"]
+        .as_str()
+        .map(str::to_owned)
+        .context("no Version in SDKSettings.json")
 }
 
 #[cfg(test)]
