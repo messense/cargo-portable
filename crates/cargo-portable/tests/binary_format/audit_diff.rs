@@ -86,6 +86,42 @@ fn elf_release_requirements() {
 }
 
 #[test]
+fn removing_an_elf_interpreter_depends_on_remaining_dependencies() {
+    let dir = TempDir::new("diff-loader");
+    let Some(build) = elf_audit::elf_builder(dir.path()) else {
+        return;
+    };
+    build("aarch64", "libf.so", "void f(void) {}", &["-shared"]);
+    let src = "extern void f(void); void _start(void) { f(); }";
+    build(
+        "aarch64",
+        "old",
+        src,
+        &["libf.so", "--dynamic-linker=/lib/ld.so"],
+    );
+    build(
+        "aarch64",
+        "broken",
+        src,
+        &["libf.so", "--no-dynamic-linker"],
+    );
+    build("aarch64", "static", "void _start(void) {}", &["-static"]);
+    let old = dir.path().join("old");
+    let broken = diff(&old, &dir.path().join("broken"));
+    assert_eq!(broken["has_regressions"], true);
+    assert_eq!(
+        broken["changes"],
+        json!([
+            {"field":"interpreter", "from":"/lib/ld.so", "to":null, "arch":null, "regression":true}
+        ])
+    );
+    assert_eq!(
+        diff(&old, &dir.path().join("static"))["has_regressions"],
+        false
+    );
+}
+
+#[test]
 fn rejects_invalid_arguments_and_reports_input_errors() {
     for args in [
         vec![],
@@ -105,39 +141,67 @@ fn rejects_invalid_arguments_and_reports_input_errors() {
     }
     let dir = TempDir::new("bad-diff");
     fs::write(dir.path().join("invalid"), b"not a binary").unwrap();
+    fs::write(
+        dir.path().join("valid"),
+        thin(macho::CPU_TYPE_ARM64, 0, 0x0b0000),
+    )
+    .unwrap();
+    check_error(
+        dir.path(),
+        "invalid",
+        "valid",
+        "previous binary: failed to audit invalid",
+    );
+    check_error(
+        dir.path(),
+        "valid",
+        "missing",
+        "current binary: failed to read missing",
+    );
+    if let Some(build) = elf_audit::elf_builder(dir.path()) {
+        build("aarch64", "elf", "void _start(void) {}", &["-static"]);
+        check_error(dir.path(), "valid", "elf", "same format");
+    }
+}
+
+fn check_error(dir: &Path, old: &str, new: &str, expected: &str) {
     let out = Command::new(cargo_portable_bin())
-        .current_dir(dir.path())
-        .args(["audit", "--diff", "invalid", "missing", "--json"])
+        .current_dir(dir)
+        .args(["audit", "--diff", old, new, "--json"])
         .output()
         .unwrap();
     assert!(!out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["ok"], false);
-    assert!(report["errors"][0].as_str().unwrap().contains("invalid"));
+    assert!(
+        report["errors"][0].as_str().unwrap().contains(expected),
+        "{report}"
+    );
+}
+
+fn thin(cpu: u32, subtype: u32, min: u32) -> Vec<u8> {
+    [
+        macho::MH_MAGIC_64,
+        cpu,
+        subtype,
+        macho::MH_EXECUTE,
+        1,
+        16,
+        0,
+        0,
+        macho::LC_VERSION_MIN_MACOSX,
+        16,
+        min,
+        0x0f0000,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect::<Vec<_>>()
 }
 
 #[test]
 fn compares_deployment_by_slice() {
     let dir = TempDir::new("macho-diff");
-    let thin = |cpu, subtype, min| {
-        [
-            macho::MH_MAGIC_64,
-            cpu,
-            subtype,
-            macho::MH_EXECUTE,
-            1,
-            16,
-            0,
-            0,
-            macho::LC_VERSION_MIN_MACOSX,
-            16,
-            min,
-            0x0f0000,
-        ]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .collect::<Vec<_>>()
-    };
     let mut fat = fat_macho::FatWriter::new();
     fat.add(thin(macho::CPU_TYPE_X86_64, 3, 0x0a0f00)).unwrap();
     fat.add(thin(macho::CPU_TYPE_ARM64, 0, 0x0b0000)).unwrap();

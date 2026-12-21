@@ -440,23 +440,25 @@ mod tests {
         .collect()
     }
 
-    #[test]
-    fn import_floor_depends_on_provider_strength_and_pin() {
+    fn load_dylib(commands: &mut Vec<u32>, path: &str) {
+        let size = (path.len() + 1).next_multiple_of(8);
+        commands.extend([macho::LC_LOAD_DYLIB, 24 + size as u32, 24, 0, 0, 0]);
+        let mut name = path.as_bytes().to_vec();
+        name.resize(size, 0);
+        commands.extend(
+            name.as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_le_bytes),
+        );
+    }
+
+    fn sqlite_executable() -> Vec<u8> {
         let strings = b"\0_sqlite3_error_offset\0";
         let mut commands = vec![macho::LC_VERSION_MIN_MACOSX, 16, 0x0c0000, 0x0f0000];
-        for path in ["/other", "/usr/lib/libsqlite3.dylib"] {
-            let size = (path.len() + 1).next_multiple_of(8);
-            commands.extend([macho::LC_LOAD_DYLIB, 24 + size as u32, 24, 0, 0, 0]);
-            let mut name = path.as_bytes().to_vec();
-            name.resize(size, 0);
-            commands.extend(
-                name.as_chunks::<4>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(u32::from_le_bytes),
-            );
-        }
+        load_dylib(&mut commands, "/other");
+        load_dylib(&mut commands, "/usr/lib/libsqlite3.dylib");
         let offset = 32 + commands.len() as u32 * 4 + 24 + 80;
         commands.extend([
             macho::LC_SYMTAB,
@@ -491,6 +493,12 @@ mod tests {
             bytes.extend(0u64.to_le_bytes());
         }
         bytes.extend(strings);
+        bytes
+    }
+
+    #[test]
+    fn import_floor_depends_on_provider_strength_and_pin() {
+        let mut bytes = sqlite_executable();
         let audit = DeploymentAudit::parse(&bytes).unwrap();
         let warnings = audit.warnings(None);
         assert_eq!(warnings.len(), 1);
@@ -510,6 +518,52 @@ mod tests {
         assert!(changes[0].regression);
         assert_eq!(changes[0].to["symbol"], "_sqlite3_error_offset");
         assert!(!diff::macho(&audit, &weak).unwrap()[0].regression);
+    }
+
+    #[test]
+    fn diff_reports_a_higher_declaration_even_at_the_known_import_floor() {
+        let mut bytes = sqlite_executable();
+        let old = DeploymentAudit::parse(&bytes).unwrap();
+        bytes[40..44].copy_from_slice(&0x0d0000u32.to_le_bytes());
+        let new = DeploymentAudit::parse(&bytes).unwrap();
+        let changes = diff::macho(&old, &new).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].field, "min_macos");
+        assert!(changes[0].regression);
+    }
+
+    #[test]
+    fn diff_checks_framework_loads_without_symbol_tables() {
+        let mut commands = vec![macho::LC_VERSION_MIN_MACOSX, 16, 0x0a0f00, 0x0f0000];
+        let parse = |commands: &[u32], count| {
+            DeploymentAudit::parse(&executable(macho::CPU_TYPE_X86_64, 3, commands, count)).unwrap()
+        };
+        let old = parse(&commands, 1);
+        load_dylib(
+            &mut commands,
+            "/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers",
+        );
+        let new = parse(&commands, 2);
+        let changes = diff::macho(&old, &new).unwrap();
+        let framework = changes.iter().find(|c| c.field == "system_import").unwrap();
+        assert_eq!(framework.to["since"], "11.0");
+        assert!(framework.regression);
+    }
+
+    #[test]
+    fn diff_distinguishes_unknown_symbol_coverage_from_no_imports() {
+        let mut bytes = sqlite_executable();
+        let known = DeploymentAudit::parse(&bytes).unwrap();
+        bytes[24..28].fill(0); // Flat namespace: the provider is unknown.
+        let flat = DeploymentAudit::parse(&bytes).unwrap();
+        for (old, new, available) in [(&known, &flat, false), (&flat, &known, true)] {
+            let changes = diff::macho(old, new).unwrap();
+            assert_eq!(changes.len(), 1, "{changes:?}");
+            assert_eq!(changes[0].field, "symbol_imports_examined");
+            assert_eq!(changes[0].from, !available);
+            assert_eq!(changes[0].to, available);
+            assert!(!changes[0].regression);
+        }
     }
 
     #[test]

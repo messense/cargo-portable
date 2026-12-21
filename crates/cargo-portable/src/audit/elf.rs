@@ -37,7 +37,7 @@ pub struct Audit {
     pub is_64: bool,
     pub little_endian: bool,
     pub interpreter: Option<String>,
-    requires_interpreter: bool,
+    pub(super) requires_interpreter: bool,
     dynamic_mapped: bool,
     loader: android_elf::LoaderFacts,
     pub soname: Option<String>,

@@ -68,7 +68,7 @@ pub fn elf(old: &elf::Audit, new: &elf::Audit) -> Vec<Change> {
         "interpreter",
         json!(old.interpreter),
         json!(new.interpreter),
-        new.interpreter.is_some(),
+        new.interpreter.is_some() || new.requires_interpreter,
     );
     changes.libraries("needed", &old.needed, &new.needed);
     changes.record("rpath", json!(old.rpath), json!(new.rpath), false);

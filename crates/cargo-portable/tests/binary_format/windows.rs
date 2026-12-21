@@ -3,6 +3,8 @@ use object::{Architecture, LittleEndian, Object as _, read::pe::PeFile64};
 
 #[test]
 fn audit_pe_executables() {
+    let dir = TempDir::new("audit-pe");
+    let mut previous = None;
     for (triple, arch, runtime) in [
         ("i686-pc-windows-gnu", "x86 (32-bit PE exe", "MSVCRT"),
         ("x86_64-pc-windows-gnu", "x86_64 (64-bit PE exe", "MSVCRT"),
@@ -16,7 +18,6 @@ fn audit_pe_executables() {
             eprintln!("skipping {triple}: rustup target is not installed");
             continue;
         }
-        let dir = TempDir::new("audit-pe");
         let exe = build_hello(triple, dir.path(), &[]);
         let (ok, out, err) = audit(triple, &exe);
         assert!(ok, "{out}{err}");
@@ -29,6 +30,18 @@ fn audit_pe_executables() {
             "{out}"
         );
         assert!(!audit("x86_64-unknown-linux-gnu", &exe).0);
+        if let Some(old) = previous.as_deref() {
+            let report = audit_diff::diff(old, &exe);
+            assert_eq!(report["has_regressions"], true);
+            assert!(
+                report["changes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["field"] == "architecture" && c["regression"] == true)
+            );
+        }
+        previous = Some(exe);
     }
 }
 
@@ -115,8 +128,20 @@ fn audit_pe_delay_load_and_json_errors() {
             {"field":"delay_imports", "arch":null, "from":"vcruntime140_1.dll", "to":null, "regression":false}
         ])
     );
-    // Corrupt only the delay descriptor's DLL name RVA.
     let mut bytes = fs::read(&dll).unwrap();
+    let mut recased = bytes.clone();
+    for name in ["libwinpthread-1.dll", "VCRUNTIME140_1.dll"] {
+        let start = recased
+            .windows(name.len())
+            .position(|s| s.eq_ignore_ascii_case(name.as_bytes()))
+            .unwrap();
+        recased[start] ^= 0x20; // Toggle the first ASCII letter in each import table.
+    }
+    let other = dir.path().join("recased.dll");
+    fs::write(&other, recased).unwrap();
+    assert_eq!(audit_diff::diff(&dll, &other)["changes"], json!([]));
+
+    // Corrupt only the delay descriptor's DLL name RVA.
     let pe = PeFile64::parse(&*bytes).unwrap();
     let (offset, _) = pe
         .data_directory(object::pe::IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT)

@@ -17,8 +17,11 @@ The workspace has two crates:
   plus universal2 Mach-O merging via `fat-macho` and `cargo portable audit`,
   which reads ELF symbol version requirements with `goblin`. The audit CLI
   parses each input once. `audit --diff` passes two same-format reports to
-  `audit::diff` instead of applying target or recursive checks. Mach-O compares
-  known imports by architecture before filtering them for deployment warnings.
+  `audit::diff` instead of applying target or recursive checks. ELF reuses the
+  parser's `requires_interpreter` flag to distinguish a missing loader from
+  static linking. Mach-O compares known imports by architecture before filtering
+  them for deployment warnings. Symbol comparisons require coverage on both
+  sides, while framework loads come directly from load commands.
 
 ## Wrapper model and environment scoping
 

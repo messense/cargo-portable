@@ -272,6 +272,16 @@ fn audit_weak_glibc_imports() {
         assert_eq!(report["min_glibc"], Value::Null);
         assert_eq!(report["requirements"][0]["optional"], true);
         assert_eq!(report["requirements"][0]["symbols"], json!(["a", "b"]));
+        // Keep the same dependency but omit the optional versioned imports.
+        build(
+            "aarch64",
+            "plain.so",
+            "int f(void) { return 0; }",
+            &["-shared", "--no-as-needed", "provider.so"],
+        );
+        let comparison = audit_diff::diff(&dir.path().join("plain.so"), &file);
+        assert_eq!(comparison["has_regressions"], false);
+        assert_eq!(comparison["changes"], json!([]));
         assert!(report["warnings"][0].as_str().unwrap().contains("fallback"));
         assert_eq!(run("aarch64-unknown-linux-gnu.2.39")["warnings"], json!([]));
         let (ok, text, _) = audit(pin, &file);

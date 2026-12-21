@@ -4,6 +4,8 @@
 
 - Compare ELF, Mach-O and PE runtime requirements between releases with
   `cargo portable audit --diff <previous-binary> <current-binary>` and `--json`.
+  The comparison flags removed required ELF loaders and reports changes in
+  Mach-O symbol coverage separately from import changes.
 - Check Android ELF architecture and interpreter paths in `cargo portable audit`
   and `cargo portable build --audit`.
 

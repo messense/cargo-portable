@@ -214,11 +214,15 @@ previous/app -> current/app (elf):
 
 | Format | Regression | Informational change |
 | --- | --- | --- |
-| ELF | New or higher mandatory glibc minimum, new or changed interpreter, changed architecture (including bitness or byte order) | Lower or removed minimum, removed interpreter, `DT_NEEDED`, ordered RPATH or RUNPATH |
+| ELF | New or higher mandatory glibc minimum, new or changed interpreter, removal of a required interpreter, changed architecture (including bitness or byte order) | Lower or removed minimum, removal of an interpreter no longer needed, `DT_NEEDED`, ordered RPATH or RUNPATH |
 | Mach-O | Removed slice, higher declared macOS minimum, new strong system import above the previous slice's known floor | Added slice, lower or unknown minimum, other known imports including weak imports, dylibs and ordered rpaths |
 | PE | Changed machine or bitness | Direct and delay-loaded DLLs, compared separately and case-insensitively |
 
-Mach-O matches slices by architecture. The previous floor includes both the declared minimum and known strong imports. Import coverage depends on the [Mach-O audit](#auditing-mach-o-binaries). Review library changes even when no regression is reported: the binary alone cannot tell whether a library ships with the application.
+Mach-O matches slices by architecture. A higher declared minimum counts as a regression even if a previous strong import already required that version. For new strong imports, the previous floor includes both the declared minimum and known strong imports.
+
+The [Mach-O audit](#auditing-mach-o-binaries) must be able to inspect symbols in both slices to compare symbol imports. If coverage changes, `symbol_imports_examined` reports the change as informational (`true` or `false` for each slice). Known framework loads remain comparable without symbol tables when both slices declare macOS minimums.
+
+Review library changes even when no regression is reported: the binary alone cannot tell whether a library ships with the application.
 
 A successful comparison exits zero even with regressions. To fail a CI job on regressions or an unreadable or incompatible input, use:
 

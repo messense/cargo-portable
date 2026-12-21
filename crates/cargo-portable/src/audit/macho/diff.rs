@@ -37,11 +37,24 @@ pub fn macho(old: &DeploymentAudit, new: &DeploymentAudit) -> Result<Vec<Change>
         changes.libraries("dylibs", &a.dylibs, &b.dylibs);
         changes.record("rpaths", json!(a.rpaths), json!(b.rpaths), false);
 
+        let old_symbols = before.examined.is_some();
+        let new_symbols = after.examined.is_some();
+        changes.record(
+            "symbol_imports_examined",
+            json!(old_symbols),
+            json!(new_symbols),
+            false,
+        );
+        // Framework loads need a macOS baseline but no symbol table.
+        if a.min_macos.is_none() || b.min_macos.is_none() {
+            continue;
+        }
         // Compare known imports before filtering by the declared minimum: a
         // raised deployment target can hide a new import in the ordinary audit.
         let imports = |s: &Slice, info: &Imports| {
             info.imports
                 .iter()
+                .filter(|i| i.symbol.is_none() || (old_symbols && new_symbols))
                 .map(|i| (s.dylibs[i.library].clone(), i.symbol, i.since, i.weak))
                 .collect::<BTreeSet<_>>()
         };
