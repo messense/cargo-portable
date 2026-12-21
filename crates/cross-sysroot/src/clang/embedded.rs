@@ -1,0 +1,243 @@
+//! Embedded Clang driver bundle validation, extraction, and LLVM sharing.
+
+/// Resource directory version of the bundled driver for this host.
+pub const EMBEDDED_MAJOR: u8 = if cfg!(any(
+    target_os = "macos",
+    all(target_os = "linux", target_env = "gnu")
+)) {
+    23
+} else {
+    22
+};
+
+#[cfg(feature = "embedded-clang")]
+use std::path::{Path, PathBuf};
+#[cfg(feature = "embedded-clang")]
+use std::sync::OnceLock;
+
+#[cfg(feature = "embedded-clang")]
+use anyhow::{Context, Result, bail};
+
+#[cfg(feature = "embedded-clang")]
+use super::Clang;
+#[cfg(feature = "embedded-clang")]
+use super::discovery::{Discovery, fallback, probe};
+#[cfg(feature = "embedded-clang")]
+use crate::{Target, cache, toolchain::Probe};
+
+// Only GNU/Linux and macOS rustup hosts ship a usable shared LLVM. Keep the
+// link private to this driver: loader environment variables also affect child
+// tools such as rust-lld, which may need a different library.
+#[cfg(feature = "embedded-clang")]
+fn shared_llvm(selected: Option<&Probe<'_>>) -> Result<Option<PathBuf>> {
+    if !cfg!(any(
+        target_os = "macos",
+        all(target_os = "linux", target_env = "gnu")
+    )) {
+        return Ok(None);
+    }
+    let detected;
+    let rust = match selected {
+        Some(rust) => rust,
+        None => {
+            detected = crate::Toolchain::probe_read_only()?;
+            &detected
+        }
+    };
+    let llvm = rust.llvm_version()?.context(
+        "selected rustc did not report its LLVM version; embedded clang requires LLVM 23.1",
+    )?;
+    if !llvm.starts_with("23.1.") {
+        bail!("selected rustc uses LLVM {llvm}, but embedded clang requires LLVM 23.1");
+    }
+    let lib = rust.toolchain().sysroot.join("lib");
+    if cfg!(target_os = "macos") {
+        let name = "libLLVM.dylib";
+        let path = lib.join(name);
+        let resolved = path
+            .canonicalize()
+            .with_context(|| format!("cannot resolve {}", path.display()))?;
+        return Ok(Some(resolved));
+    }
+    let path = std::fs::read_dir(&lib)?
+        .filter_map(Result::ok)
+        .find(|e| {
+            e.file_name()
+                .as_encoded_bytes()
+                .starts_with(b"libLLVM.so.23.1-rust-")
+        })
+        .with_context(|| format!("no Rust LLVM 23.1 library in {}", lib.display()))?
+        .path();
+    Ok(Some(path.canonicalize()?))
+}
+
+#[cfg(feature = "embedded-clang")]
+fn archive() -> tar::Archive<impl std::io::Read> {
+    // Keep one payload even when validation and extraction inline this function.
+    static BYTES: &[u8] = include_bytes!(env!("CLANG_ARCHIVE"));
+    tar::Archive::new(lzma_rust2::XzReader::new(BYTES, false))
+}
+
+/// Read the payload once even when doctor checks several targets. Do not
+/// unpack anything or execute a cached driver during read-only discovery.
+#[cfg(feature = "embedded-clang")]
+fn check_archive() -> Result<()> {
+    static CHECK: OnceLock<Result<(), String>> = OnceLock::new();
+    fn inspect() -> Result<()> {
+        let mut required = vec![
+            format!("bin/clang{}", std::env::consts::EXE_SUFFIX),
+            format!("lib/clang/{EMBEDDED_MAJOR}/include/stddef.h"),
+            format!("lib/clang/{EMBEDDED_MAJOR}/include/stdarg.h"),
+        ];
+        let mut tar = archive();
+        for file in tar.entries()? {
+            let file = file?;
+            if file.header().entry_type().is_file() && file.size() > 0 {
+                let path = file.path()?;
+                required.retain(|p| path != Path::new(p));
+            }
+        }
+        std::io::copy(&mut tar.into_inner(), &mut std::io::sink())?;
+        if let Some(missing) = required.first() {
+            bail!("missing or empty {missing}");
+        }
+        Ok(())
+    }
+    CHECK
+        .get_or_init(|| inspect().map_err(|e| e.to_string()))
+        .clone()
+        .map_err(anyhow::Error::msg)
+}
+
+/// Extract the bundled driver and builtin headers once per archive and LLVM path.
+#[cfg(feature = "embedded-clang")]
+pub fn embedded() -> Result<PathBuf> {
+    Ok(Embedded::detect(None)?.extract()?.0)
+}
+
+/// Freeze the cache location and Rust LLVM at setup, even for wrappers
+/// exported into a different shell with no rustc on PATH.
+#[cfg(feature = "embedded-clang")]
+#[derive(Clone, Debug)]
+pub struct Embedded {
+    pub root: PathBuf,
+    pub llvm: Option<PathBuf>,
+}
+
+#[cfg(feature = "embedded-clang")]
+impl Embedded {
+    fn detect(tc: Option<&Probe<'_>>) -> Result<Self> {
+        Ok(Self {
+            root: cache::root()?,
+            llvm: shared_llvm(tc)?,
+        })
+    }
+
+    fn key(&self) -> String {
+        let key = concat!("clang/", env!("CLANG_ARCHIVE_HASH"));
+        match &self.llvm {
+            Some(path) => format!("{key}-{}", cache::hash(path.as_os_str().as_encoded_bytes())),
+            None => key.to_owned(),
+        }
+    }
+
+    const EXE: &str = if cfg!(windows) {
+        "bin/clang.exe"
+    } else {
+        "bin/clang"
+    };
+    const LLVM: &str = if cfg!(target_os = "macos") {
+        "lib/libLLVM.dylib"
+    } else {
+        "lib/libLLVM.so.23.1"
+    };
+
+    fn check(&self, dir: &Path) -> Result<()> {
+        anyhow::ensure!(dir.join(Self::EXE).is_file(), "missing {}", Self::EXE);
+        let include = dir.join(format!("lib/clang/{EMBEDDED_MAJOR}/include"));
+        for header in ["stddef.h", "stdarg.h"] {
+            anyhow::ensure!(
+                include.join(header).is_file(),
+                "missing Clang builtin {header}"
+            );
+        }
+        if let Some(path) = &self.llvm {
+            anyhow::ensure!(
+                std::fs::read_link(dir.join(Self::LLVM))? == *path,
+                "wrong LLVM link"
+            );
+        }
+        Ok(())
+    }
+
+    // A freshly published driver has already passed the live loader probe.
+    fn extract(&self) -> Result<(PathBuf, Option<String>)> {
+        let mut fresh = None;
+        let dir = cache::checked_entry(
+            &self.root,
+            &self.key(),
+            |dir| self.check(dir),
+            |out| {
+                archive().unpack(out)?;
+                #[cfg(unix)]
+                if let Some(path) = &self.llvm {
+                    std::os::unix::fs::symlink(path, out.join(Self::LLVM))?;
+                }
+                let version = probe(&out.join(Self::EXE))?;
+                std::fs::write(out.join("version"), &version)?;
+                fresh = Some(version);
+                Ok(())
+            },
+        )?;
+        Ok((dir.join(Self::EXE), fresh))
+    }
+
+    /// Old entries predate the version file. Probe those in place.
+    pub fn resolve(
+        &self,
+        target: &Target,
+        on_fallback: impl FnOnce(&anyhow::Error, &Path),
+    ) -> Result<Clang> {
+        self.extract()
+            .and_then(|(exe, fresh)| {
+                let version = match fresh {
+                    Some(version) => version,
+                    None => std::fs::read_to_string(self.root.join(self.key()).join("version"))
+                        .or_else(|_| probe(&exe))?,
+                };
+                Ok(Clang::from_parts(exe, None, Some(version)))
+            })
+            .or_else(|err| fallback(target, err, on_fallback))
+    }
+}
+
+#[cfg(feature = "embedded-clang")]
+pub(super) fn discover_bundle(mode: Discovery, rust: Option<&Probe<'_>>) -> Result<Option<Clang>> {
+    if mode == Discovery::Inspect {
+        shared_llvm(rust)?;
+        check_archive().context("invalid Clang archive")?;
+        return Ok(None);
+    }
+    let bundle = Embedded::detect(rust)?;
+    if mode == Discovery::Setup {
+        let dir = bundle.root.join(bundle.key());
+        let exe = dir.join(Embedded::EXE);
+        if bundle.check(&dir).is_ok() {
+            probe(&exe)?;
+        }
+        // Keep wrapper keys stable across extraction. Bindgen only needs the major.
+        let mut clang = Clang::from_parts(
+            exe,
+            None,
+            Some(format!("clang version {EMBEDDED_MAJOR} (embedded)")),
+        );
+        clang.embedded = Some(bundle);
+        return Ok(Some(clang));
+    }
+    let (exe, fresh) = bundle.extract()?;
+    let version = match fresh {
+        Some(version) => version,
+        None => probe(&exe)?,
+    };
+    Ok(Some(Clang::from_parts(exe, None, Some(version))))
+}

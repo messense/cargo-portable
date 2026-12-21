@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "crates/cross-sysroot/data"
-LIB_RS = ROOT / "crates/cross-sysroot/src/lib.rs"
+DARWIN_RS = ROOT / "crates/cross-sysroot/src/darwin.rs"
 
 RELEASE = "232a9d8"
 SDK = "MacOSX26.5"
@@ -258,7 +258,7 @@ with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:xz") as archive:
             raise SystemExit(f"{path} is not one of the Open SDK's own (0BSD) files")
         stubs[name] = archive.extractfile(member).read().decode()
 
-# lib.rs writes each stub as <name>.tbd and at its install name; these are the
+# darwin.rs writes each stub as <name>.tbd and at its install name; these are the
 # Open SDK's other names for a stub.
 aliases = {}
 for alias, target in links.items():
@@ -272,15 +272,15 @@ if " ".join(license_text.split()) not in " ".join((DATA / "LICENSES").read_text(
     raise SystemExit(f"the Open SDK's 0BSD terms changed; update {DATA / 'LICENSES'}")
 if unknown := set(EXTRA) - set(stubs):
     raise SystemExit(f"EXTRA names stubs the Open SDK lacks: {', '.join(sorted(unknown))}")
-lib_rs = LIB_RS.read_text()
-embedded = re.search(r"= darwin_stubs!\[(.*?)\];", lib_rs, re.DOTALL)
+darwin_rs = DARWIN_RS.read_text()
+embedded = re.search(r"= darwin_stubs!\[(.*?)\];", darwin_rs, re.DOTALL)
 embedded = set(re.findall(r'"([\w+]+)"', embedded.group(1)))
 if embedded != set(stubs):
-    raise SystemExit(f"make DARWIN_STUBS in {LIB_RS} embed exactly: {', '.join(sorted(stubs))}")
-listed = re.search(r"DARWIN_LIB_ALIASES: .*? = &\[(.*?)\];", lib_rs, re.DOTALL)
+    raise SystemExit(f"make DARWIN_STUBS in {DARWIN_RS} embed exactly: {', '.join(sorted(stubs))}")
+listed = re.search(r"DARWIN_LIB_ALIASES: .*? = &\[(.*?)\];", darwin_rs, re.DOTALL)
 listed = dict(re.findall(r'\("([\w.+]+)", "([\w+]+)"\)', listed.group(1)))
 if listed != aliases:
-    raise SystemExit(f"make DARWIN_LIB_ALIASES in {LIB_RS} exactly: {sorted(aliases.items())}")
+    raise SystemExit(f"make DARWIN_LIB_ALIASES in {DARWIN_RS} exactly: {sorted(aliases.items())}")
 
 if missing := GATED.keys() - stubs.keys():
     raise SystemExit(f"missing gated stubs: {sorted(missing)}")
