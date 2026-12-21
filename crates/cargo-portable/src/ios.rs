@@ -33,6 +33,12 @@ pub struct Target {
     version: Version,
 }
 
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.triple, self.version)
+    }
+}
+
 impl Target {
     pub fn parse(spec: &str) -> Result<Self> {
         let mut parts = spec.splitn(2, '.');
@@ -75,7 +81,7 @@ impl Target {
         cmd.args(["build", "--target", &self.triple])
             .env(DEPLOYMENT, self.version.to_string());
         // Cargo does not fingerprint changes to IPHONEOS_DEPLOYMENT_TARGET.
-        let key = format!("{}.{}", self.triple, self.version);
+        let key = self.to_string();
         let build_dir = if options.isolated {
             let dir = root.join("isolated").join(key);
             cmd.arg("--target-dir").arg(&dir);
@@ -97,8 +103,12 @@ impl Target {
             .iter()
             .filter(|p| p.extension().is_some_and(|e| e == "a"))
         {
-            self.validate(&std::fs::read(path)?)
+            Archive::parse(&std::fs::read(path)?)
+                .and_then(|archive| archive.check(self, true))
                 .with_context(|| format!("invalid {} archive {}", self.triple, path.display()))?;
+            if options.audit {
+                eprintln!("{:>12} {}: {self}: ok", "Audited", path.display());
+            }
             found = true;
         }
         ensure!(
@@ -107,27 +117,52 @@ impl Target {
         );
         Ok(ExitCode::SUCCESS)
     }
+}
 
-    fn validate(&self, bytes: &[u8]) -> Result<()> {
-        let mut latest = None;
+pub struct Archive {
+    pub triple: &'static str,
+    pub min_ios: Version,
+}
+
+impl Archive {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut archive: Option<Self> = None;
         for member in ArchiveFile::parse(bytes)?.members() {
             let member = member?;
-            let min = self
-                .object_minimum(member.data(bytes)?)
+            let object = Self::parse_object(member.data(bytes)?)
                 .with_context(|| String::from_utf8_lossy(member.name()).into_owned())?;
-            latest = latest.max(Some(min));
+            if let Some(current) = &mut archive {
+                ensure!(
+                    current.triple == object.triple,
+                    "mixed iOS device and simulator objects"
+                );
+                // Prebuilt std objects can have an older minimum than the crate itself.
+                current.min_ios = current.min_ios.max(object.min_ios);
+            } else {
+                archive = Some(object);
+            }
         }
-        // Prebuilt std objects can have an older minimum than the crate itself.
-        let latest = latest.context("empty iOS archive")?;
+        archive.context("empty iOS archive")
+    }
+
+    pub fn check(&self, target: &Target, exact: bool) -> Result<()> {
         ensure!(
-            latest == self.version,
-            "archive requires iOS {latest}, expected {}",
-            self.version
+            self.triple == target.triple,
+            "archive is for {}, expected {}",
+            self.triple,
+            target.triple
+        );
+        ensure!(
+            self.min_ios == target.version || (!exact && self.min_ios < target.version),
+            "archive requires iOS {}, expected {}{}",
+            self.min_ios,
+            target.version,
+            if exact { "" } else { " or earlier" }
         );
         Ok(())
     }
 
-    fn object_minimum(&self, bytes: &[u8]) -> Result<Version> {
+    fn parse_object(bytes: &[u8]) -> Result<Self> {
         let header = macho::MachHeader64::<object::LittleEndian>::parse(bytes, 0)?;
         let endian = header.endian()?;
         ensure!(
@@ -149,17 +184,15 @@ impl Target {
                 }
                 _ => continue,
             };
-            let expected = if self.triple == SIM {
-                macho::PLATFORM_IOSSIMULATOR
-            } else {
-                macho::PLATFORM_IOS
+            let triple = match platform {
+                macho::PLATFORM_IOS => DEVICE,
+                macho::PLATFORM_IOSSIMULATOR => SIM,
+                _ => bail!("expected iOS device or simulator, found Mach-O platform {platform}"),
             };
-            ensure!(
-                platform == expected,
-                "Mach-O platform {platform}, expected {expected} for {}",
-                self.triple
-            );
-            return Ok(Version((v >> 16) as u16, (v >> 8) as u8, v as u8));
+            return Ok(Self {
+                triple,
+                min_ios: Version((v >> 16) as u16, (v >> 8) as u8, v as u8),
+            });
         }
         bail!("missing iOS deployment command")
     }
@@ -198,11 +231,15 @@ mod tests {
             .flat_map(u32::to_le_bytes)
             .collect();
             assert_eq!(
-                device.object_minimum(&object).is_ok(),
+                Archive::parse_object(&object)
+                    .and_then(|a| a.check(&device, true))
+                    .is_ok(),
                 platform == macho::PLATFORM_IOS
             );
             assert_eq!(
-                simulator.object_minimum(&object).is_ok(),
+                Archive::parse_object(&object)
+                    .and_then(|a| a.check(&simulator, true))
+                    .is_ok(),
                 platform == macho::PLATFORM_IOSSIMULATOR
             );
         }
