@@ -6,12 +6,13 @@ portable=${CARGO_PORTABLE_BIN:-target/debug/cargo-portable}
 fixture=tests/fixtures/android
 export CARGO_TARGET_DIR="$PWD/$fixture/target"
 build() {
-    "$portable" portable build --locked --manifest-path "$fixture/Cargo.toml" "$@"
+    "$portable" portable build --audit --locked --manifest-path "$fixture/Cargo.toml" "$@"
 }
 
 check() {
     local so="$CARGO_TARGET_DIR/$1/debug/libandroid_jni.so" exe="$CARGO_TARGET_DIR/$1/debug/android-jni"
     local linker=/system/bin/linker elf
+    "$portable" portable audit --target "$1.$api" "$so" "$exe"
     nm -D --defined-only "$so" | grep ' T Java_org_example_Probe_length$'
     readelf -d "$so" | grep -F 'Shared library: [liblog.so]'
     if [[ $1 == aarch64-* || $1 == x86_64-* ]]; then
