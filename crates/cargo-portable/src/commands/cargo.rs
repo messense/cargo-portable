@@ -211,6 +211,19 @@ fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> 
     Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
 }
 
+// rustc supplies the enclave runtime and invokes rust-lld directly.
+pub(crate) fn build_sgx(rest: &[OsString], config: &CargoConfig) -> Result<ExitCode> {
+    let triple = crate::cli::FORTANIX_SGX;
+    let tc = Toolchain::probe_compiler(config.rustc()?)?.into_toolchain();
+    tc.prepare_std(triple)?;
+    let status = Command::new(cargo())
+        .args(["build", "--target", triple])
+        .args(rest)
+        .status()
+        .context("failed to run cargo")?;
+    Ok(cargo_portable::child_exit_code(status.code()))
+}
+
 pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     let CargoArgs {
         build,

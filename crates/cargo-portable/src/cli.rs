@@ -14,6 +14,8 @@ use crate::{discovery, runner};
 pub(crate) use parse::parse_cli;
 pub(crate) use usage::USAGE;
 
+pub(crate) const FORTANIX_SGX: &str = "x86_64-fortanix-unknown-sgx";
+
 pub(crate) const CARGO_COMMANDS: &[&str] = &[
     "build", "b", "check", "c", "clippy", "test", "t", "run", "r", "rustc", "doc", "install",
     "bench",
@@ -130,8 +132,7 @@ pub(crate) enum CliAction {
         subcommand: String,
         args: Vec<OsString>,
     },
-    SdkBuild {
-        target: crate::commands::sdk::Target,
+    SgxBuild {
         rest: Vec<OsString>,
     },
     FreestandingWasm {

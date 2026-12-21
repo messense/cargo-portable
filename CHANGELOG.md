@@ -4,7 +4,6 @@
 
 - Build and audit `arm64ec-pc-windows-msvc` binaries with Microsoft's hybrid ARM64 libraries.
 - Build Rust enclave ELF files for `x86_64-fortanix-unknown-sgx` with rustup alone.
-- Build Rust programs for OpenHarmony, Fuchsia, Redox and Emscripten with local SDKs.
 - Build and audit Rust `staticlib` archives for Mac Catalyst (ARM64 and
   x86-64) and tvOS, watchOS and visionOS (ARM64 devices and simulators).
 - Recognize `wasm32-wasip3` in `targets` and `doctor` and link commands as

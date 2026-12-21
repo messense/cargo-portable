@@ -131,14 +131,7 @@ fn catalog_survives_missing_compiler() {
     for triple in [
         "wasm32-unknown-unknown",
         "wasm32v1-none",
-        "wasm32-unknown-emscripten",
         "x86_64-fortanix-unknown-sgx",
-        "x86_64-unknown-redox",
-        "aarch64-unknown-fuchsia",
-        "x86_64-unknown-fuchsia",
-        "aarch64-unknown-linux-ohos",
-        "armv7-unknown-linux-ohos",
-        "x86_64-unknown-linux-ohos",
     ] {
         let mapping = &row(triple)["mappings"][0];
         assert_eq!(mapping["rust"], triple);

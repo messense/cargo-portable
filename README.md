@@ -92,7 +92,6 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | OpenBSD | OpenBSD 8.0+ on `x86_64`, `i686`, `aarch64`, and `riscv64gc`, with std built from source on nightly |
 | illumos and Solaris | `x86_64` Rust and C targets (no C++) |
 | Fortanix SGX | `x86_64-fortanix-unknown-sgx` (Rust `build` only, produces an enclave ELF) |
-| [Local SDKs](docs/reference/targets.md#local-sdk-builds) | OpenHarmony, Fuchsia, Redox and Emscripten (Rust `build` only) |
 | [Freestanding WebAssembly](docs/reference/targets.md#freestanding-webassembly) | `wasm32-unknown-unknown` and `wasm32v1-none` (Rust only) |
 | WASI | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, and `wasm32-wasip1-threads` |
 | [Android and iOS](docs/guides/mobile.md) | Android JNI `cdylib` and SDK-free Rust `staticlib` for iOS devices and simulators |

@@ -73,11 +73,7 @@ fn freestanding_wasm() {
 #[test]
 fn freestanding_wasm_rejects_other_abis_and_native_options() {
     for args in [
-        &[
-            "build",
-            "--target=wasm32-unknown-emscripten",
-            "--target=wasm32v1-none",
-        ][..],
+        &["build", "--target=wasm32-unknown-emscripten"][..],
         &["build", "--target=wasm32v1-none.1"],
         &["build", "--target=wasm32v1-none", "--target=wasm32-wasip1"],
         &[
