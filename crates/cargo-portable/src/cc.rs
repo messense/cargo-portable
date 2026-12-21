@@ -507,6 +507,14 @@ fn prepare_runtime(settings: &CompileSettings<'_>, clang: &Clang) -> Result<()> 
     )
 }
 
+fn raw_assembly(target: &Target, input: &str, language: Option<&str>) -> bool {
+    // Darwin's driver preprocesses even lowercase .s by default.
+    match language {
+        Some(lang) => lang == "assembler",
+        None => target.libc != Libc::Darwin && (input.ends_with(".s") || input.ends_with(".asm")),
+    }
+}
+
 fn compile(
     settings: &CompileSettings<'_>,
     clang: &Clang,
@@ -514,11 +522,13 @@ fn compile(
     cxx: bool,
     replace_process: bool,
 ) -> Result<ExitCode> {
-    let mut cmd = compile_command(settings, clang, cxx)?;
-    if args.iter().any(|a| a == "-c")
-        && !args.iter().any(|a| no_object(a))
-        && !one_step(args).sources.is_empty()
-    {
+    let sources = one_step(args).sources;
+    let assembly = !sources.is_empty()
+        && sources
+            .iter()
+            .all(|&(i, lang)| raw_assembly(settings.target, &args[i], lang));
+    let mut cmd = compile_command(settings, clang, cxx, assembly)?;
+    if args.iter().any(|a| a == "-c") && !args.iter().any(|a| no_object(a)) && !sources.is_empty() {
         prepare_runtime(settings, clang)?;
     }
     cmd.args(msvc_runtime(settings.target, args));
@@ -544,7 +554,7 @@ fn drive_link(
     let settings = config.compile_settings();
     if matches!(config.target.libc, Libc::Android(_)) && !config.portable_android {
         // Keep the NDK driver in charge of CRT objects, unwind and page alignment.
-        let mut cmd = compile_command(&settings, compiler()?, cxx)?;
+        let mut cmd = compile_command(&settings, compiler()?, cxx, false)?;
         cmd.args(without_target(&args));
         // rustc's -nodefaultlibs omits NDK helpers needed by native objects.
         // Keep Rust's builtins first and let the archive fill only missing symbols.
@@ -606,16 +616,18 @@ fn drive_link(
                 let Some(&(i, language)) = queue.lock().unwrap().next() else {
                     break;
                 };
-                let result = compile_command(&settings, clang, cxx).and_then(|mut cmd| {
-                    cmd.args(msvc_runtime(settings.target, &args));
-                    cmd.args(&compile);
-                    deps.add_defaults(&mut cmd, &args[i]);
-                    if let Some(lang) = language {
-                        cmd.args(["-x", lang]);
-                    }
-                    cmd.args(["-c", &args[i], "-o", &objects[i]]);
-                    exec_compile(cmd, &settings, false)
-                });
+                let assembly = raw_assembly(settings.target, &args[i], language);
+                let result =
+                    compile_command(&settings, clang, cxx, assembly).and_then(|mut cmd| {
+                        cmd.args(msvc_runtime(settings.target, &args));
+                        cmd.args(&compile);
+                        deps.add_defaults(&mut cmd, &args[i]);
+                        if let Some(lang) = language {
+                            cmd.args(["-x", lang]);
+                        }
+                        cmd.args(["-c", &args[i], "-o", &objects[i]]);
+                        exec_compile(cmd, &settings, false)
+                    });
                 if !matches!(result, Ok(code) if code == ExitCode::SUCCESS) {
                     let _ = failure.set(result);
                 }
@@ -716,7 +728,12 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 /// A clang command for the target. With a macOS SDK from `SDKROOT`, the
 /// SDK's frameworks and its own headers (such as `libDER`, which
 /// `Security.h` includes) come after the header pack's.
-fn compile_command(config: &CompileSettings<'_>, clang: &Clang, cxx: bool) -> Result<Command> {
+fn compile_command(
+    config: &CompileSettings<'_>,
+    clang: &Clang,
+    cxx: bool,
+    assembly: bool,
+) -> Result<Command> {
     if let Some(sdk) = config.sdkroot
         && !sdk.is_dir()
     {
@@ -724,6 +741,9 @@ fn compile_command(config: &CompileSettings<'_>, clang: &Clang, cxx: bool) -> Re
             "SDKROOT={} is not a directory. {MACOS_SDK_HINT}",
             sdk.display()
         );
+    }
+    if assembly && !matches!(config.target.libc, Libc::Android(_)) {
+        return Ok(clang.assembler_command(config.target));
     }
     let mut cmd = if matches!(config.target.libc, Libc::Android(_)) {
         let mut cmd = clang.command();

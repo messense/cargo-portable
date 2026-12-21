@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fix `stat`, `fstat`, and `wstat` links on 32-bit and 64-bit Windows GNU,
+  including builds with `_FILE_OFFSET_BITS=64`.
+- Link macOS `__builtin_available` and Objective-C `@available` checks in
+  standalone C and Objective-C programs on both Intel and Apple Silicon.
+- Keep wrapper header and preprocessor flags out of raw assembly builds so
+  `.s` files compile with `-Werror` without hiding unused user arguments.
 - Add `cargo portable env --json` for scripts that need environment variables
   and ordered `PATH` additions without evaluating shell commands.
 

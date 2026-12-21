@@ -150,28 +150,33 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
         if (name.ends_with("bf2") && major < 18) || (name.contains("hf") && major < 15) {
             continue;
         }
-        let mut cmd = clang.command();
+        // The availability helper needs Darwin's dispatch and libc headers,
+        // not the minimal freestanding headers used by arithmetic builtins.
+        let mut cmd = if name == "os_version_check" {
+            clang.compile_command(target, false)?
+        } else {
+            let mut cmd = clang.command();
+            cmd.args(&flags)
+                .args(["-ffreestanding", "-nostdlibinc", "-I"])
+                .arg(src.join("include"))
+                .arg("-I")
+                .arg(&src);
+            if let Some(headers) = &clang.zig_builtins {
+                cmd.arg("-isystem").arg(headers);
+            }
+            cmd
+        };
         // RV32 has IEEE binary128 long double, but compiler-rt also needs
         // an integer type of the same width to enable the complex helpers.
         if target.arch() == "riscv32gc" && matches!(name, "divtc3" | "multc3") {
             cmd.arg("-fforce-enable-int128");
         }
-        cmd.args(&flags)
-            .args([
-                "-O2",
-                "-ffreestanding",
-                "-fno-stack-protector",
-                "-fvisibility=hidden",
-                "-nostdlibinc",
-                "-DNDEBUG",
-            ])
-            .arg("-I")
-            .arg(src.join("include"))
-            .arg("-I")
-            .arg(&src);
-        if let Some(headers) = &clang.zig_builtins {
-            cmd.arg("-isystem").arg(headers);
-        }
+        cmd.args([
+            "-O2",
+            "-fno-stack-protector",
+            "-fvisibility=hidden",
+            "-DNDEBUG",
+        ]);
         toolchain::run(
             cmd.arg("-c")
                 .arg(src.join(format!("{name}.c")))

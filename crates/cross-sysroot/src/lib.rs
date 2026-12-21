@@ -549,8 +549,7 @@ fn add_imp_pointers(libs: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-/// Functions newer mingw-w64 headers call that rust-mingw's libraries lack,
-/// built on the data exports the old import library does have.
+/// Functions newer mingw-w64 headers call that rust-mingw's libraries lack.
 fn add_mingw_compat(tc: &Toolchain, triple: &str, dir: &Path) -> Result<()> {
     // On i386 C symbols get a leading underscore, which LLVM adds unless the
     // name starts with \x01: the import pointer of `_sys_nerr` is
@@ -571,10 +570,15 @@ unsafe extern "C" {
     .replace("IMP", imp);
     let work = dir.join("work");
     fs::create_dir_all(&work)?;
-    let obj = tc.compile_obj(triple, &src, &work, "mingw_compat")?;
     let lib = dir.join("libmsvcrt.a");
     let mut members = ar::read(&lib)?;
-    members.push(("mingw_compat.o".into(), fs::read(obj)?));
+    for (name, source) in [
+        ("mingw_compat", src.as_str()),
+        ("mingw_stat", include_str!("rt/mingw_stat.rs")),
+    ] {
+        let obj = tc.compile_obj(triple, source, &work, name)?;
+        members.push((format!("{name}.o"), fs::read(obj)?));
+    }
     ar::write(&lib, &members, ar::Kind::Gnu)?;
     fs::remove_dir_all(work)?;
     Ok(())

@@ -3,6 +3,127 @@ use super::*;
 use object::{Architecture, LittleEndian, Object as _, read::elf::ElfFile64};
 
 #[test]
+fn raw_assembly_keeps_user_diagnostics_and_respects_language_overrides() {
+    let target = "aarch64-unknown-linux-gnu.2.17";
+    if cross_sysroot::clang::find(&cargo_portable::Target::parse(target).unwrap()).is_err() {
+        return;
+    }
+    let tmp = TempDir::new("assembly");
+    // The assembler treats the preprocessor directives as comments.
+    for file in ["raw.s", "cpp.S"] {
+        fs::write(
+            tmp.path().join(file),
+            "#if __GLIBC_MINOR__ != 17\n#error missing target flags\n#endif\n.text\nnop\n",
+        )
+        .unwrap();
+    }
+    let cc = |args: &[&str]| {
+        Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .args(["cc", "--target", target, "-Werror", "-c"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["raw.s"][..],
+        &["cpp.S"],
+        &["-xassembler", "cpp.S"],
+        &["-x", "assembler-with-cpp", "raw.s"],
+    ] {
+        let out = cc(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+    let out = cc(&["-DUSER_FLAG", "raw.s"]);
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("USER_FLAG"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn macos_availability_checks_link_without_rust_std() {
+    let tmp = TempDir::new("availability");
+    for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        if !target_installed(triple)
+            || cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap()).is_err()
+        {
+            continue;
+        }
+        for (file, check) in [
+            ("check.c", "__builtin_available"),
+            ("check.m", "@available"),
+        ] {
+            fs::write(
+                tmp.path().join(file),
+                format!("int main(void) {{ if ({check}(macOS 14.0, *)) return 0; return 1; }}"),
+            )
+            .unwrap();
+            let out = Command::new(cargo_portable_bin())
+                .current_dir(tmp.path())
+                .env_remove("SDKROOT")
+                .env_remove("MACOSX_DEPLOYMENT_TARGET")
+                .args(["cc", "--target", triple, file, "-o", "check"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{triple} {file}: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn mingw_stat_redirects_link_for_both_file_sizes() {
+    let tmp = TempDir::new("stat");
+    fs::write(
+        tmp.path().join("stat.c"),
+        r#"
+#include <stdio.h>
+#include <sys/stat.h>
+int main(void) {
+    struct stat a, b, c;
+    FILE *f = fopen("stat.c", "rb");
+    if (!f || stat("stat.c", &a) || fstat(fileno(f), &b) || wstat(L"stat.c", &c)) return 1;
+    return a.st_size <= 0 || a.st_size != b.st_size || a.st_size != c.st_size ||
+           a.st_mtime <= 0 || a.st_mtime != b.st_mtime || a.st_mtime != c.st_mtime;
+}
+"#,
+    )
+    .unwrap();
+    for triple in ["i686-pc-windows-gnu", "x86_64-pc-windows-gnu"] {
+        if !target_installed(triple)
+            || cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap()).is_err()
+        {
+            continue;
+        }
+        for bits in [32, 64] {
+            let out = Command::new(cargo_portable_bin())
+                .current_dir(tmp.path())
+                .args([
+                    "cc",
+                    "--target",
+                    triple,
+                    &format!("-D_FILE_OFFSET_BITS={bits}"),
+                    "stat.c",
+                    "-o",
+                    "stat.exe",
+                ])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{triple} {bits}: {out:?}");
+            if cfg!(windows) {
+                assert!(
+                    Command::new(tmp.path().join("stat.exe"))
+                        .current_dir(tmp.path())
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn standalone_compile_validates_abi_before_discovery() {
     for (target, error) in [
         (
