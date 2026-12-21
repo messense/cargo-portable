@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 
 - Fix `stat`, `fstat`, and `wstat` links on 32-bit and 64-bit Windows GNU,
   including builds with `_FILE_OFFSET_BITS=64`.
