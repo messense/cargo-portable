@@ -63,6 +63,15 @@ done
 
 build --target aarch64-linux-android.30 --features memfd
 nm -D "$CARGO_TARGET_DIR/aarch64-linux-android/debug/libandroid_jni.so" | grep ' U memfd_create@LIBC_R'
+if "$portable" portable audit --json --target aarch64-linux-android.29 \
+    "$CARGO_TARGET_DIR/aarch64-linux-android/debug/libandroid_jni.so" >"$CARGO_TARGET_DIR/audit.json"; then
+    echo 'API 29 unexpectedly accepted memfd_create' >&2
+    exit 1
+fi
+grep -F 'memfd_create@LIBC_R (libc.so) introduced in Android API 30' "$CARGO_TARGET_DIR/audit.json"
+if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
+    grep -F '"declared_api":30' "$CARGO_TARGET_DIR/audit.json"
+fi
 # Reuse the same Cargo output directory to catch stale API-specific links.
 if build --target aarch64-linux-android.29 --features memfd >"$CARGO_TARGET_DIR/link.log" 2>&1; then
     echo 'API 29 unexpectedly linked memfd_create' >&2

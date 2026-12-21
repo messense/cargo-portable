@@ -205,7 +205,8 @@ and list symbols requiring newer glibc than the target's version (2.17 on
 most targets without a suffix). For musl, Android and the BSDs, check architecture and
 the standard interpreter path; for FreeBSD, warn about symbol versions newer
 than the target's release, which may be backported. Android requires a minSdk
-suffix (e.g. aarch64-linux-android.24) but audit does not verify API availability.
+suffix (e.g. aarch64-linux-android.24). Check known strong Android imports
+against minSdk; warn about weak imports and newer declared API levels.
 For Windows, check format and architecture. PE imports do not establish
 a compiler or minimum Windows version. Files are only read, never executed.
 ";

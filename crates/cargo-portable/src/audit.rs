@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 
 use crate::{GlibcVersion, Libc, Target, cross_sysroot::Bsd};
 
+mod android_api;
+
 /// Android produces ELF even when the NDK handles linking instead of rust-lld.
 pub fn supports_target(target: &Target) -> bool {
     target.is_elf() || matches!(target.libc, Libc::Android(_))
@@ -49,6 +51,7 @@ pub struct Audit {
     // Version-node checks precede symbol binding and are independent of the pin.
     required: BTreeMap<String, Vec<(u32, String)>>,
     definitions: BTreeSet<(u32, String)>,
+    android: android_api::AndroidApi,
 }
 
 #[derive(Debug)]
@@ -101,6 +104,7 @@ impl Audit {
 
         // Join version needs to imported symbols by version index (vna_other).
         let mut by_index = BTreeMap::new();
+        let mut providers = BTreeMap::new();
         let dynamic_mapped = dynamic_segment_matches(&elf);
         let complete = dynamic_mapped && loader_version_tables_match(&elf);
         let ctx = Ctx::new(elf.header.container()?, elf.header.endianness()?);
@@ -141,8 +145,11 @@ impl Audit {
                     let name = elf
                         .dynstrtab
                         .get_at(aux.vna_name)
-                        .context("invalid ELF version need name")?
-                        .to_owned();
+                        .context("invalid ELF version need name")?;
+                    if name.starts_with("LIBC") || name.starts_with("LIBLOG") {
+                        providers.insert(aux.vna_other & 0x7fff, (library, name));
+                    }
+                    let name = name.to_owned();
                     if needs.is_some() && aux.vna_flags & VER_FLG_WEAK == 0 {
                         required
                             .entry(library.to_owned())
@@ -240,8 +247,10 @@ impl Audit {
                 .collect()
         };
 
+        let arch = elf_arch(elf.header.e_machine, elf.is_64);
         Ok(Self {
-            arch: elf_arch(elf.header.e_machine, elf.is_64),
+            arch,
+            android: android_api::AndroidApi::parse(&elf, bytes, arch, &providers),
             is_64: elf.is_64,
             little_endian: elf.little_endian,
             interpreter,
@@ -296,14 +305,16 @@ impl Audit {
         }))
             .chain(self.runtime.iter().map(|r| json!({"library": r.library, "name": r.name, "symbols": r.symbols})))
             .collect();
-        json!({
+        let mut report = json!({
             "format": "elf", "arch": self.arch, "bits": if self.is_64 {64} else {32},
             "endian": if self.little_endian {"little"} else {"big"},
             "interpreter": self.interpreter, "needed": self.needed,
             "rpath": self.rpath, "runpath": self.runpath,
             "min_glibc": self.min_glibc().map(|r| r.glibc.to_string()),
             "requirements": requirements,
-        })
+        });
+        self.android.report(&mut report);
+        report
     }
 
     pub fn search_paths(&self) -> [(&'static str, &[String]); 2] {
@@ -320,6 +331,7 @@ impl Audit {
     /// newer than the release, which FreeBSD backports symbols into.
     pub fn warnings(&self, target: &Target) -> Vec<String> {
         match target.libc {
+            Libc::Android(pin) => self.android.warnings(pin),
             Libc::Glibc(pin) => self.glibc.iter().filter(|r| r.optional && r.glibc > pin).map(|r| {
                 format!("optional {} from {} exceeds glibc {pin} ({}); missing symbols may resolve to NULL, fallback safety is unknown", r.name, r.library, r.symbols.join(", "))
             }).collect(),
@@ -364,6 +376,9 @@ impl Audit {
                     self.interpreter.as_deref().unwrap_or("missing")
                 );
             }
+        }
+        if let Libc::Android(pin) = target.libc {
+            self.android.check(pin)?;
         }
         let Libc::Glibc(pin) = target.libc else {
             return Ok(Vec::new());
@@ -428,6 +443,7 @@ impl fmt::Display for Audit {
             self.needed.join(", ")
         };
         writeln!(f, "  needed:       {needed}")?;
+        write!(f, "{}", self.android)?;
         for (tag, paths) in self.search_paths() {
             if !paths.is_empty() {
                 writeln!(f, "  {tag}: {}", paths.join(":"))?;
