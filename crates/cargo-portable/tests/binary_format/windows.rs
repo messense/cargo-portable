@@ -50,6 +50,75 @@ fn audit_pe_executables() {
 }
 
 #[test]
+fn arm64ec_uses_hybrid_libraries_and_audits_as_ec() {
+    let triple = "arm64ec-pc-windows-msvc";
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    assert_eq!(
+        cross_sysroot::msvc_sdk::arch_dir(&target).unwrap(),
+        "aarch64"
+    );
+    assert_eq!(target.clang_triple(), triple);
+    if !target_installed(triple) || cross_sysroot::msvc_sdk::locate(&target).is_err() {
+        eprintln!("skipping ARM64EC link: needs rust-std and the ARM64 MSVC SDK");
+        return;
+    }
+    let dir = TempDir::new("audit-ec");
+    let exe = build_hello(triple, dir.path(), &[]);
+    let (ok, out, err) = audit(triple, &exe);
+    assert!(
+        ok && out.contains("arm64ec (64-bit PE exe, machine 0x8664)"),
+        "{out}{err}"
+    );
+    assert!(!audit("x86_64-pc-windows-msvc", &exe).0);
+    assert!(!audit("aarch64-pc-windows-msvc", &exe).0);
+}
+
+#[test]
+fn arm64ec_archive_indexes_thunks_but_not_their_weak_imports() {
+    use cross_sysroot::ar;
+    let triple = "arm64ec-pc-windows-msvc";
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    let Ok(clang) = cross_sysroot::clang::find(&target) else {
+        eprintln!("skipping ARM64EC archive: no suitable clang");
+        return;
+    };
+    let dir = TempDir::new("ec-archive");
+    fs::write(
+        dir.path().join("call.c"),
+        "extern int imported(int); int caller(int x) { return imported(x); }",
+    )
+    .unwrap();
+    let output = clang
+        .command()
+        .current_dir(dir.path())
+        .args(["-target", triple, "-c", "call.c", "-o", "call.obj"])
+        .output()
+        .unwrap();
+    if !output.status.success() {
+        eprintln!(
+            "skipping ARM64EC archive: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let obj = fs::read(dir.path().join("call.obj")).unwrap();
+    if !obj.starts_with(&object::pe::IMAGE_FILE_MACHINE_ARM64EC.to_le_bytes()) {
+        eprintln!("skipping ARM64EC archive: compiler emitted a different machine");
+        return;
+    }
+    let bytes = ar::encode(&[("call.obj".into(), obj)], ar::Kind::Coff).unwrap();
+    // The object itself contains both names. Only inspect the preceding archive index.
+    let archive = object::read::archive::ArchiveFile::parse(&*bytes).unwrap();
+    let member = archive.members().last().unwrap().unwrap();
+    assert_eq!(member.name(), b"call.obj");
+    let index = &bytes[..member.file_range().0 as usize];
+    let indexed = |name: &[u8]| index.windows(name.len()).any(|s| s == name);
+    assert!(indexed(b"#caller\0"));
+    assert!(indexed(b"#imported$exit_thunk\0"));
+    assert!(!indexed(b"#imported\0"));
+}
+
+#[test]
 fn audit_pe_delay_load_and_json_errors() {
     use serde_json::{Value, json};
 
@@ -113,6 +182,7 @@ fn audit_pe_delay_load_and_json_errors() {
     ]));
     let dll = dir.path().join("plugin.dll");
     assert!(audit("x86_64-pc-windows-gnu", &dll).0);
+    assert!(!audit("arm64ec-pc-windows-msvc", &dll).0);
     assert!(!audit("aarch64-pc-windows-msvc", &dll).0);
     run(tc.lld("link").args([
         "/dll",

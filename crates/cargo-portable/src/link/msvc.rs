@@ -18,7 +18,7 @@ pub fn msvc_static_crt(args: &[String]) -> bool {
         .is_ok_and(|f| f.split(',').any(|f| f == "crt-static"))
 }
 
-/// The SDK's library directories, as `lld-link` options.
+/// Target and SDK options shared by the `lld-link` and GNU-style drivers.
 pub fn msvc_libpaths(env: &LinkEnv) -> Result<Vec<String>> {
     let root = env.sysroot.context("no MSVC SDK")?;
     let mut dirs = cross_sysroot::msvc_sdk::lib_dirs(root, env.target)?;
@@ -26,6 +26,11 @@ pub fn msvc_libpaths(env: &LinkEnv) -> Result<Vec<String>> {
         .iter()
         .map(|d| format!("/libpath:{}", d.display()))
         .collect();
+    // An EC object can also be part of ARM64X. Unlike rustc, standalone
+    // clang and CMake links don't necessarily specify a machine.
+    if env.target.arch() == "arm64ec" {
+        args.push("/machine:arm64ec".into());
+    }
     if !cfg!(windows) {
         dirs.retain(|d| d.is_dir());
         if !dirs.is_empty() {

@@ -5,8 +5,35 @@ use std::io::Cursor;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use ar_archive_writer::{ArchiveKind, DEFAULT_OBJECT_READER, NewArchiveMember};
+use ar_archive_writer::{ArchiveKind, DEFAULT_OBJECT_READER, NewArchiveMember, ObjectReader};
 use object::read::archive::ArchiveFile;
+use object::{LittleEndian, Object, ObjectSymbol, pe};
+
+// The default reader indexes weak EC anti-dependencies as definitions. They
+// are fallback thunks: advertising them hides the actual CRT import from LLD.
+const EC_READER: ObjectReader = ObjectReader {
+    get_symbols: |data, emit| {
+        let file =
+            object::read::coff::CoffFile::<&[u8]>::parse(data).map_err(std::io::Error::other)?;
+        for symbol in file
+            .symbols()
+            .filter(|s| s.is_global() && !s.is_undefined())
+        {
+            if symbol.is_weak() {
+                let aux = file
+                    .coff_symbol_table()
+                    .aux_weak_external(symbol.index())
+                    .map_err(std::io::Error::other)?;
+                if aux.weak_search_type.get(LittleEndian) == pe::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
+                    continue;
+                }
+            }
+            emit(symbol.name_bytes().map_err(std::io::Error::other)?)?;
+        }
+        Ok(true)
+    },
+    ..DEFAULT_OBJECT_READER
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -39,7 +66,14 @@ pub fn encode(members: &[(String, Vec<u8>)], kind: Kind) -> Result<Vec<u8>> {
     let new: Vec<_> = members
         .iter()
         .map(|(name, data)| {
-            NewArchiveMember::new(data.as_slice(), &DEFAULT_OBJECT_READER, name.clone())
+            let reader = if kind == Kind::Coff
+                && data.starts_with(&pe::IMAGE_FILE_MACHINE_ARM64EC.to_le_bytes())
+            {
+                &EC_READER
+            } else {
+                &DEFAULT_OBJECT_READER
+            };
+            NewArchiveMember::new(data.as_slice(), reader, name.clone())
         })
         .collect();
     let mut buf = Cursor::new(Vec::new());

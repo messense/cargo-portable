@@ -30,7 +30,7 @@ Run `cargo portable targets` to list supported targets and check which Rust stan
 | `aarch64-apple-watchos[-sim][.<version>]` | watchOS 26.0 (device), 7.0 (simulator) | [Rust static libraries only](#other-apple-static-libraries). |
 | `aarch64-apple-visionos[-sim][.<version>]` | visionOS 1.0 | [Rust static libraries only](#other-apple-static-libraries). |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,i686,aarch64}-pc-windows-gnullvm` | MinGW | `i686-pc-windows-gnullvm` downloads the [LLVM-MinGW UCRT archive](../guides/offline-and-cache.md) once (84 MB). Other targets use `static.rust-lang.org`. `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool`. |
-| `{x86_64,aarch64,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Windows MSVC](../guides/windows-msvc.md). |
+| `{x86_64,aarch64,arm64ec,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Windows MSVC](../guides/windows-msvc.md). |
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. |
 | `{riscv64gc,powerpc64,powerpc64le}-unknown-freebsd[.<release>]` | FreeBSD 14 | [Source-built std](#targets-without-prebuilt-std). Supports FreeBSD 14 or later. |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 | Supports NetBSD 10.1 or later. |

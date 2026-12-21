@@ -1,6 +1,6 @@
 # Windows MSVC
 
-Cross-compile to `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, and `i686-pc-windows-msvc` from Linux, macOS, or Windows without Visual Studio, `cl.exe`, or `link.exe`.
+Cross-compile to `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `arm64ec-pc-windows-msvc`, and `i686-pc-windows-msvc` from Linux, macOS, or Windows without Visual Studio, `cl.exe`, or `link.exe`.
 
 ## Fetching the MSVC runtime and Windows SDK
 
@@ -14,6 +14,8 @@ cargo portable build --release --target x86_64-pc-windows-msvc
 ```
 
 Each architecture downloads about 200 MB and occupies about 550 MB on disk. Every downloaded file is verified against the SHA-256 digest in Microsoft's manifest.
+
+For `arm64ec-pc-windows-msvc`, use `--arch arm64ec` or reuse an existing `aarch64` SDK with hybrid ARM64 libraries. ARM64EC lets ARM code interoperate with x64 code on Windows 11 on Arm. Some native dependencies assume the x64 calling convention implies x86 instructions. For example, `ring` 0.17.14 requires SSE2 when built for this target and fails to compile.
 
 Pass `--crt-version <ver>` and `--sdk-version <ver>` to pin the Visual C++ runtime and Windows SDK versions. Builds use the SDK fetched most recently for each architecture.
 

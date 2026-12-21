@@ -2,6 +2,7 @@
 
 use std::ffi::CStr;
 use std::fmt;
+use std::mem::offset_of;
 
 use anyhow::{Context, Result, bail, ensure};
 use object::read::pe::{ImageNtHeaders, ImageOptionalHeader, PeFile, optional_header_magic};
@@ -9,6 +10,39 @@ use object::{LittleEndian as LE, pe};
 use serde_json::{Value, json};
 
 use cross_sysroot::{Libc, Target};
+
+// ARM64EC images present as AMD64 to the loader. The 64-bit load config's
+// CHPEMetadataPointer is a VA, unlike the RVA of the load config itself.
+fn is_arm64ec<Pe: ImageNtHeaders>(file: &PeFile<'_, Pe>, bytes: &[u8]) -> Result<bool> {
+    let Some(dir) = file
+        .data_directories()
+        .get(pe::IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG)
+    else {
+        return Ok(false);
+    };
+    let sections = file.section_table();
+    let config = dir.data(bytes, &sections)?;
+    const OFFSET: usize = offset_of!(pe::ImageLoadConfigDirectory64, chpe_metadata_pointer);
+    let Some(field) = config.get(OFFSET..OFFSET + 8) else {
+        return Ok(false);
+    };
+    let size = u32::from_le_bytes(config[..4].try_into()?) as usize;
+    let va = u64::from_le_bytes(field.try_into()?);
+    if size < OFFSET + 8 || va == 0 {
+        return Ok(false);
+    }
+    let base = file.nt_headers().optional_header().image_base();
+    let metadata = va
+        .checked_sub(base)
+        .and_then(|rva| u32::try_from(rva).ok())
+        .and_then(|rva| sections.pe_data_at(bytes, rva))
+        .context("invalid ARM64EC metadata pointer")?;
+    ensure!(
+        metadata.len() >= 12 && metadata[..4] != [0; 4],
+        "invalid ARM64EC metadata header"
+    );
+    Ok(true)
+}
 
 #[derive(Debug)]
 pub struct Audit {
@@ -46,6 +80,11 @@ impl Audit {
         let machine = coff.machine.get(LE);
         let arch = match machine {
             pe::IMAGE_FILE_MACHINE_I386 => "x86",
+            pe::IMAGE_FILE_MACHINE_AMD64
+                if file.nt_headers().is_type_64() && is_arm64ec(&file, bytes)? =>
+            {
+                "arm64ec"
+            }
             pe::IMAGE_FILE_MACHINE_AMD64 => "x86_64",
             pe::IMAGE_FILE_MACHINE_ARM64 => "aarch64",
             pe::IMAGE_FILE_MACHINE_ARM64EC => "arm64ec",

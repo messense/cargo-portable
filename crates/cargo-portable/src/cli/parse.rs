@@ -408,8 +408,8 @@ fn parse_fetch_msvc_sdk(args: Vec<OsString>) -> Result<CliAction> {
         }
     }
     for a in &arches {
-        if !matches!(a.as_str(), "x86_64" | "aarch64" | "i686") {
-            bail!("--arch `{a}` is not one of x86_64, aarch64, or i686");
+        if !matches!(a.as_str(), "x86_64" | "aarch64" | "arm64ec" | "i686") {
+            bail!("--arch `{a}` is not one of x86_64, aarch64, arm64ec, or i686");
         }
     }
     if arches.is_empty() {

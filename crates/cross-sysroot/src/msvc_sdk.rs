@@ -50,7 +50,8 @@ pub const INCLUDE_DIRS: [&str; 5] = [
 pub fn arch_dir(target: &Target) -> Result<&'static str> {
     Ok(match target.arch() {
         "x86_64" => "x86_64",
-        "aarch64" => "aarch64",
+        // Microsoft's ARM64 archives contain both native and EC members.
+        "aarch64" | "arm64ec" => "aarch64",
         "i686" | "i586" => "x86",
         a => bail!("the MSVC SDK has no libraries for {a}"),
     })
@@ -282,7 +283,7 @@ fn pick(versions: &[String], want: &str, what: &str) -> Result<String> {
 }
 
 /// Download the Visual C++ runtime and Windows SDK for each of `arches`
-/// (`x86_64`, `aarch64`, `i686`), unless already cached, make them the ones
+/// (`x86_64`, `aarch64`, `arm64ec`, `i686`), unless already cached, make them the ones
 /// builds use, and return their roots. The newest versions are used unless
 /// `crt_version` or `sdk_version` pins one.
 pub fn fetch(

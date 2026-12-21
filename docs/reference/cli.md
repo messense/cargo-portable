@@ -211,7 +211,7 @@ cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version 
 | Option | Description |
 | --- | --- |
 | `--accept-license` | Accept the Visual Studio Build Tools license non-interactively. |
-| `--arch <arch>` | `x86_64` (default), `aarch64`, or `i686`. Repeat or comma-separate values. |
+| `--arch <arch>` | `x86_64` (default), `aarch64`, `arm64ec`, or `i686`. Repeat or comma-separate values. `arm64ec` and `aarch64` share one SDK. |
 | `--crt-version <ver>` | Pin the Visual C++ runtime version (default `14.51`). |
 | `--sdk-version <ver>` | Pin the Windows SDK version (default latest). |
 | `--list` | List available CRT and SDK versions without downloading. |

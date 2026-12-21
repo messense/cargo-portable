@@ -135,7 +135,7 @@ architecture; set CARGO_PORTABLE_MSVC_SDK to use another one, such as an
 
 options:
   --accept-license     Accept Microsoft's license without asking
-  --arch <arch>        x86_64 (default), aarch64, or i686; repeat or separate with commas
+  --arch <arch>        x86_64 (default), aarch64, arm64ec, or i686; repeat or separate with commas
   --crt-version <ver>  Pin the Visual C++ runtime (e.g. 14.44); default: 14.51, the newest clang 20 can use
   --sdk-version <ver>  Pin the Windows SDK (e.g. 10.0.26100); default: the newest
   --list               List the available versions without downloading them

@@ -213,6 +213,7 @@ impl Target {
                 "aarch64-pc-windows-gnullvm",
                 "x86_64-pc-windows-msvc",
                 "aarch64-pc-windows-msvc",
+                "arm64ec-pc-windows-msvc",
                 "i686-pc-windows-msvc",
                 "x86_64-unknown-freebsd",
                 "aarch64-unknown-freebsd",

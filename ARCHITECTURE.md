@@ -463,6 +463,12 @@ spellings objects name. The result uses `xwin splat`'s layout under
 `cache/msvc-sdk/<crt>_<sdk>-<arch>`, and `cache/msvc-sdk/current` names the
 versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
 
+- `arm64ec-pc-windows-msvc` shares the `aarch64` SDK cache: Microsoft's
+  ARM64 libraries contain both native and EC members. Clang still targets
+  ARM64EC, and `/machine:arm64ec` distinguishes EC links from ARM64X.
+  The COFF archive index omits weak anti-dependencies so fallback thunks
+  don't hide CRT imports. Audit identifies ARM64EC images by their AMD64
+  machine field and the load configuration's `CHPEMetadataPointer`.
 - `CC_<t>` and `CXX_<t>` both name the `clang-cl` wrapper. It runs the
   configured clang with `--driver-mode=cl` so cc-rs, CMake and build scripts
   agree on the compiler frontend. The explicit `cargo portable cc` and
