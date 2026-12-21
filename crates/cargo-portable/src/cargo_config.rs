@@ -119,8 +119,10 @@ impl CargoConfig {
             if path.is_file() {
                 load_file(&path, &mut Vec::new(), &mut config.cli)?;
             } else {
+                let value = toml::from_str(value.to_str().context("non-UTF-8 --config")?)?;
+                load_includes(&value, &cwd, &mut Vec::new(), &mut config.cli)?;
                 config.cli.push(Layer {
-                    value: toml::from_str(value.to_str().context("non-UTF-8 --config")?)?,
+                    value,
                     root: cwd.clone(),
                 });
             }
@@ -354,7 +356,22 @@ fn load_file(path: &Path, stack: &mut Vec<PathBuf>, layers: &mut Vec<Layer>) -> 
         .with_context(|| format!("invalid config {}", path.display()))?;
     // Includes are relative to the file, programs to the parent of its directory.
     let dir = path.parent().context("missing config directory")?;
-    if let Some(includes) = file.get("include").and_then(Value::as_array) {
+    load_includes(&file, dir, stack, layers)?;
+    stack.pop();
+    layers.push(Layer {
+        value: file,
+        root: dir.parent().unwrap_or(dir).to_owned(),
+    });
+    Ok(())
+}
+
+fn load_includes(
+    value: &Value,
+    dir: &Path,
+    stack: &mut Vec<PathBuf>,
+    layers: &mut Vec<Layer>,
+) -> Result<()> {
+    if let Some(includes) = value.get("include").and_then(Value::as_array) {
         for item in includes {
             let name = item
                 .as_str()
@@ -371,10 +388,5 @@ fn load_file(path: &Path, stack: &mut Vec<PathBuf>, layers: &mut Vec<Layer>) -> 
             load_file(&child, stack, layers)?;
         }
     }
-    stack.pop();
-    layers.push(Layer {
-        value: file,
-        root: dir.parent().unwrap_or(dir).to_owned(),
-    });
     Ok(())
 }

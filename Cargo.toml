@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/cross-sysroot", "crates/cargo-portable-audit", "crates/cargo-portable"]
+members = ["crates/cross-sysroot", "crates/cargo-portable"]
 exclude = ["tests/fixtures", "tests/corpus"]
 
 [workspace.package]
@@ -13,7 +13,6 @@ repository = "https://github.com/messense/cargo-portable"
 
 [workspace.dependencies]
 cross-sysroot = { path = "crates/cross-sysroot", version = "0.9.1" }
-cargo-portable-audit = { path = "crates/cargo-portable-audit", version = "0.9.1" }
 anyhow = "1"
 ar_archive_writer = "0.5"
 dirs = "7"

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::elf::Audit;
+use super::Audit;
 use anyhow::{Context, Result, ensure};
 use cross_sysroot::Target;
 use lddtree::{DependencyAnalyzer, RejectedCandidate, RejectionReason};

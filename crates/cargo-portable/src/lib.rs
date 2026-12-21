@@ -3,6 +3,7 @@
 //! under those names, and merge universal2 macOS artifacts.
 
 mod archive;
+pub mod audit;
 mod cc;
 mod cmake;
 mod dlltool;
@@ -18,8 +19,7 @@ mod setup;
 mod universal2;
 pub mod wrapper;
 
-pub use cargo_portable_audit::{elf as audit, ios, macho, pe};
-
+pub use audit::{ios, macho, pe};
 pub use libstdcxx::Libstdcxx;
 pub use pkg_config::{find_real as find_pkg_config, libdir as pkg_config_libdir};
 pub use setup::{Setup, expand_targets, target_env_keys};

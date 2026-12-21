@@ -136,12 +136,12 @@ dependencies = [
  "ar_archive_writer",
  "cargo-config2",
  "cargo-platform",
- "cargo-portable-audit",
  "cross-sysroot",
  "dirs",
  "fat-macho",
  "goblin",
  "implib",
+ "lddtree",
  "lzma-rust2",
  "object",
  "rustix",
@@ -155,19 +155,6 @@ dependencies = [
  "ureq",
  "windows-sys 0.61.2",
  "zip",
-]
-
-[[package]]
-name = "cargo-portable-audit"
-version = "0.9.1"
-dependencies = [
- "anyhow",
- "cross-sysroot",
- "fat-macho",
- "goblin",
- "lddtree",
- "object",
- "serde_json",
 ]
 
 [[package]]

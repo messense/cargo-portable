@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-pub use cargo_portable_audit::UNIVERSAL2;
+/// Builds for both macOS architectures, then merges them with `fat-macho`.
+pub const UNIVERSAL2: &str = "universal2-apple-darwin";
 
 /// Merge each `aarch64-apple-darwin` executable, dylib and static library with
 /// its `x86_64-apple-darwin` twin into the same relative path under
