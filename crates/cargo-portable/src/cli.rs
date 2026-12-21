@@ -7,9 +7,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use cargo_portable::Target;
+use cargo_portable::{Target, ios};
 
-use crate::{discovery, ios, runner};
+use crate::{discovery, runner};
 
 pub(crate) use parse::parse_cli;
 pub(crate) use usage::USAGE;

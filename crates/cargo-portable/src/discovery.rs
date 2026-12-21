@@ -8,7 +8,7 @@ use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
-use crate::ios;
+use cargo_portable::ios;
 
 mod project;
 pub use project::Project;

@@ -4,14 +4,14 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use cargo_portable::{Target, UNIVERSAL2, expand_targets};
+use cargo_portable::{Target, UNIVERSAL2, expand_targets, ios};
 
 use super::usage::*;
 use super::{
     AuditTarget, BuildOptions, CacheCommand, CargoArgs, CliAction, EnvFormat, Shell, os_to_utf8,
     strip_os_prefix,
 };
-use crate::{discovery, ios, runner};
+use crate::{discovery, runner};
 
 pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
     // `cargo portable ...` passes "portable" as the first argument.

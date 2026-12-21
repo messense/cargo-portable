@@ -14,7 +14,6 @@ mod cargo_config;
 mod cli;
 mod commands;
 mod discovery;
-mod ios;
 mod runner;
 #[cfg(feature = "self-update")]
 mod self_update;
@@ -216,7 +215,13 @@ fn real_main() -> Result<ExitCode> {
             build,
             rest,
             user_message_format,
-        } => target.build(build, &rest, user_message_format.as_deref(), &config),
+        } => commands::ios::build(
+            &target,
+            build,
+            &rest,
+            user_message_format.as_deref(),
+            &config,
+        ),
         CliAction::Cargo(args) => commands::cargo::run(args, &config),
     }
 }

@@ -34,14 +34,16 @@ cargo-config2 = "0.1.49"
 cargo-platform = "0.3.1"
 toml.workspace = true
 cross-sysroot.workspace = true
+cargo-portable-audit.workspace = true
 fat-macho.workspace = true
-goblin = { version = "0.10.7", default-features = false, features = ["std", "elf32", "elf64", "endian_fd", "mach32", "mach64"] }
-lddtree = "0.6.1"
 implib = { version = "0.7", default-features = false }
 ar_archive_writer.workspace = true
 object = { workspace = true, features = ["read_core", "archive", "macho", "pe", "std"] }
 serde_json.workspace = true
 lzma-rust2 = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+goblin.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
@@ -53,6 +55,7 @@ zip = { version = "6", default-features = false, features = ["deflate-flate2"], 
 self-replace = { version = "1.5", optional = true }
 
 [dev-dependencies]
+goblin.workspace = true
 object = { workspace = true, features = ["read_core", "archive", "elf", "macho", "coff", "pe", "std"] }
 
 [lints]

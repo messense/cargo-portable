@@ -4,7 +4,6 @@ pub use cross_sysroot::env_vars::*;
 
 pub const CARGO_PORTABLE_BINDGEN: &str = "CARGO_PORTABLE_BINDGEN";
 pub const CARGO_PORTABLE_GXX: &str = "CARGO_PORTABLE_GXX";
-pub const CARGO_PORTABLE_UNIVERSAL2: &str = "CARGO_PORTABLE_UNIVERSAL2";
 pub const CARGO_PORTABLE_VERBOSE: &str = "CARGO_PORTABLE_VERBOSE";
 
 pub const CARGO: &str = "CARGO";

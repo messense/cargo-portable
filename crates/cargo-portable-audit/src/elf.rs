@@ -18,7 +18,7 @@ use goblin::elf::{
 };
 use serde_json::{Value, json};
 
-use crate::{GlibcVersion, Libc, Target};
+use cross_sysroot::{GlibcVersion, Libc, Target};
 
 mod android_api;
 mod android_elf;

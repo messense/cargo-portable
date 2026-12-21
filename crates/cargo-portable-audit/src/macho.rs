@@ -8,7 +8,8 @@ use object::read::macho::{FatArch, LoadCommandVariant, MachHeader, MachOFatFile,
 use object::{Endianness, FileKind, ReadRef, macho};
 use serde_json::{Value, json};
 
-use crate::{Libc, Target, UNIVERSAL2};
+use crate::UNIVERSAL2;
+use cross_sysroot::{Libc, Target};
 
 mod deployment;
 
@@ -131,8 +132,8 @@ impl Audit {
     }
 }
 
-pub(crate) fn hint_triple(target: &Target) -> &str {
-    if std::env::var_os(crate::env_vars::CARGO_PORTABLE_UNIVERSAL2).is_some() {
+pub fn hint_triple(target: &Target) -> &str {
+    if std::env::var_os(cross_sysroot::env_vars::CARGO_PORTABLE_UNIVERSAL2).is_some() {
         UNIVERSAL2
     } else {
         &target.triple
@@ -141,7 +142,7 @@ pub(crate) fn hint_triple(target: &Target) -> &str {
 
 // ld64 links one architecture at a time. Read only the load commands and
 // symbol data, not potentially large code and debug sections.
-pub(crate) fn check_link(file: std::fs::File, target: &Target) -> Result<()> {
+pub fn check_link(file: std::fs::File, target: &Target) -> Result<()> {
     let data = object::read::ReadCache::new(file);
     // --lto-emit-llvm can produce raw or wrapped bitcode instead of Mach-O.
     if matches!(
