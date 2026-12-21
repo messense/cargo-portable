@@ -12,6 +12,7 @@ use cargo_config::CargoConfig;
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, expand_targets};
 use cross_sysroot::clang::Clang;
 
+#[path = "audit/cli.rs"]
 mod audit_cli;
 mod audit_elf;
 mod build;
