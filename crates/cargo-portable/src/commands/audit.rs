@@ -5,7 +5,6 @@ use crate::cli::AuditTarget;
 use anyhow::{Context, Result, bail};
 use cargo_portable::audit::resolver;
 use cargo_portable::{Libc, Target, apple, audit, ios, macho, pe};
-use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     fmt,
@@ -20,22 +19,20 @@ enum Binary {
     Pe(pe::Audit),
 }
 
-#[derive(Serialize)]
-struct FileReport {
-    file: String,
-    ok: bool,
-    errors: Vec<String>,
-    #[serde(flatten)]
-    details: Option<Details>,
+#[derive(Default)]
+struct Reports {
+    files: Vec<Value>,
+    failed: bool,
 }
 
-#[derive(Serialize)]
-struct Details {
-    target: Option<String>,
-    #[serde(flatten)]
-    binary: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dependencies: Option<Vec<Value>>,
+impl Reports {
+    fn push(&mut self, file: String, mut report: Value, errors: Vec<String>) {
+        self.failed |= !errors.is_empty();
+        report["file"] = file.into();
+        report["ok"] = errors.is_empty().into();
+        report["errors"] = errors.into();
+        self.files.push(report);
+    }
 }
 
 #[derive(Default)]
@@ -230,32 +227,20 @@ pub fn run(
         .zip(target.as_ref())
         .map(|(root, target)| resolver::Resolver::new(root, target))
         .transpose()?;
-    let mut reports = Vec::new();
+    let mut reports = Reports::default();
     let mut failed = Vec::new();
     for file in &files {
         let path = file.display().to_string();
         let audit = match Binary::read(file, apple_target.as_ref()) {
             Ok(audit) => audit,
             Err(e) if json => {
-                reports.push(FileReport {
-                    file: path,
-                    ok: false,
-                    errors: vec![format!("{e:#}")],
-                    details: None,
-                });
+                reports.push(path, json!({}), vec![format!("{e:#}")]);
                 continue;
             }
             Err(e) => return Err(e),
         };
         let mut d = audit.check(target.as_ref(), apple_target.as_ref(), deny_absolute_rpath);
-        let mut details = json.then(|| Details {
-            target: target
-                .as_ref()
-                .map(ToString::to_string)
-                .or_else(|| apple_target.as_ref().map(ToString::to_string)),
-            binary: audit.json(target.as_ref(), &d),
-            dependencies: None,
-        });
+        let mut report = json.then(|| audit.json(target.as_ref(), &d));
         if !json {
             if let Binary::Elf(elf) = &audit {
                 print_elf(&path, elf, &d.warnings);
@@ -297,7 +282,7 @@ pub fn run(
             {
                 errors.push(format!("ELF interpreter {interpreter}: {e:#}"));
             }
-            let mut dependencies = details.as_mut().map(|d| d.dependencies.insert(Vec::new()));
+            let mut dependencies = Vec::new();
             let resolved = match resolver.walk(file, audit, deny_absolute_rpath) {
                 Ok(deps) => deps,
                 Err(e) => {
@@ -308,7 +293,7 @@ pub fn run(
             for dep in resolved {
                 let chain = dep.chain.join(" -> ");
                 let diagnostics = dep.errors.iter().map(|e| format!("{chain}: {e}"));
-                if let Some(dependencies) = &mut dependencies {
+                if json {
                     errors.extend(diagnostics);
                     dependencies.push(dep.json(target.as_ref()));
                 } else {
@@ -318,22 +303,24 @@ pub fn run(
                     }
                 }
             }
+            if let Some(report) = &mut report {
+                report["dependencies"] = Value::Array(dependencies);
+            }
         }
-        if json {
-            reports.push(FileReport {
-                file: path,
-                ok: errors.is_empty(),
-                errors,
-                details,
-            });
+        if let Some(mut report) = report {
+            report["target"] = target
+                .as_ref()
+                .map(ToString::to_string)
+                .or_else(|| apple_target.as_ref().map(ToString::to_string))
+                .into();
+            reports.push(path, report, errors);
         } else if !errors.is_empty() {
             failed.push(format!("{path} {}", errors.join("; ")));
         }
     }
     if json {
-        let success = reports.iter().all(|report| report.ok);
-        println!("{}", serde_json::to_value(reports)?);
-        if !success {
+        println!("{}", Value::Array(reports.files));
+        if reports.failed {
             return Ok(ExitCode::FAILURE);
         }
     }
