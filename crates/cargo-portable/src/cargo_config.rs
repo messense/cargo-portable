@@ -231,8 +231,8 @@ impl CargoConfig {
     }
 
     pub fn has_target_setting(&self, rustc: &Path, triple: &str, field: &str) -> Result<bool> {
-        let key = triple.to_ascii_uppercase().replace(['-', '.'], "_");
-        if std::env::var_os(format!("CARGO_TARGET_{key}_{}", field.to_ascii_uppercase())).is_some()
+        let prefix = env_vars::cargo_target_prefix(triple);
+        if std::env::var_os(format!("{prefix}_{}", field.to_ascii_uppercase())).is_some()
             || self.files.iter().chain(&self.cli).any(|layer| {
                 layer
                     .value

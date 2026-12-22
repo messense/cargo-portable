@@ -8,8 +8,9 @@ use std::process::{Command, ExitCode, Stdio};
 use anyhow::{Context, Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, UNIVERSAL2, cross_sysroot, env_vars};
 use cross_sysroot::clang::Clang;
+use cross_sysroot::target::DefaultLinker;
 
-use super::rustflags::{linker_in_rustflags, target_prefix};
+use super::rustflags::linker_in_rustflags;
 use crate::build;
 use crate::cargo_config::CargoConfig;
 use crate::cli::{CARGO_COMMANDS, CargoArgs, cargo_configs, cargo_flag_value};
@@ -238,19 +239,22 @@ pub(super) fn preflight_linkers(
     config: &CargoConfig,
 ) -> Result<()> {
     for target in targets {
-        let missing = if target.requires_mold() {
-            crate::discovery::mold_path(target).err()
-        } else if let Some(emulation) = target.bfd_emulation() {
-            crate::discovery::bfd_path(target, emulation).err()
-        } else {
-            None
+        let linker = match target.default_linker() {
+            DefaultLinker::Mold => crate::discovery::mold_path(target),
+            DefaultLinker::Bfd(emulation) => crate::discovery::bfd_path(target, emulation),
+            DefaultLinker::RustLld => continue,
         };
-        let Some(missing) = missing else {
+        let Err(missing) = linker else {
             continue;
         };
         let triple = &target.triple;
         let cfgs = config.matching_cfgs(&tc.rustc, triple, &["rustflags"])?;
-        let user = config.user_flags(triple, &cfgs, &target_prefix(triple), "rustflags");
+        let user = config.user_flags(
+            triple,
+            &cfgs,
+            &env_vars::cargo_target_prefix(triple),
+            "rustflags",
+        );
         if !user.effective.flags.iter().any(|flag| {
             let flag = flag.strip_prefix("-C").unwrap_or(flag);
             flag.starts_with("linker=")
@@ -335,10 +339,12 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
             }
         }
         None if targets.iter().any(use_pack) && may_use_bindgen(workspace.as_deref(), &rest)? => {
-            let skip = targets
-                .iter()
-                .find(|t| !use_pack(t))
-                .map(|t| format!("BINDGEN_EXTRA_CLANG_ARGS_{}", t.triple.replace('-', "_")));
+            let skip = targets.iter().find(|t| !use_pack(t)).map(|t| {
+                format!(
+                    "BINDGEN_EXTRA_CLANG_ARGS_{}",
+                    env_vars::tool_target_suffix(&t.triple)
+                )
+            });
             match s.bindgen_env() {
                 Ok(vars) => s
                     .env

@@ -169,6 +169,15 @@ impl FromStr for MacosVersion {
     }
 }
 
+/// Linker used for sysroot stubs and final links without a user override.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultLinker {
+    RustLld,
+    Mold,
+    /// GNU ld with the given BFD emulation.
+    Bfd(&'static str),
+}
+
 /// A target as given to `--target`: a Rust triple with an optional version.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Target {
@@ -497,23 +506,32 @@ impl Target {
         )
     }
 
-    /// Whether `rust-lld` cannot link this target and `mold` is required.
+    /// The target's default linker, independent of tools installed on the host.
     /// `rust-lld` rejects PowerPC64 ELFv1 objects, SPARC64 TLS relocations,
-    /// and SPARC64 `R_SPARC_64` relocations in PIC/PIE objects.
-    pub fn requires_mold(&self) -> bool {
-        matches!(
-            crate::gnu_arch::linux_abi(&self.triple),
+    /// and SPARC64 `R_SPARC_64` relocations in PIC/PIE objects. Neither
+    /// `rust-lld` nor `mold` supports 32-bit SPARC.
+    pub fn default_linker(&self) -> DefaultLinker {
+        match crate::gnu_arch::linux_abi(&self.triple) {
             "powerpc64-unknown-linux-gnu"
-                | "sparc64-unknown-linux-gnu"
-                | "sparc64-unknown-netbsd"
-                | "sparc64-unknown-openbsd"
-        )
+            | "sparc64-unknown-linux-gnu"
+            | "sparc64-unknown-netbsd"
+            | "sparc64-unknown-openbsd" => DefaultLinker::Mold,
+            "sparc-unknown-linux-gnu" => DefaultLinker::Bfd("elf32_sparc"),
+            _ => DefaultLinker::RustLld,
+        }
+    }
+
+    /// Whether `rust-lld` cannot link this target and `mold` is required.
+    pub fn requires_mold(&self) -> bool {
+        self.default_linker() == DefaultLinker::Mold
     }
 
     /// GNU ld emulation when neither `rust-lld` nor `mold` supports the target.
-    /// Neither linker supports 32-bit SPARC (`EM_SPARC` / `EM_SPARC32PLUS`).
     pub fn bfd_emulation(&self) -> Option<&'static str> {
-        (self.triple == "sparc-unknown-linux-gnu").then_some("elf32_sparc")
+        match self.default_linker() {
+            DefaultLinker::Bfd(emulation) => Some(emulation),
+            _ => None,
+        }
     }
 }
 

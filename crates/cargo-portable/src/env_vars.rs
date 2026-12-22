@@ -17,6 +17,19 @@ pub const TVOS_DEPLOYMENT_TARGET: &str = "TVOS_DEPLOYMENT_TARGET";
 pub const WATCHOS_DEPLOYMENT_TARGET: &str = "WATCHOS_DEPLOYMENT_TARGET";
 pub const XROS_DEPLOYMENT_TARGET: &str = "XROS_DEPLOYMENT_TARGET";
 
+/// Cargo's per-target prefix for linker, runner and compiler flags.
+pub fn cargo_target_prefix(triple: &str) -> String {
+    format!(
+        "CARGO_TARGET_{}",
+        triple.to_ascii_uppercase().replace(['-', '.'], "_")
+    )
+}
+
+/// Underscored target suffix for cc, bindgen, CMake and pkg-config.
+pub fn tool_target_suffix(triple: &str) -> String {
+    triple.replace('-', "_")
+}
+
 pub fn is_verbose() -> bool {
     std::env::var_os(CARGO_PORTABLE_VERBOSE).is_some_and(|v| !v.is_empty())
 }

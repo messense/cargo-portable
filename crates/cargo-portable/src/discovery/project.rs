@@ -206,7 +206,7 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
                 && (setting("PKG_CONFIG_PATH").is_some()
                     || setting("PKG_CONFIG_LIBDIR").is_some()) =>
             {
-                report.add(Level::Warning, "pkg-config", format!("Explicit search paths alone disable the default wrapper. Set PKG_CONFIG_SYSROOT_DIR_{} to the target sysroot or use --native-prefix", t.triple.replace('-', "_")));
+                report.add(Level::Warning, "pkg-config", format!("Explicit search paths alone disable the default wrapper. Set PKG_CONFIG_SYSROOT_DIR_{} to the target sysroot or use --native-prefix", env_vars::tool_target_suffix(&t.triple)));
             }
             _ => {}
         }
@@ -271,7 +271,7 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
             format!("Found .pc files in {}", dir.display()),
         );
     } else if custom.is_none() && (!native || t.glibc().is_some() || prefix.is_some()) {
-        report.add(Level::Warning, "pkg-config", format!("No target .pc files found; use --native-prefix, configure PKG_CONFIG_PATH_{} and its target sysroot or enable a vendored feature", t.triple.replace('-', "_")));
+        report.add(Level::Warning, "pkg-config", format!("No target .pc files found; use --native-prefix, configure PKG_CONFIG_PATH_{} and its target sysroot or enable a vendored feature", env_vars::tool_target_suffix(&t.triple)));
     }
 }
 
@@ -299,7 +299,7 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
             "bindgen",
             format!(
                 "Automatic target headers via BINDGEN_EXTRA_CLANG_ARGS_{}",
-                t.triple.replace('-', "_")
+                env_vars::tool_target_suffix(&t.triple)
             ),
         );
     }

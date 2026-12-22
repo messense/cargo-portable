@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Result, bail};
+use cargo_portable::env_vars;
 use cross_sysroot::{Libc, Target, glibc, musl};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,8 +77,8 @@ impl Runner {
                 "--runner qemu for `{triple}` requires --runtime <root> with a real Linux loader and libraries; generated link stubs cannot run programs"
             );
         }
-        let key = triple.to_ascii_uppercase().replace(['-', '.'], "_");
-        cargo.env(format!("CARGO_TARGET_{key}_RUNNER"), self.program);
+        let prefix = env_vars::cargo_target_prefix(triple);
+        cargo.env(format!("{prefix}_RUNNER"), self.program);
         Ok(())
     }
 }

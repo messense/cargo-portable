@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use crate::abilists::Reader;
 use crate::ar;
 use crate::elf::{self, Stubs};
-use crate::target::{GlibcVersion, GnuArch, Target, arm_or_thumb};
+use crate::target::{DefaultLinker, GlibcVersion, GnuArch, Target, arm_or_thumb};
 use crate::toolchain::Toolchain;
 
 /// zig's `lib/libc/glibc/abilists` (zig 0.17.1), vendored.
@@ -37,22 +37,6 @@ pub(crate) fn abilists(target: &Target) -> Result<&'static [u8]> {
 /// Whether `rust-lld` cannot link `target` and `mold` is required.
 pub fn requires_mold(target: &Target) -> bool {
     target.requires_mold()
-}
-
-fn stub_linker(tc: &Toolchain, target: &Target) -> Result<std::process::Command> {
-    if target.requires_mold() {
-        Ok(std::process::Command::new("mold"))
-    } else if let Some(emulation) = target.bfd_emulation() {
-        let mut cmd = std::process::Command::new(crate::toolchain::find_bfd(emulation)?);
-        cmd.args(["-m", emulation, "-nostdlib"]);
-        Ok(cmd)
-    } else {
-        let mut cmd = tc.lld("gnu");
-        if target.arch() == "armeb" {
-            cmd.arg("--be8");
-        }
-        Ok(cmd)
-    }
 }
 
 /// The libraries in `abilists`, in its order: (name, soname major, removed in).
@@ -266,12 +250,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         .position(|t| *t == arch.abilists)
         .with_context(|| format!("`{}` is not in abilists", arch.abilists))?;
     let tv = version_index(&abi, target)?;
-    if target.requires_mold() && crate::toolchain::which("mold").is_none() {
-        bail!("{target} requires mold; install mold on PATH");
-    }
-    if let Some(emulation) = target.bfd_emulation() {
-        crate::toolchain::find_bfd(emulation).with_context(|| format!("{target}"))?;
-    }
+    elf::check_linker(target)?;
 
     let work_dir = out.join("work");
     let work = work_dir.as_path();
@@ -316,13 +295,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             )?;
         }
         jobs.push(Box::new(move || {
-            stubs.link(
-                stub_linker(tc, target)?,
-                &format!("stub_{name}"),
-                &asm,
-                &soname,
-                Some("all.map"),
-            )
+            stubs.link(&format!("stub_{name}"), &asm, &soname, Some("all.map"))
         }));
     }
     fs::write(
@@ -432,7 +405,7 @@ fn build_gcc_s(stubs: Stubs<'_>, arch: &GnuArch) -> Result<()> {
             ("__deregister_frame_info_bases", "GCC_3.0"),
         ]);
     }
-    stubs.gcc_stub(stub_linker(stubs.tc, stubs.target)?, &symbols)
+    stubs.gcc_stub(&symbols)
 }
 
 /// `Scrt1.o` (`_start`, `_IO_stdin_used`, the ABI note and, before 2.34,
@@ -496,7 +469,7 @@ pub unsafe extern "C" fn __libc_csu_init(c: i32, v: *const *const u8, e: *const 
     fs::copy(obj, out.join("Scrt1.o"))?;
 
     elf::crtbegin(tc, target, work, out, arch.ptr64)?;
-    if !target.requires_mold() && target.bfd_emulation().is_none() {
+    if target.default_linker() == DefaultLinker::RustLld {
         lld_crt(tc, target, work, out, arch.ptr64)?;
     }
     Ok(())

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use cargo_config2::Flags;
+use cargo_portable::env_vars::cargo_target_prefix;
 use cargo_portable::{Target, Toolchain, cross_sysroot};
 
 use crate::cargo_config::{CargoConfig, UserFlags};
@@ -37,7 +38,7 @@ fn resolve<'a>(
     let mut resolved = Vec::with_capacity(targets.len());
     for target in targets {
         let triple = &target.triple;
-        let prefix = target_prefix(triple);
+        let prefix = cargo_target_prefix(triple);
         let key = format!("{prefix}_RUSTFLAGS");
         let sysroot = env.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
         let cfgs = config.matching_cfgs(&tc.rustc, triple, fields)?;
@@ -62,13 +63,6 @@ fn resolve<'a>(
         });
     }
     Ok(resolved)
-}
-
-pub(super) fn target_prefix(triple: &str) -> String {
-    format!(
-        "CARGO_TARGET_{}",
-        triple.to_uppercase().replace(['-', '.'], "_")
-    )
 }
 
 // Global flags mask target flags. Keep their precedence and argument boundaries

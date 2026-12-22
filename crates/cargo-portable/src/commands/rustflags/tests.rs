@@ -150,7 +150,7 @@ fn multi_target_source_preserves_build_rustdocflags() {
     let targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
         .map(|triple| Target::parse(triple).unwrap());
     let config = source_config();
-    let prefix = target_prefix(&targets[0].triple);
+    let prefix = cargo_target_prefix(&targets[0].triple);
     let mut env = vec![
         (
             format!("{prefix}_RUSTFLAGS"),
@@ -185,8 +185,8 @@ fn custom_doc_linker_keeps_both_source_sysroots() {
         target.x86_64-unknown-linux-gnu.rustdocflags = ["-Clinker=doc-linker"]
     "#,
     );
-    let prefix = target_prefix(&targets[0].triple);
-    let other = target_prefix(&targets[1].triple);
+    let prefix = cargo_target_prefix(&targets[0].triple);
+    let other = cargo_target_prefix(&targets[1].triple);
     for cmd in ["doc", "test"] {
         let mut env = vec![
             (format!("{prefix}_RUSTFLAGS"), "--sysroot=/source".into()),
@@ -219,7 +219,7 @@ fn multi_target_source_replaces_setup_flags() {
     let tc = Toolchain::detect_read_only().unwrap();
     let targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
         .map(|triple| Target::parse(triple).unwrap());
-    let prefix = target_prefix(&targets[0].triple);
+    let prefix = cargo_target_prefix(&targets[0].triple);
     let key = format!("{prefix}_RUSTFLAGS");
     let mut env = vec![
         (key.clone(), "--sysroot=/source".into()),
@@ -241,7 +241,7 @@ fn env_checks_all_targets_before_using_encoded_flags() {
         r#"target.aarch64-unknown-linux-gnu.rustflags="--cfg first"
            target.x86_64-unknown-linux-gnu.rustflags="--cfg other""#,
     );
-    let prefix = target_prefix(&targets[0].triple);
+    let prefix = cargo_target_prefix(&targets[0].triple);
     let mut vars = vec![
         (format!("{prefix}_LINKER"), "/wrap dir/cc".into()),
         (

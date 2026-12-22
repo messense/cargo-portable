@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use cross_sysroot::{Libc, Target};
+use cross_sysroot::{Libc, Target, target::DefaultLinker};
 
 mod android;
 mod darwin;
@@ -312,12 +312,10 @@ pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Optio
 /// (on powerpc64le it writes binaries that crash). PowerPC64 ELFv1 and SPARC64
 /// targets require mold; 32-bit SPARC Linux requires GNU ld.
 pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Option<String>) {
-    let default = if target.requires_mold() {
-        Linker::Mold("mold")
-    } else if let Some(emulation) = target.bfd_emulation() {
-        Linker::Bfd(None, emulation)
-    } else {
-        Linker::RustLld
+    let default = match target.default_linker() {
+        DefaultLinker::Mold => Linker::Mold("mold"),
+        DefaultLinker::Bfd(emulation) => Linker::Bfd(None, emulation),
+        DefaultLinker::RustLld => Linker::RustLld,
     };
     let last = |prefix: &str| args.iter().rev().find_map(|a| a.strip_prefix(prefix));
     let Some((flag, requested)) = last("--ld-path=")

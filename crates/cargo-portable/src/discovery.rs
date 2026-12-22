@@ -4,6 +4,7 @@ use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result, bail, ensure};
 use cargo_portable::{Libc, Target, UNIVERSAL2, env_vars, expand_targets};
+use cross_sysroot::target::DefaultLinker;
 use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde::Serialize;
@@ -634,12 +635,16 @@ pub fn doctor(
         if t.triple == "x86_64-unknown-linux-gnumsan" {
             report.add(Level::Warning, "msan", "MemorySanitizer needs instrumented native dependencies. Uninstrumented C or C++ libraries can cause false uninitialized-memory reports at runtime; audit cannot check instrumentation.");
         }
-        if t.requires_mold() {
-            let mold = check_mold(t, &mut report);
-            report.required("mold", mold);
-        } else if let Some(emulation) = t.bfd_emulation() {
-            let bfd = check_bfd(t, emulation, &mut report);
-            report.required("ld", bfd);
+        match t.default_linker() {
+            DefaultLinker::Mold => {
+                let mold = check_mold(t, &mut report);
+                report.required("mold", mold);
+            }
+            DefaultLinker::Bfd(emulation) => {
+                let bfd = check_bfd(t, emulation, &mut report);
+                report.required("ld", bfd);
+            }
+            DefaultLinker::RustLld => {}
         }
         if let Ok(tc) = &tc {
             let lib = tc.target_libdir(&t.triple);

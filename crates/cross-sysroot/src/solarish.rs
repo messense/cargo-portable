@@ -116,7 +116,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         fs::write(out.join(format!("{name}.so")), script)?;
         let asm = stub_asm(&syms, name == "libc", solaris);
         jobs.push(Box::new(move || {
-            stubs.link(tc.lld("gnu"), &format!("stub_{name}"), &asm, soname, None)
+            stubs.link(&format!("stub_{name}"), &asm, soname, None)
         }));
     }
     jobs.push(Box::new(|| {
@@ -127,9 +127,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             crate::ar::Kind::Gnu,
         )
     }));
-    jobs.push(Box::new(|| {
-        stubs.gcc_stub(tc.lld("gnu"), crate::target::GCC_S)
-    }));
+    jobs.push(Box::new(|| stubs.gcc_stub(crate::target::GCC_S)));
     jobs.push(Box::new(|| {
         let obj = tc.compile_obj(&target.triple, CRT1, work, "crt1")?;
         fs::copy(obj, out.join("crt1.o"))?;

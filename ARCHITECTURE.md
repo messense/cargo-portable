@@ -307,12 +307,13 @@ version (big-endian PowerPC and PowerPC64 use the parts of Zig
   on the `0xffff0fc0` and `0xffff0fa0` kernel helpers), which clang calls
   for atomics when it targets cores older than ARMv6.
 
-`Target::requires_mold` selects mold for the stub libraries and final links on
+`Target::default_linker` supplies the same choice to ELF stub generation,
+linker preflight, `doctor`, and final links before user overrides. It selects mold on
 `powerpc64-unknown-linux-gnu`, `sparc64-unknown-linux-gnu`,
 `sparc64-unknown-netbsd`, and `sparc64-unknown-openbsd`. `rust-lld` rejects
 ELFv1 objects, SPARC64 thread-local storage relocations, and SPARC64
 `R_SPARC_64` relocations in PIC/PIE objects. ELFv1 enters through a descriptor
-in `.opd` that supplies the TOC. `Target::bfd_emulation` selects GNU `ld` with
+in `.opd` that supplies the TOC. It selects GNU `ld` with
 `-m elf32_sparc -nostdlib` for `sparc-unknown-linux-gnu` (neither `rust-lld`
 nor `mold` supports 32-bit SPARC), Clang compiles C/C++ with `-mcpu=v9` to
 match Rust's V8+ ABI, and `clang/vfs.rs` aliases `gnu/stubs-32.h` and

@@ -211,7 +211,7 @@ fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Resul
         } else {
             crate::target::GCC_S
         };
-        stubs.gcc_stub(tc.lld("gnu"), gcc_s)?;
+        stubs.gcc_stub(gcc_s)?;
         let ptr64 = !matches!(
             target.arch(),
             "mips" | "mipsel" | "riscv32gc" | "thumbv7neon" | "powerpc"
@@ -264,7 +264,7 @@ fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Resul
         elf::object(&mut s, name, size, size);
     }
     let soname = soname(target)?;
-    stubs.link(tc.lld("gnu"), "stub_c", &s, &soname, None)?;
+    stubs.link("stub_c", &s, &soname, None)?;
     // `-lc` looks for libc.so.
     fs::write(out.join("libc.so"), format!("INPUT ( {soname} )\n"))?;
     Ok(())

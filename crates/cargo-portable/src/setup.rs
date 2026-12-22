@@ -258,14 +258,14 @@ impl Setup {
                 path_append.push(bin);
             }
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
-            let upper = t.triple.to_uppercase().replace(['-', '.'], "_");
+            let prefix = env_vars::cargo_target_prefix(&t.triple);
             if sysroot.rust_sysroot != tc.sysroot {
                 env.push((
-                    format!("CARGO_TARGET_{upper}_RUSTFLAGS"),
+                    format!("{prefix}_RUSTFLAGS"),
                     format!("--sysroot={}", sysroot.rust_sysroot.display()),
                 ));
             }
-            let lower = t.triple.replace('-', "_");
+            let lower = env_vars::tool_target_suffix(&t.triple);
             // luajit-src looks next to CC before trying the host's strip.
             // Never expose unprefixed strip on PATH or set a global TARGET_STRIP.
             if let Some(strip) = strip {
@@ -323,7 +323,7 @@ impl Setup {
                 Libc::Msvc => Tool::LldLink,
                 _ => Tool::Cc,
             };
-            env.push((format!("CARGO_TARGET_{upper}_LINKER"), tool_path(linker)));
+            env.push((format!("{prefix}_LINKER"), tool_path(linker)));
             let (cc, cxx) = Tool::compilers(t);
             env.push((format!("CC_{lower}"), tool_path(cc)));
             env.push((format!("CXX_{lower}"), tool_path(cxx)));
@@ -467,7 +467,7 @@ fn join_path_env(
 }
 
 fn format_bindgen_env(target: &Target, args: &[String]) -> (String, String) {
-    let lower = target.triple.replace('-', "_");
+    let lower = env_vars::tool_target_suffix(&target.triple);
     (
         format!("BINDGEN_EXTRA_CLANG_ARGS_{lower}"),
         join_bindgen_args(args),
@@ -501,7 +501,7 @@ pub fn target_env_keys(key: &str, target: &Target, native: bool) -> [String; 4] 
     let kind = if native { "HOST" } else { "TARGET" };
     [
         format!("{key}_{}", target.triple),
-        format!("{key}_{}", target.triple.replace('-', "_")),
+        format!("{key}_{}", env_vars::tool_target_suffix(&target.triple)),
         format!("{kind}_{key}"),
         key.into(),
     ]
@@ -522,7 +522,7 @@ fn pkg_config_env_for_target(
     if native_libdir.is_none() && native && !matches!(target.libc, Libc::Glibc(_)) {
         return Vec::new();
     }
-    let lower = target.triple.replace('-', "_");
+    let lower = env_vars::tool_target_suffix(&target.triple);
     let configured = |key| {
         target_env_keys(key, target, native)
             .iter()

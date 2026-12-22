@@ -90,7 +90,7 @@ fn note(triple: &str, args: &[OsString]) -> Option<String> {
     if packages.is_empty() {
         return None;
     }
-    let lower = triple.replace('-', "_");
+    let lower = crate::env_vars::tool_target_suffix(triple);
     let packages = packages
         .iter()
         .map(|p| format!("`{p}`"))

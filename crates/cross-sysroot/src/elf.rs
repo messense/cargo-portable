@@ -6,9 +6,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 
 use crate::Target;
+use crate::target::DefaultLinker;
 use crate::toolchain::{Toolchain, run};
 
 pub(crate) type Job<'a> = Box<dyn FnOnce() -> Result<()> + Send + 'a>;
@@ -28,6 +29,19 @@ pub(crate) fn run_jobs(jobs: Vec<Job<'_>>) -> Result<()> {
     })
 }
 
+pub(crate) fn check_linker(target: &Target) -> Result<()> {
+    match target.default_linker() {
+        DefaultLinker::Mold if crate::toolchain::which("mold").is_none() => {
+            bail!("{target} requires mold; install mold on PATH");
+        }
+        DefaultLinker::Bfd(emulation) => {
+            crate::toolchain::find_bfd(emulation).with_context(|| format!("{target}"))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Stubs<'a> {
     pub tc: &'a Toolchain,
@@ -37,14 +51,26 @@ pub(crate) struct Stubs<'a> {
 }
 
 impl Stubs<'_> {
-    pub fn link(
-        &self,
-        mut cmd: Command,
-        name: &str,
-        asm: &str,
-        soname: &str,
-        map: Option<&str>,
-    ) -> Result<()> {
+    fn linker(&self) -> Result<Command> {
+        Ok(match self.target.default_linker() {
+            DefaultLinker::Mold => Command::new("mold"),
+            DefaultLinker::Bfd(emulation) => {
+                let mut cmd = Command::new(crate::toolchain::find_bfd(emulation)?);
+                cmd.args(["-m", emulation, "-nostdlib"]);
+                cmd
+            }
+            DefaultLinker::RustLld => {
+                let mut cmd = self.tc.lld("gnu");
+                if self.target.glibc().is_some() && self.target.arch() == "armeb" {
+                    cmd.arg("--be8");
+                }
+                cmd
+            }
+        })
+    }
+
+    pub fn link(&self, name: &str, asm: &str, soname: &str, map: Option<&str>) -> Result<()> {
+        let mut cmd = self.linker()?;
         let obj = self
             .tc
             .assemble(&self.target.triple, asm, self.work, name)?;
@@ -58,7 +84,7 @@ impl Stubs<'_> {
             .arg(obj))
     }
 
-    pub fn gcc_stub(&self, cmd: Command, symbols: &[(&str, &str)]) -> Result<()> {
+    pub fn gcc_stub(&self, symbols: &[(&str, &str)]) -> Result<()> {
         let mut s = String::from(".text\n");
         let mut versions = BTreeSet::new();
         for (n, v) in symbols {
@@ -70,7 +96,7 @@ impl Stubs<'_> {
         }
         let map: String = versions.iter().map(|v| format!("{v} {{ }};\n")).collect();
         fs::write(self.work.join("gcc_s.map"), map)?;
-        self.link(cmd, "gcc_s", &s, "libgcc_s.so.1", Some("gcc_s.map"))?;
+        self.link("gcc_s", &s, "libgcc_s.so.1", Some("gcc_s.map"))?;
         fs::write(self.out.join("libgcc_s.so"), "INPUT ( libgcc_s.so.1 )\n")?;
         Ok(())
     }

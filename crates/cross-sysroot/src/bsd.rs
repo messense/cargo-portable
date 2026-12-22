@@ -366,22 +366,12 @@ pub fn check_target(target: &Target) -> Result<()> {
     target_indices(&Abilists::parse(os, abilists(os))?, target, os).map(|_| ())
 }
 
-fn stub_linker(tc: &Toolchain, target: &Target) -> std::process::Command {
-    if target.requires_mold() {
-        std::process::Command::new("mold")
-    } else {
-        tc.lld("gnu")
-    }
-}
-
 /// Build a complete sysroot for a BSD `target` into `out`.
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let os = target.bsd().context("not a BSD target")?;
     let abi = Abilists::parse(os, abilists(os))?;
     let (ti, tv) = target_indices(&abi, target, os)?;
-    if target.requires_mold() && crate::toolchain::which("mold").is_none() {
-        bail!("{target} requires mold; install mold on PATH");
-    }
+    elf::check_linker(target)?;
     let (os_major, _) = target.bsd_version().unwrap();
     let ptr64 = matches!(
         target.arch(),
@@ -455,13 +445,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
                 (Bsd::FreeBsd, _) => Some("all.map"),
                 _ => None,
             };
-            stubs.link(
-                stub_linker(tc, target),
-                &format!("stub_{name}"),
-                &asm,
-                &soname,
-                map,
-            )
+            stubs.link(&format!("stub_{name}"), &asm, &soname, map)
         }));
     }
     match os {
@@ -520,7 +504,6 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 /// unversioned `_Unwind_*` functions but not `__gcc_personality_v0`.
 fn build_unwinder(stubs: Stubs<'_>, os: Bsd) -> Result<()> {
     let target = stubs.target;
-    let cmd = stub_linker(stubs.tc, target);
     let gcc_s = match target.arch() {
         "armv6" | "armv7" => crate::gnu_arch::GCC_S_ARM,
         _ => crate::target::GCC_S,
@@ -530,7 +513,7 @@ fn build_unwinder(stubs: Stubs<'_>, os: Bsd) -> Result<()> {
         for (n, _) in gcc_s.iter().filter(|(n, _)| n.starts_with("_Unwind_")) {
             elf::function(&mut s, n);
         }
-        return stubs.link(cmd, "cxxabi", &s, "libc++abi.so", None);
+        return stubs.link("cxxabi", &s, "libc++abi.so", None);
     }
     let mut symbols = gcc_s.to_vec();
     if os == Bsd::NetBsd && target.requires_mold() {
@@ -542,7 +525,7 @@ fn build_unwinder(stubs: Stubs<'_>, os: Bsd) -> Result<()> {
             ("__deregister_frame_info", "GCC_3.0"),
         ]);
     }
-    stubs.gcc_stub(cmd, &symbols)
+    stubs.gcc_stub(&symbols)
 }
 
 /// `Scrt1.o`: the OS's `_start` for PIE executables, `environ` and
