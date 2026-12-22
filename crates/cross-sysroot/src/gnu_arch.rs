@@ -205,6 +205,33 @@ _start:
     unimp 0
 "#;
 
+// 32-bit SPARC (V8+): no stack bias; after subtracting the 104-byte frame,
+// argc follows the 64-byte register window save area at [%sp+168].
+const SPARC_START: &str = r#"
+.text
+.globl _start
+.type _start,%function
+_start:
+    sethi %hi(_GLOBAL_OFFSET_TABLE_-4), %l7
+    call 1f
+    or %l7, %lo(_GLOBAL_OFFSET_TABLE_+4), %l7
+1:  add %l7, %o7, %l7
+    clr %fp
+    sub %sp, 104, %sp
+    ld [%sp+168], %o1
+    add %sp, 172, %o2
+    sethi %hi(main), %o0
+    or %o0, %lo(main), %o0
+    ld [%l7+%o0], %o0
+    INIT_LOAD
+    clr %o4
+    mov %g1, %o5
+    st %sp, [%sp+92]
+    call __libc_start_main
+    nop
+    unimp 0
+"#;
+
 // powerpc: __libc_start_main takes the same structure as on powerpc64le.
 // rust-lld's PLT stubs in position-independent code load through r30, so
 // point it at the GOT as glibc does. r13 gets the unused small data base.
@@ -686,6 +713,23 @@ _start:
         ldso: "/lib64/ld64.so.2",
         start: PPC64LE_START,
         ..PPC64
+    },
+    GnuArch {
+        rust: &["sparc-unknown-linux-gnu"],
+        abilists: "sparc-linux-gnu",
+        ldso: "/lib/ld-linux.so.2",
+        ptr64: false,
+        stat_ver: 3,
+        mknod_ver: 1,
+        start: SPARC_START,
+        init_load: (
+            "sethi %hi(__libc_csu_init), %o3\n    or %o3, %lo(__libc_csu_init), %o3\n    ld [%l7+%o3], %o3",
+            "clr %o3",
+        ),
+        init_lit: ("", ""),
+        gcc_s: GCC_S,
+        nonshared_asm: &[],
+        min_glibc: GlibcVersion::new(2, 17, 0),
     },
     GnuArch {
         rust: &["sparc64-unknown-linux-gnu"],

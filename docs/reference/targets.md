@@ -12,6 +12,7 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | `x86_64-unknown-linux-gnu{asan,msan,tsan}[.<glibc>]` | glibc 2.34 | Rust instruments the build and links its [sanitizer runtime](#sanitizer-targets). MemorySanitizer also instruments C and C++ compiled through the wrappers. |
 | `powerpc-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.43. C code uses the secure PLT, as Rust does. |
 | `powerpc64-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Big-endian ELFv1. Supports glibc 2.17 to 2.43. Requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
+| `sparc-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | 32-bit SPARC V8+. [Source-built std](#targets-without-prebuilt-std). Supports glibc 2.17 to 2.44. Requires [GNU `ld` with `elf32_sparc` on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
 | `sparc64-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | SPARC V9. Supports glibc 2.17 to 2.44. Requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
 | `x86_64-unknown-linux-gnux32` | glibc 2.17 | x86-64 instructions with 32-bit pointers. Requires an x32-enabled kernel and runtime. |
 | `{aarch64_be,mips,mipsel}-unknown-linux-gnu`, `{mips64,mips64el}-unknown-linux-gnuabi64` | glibc 2.17 | [Source-built std](#targets-without-prebuilt-std). MIPS uses hard float, O32 or N64. |
@@ -40,9 +41,9 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. |
 | `{armv6,armv7,riscv64gc,powerpc,powerpc64,powerpc64le}-unknown-freebsd[.<release>]` | FreeBSD 14 | [Source-built std](#targets-without-prebuilt-std). Supports FreeBSD 14 or later. |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 | Supports NetBSD 10.1 or later. |
-| `{aarch64,aarch64_be,i586,i686,mipsel,powerpc}-unknown-netbsd[.<release>]`, `{armv6,armv7}-unknown-netbsd-eabihf[.<release>]` | NetBSD 10.1 | [Source-built std](#targets-without-prebuilt-std). Supports NetBSD 10.1 or later. |
+| `{aarch64,aarch64_be,i586,i686,mipsel,powerpc,sparc64}-unknown-netbsd[.<release>]`, `{armv6,armv7}-unknown-netbsd-eabihf[.<release>]` | NetBSD 10.1 | [Source-built std](#targets-without-prebuilt-std). Supports NetBSD 10.1 or later. `sparc64` requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
 | `riscv64gc-unknown-netbsd[.<release>]` | NetBSD 11.0 | Source-built std. Supports NetBSD 11.0 or later. |
-| `{x86_64,i686,aarch64,powerpc,powerpc64,riscv64gc}-unknown-openbsd[.<release>]` | OpenBSD 8.0 | [Source-built std](#targets-without-prebuilt-std). Supports OpenBSD 7.8 or later, but the current standard library needs 8.0. |
+| `{x86_64,i686,aarch64,powerpc,powerpc64,riscv64gc,sparc64}-unknown-openbsd[.<release>]` | OpenBSD 8.0 | [Source-built std](#targets-without-prebuilt-std). Supports OpenBSD 7.8 or later, but the current standard library needs 8.0. `sparc64` requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the libraries of the illumos sysroot Rust's own illumos builds use. C only: libc++ does not support illumos. |
 | `x86_64-pc-solaris` | Solaris 11.4 | Links against the same illumos libraries and headers, which Solaris 11.4 runs binaries for. C functions illumos added after the fork link but may be missing at run time. C only. `sparcv9-sun-solaris` is not supported. |
 | `x86_64-fortanix-unknown-sgx` | Fortanix SGX | Rust `build` only, one target at a time, without `--audit`, `--isolated` or `--native-prefix`. Convert the resulting ELF with `ftxsgx-elf2sgxs` before [running an enclave](https://doc.rust-lang.org/rustc/platform-support/x86_64-fortanix-unknown-sgx.html). |

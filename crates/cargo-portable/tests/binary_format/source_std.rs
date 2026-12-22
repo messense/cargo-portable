@@ -241,13 +241,21 @@ fn linux_source_std_abis() {
             "riscv32gc-unknown-linux-gnu",
             "/lib/ld-linux-riscv32-ilp32d.so.1",
         ),
+        ("sparc-unknown-linux-gnu", "/lib/ld-linux.so.2"),
         ("mips64-openwrt-linux-musl", "/lib/ld-musl-mips64-sf.so.1"),
         ("mips64-unknown-linux-muslabi64", "/lib/ld-musl-mips64.so.1"),
         ("mipsel-unknown-linux-musl", "/lib/ld-musl-mipsel-sf.so.1"),
     ] {
+        let target = Target::parse(triple).unwrap();
+        if let Some(emulation) = target.bfd_emulation()
+            && cross_sysroot::toolchain::find_bfd(emulation).is_err()
+        {
+            eprintln!("skipping {triple}: GNU ld ({emulation}) is not on PATH");
+            continue;
+        }
         let exe = build_hello(triple, dir.path(), &[]);
         let elf = Audit::parse(&fs::read(exe).unwrap()).unwrap();
-        elf.check_arch(&Target::parse(triple).unwrap()).unwrap();
+        elf.check_arch(&target).unwrap();
         assert_eq!(elf.interpreter.as_deref(), Some(interpreter), "{triple}");
     }
 }
@@ -304,6 +312,7 @@ fn openbsd_source_std_elf() {
                 .any(|ph| ph.p_type(endian) == PT_OPENBSD_NOBTCFI)
         );
     }
+    let has_mold = Command::new("mold").arg("--version").output().is_ok();
     let dir = TempDir::new("openbsd");
     for triple in [
         "x86_64-unknown-openbsd",
@@ -312,13 +321,25 @@ fn openbsd_source_std_elf() {
         "powerpc-unknown-openbsd",
         "powerpc64-unknown-openbsd",
         "riscv64gc-unknown-openbsd",
+        "sparc64-unknown-openbsd",
     ] {
+        let target = Target::parse(triple).unwrap();
+        if target.requires_mold() && !has_mold {
+            eprintln!("skipping {triple}: mold is not on PATH");
+            continue;
+        }
         let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
         let audit = Audit::parse(&bytes).unwrap();
-        audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
+        audit.check_arch(&target).unwrap();
         assert_eq!(audit.interpreter.as_deref(), Some("/usr/libexec/ld.so"));
         assert!(audit.needed.iter().any(|n| n == "libc++abi.so"), "{triple}");
-        if audit.is_64 {
+        if target.requires_mold() {
+            let file = object::File::parse(&*bytes).unwrap();
+            assert!(
+                file.section_by_name(".note.openbsd.ident").is_some(),
+                "{triple}"
+            );
+        } else if audit.is_64 {
             check_headers::<elf::FileHeader64<Endianness>>(&bytes);
         } else {
             check_headers::<elf::FileHeader32<Endianness>>(&bytes);
@@ -350,6 +371,7 @@ fn freebsd_source_std_elf() {
 #[ignore = "requires nightly with rust-src"]
 fn netbsd_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};
+    let has_mold = Command::new("mold").arg("--version").output().is_ok();
     let dir = TempDir::new("netbsd");
     for triple in [
         "aarch64-unknown-netbsd",
@@ -361,12 +383,28 @@ fn netbsd_source_std_elf() {
         "i586-unknown-netbsd",
         "i686-unknown-netbsd",
         "riscv64gc-unknown-netbsd",
+        "sparc64-unknown-netbsd",
     ] {
+        let target = Target::parse(triple).unwrap();
+        if target.requires_mold() && !has_mold {
+            eprintln!("skipping {triple}: mold is not on PATH");
+            continue;
+        }
         let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
         // MIPS lld expects __start and can silently leave e_entry at zero.
-        assert_ne!(object::File::parse(&*bytes).unwrap().entry(), 0, "{triple}");
+        let file = object::File::parse(&*bytes).unwrap();
+        assert_ne!(file.entry(), 0, "{triple}");
+        if target.requires_mold() {
+            let imports = file.imports().unwrap();
+            for hook in ["__register_frame_info", "__deregister_frame_info"] {
+                assert!(
+                    imports.iter().any(|i| i.name() == hook.as_bytes()),
+                    "{triple}: missing {hook}"
+                );
+            }
+        }
         let audit = Audit::parse(&bytes).unwrap();
-        audit.check_arch(&Target::parse(triple).unwrap()).unwrap();
+        audit.check_arch(&target).unwrap();
         assert_eq!(audit.interpreter.as_deref(), Some("/usr/libexec/ld.elf_so"));
         assert!(audit.needed.iter().any(|n| n == "libc.so.12"), "{triple}");
     }

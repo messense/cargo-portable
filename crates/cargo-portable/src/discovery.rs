@@ -206,6 +206,31 @@ fn check_mold(t: &Target, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn bfd_path(t: &Target, emulation: &str) -> Result<PathBuf> {
+    toolchain::find_bfd(emulation).with_context(|| format!("{t}"))
+}
+
+fn check_bfd(t: &Target, emulation: &str, report: &mut Report) -> Result<()> {
+    let path = bfd_path(t, emulation)?;
+    let output = Command::new(&path)
+        .arg("--version")
+        .output()
+        .with_context(|| format!("cannot run {} --version", path.display()))?;
+    ensure!(
+        output.status.success(),
+        "{} --version failed",
+        path.display()
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.lines().next().unwrap_or("GNU ld").trim();
+    report.add(
+        "ok",
+        "ld",
+        format!("GNU ld ({emulation}): {} ({line})", path.display()),
+    );
+    Ok(())
+}
+
 fn check_sdk(t: &Target, report: &mut Report) -> Result<()> {
     match t.libc {
         Libc::Android(api) if cross_sysroot::android::portable()? => {
@@ -536,9 +561,12 @@ pub fn doctor(
         if t.triple == "x86_64-unknown-linux-gnumsan" {
             report.add("warning", "msan", "MemorySanitizer needs instrumented native dependencies. Uninstrumented C or C++ libraries can cause false uninitialized-memory reports at runtime; audit cannot check instrumentation.");
         }
-        if glibc::requires_mold(t) {
+        if t.requires_mold() {
             let mold = check_mold(t, &mut report);
             report.required("mold", mold);
+        } else if let Some(emulation) = t.bfd_emulation() {
+            let bfd = check_bfd(t, emulation, &mut report);
+            report.required("ld", bfd);
         }
         if let Ok(tc) = &tc {
             let lib = tc.target_libdir(&t.triple);

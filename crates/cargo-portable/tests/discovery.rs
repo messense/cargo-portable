@@ -324,7 +324,13 @@ esac
         true,
     );
     assert!(good.contains("glibc 2.28") && good.contains("[optional]") && good.contains("CLANG"));
-    for target in ["powerpc64-unknown-linux-gnu", "sparc64-unknown-linux-gnu"] {
+    for (target, expected) in [
+        ("powerpc64-unknown-linux-gnu", "requires mold"),
+        ("sparc64-unknown-linux-gnu", "requires mold"),
+        ("sparc64-unknown-netbsd", "requires mold"),
+        ("sparc64-unknown-openbsd", "requires mold"),
+        ("sparc-unknown-linux-gnu", "requires GNU ld"),
+    ] {
         let out = portable()
             .current_dir(&dir)
             .args(["build", "--audit", "--target", target])
@@ -338,8 +344,8 @@ esac
             .unwrap();
         assert!(!out.status.success());
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("requires mold"),
-            "{out:?}"
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{target}: {out:?}"
         );
     }
     let mut paths = portable();

@@ -99,7 +99,17 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
                 }
                 tail.push("--as-needed".into());
                 if env.cxx {
-                    tail.extend([runtime, "-lm".into()]);
+                    tail.push(runtime);
+                }
+                // GNU ld resolves libraries strictly left-to-right, so scan
+                // compiler_builtins before -lm/-lgcc_s/-lc as well as after
+                // libc_nonshared.a.
+                let bfd = matches!(linker, Linker::Bfd(..));
+                if bfd {
+                    tail.extend(compiler_builtins(env));
+                }
+                if env.cxx || bfd {
+                    tail.push("-lm".into());
                 }
                 if env.cxx || args.iter().any(|a| a == "-pthread") {
                     tail.push("-lpthread".into());
@@ -229,8 +239,9 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
                 // OpenBSD's libcompiler_rt.a; the sysroot has one.
                 drop_lib_dir(&mut user, "/usr/lib");
                 // rustc emits no IBT or BTI landing pads, which OpenBSD
-                // enforces on CPUs that have them.
-                if !relocatable {
+                // enforces on CPUs that have them. SPARC64 has neither, and
+                // mold warns on `-z nobtcfi`.
+                if !relocatable && !matches!(linker, Linker::Mold(_)) {
                     out.extend(["-z".to_string(), "nobtcfi".to_string()]);
                 }
             }

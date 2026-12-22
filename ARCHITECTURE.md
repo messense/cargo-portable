@@ -193,9 +193,11 @@ directory for each triple and must have the same effective Rust flags.
   only on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64` (it rejects
   other emulations, and its `powerpc64le` output crashes). Any other
   `-fuse-ld=` value or target falls back to the target's default linker:
-  mold for big-endian PowerPC64 and SPARC64 glibc, `rust-lld` elsewhere.
-  Builds check for mold even with cached stubs unless the caller supplies
-  a linker. `doctor` warns about SPARC64 unaligned relocations before mold 2.41.
+  mold for big-endian PowerPC64 glibc and SPARC64 targets (Linux glibc, NetBSD
+  and OpenBSD), GNU `ld` (`-m elf32_sparc -nostdlib`) for 32-bit SPARC Linux
+  glibc, and `rust-lld` elsewhere. Builds check for mold or GNU `ld` even with
+  cached stubs unless the caller supplies a linker. `doctor` warns about
+  SPARC64 unaligned relocations before mold 2.41.
   ELF and WebAssembly LLD links request POSIX response-file quoting even
   on Windows. Compile-only commands discard linker selectors.
 - **One-step invocations** (`cc x.c -o x`, used by autoconf and CMake
@@ -214,8 +216,9 @@ directory for each triple and must have the same effective Rust flags.
 ## Sysroot generation by platform
 
 Sysroot generation normally uses `rustc --emit=obj`, `core::arch::global_asm!`
-and `rust-lld`. Source-built musl also needs Clang, and big-endian PowerPC64
-and SPARC64 glibc use mold.
+and `rust-lld`. Source-built musl also needs Clang, big-endian PowerPC64 glibc
+and SPARC64 targets (Linux glibc, NetBSD and OpenBSD) use mold, and 32-bit
+SPARC Linux glibc uses GNU `ld` (`elf32_sparc`).
 
 ### Linux glibc
 
@@ -260,13 +263,20 @@ version (big-endian PowerPC and PowerPC64 use the parts of Zig
   on the `0xffff0fc0` and `0xffff0fa0` kernel helpers), which clang calls
   for atomics when it targets cores older than ARMv6.
 
-`glibc::requires_mold` selects mold for the stub libraries and final links on
-`powerpc64-unknown-linux-gnu` and `sparc64-unknown-linux-gnu`. `rust-lld`
-rejects ELFv1 objects and cannot relocate SPARC64 thread-local storage in
-Rust's std. ELFv1 enters through a descriptor in `.opd` that supplies the TOC.
-SPARC64 uses the V9 stack bias and passes the loader's finalizer from `%g1`.
-Its `global_asm!` still requires `asm_experimental_arch`, so the generator
-scopes `RUSTC_BOOTSTRAP` to each generated crate in its rustc subprocess.
+`Target::requires_mold` selects mold for the stub libraries and final links on
+`powerpc64-unknown-linux-gnu`, `sparc64-unknown-linux-gnu`,
+`sparc64-unknown-netbsd`, and `sparc64-unknown-openbsd`. `rust-lld` rejects
+ELFv1 objects, SPARC64 thread-local storage relocations, and SPARC64
+`R_SPARC_64` relocations in PIC/PIE objects. ELFv1 enters through a descriptor
+in `.opd` that supplies the TOC. `Target::bfd_emulation` selects GNU `ld` with
+`-m elf32_sparc -nostdlib` for `sparc-unknown-linux-gnu` (neither `rust-lld`
+nor `mold` supports 32-bit SPARC), Clang compiles C/C++ with `-mcpu=v9` to
+match Rust's V8+ ABI, and `clang/vfs.rs` aliases `gnu/stubs-32.h` and
+`gnu/lib-names-32.h` to Zig's 64-bit SPARC generated headers. SPARC64 uses the
+V9 stack bias and passes the loader's finalizer from `%g1`; 32-bit SPARC has
+no stack bias. SPARC `global_asm!` still requires `asm_experimental_arch`, so
+the generator scopes `RUSTC_BOOTSTRAP` to each generated crate in its rustc
+subprocess.
 
 The driver selects the linker once, then uses it to build the link line and
 run the command. [`Linker::args`](crates/cargo-portable/src/link.rs) dispatches
@@ -336,11 +346,15 @@ FreeBSD's ARMv6, ARMv7, RISC-V and PowerPC ports build std from source.
 PowerPC enters Rust's implementation of the C `_start` directly. ARM passes
 the stack arguments and loader registers through a shim to the same routine.
 [`bsd/start.rs`](crates/cross-sysroot/src/bsd/start.rs) also handles the
-NetBSD ARM, MIPS and PowerPC and OpenBSD PowerPC entry conventions. MIPS
-exports `__start` as well as `_start` for rust-lld's default entry point.
+NetBSD ARM, MIPS, PowerPC and SPARC64 and OpenBSD PowerPC and SPARC64 entry
+conventions. MIPS exports `__start` as well as `_start` for rust-lld's default
+entry point.
 
-NetBSD ports other than `x86_64` build std from source. Zig's RISC-V lists
-start at NetBSD 11.0, so `riscv64gc` defaults to that release. Executables
+NetBSD ports other than `x86_64` build std from source. On SPARC64 the
+`libgcc_s` stub exports `__register_frame_info` and `__deregister_frame_info`
+at `GCC_3.0` so mold keeps `crtbeginS.o`'s weak imports for ld.elf_so.
+Zig's RISC-V lists start at NetBSD 11.0, so `riscv64gc` defaults to that
+release. Executables
 on this port bind lazily because NetBSD's RISC-V ld.elf_so fails when it
 eagerly binds a PLT slot to an undefined weak function.
 
@@ -356,10 +370,11 @@ which gets a stub with LLVM libunwind's `_Unwind_*` functions, and
 helpers and `__emutls_get_address` for OpenBSD's emulated TLS
 ([`crates/cross-sysroot/src/rt/emutls.rs`](crates/cross-sysroot/src/rt/emutls.rs)).
 `crtbeginS.o` defines the stack protector's `__guard_local`, which ld.so
-randomizes. Links get `-z nobtcfi`, since rustc emits no IBT or BTI landing
-pads, and lose the host's `/usr/lib` that `compiler_builtins` adds. Clang
-before 21 crashes on OpenBSD's stack guard on AArch64, so it compiles there
-with `-fno-stack-protector`.
+randomizes (`PT_OPENBSD_RANDOMIZE`, emitted by both `rust-lld` and `mold`).
+`rust-lld` links get `-z nobtcfi`, since rustc emits no IBT or BTI landing
+pads (omitted for SPARC64 `mold` links), and lose the host's `/usr/lib` that
+`compiler_builtins` adds. Clang before 21 crashes on OpenBSD's stack guard on
+AArch64, so it compiles there with `-fno-stack-protector`.
 
 ### illumos and Solaris
 

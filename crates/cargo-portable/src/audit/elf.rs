@@ -367,6 +367,7 @@ impl Audit {
         let big_endian = matches!(
             target.arch(),
             "s390x"
+                | "sparc"
                 | "sparc64"
                 | "powerpc"
                 | "powerpc64"
@@ -376,8 +377,10 @@ impl Audit {
                 | "mipsisa32r6"
                 | "mipsisa64r6"
         );
-        let bits32 = matches!(want, "arm" | "x86" | "riscv32" | "mips" | "powerpc")
-            || target.triple.ends_with("gnux32");
+        let bits32 = matches!(
+            want,
+            "arm" | "x86" | "riscv32" | "mips" | "powerpc" | "sparc"
+        ) || target.triple.ends_with("gnux32");
         if !supports_target(target)
             || self.arch != want
             || self.little_endian == big_endian
@@ -625,6 +628,7 @@ fn elf_arch(machine: u16, is_64: bool) -> &'static str {
         header::EM_PPC => "powerpc",
         header::EM_PPC64 => "powerpc64",
         header::EM_S390 => "s390x",
+        header::EM_SPARC | header::EM_SPARC32PLUS => "sparc",
         header::EM_SPARCV9 => "sparc64",
         header::EM_RISCV if is_64 => "riscv64",
         header::EM_RISCV => "riscv32",

@@ -504,6 +504,20 @@ fn link<'a>(
             args.extend_from_slice(&lld_args[2..]);
             (Command::new(program), args, 2)
         }
+        link::Linker::Bfd(program, emulation) => {
+            let exe = match program {
+                Some(p) => PathBuf::from(p),
+                None => cross_sysroot::toolchain::find_bfd(emulation)
+                    .with_context(|| format!("{}", config.target))?,
+            };
+            let mut args = vec![
+                "-m".to_string(),
+                emulation.to_string(),
+                "-nostdlib".to_string(),
+            ];
+            args.extend_from_slice(&lld_args[2..]);
+            (Command::new(exe), args, 3)
+        }
     };
     if crate::env_vars::is_verbose() {
         eprintln!(
