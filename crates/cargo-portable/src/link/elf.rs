@@ -456,17 +456,15 @@ impl<'a> Link<'a> {
         if env.target.arch() == "armeb" && !relocatable {
             out.push("--be8".into());
         }
-        if matches!(
-            env.target.arch(),
-            "riscv32gc" | "riscv64" | "riscv64gc" | "riscv64a23"
-        ) && !relocatable
+        let riscv_abi = match env.target.arch_family() {
+            "riscv32" => Some("ilp32d"),
+            "riscv64" => Some("lp64d"),
+            _ => None,
+        };
+        if let Some(abi) = riscv_abi
+            && !relocatable
             && !user.iter().any(|a| a.contains("target-abi"))
         {
-            let abi = if env.target.arch() == "riscv32gc" {
-                "ilp32d"
-            } else {
-                "lp64d"
-            };
             out.push(format!("--plugin-opt=-target-abi={abi}"));
         }
         out.extend(

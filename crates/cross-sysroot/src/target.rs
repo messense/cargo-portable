@@ -355,6 +355,32 @@ impl Target {
         self.triple.split('-').next().unwrap()
     }
 
+    /// The architecture without its revision or byte order, such as `arm` for
+    /// `armv7` and `armeb`, or `riscv64` for `riscv64gc`.
+    pub fn arch_family(&self) -> &str {
+        match self.arch() {
+            "i586" | "i686" => "x86",
+            "arm64ec" | "aarch64_be" => "aarch64",
+            a if arm_or_thumb(a) => "arm",
+            "powerpc64le" => "powerpc64",
+            "mipsel" | "mipsisa32r6" | "mipsisa32r6el" => "mips",
+            "mips64el" | "mipsisa64r6" | "mipsisa64r6el" => "mips64",
+            "riscv32gc" => "riscv32",
+            "riscv64gc" | "riscv64a23" => "riscv64",
+            a => a,
+        }
+    }
+
+    /// Whether pointers are 64 bits wide. They are not on x32, despite its
+    /// `x86_64` architecture.
+    pub fn is_64_bit(&self) -> bool {
+        !self.triple.ends_with("gnux32")
+            && !matches!(
+                self.arch_family(),
+                "arm" | "x86" | "riscv32" | "mips" | "powerpc" | "sparc" | "wasm32"
+            )
+    }
+
     pub fn glibc(&self) -> Option<GlibcVersion> {
         match self.libc {
             Libc::Glibc(v) => Some(v),
@@ -561,6 +587,16 @@ mod tests {
             assert!(crate::glibc::sanitizer_warning(&pinned).is_some());
         }
         assert!(Target::parse("x86_64-unknown-linux-gnuubsan").is_err());
+    }
+
+    #[test]
+    fn pointer_width_matches_the_glibc_table() {
+        for arch in GNU_ARCHES {
+            for triple in arch.rust {
+                let target = Target::parse(triple).unwrap();
+                assert_eq!(target.is_64_bit(), arch.ptr64, "{triple}");
+            }
+        }
     }
 
     #[test]

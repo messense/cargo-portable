@@ -373,10 +373,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let (ti, tv) = target_indices(&abi, target, os)?;
     elf::check_linker(target)?;
     let (os_major, _) = target.bsd_version().unwrap();
-    let ptr64 = matches!(
-        target.arch(),
-        "x86_64" | "aarch64" | "aarch64_be" | "riscv64gc" | "powerpc64" | "powerpc64le" | "sparc64"
-    );
+    let ptr64 = target.is_64_bit();
 
     let work_dir = out.join("work");
     let work = work_dir.as_path();

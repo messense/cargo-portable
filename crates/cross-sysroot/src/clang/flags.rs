@@ -110,20 +110,6 @@ fn glibc_arch(arch: &str) -> &str {
     }
 }
 
-fn musl_arch(arch: &str) -> &str {
-    match arch {
-        "i686" | "i586" => "x86",
-        a if arm_or_thumb(a) => "arm",
-        "powerpc64le" => "powerpc64",
-        "aarch64_be" => "aarch64",
-        "mipsel" => "mips",
-        "mips64el" => "mips64",
-        "riscv32gc" => "riscv32",
-        "riscv64gc" => "riscv64",
-        a => a,
-    }
-}
-
 /// zig's arch name in BSD header directories.
 fn bsd_headers(os: Bsd, arch: &str) -> (&str, &'static str) {
     match (os, arch) {
@@ -165,7 +151,7 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
             ]
         }
         Libc::Musl => vec![
-            format!("{}-linux-musl", musl_arch(arch)),
+            format!("{}-linux-musl", target.arch_family()),
             "generic-musl".into(),
             format!("{}-linux-any", glibc_arch(arch)),
             "any-linux-any".into(),

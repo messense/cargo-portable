@@ -89,15 +89,8 @@ fn sources(src: &Path, arch: &str) -> Result<Vec<PathBuf>> {
 }
 
 pub(super) fn build(target: &Target, src: &Path, lib: &Path) -> Result<()> {
-    let arch = match target.arch() {
-        "arm" | "armv5te" | "armv7" | "thumbv7neon" => "arm",
-        "aarch64_be" => "aarch64",
-        "i586" | "i686" => "i386",
-        "mipsel" => "mips",
-        "mips64el" => "mips64",
-        "powerpc64le" => "powerpc64",
-        "riscv32gc" => "riscv32",
-        "riscv64gc" => "riscv64",
+    let arch = match target.arch_family() {
+        "x86" => "i386",
         arch => arch,
     };
     headers(src, arch)?;

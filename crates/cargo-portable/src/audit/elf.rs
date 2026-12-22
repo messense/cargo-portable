@@ -363,7 +363,7 @@ impl Audit {
 
     /// Check an ELF object independently of its libc version requirements.
     pub fn check_arch(&self, target: &Target) -> Result<()> {
-        let want = target_arch(target.arch());
+        let want = target.arch_family();
         let big_endian = matches!(
             target.arch(),
             "s390x"
@@ -378,14 +378,10 @@ impl Audit {
                 | "mipsisa32r6"
                 | "mipsisa64r6"
         );
-        let bits32 = matches!(
-            want,
-            "arm" | "x86" | "riscv32" | "mips" | "powerpc" | "sparc"
-        ) || target.triple.ends_with("gnux32");
         if !supports_target(target)
             || self.arch != want
             || self.little_endian == big_endian
-            || self.is_64 == bits32
+            || self.is_64 != target.is_64_bit()
         {
             bail!(
                 "the file is {}, but `{target}` is {want}",
@@ -635,21 +631,6 @@ fn elf_arch(machine: u16, is_64: bool) -> &'static str {
         header::EM_RISCV => "riscv32",
         header::EM_LOONGARCH => "loongarch64",
         other => header::machine_to_str(other),
-    }
-}
-
-/// Rust's `target_arch` for the architecture part of a glibc target triple.
-fn target_arch(arch: &str) -> &str {
-    match arch {
-        "i586" | "i686" => "x86",
-        "armv4t" | "armv5te" | "armv6" | "armv7" | "armeb" | "thumbv7neon" => "arm",
-        "powerpc64le" => "powerpc64",
-        "aarch64_be" => "aarch64",
-        "mipsel" | "mipsisa32r6" | "mipsisa32r6el" => "mips",
-        "mips64el" | "mipsisa64r6" | "mipsisa64r6el" => "mips64",
-        "riscv32gc" => "riscv32",
-        "riscv64gc" | "riscv64a23" => "riscv64",
-        other => other,
     }
 }
 

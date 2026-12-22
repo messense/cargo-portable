@@ -212,11 +212,7 @@ fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Resul
             crate::target::GCC_S
         };
         stubs.gcc_stub(gcc_s)?;
-        let ptr64 = !matches!(
-            target.arch(),
-            "mips" | "mipsel" | "riscv32gc" | "thumbv7neon" | "powerpc"
-        );
-        elf::crtbegin(tc, target, work, out, ptr64)?;
+        elf::crtbegin(tc, target, work, out, target.is_64_bit())?;
     }
     // name -> (is a function, size, weak); a strong definition wins.
     let mut syms: BTreeMap<String, (bool, u64, bool)> = BTreeMap::new();
