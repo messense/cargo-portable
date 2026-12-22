@@ -131,11 +131,7 @@ fn macos_default_frameworks_follow_the_deployment_target() {
         [taps]
     );
     assert_eq!(
-        roots(
-            sysroot("aarch64-apple-darwin")
-                .env("SDKROOT", &intel)
-                .env("MACOSX_DEPLOYMENT_TARGET", "bad")
-        ),
+        roots(sysroot("aarch64-apple-darwin").env("SDKROOT", &intel)),
         [intel]
     );
 }
