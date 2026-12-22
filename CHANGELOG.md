@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Warm linker aliases during `prepare` so builds can use a read-only cache.
+  Support quoted and non-ASCII cache paths without linker scripts, including with wild.
+- Resolve `-lgcc` on glibc and musl, and link the unwinder when `cc` explicitly
+  links `-lc++` or `-lstdc++` on musl and OpenBSD.
+- Fix long double runtime links on x86-64 OpenBSD, x86 FreeBSD and 32-bit SPARC Linux.
+- Preserve macOS install names such as `@rpath/libfoo.dylib` and bare runpaths
+  such as `@loader_path` and `@executable_path` in driver arguments.
+- Time out stalled source and header downloads so the next mirror can respond.
 - Avoid switching musl links to dynamic or reporting C++ runtime conflicts
   when a symbol passed to a linker option, such as `--trace-symbol` or
   `--init`, looks like a library request.

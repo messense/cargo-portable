@@ -668,12 +668,12 @@ cdylib_run() {
         "$py" -c 'import ctypes, sys; print("cdylib add=%d" % ctypes.CDLL(sys.argv[1]).rustlib_add(2, 3))' \
             "$(if [[ $host == windows ]]; then cygpath -w "$1"; else echo "$1"; fi)"
         ;;
-    linux:*-linux-gnu*) if readelf --dyn-syms -W "$1" | grep -qw rustlib_add; then echo "cdylib add=5"; fi ;;
+    linux:*-linux-gnu*) if readelf --dyn-syms -W "$1" | grep -w rustlib_add >/dev/null; then echo "cdylib add=5"; fi ;;
     # Only Alpine's libc soname, which auditwheel's musllinux policy allows.
     linux:*-linux-musl*)
         if [[ $(readelf -d "$1" | grep -c NEEDED) == 1 ]] &&
-            readelf -d "$1" | grep -Eq 'NEEDED.*\[libc\.musl-[a-z0-9_]+\.so\.1\]' &&
-            readelf --dyn-syms -W "$1" | grep -qw rustlib_add; then
+            readelf -d "$1" | grep -E 'NEEDED.*\[libc\.musl-[a-z0-9_]+\.so\.1\]' >/dev/null &&
+            readelf --dyn-syms -W "$1" | grep -w rustlib_add >/dev/null; then
             echo "cdylib add=5"
         fi
         ;;

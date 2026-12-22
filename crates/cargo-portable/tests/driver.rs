@@ -240,6 +240,114 @@ fn dependencies_use_driver_outputs_not_temporary_objects() {
     });
 }
 
+#[test]
+fn thin_archive_alias_resolves_members_beside_the_original() {
+    use ar_archive_writer::{
+        ArchiveKind, DEFAULT_OBJECT_READER, NewArchiveMember, write_archive_to_stream,
+    };
+    with_driver("thin", |dir| {
+        fs::write(dir.join("member.c"), "int member(void) { return 0; }").unwrap();
+        cc(dir, &["-c", "member.c", "-o", "member.o"]);
+        let archive = dir.join("thin.a");
+        let member = NewArchiveMember::new(
+            fs::read(dir.join("member.o")).unwrap(),
+            &DEFAULT_OBJECT_READER,
+            "member.o".into(),
+        );
+        write_archive_to_stream(
+            &mut fs::File::create(&archive).unwrap(),
+            &[member],
+            ArchiveKind::Gnu,
+            true,
+            None,
+        )
+        .unwrap();
+        let alias = cross_sysroot::stub_libs(&[("alias", Some(&archive))]).unwrap();
+        fs::write(
+            dir.join("main.c"),
+            "int member(void); int main(void) { return member(); }",
+        )
+        .unwrap();
+        cc(
+            dir,
+            &[
+                "main.c",
+                "-L",
+                alias.to_str().unwrap(),
+                "-lalias",
+                "-o",
+                "app",
+            ],
+        );
+    });
+}
+
+#[test]
+fn prepared_musl_cache_covers_c_and_explicit_cxx_links() {
+    let triple = "x86_64-unknown-linux-musl";
+    if Toolchain::detect()
+        .unwrap()
+        .check_target_installed(triple)
+        .is_err()
+        || clang::find(&Target::parse(triple).unwrap()).is_err()
+    {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let name = if cfg!(windows) { "caché" } else { "caché\"" };
+    let cache = dir.path().join(name);
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
+            .current_dir(dir.path())
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        out.stdout
+    };
+    fs::write(dir.path().join("main.c"), "int main(void) { return 0; }").unwrap();
+    fs::write(
+        dir.path().join("throw.cpp"),
+        "int main() { try { throw 42; } catch (int) { return 0; } }",
+    )
+    .unwrap();
+    run(&["prepare", "--target", triple, "--compiler-rt", "--cxx"]);
+    #[cfg(unix)]
+    let _restore = {
+        // Restore owner writes before TempDir cleanup, even on assertion failure.
+        struct Restore<'a>(&'a Path);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                let _ = Command::new("chmod")
+                    .args(["-R", "u+w"])
+                    .arg(self.0)
+                    .status();
+            }
+        }
+        let restore = Restore(&cache);
+        assert!(
+            Command::new("chmod")
+                .args(["-R", "a-w"])
+                .arg(&cache)
+                .status()
+                .unwrap()
+                .success()
+        );
+        restore
+    };
+    // Writable hosts can add optional Clang version metadata during compilation.
+    for (src, obj) in [("main.c", "main.o"), ("throw.cpp", "throw.o")] {
+        run(&["cc", "--target", triple, "-c", src, "-o", obj]);
+    }
+    let prepared = run(&["cache", "list"]);
+    run(&["cc", "--target", triple, "main.o", "-o", "app"]);
+    for lib in ["-lc++", "-lstdc++"] {
+        run(&["cc", "--target", triple, "throw.o", lib, "-o", "app"]);
+    }
+    assert_eq!(run(&["cache", "list"]), prepared);
+}
+
 /// Build scripts written for gcc name libraries that these targets have under
 /// another name or inside libc.
 #[test]
@@ -248,10 +356,10 @@ fn linker_finds_gcc_library_names() {
     let folded: &[&str] = &["-lm", "-lpthread"];
     let mut tested = 0;
     for (triple, libs) in [
-        ("x86_64-unknown-linux-gnu", &["-lstdc++"][..]),
+        ("x86_64-unknown-linux-gnu", &["-lgcc", "-lstdc++"][..]),
         (
             "x86_64-unknown-linux-musl",
-            &["-lgcc_s", "-lstdc++", "-ldl"],
+            &["-lgcc", "-lgcc_s", "-lstdc++", "-ldl"],
         ),
         ("x86_64-unknown-freebsd", &["-lgcc", "-lstdc++"]),
         ("x86_64-pc-windows-gnu", &["-lwinpthread"]),

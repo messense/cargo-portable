@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -37,6 +38,14 @@ pub(crate) fn fetch(url: &str) -> Result<Vec<u8>> {
     crate::reporter::status(format_args!("downloading {url}"));
     let mut body = agent
         .get(url)
+        // Give a stalled mirror a finite budget without limiting the total
+        // transfer time of a large pack on a slow connection.
+        .config()
+        .timeout_resolve(Some(Duration::from_secs(30)))
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
+        .timeout_per_write(Some(Duration::from_secs(60)))
+        .build()
         .call()
         .with_context(|| format!("failed to download {url}"))?
         .into_body();

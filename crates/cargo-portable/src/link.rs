@@ -22,7 +22,6 @@ use args::{LinkArg, LinkArgs, option_values};
 pub(crate) use args::{requested_libraries, takes_link_value, takes_target_value};
 pub use mingw::missing_libs;
 pub use msvc::{msvc_libpaths, msvc_static_crt};
-pub(crate) use stubs::add_stub_libs;
 
 /// What the link driver knows beyond the command line.
 pub struct LinkEnv<'a> {
@@ -93,16 +92,28 @@ fn path(p: PathBuf) -> String {
 /// Expand `@file` response files (gcc quoting: whitespace separates
 /// arguments, backslash escapes, single and double quotes group).
 pub fn expand_response_files(args: Vec<OsString>) -> Result<Vec<String>> {
+    expand_args(args, false)
+}
+
+pub(crate) fn expand_args(args: Vec<OsString>, darwin: bool) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for a in args {
         let a = a
             .into_string()
             .map_err(|a| anyhow::anyhow!("non-UTF-8 argument {a:?}"))?;
         if let Some(file) = a.strip_prefix('@') {
-            out.extend(read_response(file)?);
-        } else {
-            out.push(a);
+            // Only the Darwin driver accepts dyld paths in place of @files.
+            let dyld = darwin
+                && matches!(
+                    file.split('/').next(),
+                    Some("rpath" | "loader_path" | "executable_path")
+                );
+            if !dyld || Path::new(file).try_exists()? {
+                out.extend(read_response(file)?);
+                continue;
+            }
         }
+        out.push(a);
     }
     Ok(out)
 }
@@ -631,6 +642,15 @@ mod tests {
             pick(x86, &["-fuse-ld=mold", "--ld-path=/usr/bin/ld.lld"]),
             lld
         );
+    }
+
+    #[test]
+    fn missing_response_files_are_not_literal_inputs() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = format!("@{}", temp.path().join("missing.rsp").display());
+        assert!(expand_response_files(vec![missing.clone().into()]).is_err());
+        assert!(expand_args(vec![missing.into()], true).is_err());
+        assert!(expand_response_files(vec!["@rpath/missing.dylib".into()]).is_err());
     }
 
     #[test]

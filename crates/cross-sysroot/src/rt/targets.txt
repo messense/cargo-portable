@@ -55,3 +55,4 @@ x86_64-unknown-linux-gnu extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf tr
 x86_64-unknown-linux-gnux32 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf truncdfbf2 truncsfbf2 truncxfhf2
 x86_64-unknown-linux-musl divxc3 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf mulxc3 powixf2 truncdfbf2 truncsfbf2 truncxfhf2
 x86_64-unknown-netbsd extendhfxf2 truncdfbf2 truncsfbf2 truncxfhf2
+x86_64-unknown-openbsd divxc3 mulxc3 powixf2

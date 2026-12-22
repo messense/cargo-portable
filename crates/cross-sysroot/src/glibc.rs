@@ -349,14 +349,16 @@ fn build_gcc_s(stubs: Stubs<'_>, arch: &GnuArch) -> Result<()> {
         | "loongarch64-linux-gnu"
         | "powerpc64-linux-gnu"
         | "powerpc64le-linux-gnu"
+        | "sparc-linux-gnu"
         | "sparc64-linux-gnu"
         | "riscv64-linux-gnu"
         | "riscv32-linux-gnu"
         | "s390x-linux-gnu" => {
-            let version = if arch.abilists == "s390x-linux-gnu" {
-                "GCC_4.1.0"
-            } else {
-                "GCC_4.0.0"
+            let version = match arch.abilists {
+                "s390x-linux-gnu" => "GCC_4.1.0",
+                // GCC introduced 128-bit long double under a separate ABI on SPARC32.
+                "sparc-linux-gnu" => "GCC_LDBL_4.0.0",
+                _ => "GCC_4.0.0",
             };
             symbols.extend([
                 ("__multc3", version),

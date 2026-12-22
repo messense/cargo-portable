@@ -34,13 +34,15 @@ pub(crate) fn run_prepare(
         if compiler_rt {
             cross_sysroot::compiler_rt::warm(&tc, target)?;
         }
-        if cxx
-            && cargo_portable::Libstdcxx::from_env(target)?.is_none()
-            && target.libc != cross_sysroot::Libc::Msvc
-        {
+        let archive = if !cxx || target.libc == cross_sysroot::Libc::Msvc {
+            None
+        } else if let Some(lib) = cargo_portable::Libstdcxx::from_env(target)? {
+            Some(lib.archive)
+        } else {
             let clang = cross_sysroot::clang::find(target)?;
-            cross_sysroot::libcxx::prepare(&clang, target)?;
-        }
+            Some(cross_sysroot::libcxx::prepare(&clang, target)?.join("libc++.a"))
+        };
+        cargo_portable::wrapper::Config::new(&tc, &sr, None).stub_lib_dirs(archive.as_deref())?;
         println!("prepared {target}");
     }
     Ok(ExitCode::SUCCESS)

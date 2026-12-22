@@ -85,7 +85,7 @@ pub fn standalone(
     prefix: Option<&Path>,
     replace_process: bool,
 ) -> Result<ExitCode> {
-    let mut args = link::expand_response_files(args)?;
+    let mut args = link::expand_args(args, target.libc == Libc::Darwin)?;
     let mut libstdcxx = crate::Libstdcxx::from_env(target)?;
     let native_prefix = prefix.map(crate::resolve_native_prefix).transpose()?;
     normalize(target, &mut args, cxx, &mut libstdcxx)?;
@@ -133,7 +133,7 @@ pub fn run(
     cxx: bool,
     replace_process: bool,
 ) -> Result<ExitCode> {
-    let mut args = link::expand_response_files(args)?;
+    let mut args = link::expand_args(args, config.target.libc == Libc::Darwin)?;
     normalize(&config.target, &mut args, cxx, &mut config.libstdcxx)?;
     if is_compile_only(&args) {
         return compile(
@@ -427,17 +427,18 @@ fn link<'a>(
         extra_lib_dirs.push(dir);
     }
     let rust_libdir = config.target_libdir();
+    let (stubs, late_lib_dirs) = config.stub_lib_dirs(cxx_archive.as_deref().filter(|_| stdcxx))?;
+    extra_lib_dirs.extend(stubs);
     let mut env = LinkEnv {
         target: &config.target,
         sysroot: config.sysroot.as_deref(),
         sdkroot: config.sdkroot.as_deref(),
         rust_libdir: &rust_libdir,
         extra_lib_dirs,
-        late_lib_dirs: Vec::new(),
+        late_lib_dirs,
         cxx,
         libstdcxx: config.libstdcxx.as_ref().map(|lib| lib.archive.as_path()),
     };
-    link::add_stub_libs(&mut env, cxx_archive.as_deref().filter(|_| elf && stdcxx))?;
     let (linker, note) = link::select_linker(&config.target, args);
     let mut plan = linker.plan(&env, args)?;
     if let Some(name) = link::powerpc_profiler(&config.target, args)

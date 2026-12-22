@@ -93,8 +93,10 @@ builtin headers path. `cargo portable env` uses the same cache directory
 when run outside a Cargo project.
 
 `cargo portable cc` and `cargo portable c++` expand response files before
-deciding whether to prepare a linker sysroot. Compile-only commands use
-the same header flags as the wrappers without requiring the Rust target.
+deciding whether to prepare a linker sysroot. On Darwin, dyld paths such as
+`@rpath/libfoo.dylib` and bare runpaths such as `@loader_path` pass through
+when no response file exists. Compile-only commands use the same header flags
+as the wrappers without requiring the Rust target.
 Standalone commands cache Clang versions and automatic G++ paths only for
 ELF drivers in `/usr/bin` or Linux's `/usr/lib/llvm-N/bin` after resolving
 symlinks. Scripts and custom installations get a live probe. Compiler and local archive
@@ -292,7 +294,8 @@ version (big-endian PowerPC and PowerPC64 use the parts of Zig
   `ld-linux*.so.*`) exporting each symbol only at the versions present in
   the requested glibc release.
 - `Scrt1.o` (ported from glibc's `sysdeps/<arch>/start.S`), `crtbeginS.o`
-  (`__dso_handle`), and a `libgcc_s.so.1` stub.
+  (`__dso_handle`), and a `libgcc_s.so.1` stub. On 32-bit SPARC, the
+  quad-precision long double helpers use the `GCC_LDBL_4.0.0` version.
 - `lld/crtbeginS.o` and `lld/crtendS.o`, which rust-lld links use instead of
   `crtbeginS.o`. They run the `.ctors` and `.dtors` tables that GCCs built
   without `--enable-initfini-array` emit, rustup's s390x profiler runtime
@@ -336,9 +339,13 @@ unpacks `-Wl,` and `-Xlinker`.
 Only the linker can tell a library from another option's value, as in
 `-Wl,--wrap,-lm`, so the driver never removes or renames a library the caller
 names. Where a target has that library under another name or inside libc,
-[`add_stub_libs`](crates/cargo-portable/src/link/stubs.rs) adds a search
-directory with a stub: an empty archive, or a linker script naming the real
-one. For C++ runtime and musl linkage decisions, `requested_libraries` skips
+[`Config::stub_lib_dirs`](crates/cargo-portable/src/link/stubs.rs) adds a search
+directory with an empty archive or a copy of the real archive keyed by its
+contents. Thin archives and linker scripts stay in place behind an `INPUT`
+script so their relative references still resolve. `prepare` warms
+the same directories, including the separate `-lstdc++` alias with `--cxx`.
+On glibc and musl, `-lgcc` falls back to an empty archive because Rust supplies
+the compiler builtins. For C++ runtime and musl linkage decisions, `requested_libraries` skips
 known option operands, including symbol names passed through `-Wl` or
 `-Xlinker`. MinGW uses a separate best-effort scan to find missing imports.
 Neither scan edits the command.
@@ -395,6 +402,8 @@ directory, uses `Scrt1.o` and `--dynamic-linker=/lib/ld-musl-<arch>.so.1` for
 executables, and resolves `-lgcc_s` to the self-contained `libunwind.a`.
 The output then needs only libc: minimal musl systems have no `libgcc_s`, and
 a wheel repaired on a glibc host would bundle glibc's.
+On musl and OpenBSD, `cc` links that explicitly name `-lc++` or `-lstdc++`
+get the same default unwinder as `c++` links.
 
 ### FreeBSD, NetBSD, and OpenBSD
 
@@ -425,6 +434,10 @@ Zig's RISC-V lists start at NetBSD 11.0, so `riscv64gc` defaults to that
 release. Executables
 on this port bind lazily because NetBSD's RISC-V ld.elf_so fails when it
 eagerly binds a PLT slot to an undefined weak function.
+
+BSD native links search `libm` with `--as-needed` for compiler-rt's complex
+division helpers. On x86-64 OpenBSD, compiler-rt also supplies x87 complex
+multiplication and integer powers.
 
 OpenBSD has no rustup standard library, so it uses the source-built std of
 tier-three Linux targets. On i686, `_start` reads argc, argv and envp from
@@ -756,6 +769,8 @@ For local `CARGO_PORTABLE_DATA` tarballs the cache records the extraction
 directory name by file identity so warm compiles skip reading the compressed bytes.
 Extraction still uses the content digest, so a matching local tarball can
 warm the download cache for offline builds.
+Pack and musl source downloads allow 30 seconds each for DNS and connection
+setup and 60 seconds per read or write, with no total transfer deadline.
 `CARGO_PORTABLE_DATA_URL` accepts one or more comma-separated mirror base
 URLs. `download::fetch_any_verified` tries them in order and verifies every
 download against the pinned SHA-256, rejecting a mirror on checksum mismatch

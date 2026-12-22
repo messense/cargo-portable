@@ -28,8 +28,8 @@ fn solaris_as_needed(user: &mut Vec<String>) {
 
 /// A musl sysroot built from source has its own crt and links the system
 /// libgcc_s dynamically.
-pub(super) fn source_musl<'a>(env: &LinkEnv<'a>) -> Option<&'a Path> {
-    env.sysroot.filter(|sr| sr.join("libc.a").is_file())
+pub(super) fn source_musl(sysroot: Option<&Path>) -> Option<&Path> {
+    sysroot.filter(|sr| sr.join("libc.a").is_file())
 }
 
 /// `args` without the host's `/usr/lib`, which compiler_builtins names to find
@@ -190,14 +190,15 @@ impl<'a> Link<'a> {
     pub(super) fn musl(mut self) -> Result<Vec<String>> {
         let env = self.env;
         let (out, user, tail) = (&mut self.out, &mut self.user, &mut self.tail);
-        let source = source_musl(env);
+        let source = source_musl(env.sysroot);
         let sc = source
             .map(Path::to_owned)
             .unwrap_or_else(|| env.rust_libdir.join("self-contained"));
-        let (mut gcc_s, mut unwind) = (false, false);
+        let (mut gcc_s, mut unwind, mut cxx) = (false, false, env.cxx);
         for lib in requested_libraries(self.args) {
             gcc_s |= lib == "gcc_s";
             unwind |= lib == "unwind";
+            cxx |= matches!(lib, "c++" | "stdc++");
         }
         // Link against the sysroot's stub libc.so for a shared object,
         // which must not carry its own libc.a, or when the shared unwinder
@@ -235,11 +236,11 @@ impl<'a> Link<'a> {
         if self.libs {
             if env.cxx {
                 tail.push("-lc++".into());
-                // Dynamic source builds use the libgcc_s below. Static
-                // links still require a caller-supplied static unwinder.
-                if source.is_none() || !dynamic {
-                    tail.push("-lunwind".into());
-                }
+            }
+            // Dynamic source builds use the libgcc_s below. Static
+            // links still require a caller-supplied static unwinder.
+            if cxx && (source.is_none() || !dynamic) {
+                tail.push("-lunwind".into());
             }
             tail.push("-lc".into());
         }
@@ -322,14 +323,18 @@ impl<'a> Link<'a> {
         if self.libs {
             tail.push("--as-needed".into());
             if env.cxx {
-                tail.extend(["-lc++", "-lm"].map(String::from));
+                tail.push("-lc++".into());
             }
+            // Compiler-rt's complex division helpers call fmaxl, logbl and scalbnl.
+            tail.push("-lm".into());
             if env.cxx || self.args.iter().any(|a| a == "-pthread") {
                 tail.push("-lpthread".into());
             }
             if os != Bsd::OpenBsd {
                 tail.push("-lgcc_s".into());
-            } else if env.cxx {
+            } else if env.cxx
+                || requested_libraries(self.args).any(|lib| matches!(lib, "c++" | "stdc++"))
+            {
                 tail.push("-lc++abi".into());
             }
             tail.extend(["--no-as-needed", "-lc"].map(String::from));

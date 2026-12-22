@@ -668,6 +668,28 @@ fn macos_header_audit_preserves_the_public_structs_and_json() {
 }
 
 #[test]
+fn darwin_response_files_take_precedence_over_dyld_tokens() {
+    let target = cross_sysroot::Target::parse("aarch64-apple-darwin").unwrap();
+    if cross_sysroot::clang::find(&target).is_err() {
+        return;
+    }
+    let dir = TempDir::new("dyld-response");
+    fs::write(dir.path().join("probe.c"), "int probe;").unwrap();
+    for name in ["loader_path", "executable_path"] {
+        // Only the driver can interpret -c, before the linker expands its own files.
+        fs::write(dir.path().join(name), format!("-c probe.c -o {name}.o")).unwrap();
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(dir.path())
+            .env_remove("SDKROOT")
+            .args(["cc", "--target", &target.triple, &format!("@{name}")])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}: {out:?}");
+        assert!(dir.path().join(format!("{name}.o")).is_file());
+    }
+}
+
+#[test]
 fn macos_checks_the_linkers_actual_output_and_preserves_weak_imports() {
     let target = cross_sysroot::Target::parse("aarch64-apple-darwin.12.6.1").unwrap();
     if !target_installed(&target.triple) || cross_sysroot::clang::find(&target).is_err() {
@@ -707,10 +729,27 @@ fn macos_checks_the_linkers_actual_output_and_preserves_weak_imports() {
     fs::write(&sentinel, b"unrelated").unwrap();
     fs::write(dir.path().join("out.rsp"), "-o 'actual output.dylib'").unwrap();
     let output = dir.path().join("actual output.dylib");
-    let weak = run(&["-dynamiclib", "weak.o", "-lsqlite3", "-Wl,@out.rsp"]);
+    let weak = run(&[
+        "-dynamiclib",
+        "-install_name",
+        "@rpath/weak.dylib",
+        "-rpath",
+        "@loader_path",
+        "-Xlinker",
+        "-rpath",
+        "-Xlinker",
+        "@executable_path",
+        "weak.o",
+        "-lsqlite3",
+        "-Wl,@out.rsp",
+    ]);
     assert!(weak.status.success(), "{weak:?}");
     let report =
         cargo_portable::macho::DeploymentAudit::parse(&fs::read(&output).unwrap()).unwrap();
+    assert_eq!(
+        report.headers().slices[0].rpaths,
+        ["@loader_path", "@executable_path"]
+    );
     assert!(report.warnings(None).is_empty());
     assert_eq!(
         report.json_for_target(None)["slices"][0]["import_audit"]["findings"][0]["weak"],

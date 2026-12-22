@@ -45,7 +45,7 @@ jobs:
           # Exercise the musl, glibc powerpc, illumos, Solaris and Apple tests in binary_format
           # and the 32-bit ARM sysroot tests.
           targets: >-
-            riscv64gc-unknown-linux-musl, loongarch64-unknown-linux-musl, powerpc64-unknown-linux-musl,
+            x86_64-unknown-linux-musl, riscv64gc-unknown-linux-musl, loongarch64-unknown-linux-musl, powerpc64-unknown-linux-musl,
             powerpc64-unknown-linux-gnu, sparc64-unknown-linux-gnu,
             x86_64-unknown-linux-gnuasan, x86_64-unknown-linux-gnumsan, x86_64-unknown-linux-gnutsan,
             powerpc-unknown-linux-gnu, aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios, thumbv7neon-unknown-linux-gnueabihf,

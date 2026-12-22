@@ -15,24 +15,31 @@ pub fn stub_libs(libs: &[(&str, Option<&Path>)]) -> Result<PathBuf> {
     let mut files = Vec::new();
     for &(name, archive) in libs {
         let contents = match archive {
-            None => "!<arch>\n".to_string(),
-            // ELF linkers read any other text as a linker script.
+            None => object::archive::MAGIC.to_vec(),
             Some(path) => {
-                let path = path.to_str().context("library path must be UTF-8")?;
-                ensure!(
-                    !path.contains(['"', '\n']),
-                    "unsupported character in library path: {path:?}"
-                );
-                format!("INPUT(\"{path}\")\n")
+                let bytes =
+                    fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+                if bytes.starts_with(&object::archive::MAGIC) {
+                    // Self-contained archives need no linker-script path quoting.
+                    bytes
+                } else {
+                    // Thin archives and linker scripts can refer to files relative
+                    // to their original location. Let the linker open them there.
+                    let path = path.to_str().context("library path must be UTF-8")?;
+                    ensure!(
+                        !path.contains(['"', '\n']),
+                        "unsupported character in library path: {path:?}"
+                    );
+                    format!("INPUT(\"{path}\")\n").into_bytes()
+                }
             }
         };
         files.push((format!("lib{name}.a"), contents));
     }
-    let parts = files.iter().flat_map(|(name, contents)| [name, contents]);
-    let key = format!(
-        "stub-libs/{}",
-        cache::hash_parts(parts.map(|part| part.as_bytes()))
-    );
+    let parts = files
+        .iter()
+        .flat_map(|(name, contents)| [name.as_bytes(), contents.as_slice()]);
+    let key = format!("stub-libs/{}", cache::hash_parts(parts));
     cache::entry(&key, |out| {
         for (name, contents) in &files {
             fs::write(out.join(name), contents)?;
