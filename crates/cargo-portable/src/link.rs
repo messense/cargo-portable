@@ -19,7 +19,7 @@ mod wasi;
 
 use args::{LinkArg, LinkArgs, option_values};
 
-pub(crate) use args::{requests_library, takes_link_value, takes_target_value};
+pub(crate) use args::{requested_libraries, takes_link_value, takes_target_value};
 pub use mingw::missing_libs;
 pub use msvc::{msvc_libpaths, msvc_static_crt};
 pub(crate) use stubs::add_stub_libs;

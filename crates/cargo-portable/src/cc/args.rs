@@ -6,8 +6,8 @@ use std::process::Command;
 use cross_sysroot::{Libc, Target};
 
 use crate::link::{
-    relocatable_flag, requests_library, selects_linker, suppresses_link_defaults, takes_link_value,
-    takes_target_value,
+    relocatable_flag, requested_libraries, selects_linker, suppresses_link_defaults,
+    takes_link_value, takes_target_value,
 };
 
 const SOURCE_EXTS: &[&str] = &[
@@ -287,5 +287,5 @@ pub(super) fn raw_assembly(target: &Target, input: &str, language: Option<&str>)
 /// OpenBSD, `libc++abi` is the system unwinder that rustc links.
 pub(super) fn requests_libcxx(args: &[String], target: &Target) -> bool {
     let abi = target.bsd() != Some(cross_sysroot::Bsd::OpenBsd);
-    requests_library(args, |lib| lib == "c++" || (abi && lib == "c++abi"))
+    requested_libraries(args).any(|lib| lib == "c++" || (abi && lib == "c++abi"))
 }

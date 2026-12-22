@@ -110,10 +110,66 @@ pub(super) fn option_values<'a, S: AsRef<str>>(
     })
 }
 
-/// Whether a driver or linker command may request a library `wanted` accepts.
-pub(crate) fn requests_library(args: &[String], wanted: impl Fn(&str) -> bool) -> bool {
-    let args: Vec<&str> = LinkArgs::new(args).map(LinkArg::as_str).collect();
-    option_values(&args, "-l", "--library").any(wanted)
+/// Library requests used to select runtimes, not to rewrite the link line.
+/// Library names and forwarded operands can span `-Wl`/`-Xlinker` groups.
+pub(crate) fn requested_libraries(args: &[String]) -> impl Iterator<Item = &str> {
+    let mut it = LinkArgs::new(args);
+    std::iter::from_fn(move || {
+        loop {
+            let arg = it.next()?;
+            let flag = arg.as_str();
+            let library = matches!(flag, "-l" | "--library");
+            if library || takes_link_value(flag) || takes_linker_value(flag) {
+                if !library && matches!(arg, LinkArg::Driver(_)) {
+                    it.value()?;
+                    continue;
+                }
+                // Driver-only flags never reach the linker as operands.
+                let value =
+                    it.find(|a| !matches!(a, LinkArg::Driver(s) if super::is_driver_only(s)))?;
+                if library {
+                    return Some(value.as_str());
+                }
+                continue;
+            }
+            if let Some(lib) = flag
+                .strip_prefix("-l")
+                .or_else(|| flag.strip_prefix("--library="))
+            {
+                return Some(lib);
+            }
+        }
+    })
+}
+
+// Linker-only operands are not driver options for the compile/link split.
+fn takes_linker_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-y" | "--trace-symbol"
+            | "-trace-symbol"
+            | "-wrap"
+            | "--wrap"
+            | "--export-dynamic-symbol"
+            | "--export"
+            | "--export-if-defined"
+            | "--output"
+            | "--library-path"
+            | "--entry"
+            | "--undefined"
+            | "-undefined"
+            | "--script"
+            | "--rpath"
+            | "--soname"
+            | "-h"
+            | "-R"
+            | "-I"
+            | "--dynamic-linker"
+            | "-dynamic-linker"
+            | "-Map"
+            | "--Map"
+            | "--version-script"
+    )
 }
 
 #[cfg(test)]
@@ -154,6 +210,36 @@ mod tests {
                 Driver("-o"),
             ]
         );
+    }
+
+    #[test]
+    fn library_requests_skip_operands_and_resume_after_them() {
+        let args = [
+            "-o",
+            "-Wl,-lc++",
+            "-L",
+            "-lstdc++",
+            "-Wl,--wrap,-lgcc_s,-lm",
+            "-Wl,-trace-symbol",
+            "-pthread",
+            "-Wl,-lgcc_s,-lc",
+            "-Xlinker",
+            "--trace-symbol",
+            "-Xlinker",
+            "--library=unwind",
+            "-Wl,-l",
+            "-Xlinker",
+            "gcc_s",
+            "-Wl,--export-if-defined,-lc++abi",
+            "--library",
+            "c++",
+            "-l",
+            "-Wl,unwind",
+            "-Wl,--library=stdc++",
+            "-l",
+        ]
+        .map(String::from);
+        assert!(requested_libraries(&args).eq(["m", "c", "gcc_s", "c++", "unwind", "stdc++"]));
     }
 
     #[test]

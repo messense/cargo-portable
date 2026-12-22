@@ -5,7 +5,7 @@ use cross_sysroot::{Bsd, GlibcVersion, Libc};
 
 use super::{
     LinkEnv, Linker, compiler_builtins, defaults, gnu_common, has_dynamic_linker,
-    is_compiler_builtins, is_relocatable, path, requests_library, takes_link_value,
+    is_compiler_builtins, is_relocatable, path, requested_libraries, takes_link_value,
 };
 
 /// rustc passes Solaris ld's `-z ignore` and `-z record`, which are GNU
@@ -194,8 +194,11 @@ impl<'a> Link<'a> {
         let sc = source
             .map(Path::to_owned)
             .unwrap_or_else(|| env.rust_libdir.join("self-contained"));
-        let gcc_s = requests_library(self.args, |lib| lib == "gcc_s");
-        let unwind = requests_library(self.args, |lib| lib == "unwind");
+        let (mut gcc_s, mut unwind) = (false, false);
+        for lib in requested_libraries(self.args) {
+            gcc_s |= lib == "gcc_s";
+            unwind |= lib == "unwind";
+        }
         // Link against the sysroot's stub libc.so for a shared object,
         // which must not carry its own libc.a, or when the shared unwinder
         // is asked for, as rustc does with `-C target-feature=-crt-static`.

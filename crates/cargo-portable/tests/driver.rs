@@ -283,6 +283,17 @@ fn linker_finds_gcc_library_names() {
             ok(&["main.o", lib, "-o", "app"]);
         }
         ok(&["main.o", "-Wl,--wrap,-lm", "-o", "app"]);
+        if triple == "x86_64-unknown-linux-musl" {
+            for (arg, expected) in [
+                ("-Wl,--trace-symbol,-lgcc_s", None),
+                ("-Wl,-l,gcc_s", Some("/lib/ld-musl-x86_64.so.1")),
+            ] {
+                ok(&["main.o", arg, "-o", "app"]);
+                let bytes = fs::read(dir.path().join("app")).unwrap();
+                let elf = cargo_portable::audit::Audit::parse(&bytes).unwrap();
+                assert_eq!(elf.interpreter.as_deref(), expected, "{arg}");
+            }
+        }
         let out = run(&["main.o", "-lmissing", "-o", "app"]);
         assert!(!out.status.success(), "{triple}: {out:?}");
         if triple.starts_with("wasm") {

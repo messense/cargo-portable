@@ -408,7 +408,7 @@ fn link<'a>(
     let mut extra_lib_dirs = Vec::new();
     // ELF links default to libc++ even when build scripts request -lstdc++.
     let elf = config.target.is_elf();
-    let stdcxx = link::requests_library(args, |lib| lib == "stdc++");
+    let stdcxx = link::requested_libraries(args).any(|lib| lib == "stdc++");
     // MSVC targets link Microsoft's C++ library, which the objects name.
     let msvc = config.target.libc == Libc::Msvc;
     let libcxx = requests_libcxx(args, &config.target);

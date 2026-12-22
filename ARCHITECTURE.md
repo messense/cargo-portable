@@ -338,9 +338,10 @@ Only the linker can tell a library from another option's value, as in
 names. Where a target has that library under another name or inside libc,
 [`add_stub_libs`](crates/cargo-portable/src/link/stubs.rs) adds a search
 directory with a stub: an empty archive, or a linker script naming the real
-one. The driver still scans for a few names to decide what to prepare, such as
-libc++ for `-lc++`. That scan can mistake a value for a library, so it must
-not edit the command.
+one. For C++ runtime and musl linkage decisions, `requested_libraries` skips
+known option operands, including symbol names passed through `-Wl` or
+`-Xlinker`. MinGW uses a separate best-effort scan to find missing imports.
+Neither scan edits the command.
 
 For glibc, musl, BSD and Solaris/illumos, [`elf::Link`](crates/cargo-portable/src/link/elf.rs)
 translates driver arguments once, applies the selected libc's rules, then

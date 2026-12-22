@@ -612,6 +612,7 @@ fn libstdcxx_uses_gcc_headers_and_static_runtime_in_exported_wrappers() {
         "--target",
         spec,
         "-stdlib=libstdc++",
+        "-Wl,--trace-symbol,-lc++",
         "-Werror",
         "hello.cpp",
         "-o",
@@ -633,6 +634,13 @@ fn libstdcxx_uses_gcc_headers_and_static_runtime_in_exported_wrappers() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+    let mixed = Command::new(get("CC"))
+        .current_dir(tmp.path())
+        .args(["hello.o", "-Wl,-lc++", "-o", "mixed"])
+        .output()
+        .unwrap();
+    assert!(!mixed.status.success());
+    assert!(String::from_utf8_lossy(&mixed.stderr).contains("cannot mix libc++ and libstdc++"));
     for name in ["direct", "wrapped"] {
         let exe = tmp.path().join(name);
         let (ok, stdout, stderr) = audit(spec, &exe);
