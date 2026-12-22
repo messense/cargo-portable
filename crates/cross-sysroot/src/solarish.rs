@@ -229,6 +229,8 @@ mod tests {
 
     #[test]
     fn libc_stub_leaves_crt_objects_to_the_executable() {
+        let zero = stub_asm(&[("empty", Some(0))], false, false);
+        assert!(zero.contains(".size empty, 0\nempty: .fill 1, 1, 0"));
         let libs = libraries().unwrap();
         let libc = &libs.iter().find(|l| l.0 == "libc.so.1").unwrap().1;
         let asm = stub_asm(libc, true, false);

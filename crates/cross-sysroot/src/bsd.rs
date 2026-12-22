@@ -9,6 +9,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use crate::abilists::Reader;
 use crate::target::{Bsd, Target};
 use crate::toolchain::{Toolchain, run};
 
@@ -108,42 +109,6 @@ pub struct Abilists<'a> {
     inclusions: &'a [u8],
 }
 
-struct Reader<'a> {
-    b: &'a [u8],
-    i: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn u8(&mut self) -> Result<u8> {
-        let v = *self.b.get(self.i).context("abilists: unexpected end")?;
-        self.i += 1;
-        Ok(v)
-    }
-    fn u16(&mut self) -> Result<u16> {
-        Ok(u16::from_le_bytes([self.u8()?, self.u8()?]))
-    }
-    fn cstr(&mut self) -> Result<&'a str> {
-        let rest = &self.b[self.i..];
-        let end = rest
-            .iter()
-            .position(|&c| c == 0)
-            .context("abilists: unterminated string")?;
-        self.i += end + 1;
-        Ok(std::str::from_utf8(&rest[..end])?)
-    }
-    fn leb(&mut self) -> Result<u64> {
-        let (mut r, mut shift) = (0u64, 0);
-        loop {
-            let b = self.u8()?;
-            r |= u64::from(b & 0x7f) << shift;
-            shift += 7;
-            if b & 0x80 == 0 {
-                return Ok(r);
-            }
-        }
-    }
-}
-
 /// A symbol picked for one library: per version index, whether that
 /// version exports it weakly and (for objects) its size; plus the newest
 /// unversioned definition, if any.
@@ -162,7 +127,7 @@ enum Kind {
 
 impl<'a> Abilists<'a> {
     pub fn parse(os: Bsd, b: &'a [u8]) -> Result<Self> {
-        let mut r = Reader { b, i: 0 };
+        let mut r = Reader(b);
         let names = libs(os);
         for i in 0..r.u8()? as usize {
             let name = r.cstr()?;
@@ -181,7 +146,7 @@ impl<'a> Abilists<'a> {
         Ok(Self {
             versions,
             targets,
-            inclusions: &b[r.i..],
+            inclusions: r.0,
         })
     }
 
@@ -194,10 +159,7 @@ impl<'a> Abilists<'a> {
         target: usize,
         max_ver: usize,
     ) -> Result<Vec<(Kind, String, Picked)>> {
-        let mut r = Reader {
-            b: self.inclusions,
-            i: 0,
-        };
+        let mut r = Reader(self.inclusions);
         let mut out = Vec::new();
         let kinds: &[Kind] = if os == Bsd::FreeBsd {
             &[Kind::Function, Kind::Object, Kind::Tls]
@@ -1068,6 +1030,24 @@ pub unsafe extern "C" fn ___start(cleanup: Option<F>, ps: *mut PsStrings) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_patch_byte_and_reads_weak_tls() {
+        let os = Bsd::FreeBsd;
+        // No functions or objects, one terminal weak TLS inclusion.
+        let abi = Abilists::parse(
+            os,
+            b"\x01m\0\x01\x01\x07\x03\x01arch\0\
+                                        \x00\x00\x00\x00\x01\x00tls\0\x01\x00\xc0\x80",
+        )
+        .unwrap();
+        assert_eq!(abi.versions, [(1, 7)]);
+        assert_eq!(abi.targets, ["arch"]);
+        let asm = stub_asm(&abi, &abi.symbols(os, 0, 0, 0).unwrap(), false, os, true);
+        assert!(asm.contains(".weak tls_FBSD_1_7\n.type tls_FBSD_1_7, %tls_object"));
+        assert!(asm.contains(".size tls_FBSD_1_7, 0\n"));
+        assert!(asm.contains("tls_FBSD_1_7: .fill 1, 1, 0"));
+    }
 
     fn libc_asm(spec: &str) -> String {
         let t = Target::parse(spec).unwrap();

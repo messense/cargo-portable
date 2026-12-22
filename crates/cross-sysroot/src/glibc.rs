@@ -12,6 +12,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use crate::abilists::Reader;
 use crate::ar;
 use crate::target::{GlibcVersion, GnuArch, Target, arm_or_thumb};
 use crate::toolchain::{Toolchain, run};
@@ -72,48 +73,9 @@ pub struct Abilists<'a> {
     inclusions: &'a [u8],
 }
 
-struct Reader<'a> {
-    b: &'a [u8],
-    i: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn u8(&mut self) -> Result<u8> {
-        let v = *self
-            .b
-            .get(self.i)
-            .context("abilists: unexpected end of data")?;
-        self.i += 1;
-        Ok(v)
-    }
-    fn u16(&mut self) -> Result<u16> {
-        Ok(u16::from_le_bytes([self.u8()?, self.u8()?]))
-    }
-    fn cstr(&mut self) -> Result<&'a str> {
-        let rest = &self.b[self.i..];
-        let end = rest
-            .iter()
-            .position(|&c| c == 0)
-            .context("abilists: unterminated string")?;
-        self.i += end + 1;
-        Ok(std::str::from_utf8(&rest[..end])?)
-    }
-    fn leb(&mut self) -> Result<u64> {
-        let (mut r, mut shift) = (0u64, 0);
-        loop {
-            let b = self.u8()?;
-            r |= u64::from(b & 0x7f) << shift;
-            shift += 7;
-            if b & 0x80 == 0 {
-                return Ok(r);
-            }
-        }
-    }
-}
-
 impl<'a> Abilists<'a> {
     pub fn parse(b: &'a [u8]) -> Result<Self> {
-        let mut r = Reader { b, i: 0 };
+        let mut r = Reader(b);
         let nlibs = r.u8()?;
         for i in 0..nlibs as usize {
             let name = r.cstr()?;
@@ -128,17 +90,14 @@ impl<'a> Abilists<'a> {
         Ok(Self {
             versions,
             targets,
-            inclusions: &b[r.i..],
+            inclusions: r.0,
         })
     }
 
     /// For one library, target and glibc version: every function and object
     /// symbol with its versions (newest is the default) and object sizes.
     fn symbols(&self, lib: usize, target: usize, max_ver: usize) -> Result<LibSymbols> {
-        let mut r = Reader {
-            b: self.inclusions,
-            i: 0,
-        };
+        let mut r = Reader(self.inclusions);
         let mut out = LibSymbols::default();
         for is_obj in [false, true] {
             let n = r.u16()?;
@@ -820,6 +779,22 @@ pub fn ldso(target: &Target) -> Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_version_and_last_object_size_survive_parsing() {
+        // Two inclusions for the same object, target and version.
+        let abi = Abilists::parse(
+            b"\x01m\0\x01\x02\x03\x04\x01arch\0\
+                                    \x00\x00\x02\x00obj\0\x01\x04\x00\x80\
+                                    \x01\x80\x01\x80\x80",
+        )
+        .unwrap();
+        assert_eq!(abi.versions, [GlibcVersion::new(2, 3, 4)]);
+        assert_eq!(abi.targets, ["arch"]);
+        let asm = stub_asm(&abi, &abi.symbols(0, 0, 0).unwrap(), false);
+        assert!(asm.contains("obj@@GLIBC_2.3.4,"));
+        assert!(asm.contains(".size obj_2_3_4, 128\n"));
+    }
 
     fn libc_asm(arch: &str, v: GlibcVersion) -> String {
         let abi = Abilists::parse(ABILISTS).unwrap();

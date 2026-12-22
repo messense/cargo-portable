@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
+mod abilists;
 pub mod android;
 pub mod ar;
 pub mod bsd;
