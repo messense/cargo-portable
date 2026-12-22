@@ -114,7 +114,10 @@ fn linker_in_rustflags_passes_source_std_sysroot_once() {
 
 #[test]
 fn multi_target_source_preserves_build_rustdocflags() {
-    if cargo_config::global_flags("RUSTDOCFLAGS").is_some() {
+    if cargo_config::global_flags("RUSTDOCFLAGS").is_some()
+        || cargo_config::global_flags("RUSTFLAGS").is_some()
+        || std::env::var_os("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTDOCFLAGS").is_some()
+    {
         return;
     }
     let tc = Toolchain::detect_read_only().unwrap();
@@ -124,7 +127,7 @@ fn multi_target_source_preserves_build_rustdocflags() {
         "doc",
         &[
             "--config".into(),
-            r#"build.rustdocflags=["--cfg","marker"]"#.into(),
+            r#"build.rustdocflags="--cfg marker""#.into(),
         ],
     )
     .unwrap();
@@ -146,7 +149,10 @@ fn multi_target_source_preserves_build_rustdocflags() {
 
 #[test]
 fn multi_target_source_replaces_setup_flags() {
-    if cargo_config::global_flags("RUSTFLAGS").is_some() {
+    if cargo_config::global_flags("RUSTFLAGS").is_some()
+        || std::env::var_os("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS").is_some()
+        || std::env::var_os("CARGO_BUILD_RUSTFLAGS").is_some()
+    {
         return;
     }
     let tc = Toolchain::detect_read_only().unwrap();
@@ -182,7 +188,9 @@ fn env_checks_all_targets_before_using_encoded_flags() {
         "build",
         &[
             "--config".into(),
-            r#"target.x86_64-unknown-linux-gnu.rustflags=["--cfg","other"]"#.into(),
+            r#"target.aarch64-unknown-linux-gnu.rustflags="--cfg first""#.into(),
+            "--config".into(),
+            r#"target.x86_64-unknown-linux-gnu.rustflags="--cfg other""#.into(),
         ],
     )
     .unwrap();
@@ -203,7 +211,7 @@ fn env_checks_all_targets_before_using_encoded_flags() {
             (format!("{prefix}_LINKER"), "/wrap dir/cc".into()),
             (
                 "CARGO_ENCODED_RUSTFLAGS".into(),
-                "--sysroot=/source std".into()
+                "--cfg\x1ffirst\x1f--sysroot=/source std".into()
             ),
         ]
     );
