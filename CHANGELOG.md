@@ -27,7 +27,9 @@
   (`x86_64-apple-ios`, default iOS 10.0).
 - Support Rust's `x86_64-unknown-linux-gnuasan`, `x86_64-unknown-linux-gnumsan`
   and `x86_64-unknown-linux-gnutsan` targets with versioned glibc sysroots.
-  Default to glibc 2.34 and warn on older pins because Rust's sanitizer runtimes can abort at startup.
+  Only these three sanitizer targets default to glibc 2.34. Older pins trigger
+  a warning because Rust's sanitizer runtimes can abort at startup. The standard
+  `x86_64-unknown-linux-gnu` target still defaults to glibc 2.17.
 - Report unsupported targets such as `thumbv8m.main-none-eabi` without
   mistaking the dot in the architecture for a version suffix.
 - Support `i686-unknown-openbsd` with nightly Rust and `rust-src`.
