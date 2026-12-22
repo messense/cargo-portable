@@ -417,8 +417,16 @@ fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
     (shared, is_static)
 }
 
+pub(crate) fn relocatable_flag(arg: &str) -> bool {
+    matches!(arg, "-r" | "--relocatable")
+}
+
 pub(crate) fn is_relocatable(user: &[String]) -> bool {
-    user.iter().any(|a| a == "-r" || a == "--relocatable")
+    user.iter().any(|a| {
+        relocatable_flag(a)
+            || a.strip_prefix("-Wl,")
+                .is_some_and(|flags| flags.split(',').any(relocatable_flag))
+    })
 }
 
 fn has_dynamic_linker(user: &[String]) -> bool {
@@ -1516,6 +1524,36 @@ mod tests {
         let arm = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
         let out = lld_args(&env_for(&arm), &s(&["x.o", "-o", "out"])).unwrap();
         assert!(!out.iter().any(|a| a.contains("target-abi")));
+    }
+
+    #[test]
+    fn elf_partial_links_only_include_requested_inputs() {
+        for spec in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "x86_64-unknown-freebsd",
+            "x86_64-unknown-illumos",
+        ] {
+            let target = Target::parse(spec).unwrap();
+            let mut env = env_for(&target);
+            env.cxx = true;
+            let args = s(&["-Wl,--relocatable", "x.o", "-lcustom", "-o", "out.o"]);
+            let mut out = lld_args(&env, &args).unwrap();
+            out.retain(|a| !a.starts_with("-L"));
+            assert_eq!(
+                out,
+                s(&[
+                    "-flavor",
+                    "gnu",
+                    "--relocatable",
+                    "x.o",
+                    "-lcustom",
+                    "-o",
+                    "out.o"
+                ]),
+                "{spec}"
+            );
+        }
     }
 
     #[test]

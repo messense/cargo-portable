@@ -430,7 +430,8 @@ fn link<'a>(
     if config.libstdcxx.is_some() && libcxx {
         anyhow::bail!("cannot mix libc++ and libstdc++ in one link");
     }
-    if !msvc && config.libstdcxx.is_none() && (libcxx || cxx || (elf && stdcxx)) {
+    let default_cxx = cxx && !(elf && link::is_relocatable(args));
+    if !msvc && config.libstdcxx.is_none() && (libcxx || default_cxx || (elf && stdcxx)) {
         extra_lib_dirs.push(cross_sysroot::libcxx::prepare(compiler()?, &config.target)?);
     }
     let rust_libdir = config.target_libdir();

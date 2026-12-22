@@ -27,7 +27,6 @@ fn solaris_as_needed(user: &mut Vec<String>) {
 }
 
 pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Vec<String>> {
-    let (start, libs) = defaults(args);
     let pie = args.iter().any(|a| a == "-pie" || a == "-static-pie");
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
@@ -40,6 +39,13 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
     rename_lib(&mut user, "stdc++", Some(&runtime));
     filter_atomic(env, &mut user);
     let relocatable = is_relocatable(&user);
+    // A partial link leaves startup and runtime selection to the final link.
+    let (start, libs) = if relocatable {
+        (false, false)
+    } else {
+        defaults(args)
+    };
+    let executable = !shared && !relocatable;
     let mut out = vec!["-flavor".to_string(), "gnu".to_string()];
     let mut tail = Vec::new();
     match env.target.libc {
@@ -48,7 +54,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
             // out of .init_array and .fini_array, so its crtbeginS.o runs them.
             let lld = matches!(linker, Linker::RustLld);
             if let Some(sr) = env.sysroot {
-                if !shared {
+                if executable {
                     if start {
                         out.push(path(sr.join("Scrt1.o")));
                     }
@@ -75,7 +81,6 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
                 // rustc supplies the MSan runtime with -nodefaultlibs. Only
                 // standalone native executables need us to link it here.
                 if env.target.triple == "x86_64-unknown-linux-gnumsan"
-                    && !relocatable
                     && !user.iter().any(|a| {
                         matches!(a.as_str(), "-shared" | "--shared") || a.ends_with(".msan.a")
                     })
@@ -262,7 +267,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
                 tail.extend(["-z".to_string(), "lazy".to_string()]);
             }
             if let Some(sr) = env.sysroot {
-                if !shared {
+                if executable {
                     if start {
                         out.push(path(sr.join("Scrt1.o")));
                     }
@@ -313,7 +318,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
         Libc::Solarish(_) => {
             solaris_as_needed(&mut user);
             if let Some(sr) = env.sysroot {
-                if !shared {
+                if executable {
                     if start {
                         out.push(path(sr.join("crt1.o")));
                     }
@@ -330,7 +335,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
                 out.push(format!("-L{}", sr.display()));
             }
             // ld.so.1 reads only the SysV hash table.
-            if !user.iter().any(|a| a.starts_with("--hash-style")) {
+            if !relocatable && !user.iter().any(|a| a.starts_with("--hash-style")) {
                 out.push("--hash-style=sysv".into());
             }
             if libs {
@@ -396,6 +401,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
     if let Libc::Glibc(v) = env.target.libc {
         let arch = env.target.arch();
         if !is_static
+            && !relocatable
             && v < GlibcVersion::new(2, 23, 0)
             && (arch.starts_with("arm") || arch.starts_with("thumb"))
         {
@@ -410,7 +416,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
                     "now" | "lazy" if i > 0 && out[i - 1] == "-z" => Some(arg == "now"),
                     _ => None,
                 });
-            if now == Some(true) && !relocatable {
+            if now == Some(true) {
                 eprintln!(
                     "cargo-portable: warning: overriding `-z now` with `-z lazy` for {} to avoid an ARM loader bug in glibc before 2.23 (bug 14341)",
                     env.target

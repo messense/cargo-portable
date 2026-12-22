@@ -472,6 +472,51 @@ fn standalone_cxx_links_glibc_executable_that_catches() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "caught\n");
 }
 
+#[test]
+fn glibc_cc_partial_link_preserves_relocations_without_startup_files() {
+    let spec = "x86_64-unknown-linux-gnu";
+    if !target_installed(spec)
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(spec).unwrap()).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("glibc-partial-link");
+    fs::write(
+        tmp.path().join("a.c"),
+        "extern int external(void); int call(void) { return external(); }",
+    )
+    .unwrap();
+    for args in [
+        &["-c", "a.c", "-o", "a.o"][..],
+        &["-r", "a.o", "-o", "b.o"],
+        &["-nostdlib", "-r", "a.o", "-o", "c.o"],
+        &["-Werror", "--relocatable", "a.c", "-o", "d.o"],
+    ] {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .args(["cc", "--target", spec])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+    for name in ["b.o", "c.o", "d.o"] {
+        let data = fs::read(tmp.path().join(name)).unwrap();
+        let elf = ElfFile64::<Endianness>::parse(&*data).unwrap();
+        assert_eq!(elf.kind(), object::ObjectKind::Relocatable);
+        assert!(elf.symbol_by_name("call").is_some());
+        assert!(elf.symbol_by_name("_start").is_none());
+        assert!(elf.symbol_by_name("__dso_handle").is_none());
+        assert!(
+            elf.section_by_name(".text")
+                .unwrap()
+                .relocations()
+                .next()
+                .is_some()
+        );
+    }
+}
+
 /// A second globally loaded DSO must run its own CRT callbacks, not the first one's.
 #[test]
 fn glibc_legacy_ctors_and_dtors_are_local_to_each_dso() {

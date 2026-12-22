@@ -111,6 +111,7 @@ fn is_link_only(a: &str) -> bool {
         || a.starts_with("-L")
         || a.starts_with("-o")
         || a.starts_with("-Wl,")
+        || crate::link::relocatable_flag(a)
         || crate::link::selects_linker(a)
         || a.starts_with("--plugin-opt=")
         || a.starts_with("-plugin-opt=")
