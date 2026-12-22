@@ -56,8 +56,8 @@ impl UserFlags {
         }
     }
 
-    pub fn into_target_env(self) -> Flags {
-        self.target_env.unwrap_or(self.effective)
+    pub fn target_env(&self) -> &Flags {
+        self.target_env.as_ref().unwrap_or(&self.effective)
     }
 
     pub fn for_linker(self, multi: bool) -> Option<Flags> {

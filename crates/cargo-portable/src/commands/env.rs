@@ -6,8 +6,9 @@ use std::process::ExitCode;
 use anyhow::{Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, cross_sysroot, env_vars};
 
-use super::cargo::{cargo_dirs, has_sysroot, multi_target_sysroot, profiler_flag, target_prefix};
-use crate::cargo_config::{self, CargoConfig};
+use super::cargo::cargo_dirs;
+use super::rustflags::rustflags_env;
+use crate::cargo_config::CargoConfig;
 use crate::cli::{EnvFormat, Shell};
 
 pub(crate) fn run(
@@ -85,73 +86,6 @@ pub(crate) fn run(
         }
     }
     Ok(ExitCode::SUCCESS)
-}
-
-/// Cargo splits target variables on spaces. Only encoded global flags can
-/// carry a path with spaces when we can't pass `--config` to Cargo ourselves.
-fn rustflags_env(
-    tc: &Toolchain,
-    targets: &[Target],
-    config: &CargoConfig,
-    vars: &mut Vec<(String, String)>,
-) -> Result<()> {
-    let mut exports = Vec::new();
-    let mut runtimes = Vec::new();
-    let mut common = None;
-    let mut differ = false;
-    let mut encoded = cargo_config::global_flags("RUSTFLAGS").is_some();
-    for t in targets {
-        let prefix = target_prefix(&t.triple);
-        let key = format!("{prefix}_RUSTFLAGS");
-        let cfgs = config.matching_cfgs(&tc.rustc, &t.triple, &["rustflags"])?;
-        let flags = config.user_flags(&t.triple, &cfgs, &prefix, "rustflags");
-        let sysroot = vars
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v.as_str());
-        let runtime = profiler_flag(tc, t, sysroot, &[], &flags.effective.flags)?;
-        differ |=
-            common.get_or_insert_with(|| flags.effective.clone()).flags != flags.effective.flags;
-        if runtime.is_none() && sysroot.is_none() {
-            continue;
-        }
-        let needs_root = !has_sysroot(&flags.effective);
-        let mut export = flags.into_target_env();
-        if needs_root && let Some(root) = sysroot {
-            export.flags.push(root.to_owned());
-        }
-        export.flags.extend(runtime.clone());
-        runtimes.extend(runtime);
-        if let Ok(value) = export.encode_space_separated() {
-            exports.push((key, value));
-        } else {
-            encoded = true;
-        }
-    }
-    let source =
-        |(k, _): &(String, String)| k.starts_with("CARGO_TARGET_") && k.ends_with("_RUSTFLAGS");
-    if encoded && (vars.iter().any(source) || !runtimes.is_empty()) {
-        if differ {
-            bail!(
-                "cannot export different target rustflags with spaces; run env separately for each target"
-            );
-        }
-        let mut flags = common.unwrap();
-        if !has_sysroot(&flags) {
-            if targets.len() == 1 {
-                flags
-                    .flags
-                    .extend(vars.iter().find(|v| source(v)).map(|(_, v)| v.clone()));
-            } else if let Some(root) = multi_target_sysroot(tc, targets, vars)? {
-                flags.flags.push(format!("--sysroot={}", root.display()));
-            }
-        }
-        flags.flags.extend(runtimes);
-        exports = vec![(env_vars::CARGO_ENCODED_RUSTFLAGS.into(), flags.encode()?)];
-    }
-    vars.retain(|v| !source(v));
-    vars.extend(exports);
-    Ok(())
 }
 
 fn format_path_lines(

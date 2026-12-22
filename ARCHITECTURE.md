@@ -132,11 +132,12 @@ settings remain intact.
 Cargo applies `target.<host>.linker` to build scripts and proc macros as
 well (`target-applies-to-host` is unstable), which would rebuild every host
 artifact whenever you alternate between the host triple and another target.
-When `cargo portable <cmd>` builds a single target (with no `--config`
-CLI flags), `linker_in_rustflags` in
-[`crates/cargo-portable/src/commands/cargo.rs`](crates/cargo-portable/src/commands/cargo.rs)
-reads the user's effective rustflags from the invocation directory with
-`cargo-config2` and passes `-Clinker=<wrapper>` ahead of them in
+[`commands/rustflags.rs`](crates/cargo-portable/src/commands/rustflags.rs)
+resolves the user's effective flags, source-built sysroot and profiler path
+per target for both Cargo and `env`, without changing the library's `Setup`.
+When `cargo portable <cmd>` builds a single target, `linker_in_rustflags` in
+[`rustflags/cargo.rs`](crates/cargo-portable/src/commands/rustflags/cargo.rs)
+passes `-Clinker=<wrapper>` ahead of the user's flags in
 `CARGO_ENCODED_RUSTFLAGS`. Tests also pass the linker and sysroot to rustdoc
 alongside the user's rustdoc flags. With `--target`, rustflags apply
 only to target artifacts, so host artifacts stay cached. Cargo also gives
@@ -145,7 +146,8 @@ from reusing another compiler's configuration.
 
 For multiple targets, Cargo splits target rustflags on spaces. A source-built
 sysroot path with spaces goes into a per-target `--config` array instead.
-`env` cannot supply command-line overrides, so it uses `CARGO_ENCODED_RUSTFLAGS`
+The [`env` exporter](crates/cargo-portable/src/commands/rustflags/env.rs)
+cannot supply command-line overrides, so it uses `CARGO_ENCODED_RUSTFLAGS`
 when necessary. Multiple targets then share one sysroot with a `rustlib`
 directory for each triple and must have the same effective Rust flags.
 
@@ -675,7 +677,7 @@ so one build serves the prebuilt and the source-built std alike. It is cached
 by target spec, since the glibc headers differ by version, and by the
 `rustc -vV` output.
 
-`linker_in_rustflags` adds `-Lall=<dir>` when the target's effective
+The shared resolver adds `-Lall=<dir>` when the target's effective
 rustflags (or the global ones in a multi-target build) request either
 option and the target's library directory has no `libprofiler_builtins-*`,
 so a later rustup std that ships one wins. Multi-target builds pass per-target
