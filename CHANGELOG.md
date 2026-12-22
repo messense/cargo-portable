@@ -1,53 +1,68 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
-- Preserve coverage instrumentation with spaced multi-target cache paths and encoded Rust flags in Windows PowerShell 5.1. Ignore unrelated target names above Cargo output directories and tolerate identical concurrent wrapper writes.
-- Reject duplicate `audit` targets and sysroots, detect incompatible libc dependencies in ELF shared libraries, and explain Rust-only restrictions in `sysroot`, `cc` and `c++`.
-- Preserve targetless Cargo JSON output, shell-encoded Rust flags and source-built sysroot paths containing spaces. Reject conflicting deployment pins and accept `audit --` and repeated `--offline` flags.
-- Instrument native dependencies for `gnumsan` so MemorySanitizer sees C and C++ writes to Rust buffers.
-- Check for missing mold, invalid local musl sources and unsupported Apple outputs before compilation. Align `doctor` with offline settings, warn about older SPARC64 mold versions, and support `prepare` for Rust-only targets.
-- Build musl without host make or binutils, use `libgcc_s` for source-built musl C++ links, and manage source caches alongside other sysroots.
-- Preserve ARM64EC archive indexes and detect legacy PE load configurations. Ignore host dependencies in Apple archive checks and recognize legacy watchOS deployment commands.
-- Enforce Android imports in section-stripped ELF files, reject glibc dependencies on Android and detect MinGW runtime mismatches. Keep applicable warnings on failed build audits and clarify SGX audit limits.
-- Compare ELF image kinds, runtime versions, Android API and loader requirements, missing interpreters and lost macOS deployment minimums in `audit --diff`.
-- Handle mixed-case wrapper names, concurrent wrapper setup, and long Android and WASI links on Windows. Keep `-isysroot` out of linker arguments.
-- Fix startup recursion on `i686-pc-windows-gnullvm` by preserving LLVM-MinGW's UCRT imports.
-- Keep `-fuse-ld=` and `--ld-path=` out of the compile step so one-step C and C++ links work with `-Werror`.
-- Check Rust-only targets in `doctor`, explain their limits in `env` and on failed SGX builds, and omit the empty glibc minimum from Android audit summaries.
-- Accept a checksum-verified local `musl-1.2.5.tar.gz` through `CARGO_PORTABLE_MUSL_SOURCE` for source-built musl targets.
-- Build and audit `arm64ec-pc-windows-msvc` binaries with Microsoft's hybrid ARM64 libraries.
-- Build for Thumbv7 NEON and 32-bit PowerPC (including SPE) on musl, ARMv6
-  and ARMv7 on FreeBSD and NetBSD, PowerPC on all three BSDs, PowerPC64 on
-  OpenBSD, and big-endian AArch64 and little-endian MIPS on NetBSD with nightly
-  Rust and `rust-src`.
-- Build Rust enclave ELF files for `x86_64-fortanix-unknown-sgx` with rustup alone.
-- Build and audit Rust `staticlib` archives for Mac Catalyst (ARM64 and
-  x86-64) and tvOS, watchOS and visionOS (ARM64 devices and simulators).
-- Recognize `wasm32-wasip3` in `targets` and `doctor` and link commands as
-  WebAssembly components. Native dependencies need a compiler with WASIp3
-  cooperative threading support, such as Clang 23.
-- Compare ELF, Mach-O and PE runtime requirements between releases with
-  `cargo portable audit --diff <previous-binary> <current-binary>` and `--json`.
-  The comparison flags removed required ELF loaders and reports changes in
-  Mach-O symbol coverage separately from import changes.
-- Support explicit `--target wasm32-unknown-unknown` and `--target wasm32v1-none`
-  for freestanding Rust builds without WASI or native wrappers.
 - Build and audit Rust `staticlib` archives for the x86-64 iOS simulator
-  (`x86_64-apple-ios`, default iOS 10.0).
-- Support Rust's `x86_64-unknown-linux-gnuasan`, `x86_64-unknown-linux-gnumsan`
-  and `x86_64-unknown-linux-gnutsan` targets with versioned glibc sysroots.
-  Only these three sanitizer targets default to glibc 2.34. Older pins trigger
-  a warning because Rust's sanitizer runtimes can abort at startup. The standard
-  `x86_64-unknown-linux-gnu` target still defaults to glibc 2.17.
-- Report unsupported targets such as `thumbv8m.main-none-eabi` without
-  mistaking the dot in the architecture for a version suffix.
-- Support `i686-unknown-openbsd` with nightly Rust and `rust-src`.
-- Support `i686-pc-windows-gnullvm` with LLVM-MinGW's 32-bit UCRT libraries.
+  (`x86_64-apple-ios`, default iOS 10.0), Mac Catalyst (ARM64 and x86-64), and
+  tvOS, watchOS, and visionOS (ARM64 devices and simulators), and support
+  standalone `cargo portable audit` for ARM64 iOS device and simulator static
+  archives.
+- Build and audit `arm64ec-pc-windows-msvc` binaries with Microsoft's hybrid
+  ARM64 libraries, and support `i686-pc-windows-gnullvm` with LLVM-MinGW's
+  32-bit UCRT libraries.
+- Support Rust's `x86_64-unknown-linux-gnuasan`, `x86_64-unknown-linux-gnumsan`,
+  and `x86_64-unknown-linux-gnutsan` targets with versioned glibc sysroots,
+  instrumenting native C and C++ dependencies for `gnumsan`. Only these three
+  sanitizer targets default to glibc 2.34 (older pins trigger a warning because
+  Rust's sanitizer runtimes can abort at startup); `x86_64-unknown-linux-gnu`
+  still defaults to glibc 2.17.
 - Support `powerpc64-unknown-linux-gnu` (ELFv1) and `sparc64-unknown-linux-gnu`
-  with `mold` on `PATH`, including `--runner qemu` and ELF audits.
-- Check Android ELF architecture and interpreter paths in `cargo portable audit`
-  and `cargo portable build --audit`.
+  with `mold` on `PATH` (2.41.0 or newer recommended for SPARC64 C/C++ objects),
+  including `--runner qemu` and ELF audits.
+- Build for `i686-unknown-openbsd`, Thumbv7 NEON and 32-bit PowerPC (including
+  SPE) on musl, ARMv6 and ARMv7 on FreeBSD and NetBSD, PowerPC on all three
+  BSDs, PowerPC64 on OpenBSD, and big-endian AArch64 and little-endian MIPS on
+  NetBSD with nightly Rust and `rust-src`.
+- Recognize `wasm32-wasip3` in `targets` and `doctor` and link commands as
+  WebAssembly components (native dependencies need a compiler with WASIp3
+  cooperative threading support, such as Clang 23). Support explicit
+  `--target wasm32-unknown-unknown` and `--target wasm32v1-none` for
+  freestanding Rust builds without WASI or native wrappers, and build Rust
+  enclave ELF files for `x86_64-fortanix-unknown-sgx` with rustup alone.
+- Audit Android ELF executables and shared libraries in `cargo portable audit`
+  and `cargo portable build --audit`, checking architecture, interpreter paths,
+  strong system imports against `minSdk` (`libc`, `libm`, `libdl`, `liblog`),
+  and Bionic loader requirements (PIE, text relocations, hash and relocation
+  formats, and 16 KiB page alignment warnings).
+- Compare ELF, Mach-O, and PE runtime requirements between releases with
+  `cargo portable audit --diff <previous-binary> <current-binary>` and `--json`,
+  tracking image kinds, deployment minimums, runtime symbol versions, Android
+  API and loader requirements, ELF loader changes, and Mach-O symbol coverage
+  separately from import changes.
+- Reject incompatible libc dependencies in ELF shared libraries and detect
+  MinGW UCRT/MSVCRT runtime mismatches in PE audits. Reject duplicate `--target`
+  and `--sysroot` options and accept `--` before paths in `cargo portable audit`.
+- Build source-built musl targets directly with Clang without host `make` or
+  binutils, link C++ against `libgcc_s`, accept a checksum-verified local
+  `musl-1.2.5.tar.gz` via `CARGO_PORTABLE_MUSL_SOURCE`, and include source,
+  `musl-runtime`, and `rust-std` entries in `cargo portable cache`.
+- Support Rust-only targets in `doctor` and `prepare`, and explain their
+  native-toolchain restrictions in `env`, `sysroot`, `cc`, and `c++`. For Apple
+  `staticlib` builds, reject unsupported binary, `cdylib`, and `dylib` outputs
+  before compiling and scope artifact checks to Cargo's target output
+  directories so host dependencies and unrelated ancestor directory names are
+  ignored.
+- Preserve targetless Cargo JSON output, multi-target coverage instrumentation
+  and source-built sysroot paths containing spaces, and shell-encoded Rust flags
+  in `env` (including Windows PowerShell 5.1). Align `doctor` with Cargo offline
+  settings, reject conflicting deployment pins across all targets, accept
+  repeated `--offline` flags, and report unsupported targets such as
+  `thumbv8m.main-none-eabi` without mistaking dots in architecture names for
+  version suffixes.
+- Keep `-fuse-ld=` and `--ld-path=` out of the compile step so one-step C and
+  C++ links work with `-Werror`, keep `-isysroot` out of linker arguments,
+  handle mixed-case wrapper and linker names and long Android and WASI links on
+  Windows, and make concurrent wrapper setup safe across threads and processes.
 
 ## 0.9.1
 
