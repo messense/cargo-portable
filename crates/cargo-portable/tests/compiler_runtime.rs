@@ -262,6 +262,23 @@ int main(void) {
 }
 
 #[test]
+fn darwin_complex_division() {
+    check_c(
+        "complex-division",
+        &["aarch64-apple-darwin"],
+        r#"
+int main(void) {
+    volatile _Complex double a = 9 + 7i, b = 1 + 1i;
+    volatile _Complex float c = 9 + 7i, d = 1 + 1i;
+    if (a / b != 8 - 1i) return 1;
+    return c / d != 8 - 1i;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
 fn long_double_complex_and_integer_powers() {
     check_c(
         "complex-powi",

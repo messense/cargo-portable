@@ -1,4 +1,4 @@
-aarch64-apple-darwin os_version_check
+aarch64-apple-darwin divdc3 divsc3 os_version_check
 aarch64-linux-android atomic clear_cache divtc3 multc3
 aarch64-pc-windows-gnullvm clear_cache
 aarch64-unknown-freebsd divtc3 multc3
