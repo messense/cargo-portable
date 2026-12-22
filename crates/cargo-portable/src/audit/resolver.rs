@@ -8,20 +8,8 @@ use super::Audit;
 use anyhow::{Context, Result, ensure};
 use cross_sysroot::Target;
 use lddtree::{DependencyAnalyzer, RejectedCandidate, RejectionReason};
-use serde_json::{Value, json};
 
-pub fn print_report(path: &str, audit: &Audit, target: Option<&Target>) {
-    print!("{path}:\n{audit}");
-    for warning in target.map(|t| audit.warnings(t)).unwrap_or_default() {
-        println!("  warning:      {warning}");
-    }
-}
-
-pub fn json_report(audit: &Audit, target: Option<&Target>) -> Value {
-    let mut report = audit.json();
-    report["warnings"] = json!(target.map(|t| audit.warnings(t)).unwrap_or_default());
-    report
-}
+pub use super::report::{json_report, print_report};
 
 pub fn absolute_paths(audit: &Audit) -> Vec<String> {
     let mut errors = Vec::new();
@@ -97,18 +85,6 @@ impl Dependency {
                 .push(format!("{path}: rejected ELF candidate: {reason:?}")),
         }
         Ok(())
-    }
-
-    pub fn json(&self, target: Option<&Target>) -> Value {
-        let mut report = self
-            .audit
-            .as_ref()
-            .map_or_else(|| json!({}), |audit| json_report(audit, target));
-        report["chain"] = json!(self.chain);
-        report["path"] = json!(self.path);
-        report["ok"] = json!(self.errors.is_empty());
-        report["errors"] = json!(self.errors);
-        report
     }
 }
 

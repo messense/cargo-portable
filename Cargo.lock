@@ -147,6 +147,7 @@ dependencies = [
  "rustix",
  "self-replace",
  "semver",
+ "serde",
  "serde_json",
  "sha2",
  "tar",

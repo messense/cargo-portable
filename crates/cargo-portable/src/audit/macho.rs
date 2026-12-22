@@ -48,7 +48,34 @@ struct Requirement {
     weak: bool,
 }
 
+#[derive(serde::Serialize)]
+struct SliceReport<'a> {
+    arch: &'static str,
+    min_macos: Option<String>,
+    dylibs: &'a [String],
+    rpaths: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    import_audit: Option<ImportReport>,
+}
+
+#[derive(serde::Serialize)]
+struct ImportReport {
+    target: Option<String>,
+    examined: Option<usize>,
+    findings: Vec<Value>,
+}
+
 impl Slice {
+    fn report(&self, import_audit: Option<ImportReport>) -> SliceReport<'_> {
+        SliceReport {
+            arch: self.arch,
+            min_macos: self.min_macos.map(|v| v.to_string()),
+            dylibs: &self.dylibs,
+            rpaths: &self.rpaths,
+            import_audit,
+        }
+    }
+
     fn baseline(&self, target: Option<&Target>) -> Option<MacosVersion> {
         let min = self.min_macos?;
         if let Some(t) = target {
@@ -119,16 +146,7 @@ impl Audit {
     }
 
     pub fn json(&self) -> Value {
-        let slices: Vec<_> = self
-            .slices
-            .iter()
-            .map(|s| {
-                json!({
-                    "arch": s.arch, "min_macos": s.min_macos.map(|v| v.to_string()),
-                    "dylibs": s.dylibs, "rpaths": s.rpaths,
-                })
-            })
-            .collect();
+        let slices: Vec<_> = self.slices.iter().map(|s| s.report(None)).collect();
         json!({"format": "macho", "slices": slices})
     }
 }
@@ -217,8 +235,8 @@ impl DeploymentAudit {
     }
 
     pub fn json_for_target(&self, target: Option<&Target>) -> Value {
-        let mut report = self.headers.json();
-        for (index, (s, info)) in self.headers.slices.iter().zip(&self.imports).enumerate() {
+        let mut slices = Vec::with_capacity(self.headers.slices.len());
+        for (s, info) in self.headers.slices.iter().zip(&self.imports) {
             let baseline = s.baseline(target);
             let findings: Vec<_> = info
                 .imports
@@ -229,11 +247,13 @@ impl DeploymentAudit {
                         "since": i.since.to_string(), "weak": i.weak})
                 })
                 .collect();
-            report["slices"][index]["import_audit"] = json!({"target": baseline.map(|v| v.to_string()),
-                        "examined": info.examined, "findings": findings});
+            slices.push(s.report(Some(ImportReport {
+                target: baseline.map(|v| v.to_string()),
+                examined: info.examined,
+                findings,
+            })));
         }
-        report["warnings"] = json!(self.warnings(target));
-        report
+        json!({"format":"macho", "slices":slices, "warnings":self.warnings(target)})
     }
 }
 

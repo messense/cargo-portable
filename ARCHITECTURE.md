@@ -16,7 +16,10 @@ The workspace has two crates:
   and multi-call wrapper executable (`cc`, `c++`, `ar`, `ranlib`, `nm`, `wasm-ld`),
   plus universal2 Mach-O merging via `fat-macho` and `cargo portable audit`,
   which reads ELF symbol version requirements with `goblin`. The audit CLI
-  parses each input once. `audit --diff` passes two same-format reports to
+  parses each input once. `commands::audit` renders both root and recursive
+  ELF results. `audit::resolver` resolves the graph and re-exports the legacy
+  reporting functions from `audit::report` for library callers.
+  `audit --diff` passes two same-format reports to
   `audit::diff` instead of applying target or recursive checks. ELF reuses the
   parser's `requires_interpreter` flag to distinguish a missing loader from
   static linking. Target checks also reject foreign libc sonames, glibc

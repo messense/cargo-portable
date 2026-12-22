@@ -8,6 +8,7 @@ mod elf;
 pub mod ios;
 pub mod macho;
 pub mod pe;
+mod report;
 pub mod resolver;
 
 pub use elf::*;

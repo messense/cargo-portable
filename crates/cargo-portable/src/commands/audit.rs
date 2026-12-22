@@ -5,6 +5,7 @@ use crate::cli::AuditTarget;
 use anyhow::{Context, Result, bail};
 use cargo_portable::audit::resolver;
 use cargo_portable::{Libc, Target, apple, audit, ios, macho, pe};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     fmt,
@@ -17,6 +18,24 @@ enum Binary {
     Elf(audit::Audit),
     MachO(macho::DeploymentAudit),
     Pe(pe::Audit),
+}
+
+#[derive(Serialize)]
+struct FileReport {
+    file: String,
+    ok: bool,
+    errors: Vec<String>,
+    #[serde(flatten)]
+    details: Option<Details>,
+}
+
+#[derive(Serialize)]
+struct Details {
+    target: Option<String>,
+    #[serde(flatten)]
+    binary: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dependencies: Option<Vec<Value>>,
 }
 
 #[derive(Default)]
@@ -218,19 +237,28 @@ pub fn run(
         let audit = match Binary::read(file, apple_target.as_ref()) {
             Ok(audit) => audit,
             Err(e) if json => {
-                reports.push(json!({"file": path, "ok": false, "errors": [format!("{e:#}")]}));
+                reports.push(FileReport {
+                    file: path,
+                    ok: false,
+                    errors: vec![format!("{e:#}")],
+                    details: None,
+                });
                 continue;
             }
             Err(e) => return Err(e),
         };
         let mut d = audit.check(target.as_ref(), apple_target.as_ref(), deny_absolute_rpath);
-        let mut report = json.then(|| audit.json(target.as_ref(), &d));
+        let mut details = json.then(|| Details {
+            target: target
+                .as_ref()
+                .map(ToString::to_string)
+                .or_else(|| apple_target.as_ref().map(ToString::to_string)),
+            binary: audit.json(target.as_ref(), &d),
+            dependencies: None,
+        });
         if !json {
-            print!("{path}:\n{audit}");
-            if matches!(audit, Binary::Elf(_)) {
-                for warning in &d.warnings {
-                    println!("  warning:      {warning}");
-                }
+            if let Binary::Elf(elf) = &audit {
+                print_elf(&path, elf, &d.warnings);
                 if resolver.is_none()
                     && let Some(error) = d.incompatible.take()
                 {
@@ -242,6 +270,7 @@ pub fn run(
                     print_glibc_check(t, &d.exceeding);
                 }
             } else {
+                print!("{path}:\n{audit}");
                 d.print_warnings(&path);
                 if d.is_ok() {
                     if let Some(t) = &target {
@@ -268,7 +297,7 @@ pub fn run(
             {
                 errors.push(format!("ELF interpreter {interpreter}: {e:#}"));
             }
-            let mut dependencies = Vec::new();
+            let mut dependencies = details.as_mut().map(|d| d.dependencies.insert(Vec::new()));
             let resolved = match resolver.walk(file, audit, deny_absolute_rpath) {
                 Ok(deps) => deps,
                 Err(e) => {
@@ -279,42 +308,31 @@ pub fn run(
             for dep in resolved {
                 let chain = dep.chain.join(" -> ");
                 let diagnostics = dep.errors.iter().map(|e| format!("{chain}: {e}"));
-                if json {
+                if let Some(dependencies) = &mut dependencies {
                     errors.extend(diagnostics);
                     dependencies.push(dep.json(target.as_ref()));
                 } else {
                     failed.extend(diagnostics);
-                    if let (Some(child), Some(path)) = (dep.audit, dep.path) {
-                        resolver::print_report(
-                            &format!("{chain} ({path})"),
-                            &child,
-                            target.as_ref(),
-                        );
+                    if let (Some(child), Some(path), Some(t)) = (dep.audit, dep.path, &target) {
+                        print_elf(&format!("{chain} ({path})"), &child, &child.warnings(t));
                     }
                 }
             }
-            if let Some(report) = &mut report {
-                report["dependencies"] = dependencies.into();
-            }
         }
-        if let Some(mut report) = report {
-            report["file"] = json!(path);
-            report["target"] = json!(
-                target
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .or_else(|| apple_target.as_ref().map(ToString::to_string))
-            );
-            report["ok"] = json!(errors.is_empty());
-            report["errors"] = json!(errors);
-            reports.push(report);
+        if json {
+            reports.push(FileReport {
+                file: path,
+                ok: errors.is_empty(),
+                errors,
+                details,
+            });
         } else if !errors.is_empty() {
             failed.push(format!("{path} {}", errors.join("; ")));
         }
     }
     if json {
-        let success = reports.iter().all(|report| report["ok"] == true);
-        println!("{}", serde_json::Value::Array(reports));
+        let success = reports.iter().all(|report| report.ok);
+        println!("{}", serde_json::to_value(reports)?);
         if !success {
             return Ok(ExitCode::FAILURE);
         }
@@ -323,6 +341,13 @@ pub fn run(
         bail!("{}", failed.join("\n"));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn print_elf(path: &str, audit: &audit::Audit, warnings: &[String]) {
+    print!("{path}:\n{audit}");
+    for warning in warnings {
+        println!("  warning:      {warning}");
+    }
 }
 
 fn print_glibc_check(target: &Target, exceeding: &[&cargo_portable::audit::GlibcRequirement]) {

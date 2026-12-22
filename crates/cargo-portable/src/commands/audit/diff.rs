@@ -57,31 +57,23 @@ pub fn run(previous: &Path, current: &Path, json: bool) -> Result<ExitCode> {
     let result = compare(previous, current);
     let (previous, current) = (previous.display(), current.display());
     if json {
-        let mut report = json!({"previous":previous.to_string(), "current":current.to_string(), "ok":result.is_ok(), "errors":[]});
-        let status = match result {
-            Ok((format, changes)) => {
-                report["format"] = json!(format);
-                report["has_regressions"] = json!(changes.iter().any(|c| c.regression));
-                report["changes"] = Value::Array(
-                    changes
-                        .iter()
-                        .map(|c| {
-                            json!({
-                                "field": c.field, "arch": c.arch, "from": c.from, "to": c.to,
-                                "regression": c.regression
-                            })
-                        })
-                        .collect(),
-                );
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                report["errors"] = json!([format!("{error:#}")]);
-                ExitCode::FAILURE
-            }
+        let (previous, current) = (previous.to_string(), current.to_string());
+        let report = match &result {
+            Ok((format, changes)) => json!({
+                "previous":previous, "current":current, "ok":true, "errors":[],
+                "format":format, "has_regressions":changes.iter().any(|c| c.regression),
+                "changes":changes,
+            }),
+            Err(error) => json!({
+                "previous":previous, "current":current, "ok":false, "errors":[format!("{error:#}")],
+            }),
         };
         println!("{report}");
-        return Ok(status);
+        return Ok(if result.is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
     }
 
     let (format, changes) = result?;

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 pub use super::macho::diff::macho;
 use super::{elf, pe};
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct Change {
     pub field: &'static str,
     pub arch: Option<&'static str>,
