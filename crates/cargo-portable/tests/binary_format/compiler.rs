@@ -135,7 +135,8 @@ fn standalone_compile_validates_abi_before_discovery() {
             "glibc 2.16 is older than 2.17",
         ),
         ("x86_64-unknown-netbsd.9", "older than every release"),
-        ("x86_64-unknown-freebsd.6", "predates FBSD_1.0"),
+        ("x86_64-unknown-freebsd.6", "requires FreeBSD 14"),
+        ("x86_64-unknown-freebsd.13", "requires FreeBSD 14"),
         ("x86_64-unknown-openbsd.7.7", "older than every release"),
         ("riscv64gc-unknown-netbsd.10.1", "requires release 11.0"),
     ] {
