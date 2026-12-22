@@ -106,18 +106,30 @@ fn linker_in_rustflags_passes_source_std_sysroot_once() {
     );
 }
 
+// Don't let ambient coverage flags trigger profiler builds against fake roots.
+fn source_config() -> CargoConfig {
+    CargoConfig::for_test(
+        r#"
+        build.rustflags = ""
+        build.rustdocflags = "--cfg marker"
+        target.aarch64-unknown-linux-gnu.rustflags = ""
+        target.aarch64-unknown-linux-gnu.rustdocflags = ""
+        target.x86_64-unknown-linux-gnu.rustflags = ""
+    "#,
+    )
+}
+
 #[test]
 fn multi_target_source_preserves_build_rustdocflags() {
     if cargo_config::global_flags("RUSTDOCFLAGS").is_some()
         || cargo_config::global_flags("RUSTFLAGS").is_some()
-        || std::env::var_os("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTDOCFLAGS").is_some()
     {
         return;
     }
     let tc = Toolchain::detect_read_only().unwrap();
     let targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
         .map(|triple| Target::parse(triple).unwrap());
-    let config = CargoConfig::for_test(r#"build.rustdocflags="--cfg marker""#);
+    let config = source_config();
     let prefix = target_prefix(&targets[0].triple);
     let mut env = vec![
         (
@@ -136,10 +148,7 @@ fn multi_target_source_preserves_build_rustdocflags() {
 
 #[test]
 fn multi_target_source_replaces_setup_flags() {
-    if cargo_config::global_flags("RUSTFLAGS").is_some()
-        || std::env::var_os("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS").is_some()
-        || std::env::var_os("CARGO_BUILD_RUSTFLAGS").is_some()
-    {
+    if cargo_config::global_flags("RUSTFLAGS").is_some() {
         return;
     }
     let tc = Toolchain::detect_read_only().unwrap();
@@ -151,15 +160,7 @@ fn multi_target_source_replaces_setup_flags() {
         (key.clone(), "--sysroot=/source".into()),
         (format!("{prefix}_LINKER"), "/wrap/cc".into()),
     ];
-    linker_in_rustflags(
-        &tc,
-        &targets,
-        &CargoConfig::default(),
-        "build",
-        &[],
-        &mut env,
-    )
-    .unwrap();
+    linker_in_rustflags(&tc, &targets, &source_config(), "build", &[], &mut env).unwrap();
     assert_eq!(env, [(key, "-Clinker=/wrap/cc --sysroot=/source".into())]);
 }
 
