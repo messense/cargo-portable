@@ -290,74 +290,64 @@ fn drive_link(
     if !args.iter().any(|a| a == "-nostdlib") {
         prepare_runtime(&settings, clang)?;
     }
-    let tmp = std::env::temp_dir().join(format!(
-        "cargo-portable-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&tmp)?;
-    let result = (|| {
-        let mut objects = args.clone();
-        for (n, &(i, _)) in srcs.iter().enumerate() {
-            objects[i] = tmp.join(format!("{n}.o")).display().to_string();
-        }
-        // Preserve linker order regardless of which translation unit finishes first.
-        let queue = std::sync::Mutex::new(srcs.iter());
-        let failure = std::sync::OnceLock::new();
-        let worker = || {
-            while failure.get().is_none() {
-                let Some(&(i, language)) = queue.lock().unwrap().next() else {
-                    break;
-                };
-                let assembly = raw_assembly(settings.target, &args[i], language);
-                let result =
-                    compile_command(&settings, clang, cxx, assembly).and_then(|mut cmd| {
-                        cmd.args(msvc_runtime(settings.target, &args));
-                        cmd.args(&compile);
-                        deps.add_defaults(&mut cmd, &args[i]);
-                        if let Some(lang) = language {
-                            cmd.args(["-x", lang]);
-                        }
-                        cmd.args(["-c", &args[i], "-o", &objects[i]]);
-                        exec_compile(cmd, &settings, false)
-                    });
-                if !matches!(result, Ok(code) if code == ExitCode::SUCCESS) {
-                    let _ = failure.set(result);
+    let tmp = tempfile::tempdir()?;
+    let mut objects = args.clone();
+    for (n, &(i, _)) in srcs.iter().enumerate() {
+        objects[i] = tmp
+            .path()
+            .join(format!("{n}.o"))
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("temporary object path must be UTF-8"))?;
+    }
+    // Preserve linker order regardless of which translation unit finishes first.
+    let queue = std::sync::Mutex::new(srcs.iter());
+    let failure = std::sync::OnceLock::new();
+    let worker = || {
+        while failure.get().is_none() {
+            let Some(&(i, language)) = queue.lock().unwrap().next() else {
+                break;
+            };
+            let assembly = raw_assembly(settings.target, &args[i], language);
+            let result = compile_command(&settings, clang, cxx, assembly).and_then(|mut cmd| {
+                cmd.args(msvc_runtime(settings.target, &args));
+                cmd.args(&compile);
+                deps.add_defaults(&mut cmd, &args[i]);
+                if let Some(lang) = language {
+                    cmd.args(["-x", lang]);
                 }
-            }
-        };
-        // A parent jobserver already schedules its own compiler invocations.
-        // Multiple inputs may write the same depfile. Match Clang's input order.
-        if srcs.len() == 1
-            || deps.enabled
-            || std::env::var_os("CARGO_MAKEFLAGS").is_some()
-            || std::env::var_os("MAKEFLAGS").is_some()
-            || args.iter().any(|a| {
-                a == "-"
-                    || a.starts_with("-MF")
-                    || a.starts_with("-MJ")
-                    || a.starts_with("-save-temps")
-            })
-        {
-            worker();
-        } else {
-            let jobs = std::thread::available_parallelism().map_or(1, usize::from);
-            std::thread::scope(|scope| {
-                for _ in 1..jobs.min(srcs.len()) {
-                    scope.spawn(worker);
-                }
-                worker();
+                cmd.args(["-c", &args[i], "-o", &objects[i]]);
+                exec_compile(cmd, &settings, false)
             });
+            if !matches!(result, Ok(code) if code == ExitCode::SUCCESS) {
+                let _ = failure.set(result);
+            }
         }
-        if let Some(result) = failure.into_inner() {
-            return result;
-        }
-        link(config, &link_args(objects), cxx, compiler)
-    })();
-    let _ = std::fs::remove_dir_all(&tmp);
-    result
+    };
+    // A parent jobserver already schedules its own compiler invocations.
+    // Multiple inputs may write the same depfile. Match Clang's input order.
+    if srcs.len() == 1
+        || deps.enabled
+        || std::env::var_os("CARGO_MAKEFLAGS").is_some()
+        || std::env::var_os("MAKEFLAGS").is_some()
+        || args.iter().any(|a| {
+            a == "-" || a.starts_with("-MF") || a.starts_with("-MJ") || a.starts_with("-save-temps")
+        })
+    {
+        worker();
+    } else {
+        let jobs = std::thread::available_parallelism().map_or(1, usize::from);
+        std::thread::scope(|scope| {
+            for _ in 1..jobs.min(srcs.len()) {
+                scope.spawn(worker);
+            }
+            worker();
+        });
+    }
+    if let Some(result) = failure.into_inner() {
+        return result;
+    }
+    link(config, &link_args(objects), cxx, compiler)
 }
 
 /// A clang command for the target. With a macOS SDK from `SDKROOT`, the
@@ -562,19 +552,13 @@ fn link<'a>(
     {
         cmd.arg("--rsp-quoting=posix");
     }
-    let rsp = std::env::temp_dir().join(format!(
-        "cargo-portable-{}-{}.rsp",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    ));
-    std::fs::write(&rsp, link::response_file(rest, windows_quoting))
-        .with_context(|| format!("failed to write {}", rsp.display()))?;
-    cmd.arg(format!("@{}", rsp.display()));
-    let code = run(cmd);
-    let _ = std::fs::remove_file(&rsp);
-    code
+    let mut rsp = tempfile::Builder::new().suffix(".rsp").tempfile()?;
+    rsp.write_all(link::response_file(rest, windows_quoting).as_bytes())
+        .with_context(|| format!("failed to write {}", rsp.path().display()))?;
+    let mut arg = OsString::from("@");
+    arg.push(rsp.path());
+    cmd.arg(arg);
+    run(cmd)
 }
 
 // Let ld64 choose the output (including its install name and signature).
@@ -729,6 +713,8 @@ mod tests {
     fn onestep_separates_two_token_compile_and_link_flags() {
         let args = s(&[
             "main.c",
+            "-B",
+            "tools.c",
             "-I",
             "inc",
             "-D",
@@ -754,12 +740,23 @@ mod tests {
         assert_eq!(sources, [(0, None)]);
         assert_eq!(
             compile,
-            s(&["-I", "inc", "-D", "FOO=1", "-F", "/Frameworks", "-O2"])
+            s(&[
+                "-B",
+                "tools.c",
+                "-I",
+                "inc",
+                "-D",
+                "FOO=1",
+                "-F",
+                "/Frameworks",
+                "-O2"
+            ])
         );
 
         let mut linked = args.clone();
         linked[0] = "0.o".into();
         let link = link_args(linked);
+        assert!(!link.contains(&"-B".into()) && !link.contains(&"tools.c".into()));
         assert!(!link.contains(&"-I".into()) && !link.contains(&"inc".into()));
         assert!(!link.contains(&"-D".into()) && !link.contains(&"FOO=1".into()));
         assert!(link.contains(&"-L".into()) && link.contains(&"/lib/dir".into()));

@@ -127,48 +127,60 @@ impl Config {
             .flat_map(|p| [p.join("lib"), p.join("lib64")])
     }
 
-    pub(crate) fn serialize(&self) -> String {
-        let mut s = format!(
-            "target={}\nrust_sysroot={}\nrust_lld={}\n",
-            self.target,
-            self.rust_sysroot.display(),
-            self.rust_lld.display()
-        );
+    pub(crate) fn serialize(&self) -> Result<String> {
+        fn field(out: &mut String, key: &str, value: impl AsRef<std::ffi::OsStr>) -> Result<()> {
+            let value = value
+                .as_ref()
+                .to_str()
+                .with_context(|| format!("wrapper config: {key} must be UTF-8"))?;
+            anyhow::ensure!(
+                !value.contains(['\r', '\n']),
+                "wrapper config: {key} contains a line break"
+            );
+            out.push_str(key);
+            out.push('=');
+            out.push_str(value);
+            out.push('\n');
+            Ok(())
+        }
+
+        let mut s = String::new();
+        field(&mut s, "target", self.target.to_string())?;
+        field(&mut s, "rust_sysroot", &self.rust_sysroot)?;
+        field(&mut s, "rust_lld", &self.rust_lld)?;
         if self.portable_android {
             s.push_str("android_backend=portable\n");
         }
         if let Some(sr) = &self.sysroot {
-            s.push_str(&format!("sysroot={}\n", sr.display()));
+            field(&mut s, "sysroot", sr)?;
         }
         if let Some(prefix) = &self.native_prefix {
-            s.push_str(&format!("native_prefix={}\n", prefix.display()));
+            field(&mut s, "native_prefix", prefix)?;
         }
         if let Some(lib) = &self.libstdcxx {
-            s.push_str(&format!("libstdcxx={}\n", lib.archive.display()));
+            field(&mut s, "libstdcxx", &lib.archive)?;
             for dir in &lib.includes {
-                s.push_str(&format!("libstdcxx_include={}\n", dir.display()));
+                field(&mut s, "libstdcxx_include", dir)?;
             }
         }
         if let Some(sdk) = &self.sdkroot {
-            s.push_str(&format!("sdkroot={}\n", sdk.display()));
+            field(&mut s, "sdkroot", sdk)?;
         }
         if let Some((exe, zig_builtins, version)) = &self.clang {
-            s.push_str(&format!(
-                "clang={}\nclang_version={version}\n",
-                exe.display()
-            ));
+            field(&mut s, "clang", exe)?;
+            field(&mut s, "clang_version", version)?;
             if let Some(d) = zig_builtins {
-                s.push_str(&format!("clang_zig_builtins={}\n", d.display()));
+                field(&mut s, "clang_zig_builtins", d)?;
             }
         }
         #[cfg(feature = "embedded-clang")]
         if let Some(bundle) = &self.embedded {
-            s.push_str(&format!("clang_cache={}\n", bundle.root.display()));
+            field(&mut s, "clang_cache", &bundle.root)?;
             if let Some(path) = &bundle.llvm {
-                s.push_str(&format!("clang_llvm={}\n", path.display()));
+                field(&mut s, "clang_llvm", path)?;
             }
         }
-        s
+        Ok(s)
     }
 
     pub fn read(dir: &Path) -> Result<Self> {
@@ -266,17 +278,25 @@ pub fn create(dir: &Path, config: &Config) -> Result<()> {
 
 /// Create (or refresh) the wrapper directory for one target, linking to `exe`.
 pub fn create_for_exe(dir: &Path, config: &Config, exe: &Path) -> Result<()> {
+    create_serialized(dir, &config.target, exe, &config.serialize()?)
+}
+
+pub(crate) fn create_serialized(
+    dir: &Path,
+    target: &Target,
+    exe: &Path,
+    config: &str,
+) -> Result<()> {
     fs::create_dir_all(dir)?;
     for tool in Tool::ALL {
         let link = dir.join(tool.exe_name());
         link_exe(exe, &link).with_context(|| format!("failed to create {}", link.display()))?;
     }
     // Explicit selection only: don't put an unprefixed libtool on PATH.
-    #[cfg(target_os = "linux")]
-    if config.target.libc == cross_sysroot::Libc::Darwin {
+    if cfg!(target_os = "linux") && target.libc == cross_sysroot::Libc::Darwin {
         link_exe(exe, &dir.join("libtool"))?;
     }
-    write_if_changed(&dir.join("config"), config.serialize().as_bytes())
+    write_if_changed(&dir.join("config"), config.as_bytes())
 }
 
 /// Autoconf's --host lookup ignores Cargo's target-scoped CC and AR.
@@ -386,6 +406,31 @@ fn wrapper_matches(exe: &Path, link: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapper_paths_must_round_trip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config");
+        let original =
+            "target=x86_64-unknown-linux-gnu.2.17\nrust_sysroot=rust dir\nrust_lld=bin/lld\n";
+        fs::write(&path, original)?;
+        let mut config = Config::read(dir.path())?;
+        assert_eq!(config.serialize()?, original);
+        for invalid in ["sdk\nclang=other", "sdk\rroot"] {
+            config.sdkroot = Some(invalid.into());
+            assert!(create(dir.path(), &config).is_err());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            config.rust_lld = std::ffi::OsStr::from_bytes(b"lld\xff").into();
+            config.sdkroot = None;
+            assert!(create(dir.path(), &config).is_err());
+        }
+        assert_eq!(fs::read_to_string(path)?, original);
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
 
     #[test]
     fn concurrent_wrapper_creation() {

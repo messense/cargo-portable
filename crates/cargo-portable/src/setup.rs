@@ -225,11 +225,12 @@ impl Setup {
             };
             // Cargo and cc-rs track the linker and compiler paths, not the
             // adjacent config. Keep previously exported wrappers usable too.
+            let serialized = config.serialize()?;
             let key = cross_sysroot::cache::hash(
-                format!("{driver}\n{strip:?}\n{mt:?}\n{}", config.serialize()).as_bytes(),
+                format!("{driver}\n{strip:?}\n{mt:?}\n{serialized}").as_bytes(),
             );
             let dir = wrapper_root.join(t.spec()).join(key);
-            wrapper::create_for_exe(&dir, &config, exe)?;
+            wrapper::create_serialized(&dir, t, exe, &serialized)?;
             if cross {
                 let bin = dir.join("bin");
                 wrapper::create_cross_tools(&bin, t, exe)?;

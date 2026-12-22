@@ -23,6 +23,7 @@ object = { workspace = true, features = ["read_core", "archive", "elf", "macho",
 dirs.workspace = true
 sha2.workspace = true
 tar.workspace = true
+tempfile.workspace = true
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 lzma-rust2.workspace = true
 msi = "0.10"

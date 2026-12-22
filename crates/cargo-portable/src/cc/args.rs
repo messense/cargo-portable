@@ -42,6 +42,7 @@ fn takes_compile_value(a: &str) -> bool {
     matches!(
         a,
         "-x" | "-I"
+            | "-B"
             | "-Xclang"
             | "-D"
             | "-U"

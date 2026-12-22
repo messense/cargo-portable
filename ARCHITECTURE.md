@@ -47,6 +47,8 @@ For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<tar
 The key hashes the wrapper config (including Clang's path and version) and
 the driver's version, path, size and modification time. This makes `cc-rs`
 rebuild native objects even when both compilers use the same libc++ pack.
+Setup validates the line-based UTF-8 config before creating any links. It
+hashes and writes the same bytes, rejecting values containing CR or LF.
 Each directory contains:
 
 - Links to the `cargo-portable`
@@ -166,7 +168,8 @@ directory for each triple and must have the same effective Rust flags.
   case-insensitive JSON VFS overlay (`-ivfsoverlay`) over `any-windows-any`
   headers.
 - **Link-only invocations** translate gcc-style link lines into `rust-lld`
-  arguments (`-flavor gnu`, `darwin`, or `wasm`). Like `gcc`, `cc` adds
+  arguments (`-flavor gnu`, `darwin`, or `wasm`). Driver search prefixes
+  (`-Bdir` or `-B dir`) stay out of the linker inputs. Like `gcc`, `cc` adds
   startup objects and default libraries (`-lc`, and `-lc++` for `c++`)
   unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
   (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). ELF partial
@@ -571,8 +574,9 @@ headers). Every payload is checked against the manifest's SHA-256. Debug
 runtime libraries and C++/WinRT headers are skipped. Libraries are written
 lowercase, with hard links for the `Kernel32.lib` and `KERNEL32.lib`
 spellings objects name. The result uses `xwin splat`'s layout under
-`cache/msvc-sdk/<crt>_<sdk>-<arch>`, and `cache/msvc-sdk/current` names the
-versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
+`cache/msvc-sdk/<crt>_<sdk>-<arch>`. After preparing all requested architectures,
+the fetch command atomically replaces `cache/msvc-sdk/current` so builds read
+either the previous or the new version pair. `CARGO_PORTABLE_MSVC_SDK` overrides it.
 
 - `arm64ec-pc-windows-msvc` shares the `aarch64` SDK cache: Microsoft's
   ARM64 libraries contain both native and EC members. Clang still targets

@@ -27,7 +27,7 @@ self-update = ["dep:dirs", "dep:semver", "dep:ureq", "dep:tar", "dep:lzma-rust2"
 anyhow.workspace = true
 dirs = { workspace = true, optional = true }
 semver = { version = "1", optional = true }
-tempfile = "3"
+tempfile.workspace = true
 sha2.workspace = true
 ureq = { workspace = true, optional = true }
 cargo-config2 = "0.1.49"

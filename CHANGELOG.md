@@ -4,6 +4,9 @@
 
 - Fix C links on x86-64 illumos and Solaris for `long double _Complex`
   multiplication and division and `__builtin_powil`.
+- Fix `cc` and `c++` treating the directory in `-B dir` as a linker input.
+- Reject paths that cannot round-trip through the wrapper config. Use unique
+  temporary objects and response files, and switch cached MSVC SDKs atomically.
 
 ## 0.10.2
 

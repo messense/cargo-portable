@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -320,8 +320,16 @@ pub fn fetch(
             build(packages, &crt, &sdk, dir, out)
         })?);
     }
-    fs::write(cache::root()?.join("msvc-sdk/current"), &id)?;
+    set_current(&cache::root()?.join("msvc-sdk"), &id)?;
     Ok(roots)
+}
+
+fn set_current(dir: &Path, id: &str) -> Result<()> {
+    // Builds read the selection without taking the per-architecture cache locks.
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(id.as_bytes())?;
+    tmp.persist(dir.join("current"))?;
+    Ok(())
 }
 
 fn build(packages: &Packages, crt: &str, sdk: &str, arch: &str, out: &Path) -> Result<()> {
@@ -787,6 +795,20 @@ fn extract_cab(data: &[u8], files: &[(String, PathBuf)], out: &Path) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_sdk_preserves_in_progress_reads() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let current = dir.path().join("current");
+        set_current(dir.path(), "old_sdk")?;
+        let mut reader = fs::File::open(&current)?;
+        set_current(dir.path(), "new_sdk")?;
+        let mut previous = String::new();
+        reader.read_to_string(&mut previous)?;
+        assert_eq!(previous, "old_sdk");
+        assert_eq!(fs::read_to_string(current)?, "new_sdk");
+        Ok(())
+    }
 
     #[test]
     fn verifies_the_channel_digest_before_parsing_the_package_manifest() {
