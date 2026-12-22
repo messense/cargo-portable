@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.2
 
 - Optimize source-built Rust standard libraries for all application profiles.
   This also fixes C-only soft-float links that failed with undefined `fmal`
