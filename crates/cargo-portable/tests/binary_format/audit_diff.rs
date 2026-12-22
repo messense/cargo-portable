@@ -17,6 +17,17 @@ pub(super) fn diff(previous: &Path, current: &Path) -> Value {
     report
 }
 
+fn diff_text(previous: &Path, current: &Path) -> String {
+    let output = Command::new(cargo_portable_bin())
+        .args(["audit", "--diff"])
+        .arg(previous)
+        .arg(current)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
 #[test]
 fn elf_release_requirements() {
     let dir = TempDir::new("audit diff");
@@ -70,14 +81,7 @@ fn elf_release_requirements() {
     );
     assert_eq!(diff(&new, &old)["changes"][0]["regression"], false);
     assert_eq!(diff(&old, &old)["changes"], json!([]));
-    let text = Command::new(cargo_portable_bin())
-        .args(["audit", "--diff"])
-        .arg(old)
-        .arg(new)
-        .output()
-        .unwrap();
-    assert!(text.status.success());
-    let text = String::from_utf8(text.stdout).unwrap();
+    let text = diff_text(&old, &new);
     assert!(
         text.contains("regression: min glibc: 2.9 -> 2.17")
             && text.contains("info: needed: added \"new.so\""),
@@ -133,6 +137,7 @@ fn elf_runtime_floors_are_numeric_and_provider_specific() {
     let report = diff(&old, &new);
     let changes = report["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 3, "{report}");
+    let text = diff_text(&old, &new);
     for (change, (from, to)) in changes.iter().zip([
         ("CXXABI_1.3.9", "CXXABI_1.3.10"),
         ("GCC_9.0.0", "GCC_10.0.0"),
@@ -142,6 +147,12 @@ fn elf_runtime_floors_are_numeric_and_provider_specific() {
         assert_eq!(change["from"], json!({"library":"runtime.so", "name":from}));
         assert_eq!(change["to"], json!({"library":"runtime.so", "name":to}));
         assert_eq!(change["regression"], true);
+        assert!(
+            text.contains(&format!(
+                "regression: runtime: {from} -> {to} from runtime.so"
+            )),
+            "{text}"
+        );
     }
     assert_eq!(diff(&new, &old)["has_regressions"], false);
     build(
@@ -156,6 +167,15 @@ fn elf_runtime_floors_are_numeric_and_provider_specific() {
     let added: Vec<_> = changes.iter().filter(|c| c["regression"] == true).collect();
     assert_eq!(added.len(), 1, "{report}");
     assert_eq!(added[0]["to"]["name"], "CXXABI_TM_1");
+    let text = diff_text(&new, &named);
+    assert!(
+        text.contains("regression: runtime: added CXXABI_TM_1 from runtime.so"),
+        "{text}"
+    );
+    assert!(
+        text.contains("info: runtime: removed GLIBCXX_3.4.30 from other.so"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -251,7 +271,16 @@ fn android_api_and_loader_changes_are_directional() {
         ("new", 30, "", 4096, "relr"),
         ("loader", 30, "__attribute__((weak))", 4096, "relr"),
         ("import", 30, "", 4096, "none"),
+        ("unversioned", 30, "", 4096, "none"),
     ] {
+        if name == "unversioned" {
+            build(
+                "aarch64",
+                "libc.so",
+                "void memfd_create(void) {}",
+                &["-shared"],
+            );
+        }
         let src = format!(
             r#"
             asm(".pushsection .note.android.ident,\"a\",%note\n.balign 4\n.long 8,4,1\n.asciz \"Android\"\n.long {api}\n.popsection");
@@ -276,6 +305,15 @@ fn android_api_and_loader_changes_are_directional() {
     let old = dir.path().join("old");
     let new = dir.path().join("new");
     let report = diff(&old, &new);
+    let text = diff_text(&old, &new);
+    assert!(
+        text.contains("info: android import: removed weak memfd_create@LIBC_R (libc.so, API 30)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("regression: android import: added memfd_create@LIBC_R (libc.so, API 30)"),
+        "{text}"
+    );
     let regressions: Vec<_> = report["changes"]
         .as_array()
         .unwrap()
@@ -300,6 +338,13 @@ fn android_api_and_loader_changes_are_directional() {
     let import = dir.path().join("import");
     assert_eq!(diff(&loader, &import)["has_regressions"], false);
     assert_eq!(diff(&import, &loader)["has_regressions"], false);
+    let text = diff_text(&import, &dir.path().join("unversioned"));
+    assert!(
+        text.contains(
+            "info: android import: added memfd_create (unversioned, possibly libc.so, API 30)"
+        ),
+        "{text}"
+    );
 }
 
 #[test]

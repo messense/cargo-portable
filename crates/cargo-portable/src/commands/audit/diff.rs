@@ -21,6 +21,38 @@ fn compare(previous: &Path, current: &Path) -> Result<(&'static str, Vec<Change>
     }
 }
 
+fn describe(change: &Change) -> String {
+    let (from, to) = (&change.from, &change.to);
+    let value = if to.is_null() { from } else { to };
+    if change.field == "runtime"
+        && let Some(library) = value["library"].as_str()
+    {
+        match (from["name"].as_str(), to["name"].as_str()) {
+            (Some(old), Some(new)) => return format!("{old} -> {new} from {library}"),
+            (None, Some(new)) => return format!("added {new} from {library}"),
+            (Some(old), None) => return format!("removed {old} from {library}"),
+            _ => {}
+        }
+    }
+    let action = match (from, to) {
+        (Value::Null, _) => "added",
+        (_, Value::Null) => "removed",
+        (Value::String(old), Value::String(new)) => return format!("{old} -> {new}"),
+        _ => return format!("{from} -> {to}"),
+    };
+    if change.field == "android_import"
+        && let (Some(symbol), Some(library)) = (value["symbol"].as_str(), value["library"].as_str())
+    {
+        let weak = if value["weak"] == true { "weak " } else { "" };
+        let api = &value["api"];
+        return match value["version"].as_str() {
+            Some(version) => format!("{action} {weak}{symbol}@{version} ({library}, API {api})"),
+            None => format!("{action} {weak}{symbol} (unversioned, possibly {library}, API {api})"),
+        };
+    }
+    format!("{action} {value}")
+}
+
 pub fn run(previous: &Path, current: &Path, json: bool) -> Result<ExitCode> {
     let result = compare(previous, current);
     let (previous, current) = (previous.display(), current.display());
@@ -58,13 +90,7 @@ pub fn run(previous: &Path, current: &Path, json: bool) -> Result<ExitCode> {
         let label = if c.regression { "regression" } else { "info" };
         let arch = c.arch.map(|a| format!("{a}: ")).unwrap_or_default();
         let field = c.field.replace('_', " ");
-        print!("  {label}: {arch}{field}: ");
-        match (&c.from, &c.to) {
-            (Value::Null, to) => println!("added {to}"),
-            (from, Value::Null) => println!("removed {from}"),
-            (Value::String(from), Value::String(to)) => println!("{from} -> {to}"),
-            (from, to) => println!("{from} -> {to}"),
-        }
+        println!("  {label}: {arch}{field}: {}", describe(c));
     }
     if changes.is_empty() {
         println!("  No differences detected.");
