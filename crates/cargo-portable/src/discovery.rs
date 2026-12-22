@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use cargo_portable::{Libc, Target, UNIVERSAL2, env_vars, expand_targets};
 use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
+use serde::Serialize;
 use serde_json::json;
 
 use crate::cargo_config::CargoConfig;
@@ -16,31 +17,63 @@ use cargo_portable::apple;
 mod project;
 pub use project::Project;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Info,
+    Ok,
+    Optional,
+    Warning,
+    Blocker,
+}
+
+impl Level {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Ok => "ok",
+            Self::Optional => "optional",
+            Self::Warning => "warning",
+            Self::Blocker => "blocker",
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Check {
+    target: Option<String>,
+    level: &'static str,
+    check: &'static str,
+    message: String,
+}
+
 #[derive(Default)]
 struct Report {
     target: Option<String>,
-    checks: Option<Vec<serde_json::Value>>,
+    checks: Option<Vec<Check>>,
     blocked: bool,
 }
 
 impl Report {
-    fn add(&mut self, level: &str, check: &str, message: impl Into<String>) {
-        self.blocked |= level == "blocker";
+    fn add(&mut self, level: Level, check: &'static str, message: impl Into<String>) {
+        self.blocked |= level == Level::Blocker;
         let message = message.into();
         if let Some(checks) = &mut self.checks {
-            checks.push(
-                json!({"target": self.target, "level": level, "check": check, "message": message}),
-            );
-        } else if matches!(check, "rust-lld" | "target" | "baseline") && level == "info" {
+            checks.push(Check {
+                target: self.target.clone(),
+                level: level.label(),
+                check,
+                message,
+            });
+        } else if matches!(check, "rust-lld" | "target" | "baseline") && level == Level::Info {
             println!("{message}");
         } else {
-            println!("[{level}] {message}");
+            println!("[{}] {message}", level.label());
         }
     }
 
-    fn required(&mut self, check: &str, result: Result<()>) {
+    fn required(&mut self, check: &'static str, result: Result<()>) {
         if let Err(e) = result {
-            self.add("blocker", check, format!("{e:#}"));
+            self.add(Level::Blocker, check, format!("{e:#}"));
         }
     }
 
@@ -65,6 +98,20 @@ fn baseline(t: &Target) -> Option<String> {
         Libc::Solarish(cross_sysroot::Solarish::Solaris) => Some("Solaris 11.4".into()),
         _ => None,
     }
+}
+
+#[derive(Serialize)]
+struct Mapping {
+    baseline: Option<String>,
+    clang: Option<String>,
+    rust: String,
+}
+
+#[derive(Serialize)]
+struct TargetRow {
+    installed: Option<bool>,
+    mappings: Vec<Mapping>,
+    target: String,
 }
 
 pub fn list(json: bool) -> Result<ExitCode> {
@@ -94,46 +141,52 @@ pub fn list(json: bool) -> Result<ExitCode> {
             spec
         };
         let mappings: Vec<_> = if wasm::TARGETS.contains(&spec) || spec == FORTANIX_SGX {
-            vec![(spec.to_owned(), None, None)]
+            vec![Mapping {
+                rust: spec.to_owned(),
+                clang: None,
+                baseline: None,
+            }]
         } else if let Some(platform) = apple::Platform::find(spec) {
-            vec![(
-                spec.to_owned(),
-                Some(platform.clang_triple()),
-                Some(format!("{} {}", platform.name, platform.floor)),
-            )]
+            vec![Mapping {
+                rust: spec.to_owned(),
+                clang: Some(platform.clang_triple()),
+                baseline: Some(format!("{} {}", platform.name, platform.floor)),
+            }]
         } else {
             expand_targets(&[spec])?
                 .0
                 .into_iter()
-                .map(|t| {
-                    let base = baseline(&t);
-                    (t.triple.clone(), Some(t.clang_triple()), base)
+                .map(|t| Mapping {
+                    baseline: baseline(&t),
+                    clang: Some(t.clang_triple()),
+                    rust: t.triple,
                 })
                 .collect()
         };
         let installed = tc.as_ref().ok().map(|tc| {
             mappings
                 .iter()
-                .all(|(rust, _, _)| tc.check_target_installed(rust).is_ok())
+                .all(|m| tc.check_target_installed(&m.rust).is_ok())
         });
         if json {
-            let mappings: Vec<_> = mappings
-                .iter()
-                .map(|(rust, clang, base)| {
-                    json!({
-                        "rust": rust, "clang": clang, "baseline": base,
-                    })
-                })
-                .collect();
-            rows.push(json!({"target": spec, "installed": installed, "mappings": mappings}));
+            rows.push(TargetRow {
+                target: spec.to_owned(),
+                installed,
+                mappings,
+            });
         } else {
             let status = match installed {
                 Some(true) => "installed",
                 Some(false) => "not installed",
                 None => "unknown",
             };
-            for (rust, clang, base) in mappings {
-                let base = base.unwrap_or_else(|| "-".into());
+            for Mapping {
+                rust,
+                clang,
+                baseline,
+            } in mappings
+            {
+                let base = baseline.as_deref().unwrap_or("-");
                 let clang = clang.as_deref().unwrap_or("- (Rust only)");
                 print!("{spec:<36} {status:<13} {base:<14} {clang}");
                 if spec != rust {
@@ -185,7 +238,7 @@ fn check_mold(t: &Target, report: &mut Report) -> Result<()> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let version = stdout.split_whitespace().nth(1).unwrap_or("unknown");
     report.add(
-        "ok",
+        Level::Ok,
         "mold",
         format!("mold: {} ({version})", path.display()),
     );
@@ -195,7 +248,7 @@ fn check_mold(t: &Target, report: &mut Report) -> Result<()> {
     let release = parts.next().flatten().zip(parts.next().flatten());
     if t.arch() == "sparc64" && release.is_none_or(|v| v < (2, 41)) {
         report.add(
-            "warning",
+            Level::Warning,
             "mold",
             "SPARC64 C/C++ objects with R_SPARC_UA64 relocations may fail to link; use mold 2.41.0 or newer",
         );
@@ -221,7 +274,7 @@ fn check_bfd(t: &Target, emulation: &str, report: &mut Report) -> Result<()> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let line = stdout.lines().next().unwrap_or("GNU ld").trim();
     report.add(
-        "ok",
+        Level::Ok,
         "ld",
         format!("GNU ld ({emulation}): {} ({line})", path.display()),
     );
@@ -232,11 +285,11 @@ fn check_sdk(t: &Target, tc: Option<&toolchain::Toolchain>, report: &mut Report)
     match t.libc {
         Libc::Android(api) if cross_sysroot::android::portable()? => {
             let status = cross_sysroot::android::portable_status(t, api)?;
-            report.add("ok", "sdk", format!("Portable Android API {api}: {status}"));
+            report.add(Level::Ok, "sdk", format!("Portable Android API {api}: {status}"));
         }
         Libc::Android(_) => {
             let c = clang::find(t)?;
-            report.add("ok", "sdk", format!("Android NDK: {} ({})", c.exe.display(), c.version()?));
+            report.add(Level::Ok, "sdk", format!("Android NDK: {} ({})", c.exe.display(), c.version()?));
         }
         Libc::Msvc => {
             let root = msvc_sdk::locate(t)?;
@@ -248,7 +301,7 @@ fn check_sdk(t: &Target, tc: Option<&toolchain::Toolchain>, report: &mut Report)
                     t.arch()
                 );
             }
-            report.add("ok", "sdk", format!("MSVC SDK: {}", root.display()));
+            report.add(Level::Ok, "sdk", format!("MSVC SDK: {}", root.display()));
         }
         Libc::Darwin => match std::env::var_os(env_vars::SDKROOT).map(PathBuf::from) {
             Some(root) => {
@@ -257,20 +310,20 @@ fn check_sdk(t: &Target, tc: Option<&toolchain::Toolchain>, report: &mut Report)
                     "SDKROOT={} lacks usr/lib/libSystem.tbd; unset SDKROOT to use bundled stubs or point it to a macOS SDK",
                     root.display()
                 );
-                report.add("ok", "sdk", format!("macOS SDK: {}", root.display()));
+                report.add(Level::Ok, "sdk", format!("macOS SDK: {}", root.display()));
             }
-            None => report.add("optional", "sdk",
+            None => report.add(Level::Optional, "sdk",
                 "Using bundled macOS stubs. For a full SDK, set SDKROOT to the path from `cargo portable fetch-macos-sdk`."
             ),
         },
         Libc::Mingw => {
             let Some(tc) = tc else { return Ok(()) };
             if cross_sysroot::mingw::imports_available(tc, t)? {
-                report.add("ok", "sdk", "MinGW import libraries are cached or available locally.");
+                report.add(Level::Ok, "sdk", "MinGW import libraries are cached or available locally.");
             } else if t.triple == "i686-pc-windows-gnullvm" {
-                report.add("info", "sdk", "The first build may download LLVM-MinGW for its i686 UCRT libraries (84 MB).");
+                report.add(Level::Info, "sdk", "The first build may download LLVM-MinGW for its i686 UCRT libraries (84 MB).");
             } else {
-                report.add("info", "sdk", "The first build may download rust-mingw import libraries.");
+                report.add(Level::Info, "sdk", "The first build may download rust-mingw import libraries.");
             }
         }
         _ => {}
@@ -297,7 +350,7 @@ fn check_cache(report: &mut Report) -> Result<()> {
             "not created yet"
         };
         report.add(
-            "ok",
+            Level::Ok,
             "cache",
             format!("Cache: {} ({state})", root.display()),
         );
@@ -313,14 +366,14 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
     let libstdcxx = cargo_portable::Libstdcxx::from_env(t)?;
     if let Some(lib) = &libstdcxx {
         report.add(
-            "optional",
+            Level::Optional,
             "clang",
             format!("C++ runtime: {}", lib.archive.display()),
         );
     }
     let compiler = clang::find_read_only_with_probe(t, rust, |err| {
         report.add(
-            "warning",
+            Level::Warning,
             "clang",
             format!("embedded clang unavailable: {err:#}; falling back to a system compiler"),
         );
@@ -333,22 +386,22 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         ),
     };
     if matches!(t.libc, Libc::Android(_)) {
-        report.add("optional", "clang", format!("C: {description}"));
+        report.add(Level::Optional, "clang", format!("C: {description}"));
         return Ok(());
     }
-    report.add("optional", "clang", format!("C/C++: {description}"));
+    report.add(Level::Optional, "clang", format!("C/C++: {description}"));
     if t.triple == "wasm32-wasip3" {
         report.add(
-            "optional",
+            Level::Optional,
             "clang",
             "WASIp3 C/C++ objects need cooperative threading support (e.g. Clang 23)",
         );
     }
     if t.libc == Libc::Msvc {
-        report.add("optional", "clang", "C++ uses the MSVC SDK");
+        report.add(Level::Optional, "clang", "C++ uses the MSVC SDK");
     } else if let Libc::Solarish(_) = t.libc {
         report.add(
-            "optional",
+            Level::Optional,
             "clang",
             "C++ is not supported: libc++ supports neither illumos nor Solaris",
         );
@@ -357,7 +410,11 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
             Some(c) => c.libcxx_pack(t)?,
             None => cross_sysroot::libcxx::Pack::Current,
         };
-        report.add("optional", "clang", format!("C++ pack: {}", pack.name()));
+        report.add(
+            Level::Optional,
+            "clang",
+            format!("C++ pack: {}", pack.name()),
+        );
     }
     Ok(())
 }
@@ -396,7 +453,7 @@ fn check_search_paths(t: &Target, native: bool, report: &mut Report) {
             "use --native-prefix for target headers and libraries".to_owned()
         };
         report.add(
-            "warning",
+            Level::Warning,
             "host-search-path",
             format!(
                 "{key} may expose host {resource} to {t}; unset {key} for this build and {remedy}"
@@ -415,25 +472,30 @@ pub(crate) fn rust_only(spec: &str) -> Result<Option<&str>> {
 fn report_std(report: &mut Report, triple: &str, lib: PathBuf, installed: Result<RustStd>) {
     match installed {
         Ok(RustStd::Install(name)) => report.add(
-            "info",
+            Level::Info,
             "rust-std",
             format!("Will run `rustup target add {triple} --toolchain {name}`"),
         ),
         Ok(RustStd::Build) => report.add(
-            "ok",
+            Level::Ok,
             "rust-std",
             "No prebuilt std; using nightly build-std with rust-src",
         ),
         Ok(RustStd::Installed) => report.add(
-            "ok",
+            Level::Ok,
             "rust-std",
             format!("Rust standard library: {}", lib.display()),
         ),
-        Err(e) => report.add("blocker", "rust-std", format!("{e:#}")),
+        Err(e) => report.add(Level::Blocker, "rust-std", format!("{e:#}")),
     }
 }
 
-pub fn doctor_error(spec: &str, json: bool, check: &str, error: anyhow::Error) -> Result<ExitCode> {
+pub fn doctor_error(
+    spec: &str,
+    json: bool,
+    check: &'static str,
+    error: anyhow::Error,
+) -> Result<ExitCode> {
     if !json {
         return Err(error);
     }
@@ -442,7 +504,7 @@ pub fn doctor_error(spec: &str, json: bool, check: &str, error: anyhow::Error) -
         checks: Some(Vec::new()),
         ..Report::default()
     };
-    report.add("blocker", check, format!("{error:#}"));
+    report.add(Level::Blocker, check, format!("{error:#}"));
     Ok(report.finish())
 }
 
@@ -479,7 +541,7 @@ pub fn doctor(
     };
     if targets.len() > 1 && project.is_some_and(|p| p.prefix.is_some()) {
         report.add(
-            "warning",
+            Level::Warning,
             "native-prefix",
             "--native-prefix requires a single build target; check each architecture separately",
         );
@@ -491,7 +553,7 @@ pub fn doctor(
     match tc {
         Ok(tc) => {
             report.add(
-                "ok",
+                Level::Ok,
                 "rustc",
                 format!(
                     "rustc {} ({}), sysroot: {}",
@@ -501,7 +563,11 @@ pub fn doctor(
                 ),
             );
             let lld = tc.rust_lld();
-            report.add("info", "rust-lld", format!("rust-lld: {}", lld.display()));
+            report.add(
+                Level::Info,
+                "rust-lld",
+                format!("rust-lld: {}", lld.display()),
+            );
             report.required(
                 "rust-lld",
                 toolchain::run(tc.lld("gnu").arg("--version"))
@@ -509,7 +575,7 @@ pub fn doctor(
             );
         }
         Err(e) => report.add(
-            "blocker",
+            Level::Blocker,
             "rustc",
             format!("install the selected Rust toolchain or fix RUSTC: {e:#}"),
         ),
@@ -522,7 +588,7 @@ pub fn doctor(
             "Rust only"
         };
         report.add(
-            "info",
+            Level::Info,
             "target",
             format!("Target: {spec} ({kind}, no native wrappers)"),
         );
@@ -542,27 +608,31 @@ pub fn doctor(
     for t in &targets {
         report.target = Some(t.to_string());
         report.add(
-            "info",
+            Level::Info,
             "target",
             format!("Target: {t} (clang: {})", t.clang_triple()),
         );
         if !Target::supported_triples().any(|s| s == t.triple) {
             report.add(
-                "blocker",
+                Level::Blocker,
                 "target",
                 format!("unsupported mapping `{t}`; see `cargo portable targets`"),
             );
             continue;
         }
         if let Some(base) = baseline(t) {
-            report.add("info", "baseline", format!("Deployment baseline: {base}"));
+            report.add(
+                Level::Info,
+                "baseline",
+                format!("Deployment baseline: {base}"),
+            );
             report.required("baseline", check_baseline(t));
             if let Some(warning) = glibc::sanitizer_warning(t) {
-                report.add("warning", "baseline", warning);
+                report.add(Level::Warning, "baseline", warning);
             }
         }
         if t.triple == "x86_64-unknown-linux-gnumsan" {
-            report.add("warning", "msan", "MemorySanitizer needs instrumented native dependencies. Uninstrumented C or C++ libraries can cause false uninitialized-memory reports at runtime; audit cannot check instrumentation.");
+            report.add(Level::Warning, "msan", "MemorySanitizer needs instrumented native dependencies. Uninstrumented C or C++ libraries can cause false uninitialized-memory reports at runtime; audit cannot check instrumentation.");
         }
         if t.requires_mold() {
             let mold = check_mold(t, &mut report);
@@ -593,7 +663,7 @@ pub fn doctor(
         report.required("sdk", sdk);
         if let Err(e) = check_clang(t, rust.as_ref().ok(), &mut report) {
             report.add(
-                "optional",
+                Level::Optional,
                 "clang",
                 format!("{e:#}; for native dependencies set CLANG to a working clang or zig"),
             );

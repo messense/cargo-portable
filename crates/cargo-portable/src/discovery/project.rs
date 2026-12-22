@@ -12,7 +12,7 @@ use cargo_portable::{
 use object::read::archive::ArchiveFile;
 use serde_json::Value;
 
-use super::Report;
+use super::{Level, Report};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Project {
@@ -30,7 +30,7 @@ impl Project {
         {
             Ok(prefix) => prefix,
             Err(e) => {
-                report.add("warning", "native-prefix", e.to_string());
+                report.add(Level::Warning, "native-prefix", e.to_string());
                 None
             }
         };
@@ -41,7 +41,7 @@ impl Project {
             Ok(names) => names,
             Err(e) => {
                 report.add(
-                    "warning",
+                    Level::Warning,
                     "metadata",
                     format!("Cannot inspect project: {e:#}"),
                 );
@@ -80,7 +80,7 @@ impl Project {
                 "`cargo metadata` failed: {}",
                 reason.trim()
             );
-            report.add("warning", "metadata", format!("Only workspace declarations available; run `cargo fetch` for a resolved graph. `cargo metadata --frozen` failed: {}", reason.trim()));
+            report.add(Level::Warning, "metadata", format!("Only workspace declarations available; run `cargo fetch` for a resolved graph. `cargo metadata --frozen` failed: {}", reason.trim()));
             out = fallback;
         }
         let metadata: Value =
@@ -100,7 +100,7 @@ impl Project {
             names.insert(name.to_owned());
             if let Some(links) = pkg["links"].as_str() {
                 report.add(
-                    "info",
+                    Level::Info,
                     "links",
                     format!("{name} declares links = `{links}`"),
                 );
@@ -124,7 +124,7 @@ impl Project {
             })
             .collect::<Vec<_>>();
         report.add(
-            "info",
+            Level::Info,
             "metadata",
             if hints.is_empty() {
                 "Cargo metadata: no common native dependency helpers detected".into()
@@ -196,7 +196,7 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
     if !native {
         match setting("PKG_CONFIG_ALLOW_CROSS") {
             Some((key, value)) if value == "0" => report.add(
-                "warning",
+                Level::Warning,
                 "pkg-config",
                 format!("{key}=0 disables cross probes; unset it to use the target wrapper"),
             ),
@@ -206,7 +206,7 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
                 && (setting("PKG_CONFIG_PATH").is_some()
                     || setting("PKG_CONFIG_LIBDIR").is_some()) =>
             {
-                report.add("warning", "pkg-config", format!("Explicit search paths alone disable the default wrapper. Set PKG_CONFIG_SYSROOT_DIR_{} to the target sysroot or use --native-prefix", t.triple.replace('-', "_")));
+                report.add(Level::Warning, "pkg-config", format!("Explicit search paths alone disable the default wrapper. Set PKG_CONFIG_SYSROOT_DIR_{} to the target sysroot or use --native-prefix", t.triple.replace('-', "_")));
             }
             _ => {}
         }
@@ -218,13 +218,13 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
             .is_ok_and(|out| out.status.success())
     {
         report.add(
-            "ok",
+            Level::Ok,
             "pkg-config",
             format!("pkg-config: {}", tool.display()),
         );
     } else {
         report.add(
-            "warning",
+            Level::Warning,
             "pkg-config",
             "Cannot run pkg-config; install pkg-config or pkgconf on the host or fix PKG_CONFIG",
         );
@@ -235,7 +235,7 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
             for path in env::split_paths(&value).filter(|p| !p.as_os_str().is_empty()) {
                 if !path.is_dir() {
                     report.add(
-                        "warning",
+                        Level::Warning,
                         "pkg-config",
                         format!("{var}: missing directory {}", path.display()),
                     );
@@ -247,7 +247,7 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
         {
             match pkg_config_libdir(root) {
                 Ok(paths) => dirs.extend(env::split_paths(&paths)),
-                Err(e) => report.add("warning", "pkg-config", e.to_string()),
+                Err(e) => report.add(Level::Warning, "pkg-config", e.to_string()),
             }
         }
     }
@@ -255,7 +255,7 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
         && !Path::new(&root).is_dir()
     {
         report.add(
-            "warning",
+            Level::Warning,
             "pkg-config",
             format!("{key} must point to a target sysroot directory"),
         );
@@ -266,12 +266,12 @@ fn check_pkg_config(t: &Target, native: bool, prefix: Option<&Path>, report: &mu
         })
     }) {
         report.add(
-            "info",
+            Level::Info,
             "pkg-config",
             format!("Found .pc files in {}", dir.display()),
         );
     } else if custom.is_none() && (!native || t.glibc().is_some() || prefix.is_some()) {
-        report.add("warning", "pkg-config", format!("No target .pc files found; use --native-prefix, configure PKG_CONFIG_PATH_{} and its target sysroot or enable a vendored feature", t.triple.replace('-', "_")));
+        report.add(Level::Warning, "pkg-config", format!("No target .pc files found; use --native-prefix, configure PKG_CONFIG_PATH_{} and its target sysroot or enable a vendored feature", t.triple.replace('-', "_")));
     }
 }
 
@@ -282,12 +282,12 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
     let enabled = env::var_os(cargo_portable::env_vars::CARGO_PORTABLE_BINDGEN)
         .map_or(!native, |v| cargo_portable::env_vars::parse_flag(Some(&v)));
     if !enabled && !native {
-        report.add("warning", "bindgen", "Target header flags disabled; set CARGO_PORTABLE_BINDGEN=1 or supply target flags to avoid parsing host headers");
+        report.add(Level::Warning, "bindgen", "Target header flags disabled; set CARGO_PORTABLE_BINDGEN=1 or supply target flags to avoid parsing host headers");
     } else if let Some(key) = override_key
         && prefix
     {
         report.add(
-            "info",
+            Level::Info,
             "bindgen",
             format!(
                 "{key} overrides automatic bindgen flags; include the target and prefix headers"
@@ -295,7 +295,7 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
         );
     } else if enabled {
         report.add(
-            "info",
+            Level::Info,
             "bindgen",
             format!(
                 "Automatic target headers via BINDGEN_EXTRA_CLANG_ARGS_{}",
@@ -320,7 +320,7 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
         };
         if !libclang(&path) && !contains_file(&path, libclang) {
             report.add(
-                "warning",
+                Level::Warning,
                 "bindgen",
                 format!(
                     "No host libclang found at LIBCLANG_PATH={}; install libclang or fix the path",
@@ -330,7 +330,7 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
         }
     } else {
         report.add(
-            "info",
+            Level::Info,
             "bindgen",
             "bindgen needs host libclang; set LIBCLANG_PATH if it is not discoverable",
         );
@@ -340,7 +340,7 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
 fn check_prefix(root: &Path, t: &Target, report: &mut Report) {
     if !root.join("include").is_dir() {
         report.add(
-            "warning",
+            Level::Warning,
             "native-prefix",
             format!("Missing {}/include; install target headers", root.display()),
         );
@@ -354,7 +354,7 @@ fn check_prefix(root: &Path, t: &Target, report: &mut Report) {
             Ok(entries) => entries,
             Err(e) => {
                 report.add(
-                    "warning",
+                    Level::Warning,
                     "native-prefix",
                     format!("{}: {e}", dir.display()),
                 );
@@ -378,7 +378,7 @@ fn check_prefix(root: &Path, t: &Target, report: &mut Report) {
     }
     if libs.is_empty() {
         report.add(
-            "warning",
+            Level::Warning,
             "native-prefix",
             format!(
                 "No native libraries found under {}/lib or lib64",
@@ -392,12 +392,12 @@ fn check_prefix(root: &Path, t: &Target, report: &mut Report) {
             .and_then(|data| check_library(&data, t))
         {
             Ok(()) => report.add(
-                "ok",
+                Level::Ok,
                 "native-prefix",
                 format!("{}: matches {t}", path.display()),
             ),
             Err(e) => report.add(
-                "warning",
+                Level::Warning,
                 "native-prefix",
                 format!("{}: {e:#}; check the library build for {t}", path.display()),
             ),
