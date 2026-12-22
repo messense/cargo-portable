@@ -48,6 +48,9 @@ fn discovery_help_and_invalid_arguments() {
 fn doctor_checks_build_deployment_versions_and_reports_invalid_apple_env_as_json() {
     let mac = "MACOSX_DEPLOYMENT_TARGET";
     for (target, env, blocker) in [
+        ("x86_64-unknown-freebsd.12.4", None, true),
+        ("x86_64-unknown-freebsd.13", None, true),
+        ("x86_64-unknown-freebsd.14", None, false),
         ("x86_64-unknown-openbsd.7.9", None, false),
         ("x86_64-unknown-openbsd.7.7", None, true),
         ("aarch64-apple-darwin", Some((mac, "15.300")), true),
@@ -142,6 +145,50 @@ fn android_backend_selection_never_falls_back() {
         let report = String::from_utf8(out.stdout).unwrap();
         assert!(report.contains(expected), "{report}");
     }
+}
+
+#[test]
+fn mingw_doctor_checks_offline_sources_without_preparing_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let archive = dir.path().join("local.tar.xz");
+    let command = |target: &str| {
+        let mut cmd = portable();
+        cmd.current_dir(dir.path())
+            .args(["doctor", "--json", "--target", target])
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env_remove("CARGO_PORTABLE_RUST_MINGW")
+            .env_remove("CARGO_PORTABLE_I686_RUST_STD");
+        cmd
+    };
+    let check = |cmd: &mut Command, level: &str, expected: &str| {
+        let out = cmd.output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            report["checks"].as_array().unwrap().iter().any(|row| {
+                row["check"] == "sdk"
+                    && row["level"] == level
+                    && row["message"].as_str().unwrap().contains(expected)
+            }),
+            "{report}"
+        );
+        assert!(!cache.exists());
+    };
+    let mut cmd = command("i686-pc-windows-gnu");
+    check(&mut cmd, "blocker", "missing offline");
+    cmd.env("CARGO_PORTABLE_RUST_MINGW", &archive);
+    check(&mut cmd, "blocker", "not a file");
+    std::fs::write(&archive, []).unwrap();
+    check(&mut cmd, "blocker", "CARGO_PORTABLE_I686_RUST_STD");
+    check(
+        cmd.env("CARGO_PORTABLE_I686_RUST_STD", &archive),
+        "ok",
+        "locally",
+    );
+    let mut llvm = command("i686-pc-windows-gnullvm");
+    check(&mut llvm, "blocker", "missing i686 UCRT libraries offline");
+    check(llvm.env("CARGO_NET_OFFLINE", "false"), "info", "LLVM-MinGW");
 }
 
 #[test]
@@ -302,6 +349,7 @@ esac
             .env("CLANG", dir.join("missing-clang"))
             .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"))
             .env_remove("CARGO_NET_OFFLINE")
+            .env_remove("CARGO_PORTABLE_RUST_MINGW")
             .env_remove("CARGO_PORTABLE_MSVC_SDK")
             .env_remove("SDKROOT")
             .env_remove("MACOSX_DEPLOYMENT_TARGET")
@@ -537,6 +585,17 @@ esac
     assert!(
         run(&["doctor", "--target=i586-unknown-linux-musl"], false).contains("missing offline")
     );
+    fs::create_dir_all(rustlib.join("x86_64-pc-windows-gnu/lib")).unwrap();
+    let mingw = ["doctor", "--target=x86_64-pc-windows-gnu"];
+    assert!(run(&mingw, false).contains("rust-mingw for x86_64-pc-windows-gnu is missing offline"));
+    assert!(!dir.join("cache").exists());
+    fs::create_dir_all(dir.join(format!(
+        "cache/mingw/x86_64-pc-windows-gnu-1.98.0-{}",
+        cross_sysroot::VERSION
+    )))
+    .unwrap();
+    assert!(run(&mingw, true).contains("cached"));
+    fs::remove_dir_all(dir.join("cache")).unwrap();
     fs::remove_file(config).unwrap();
     fs::create_dir_all(rustlib.join("wasm32-unknown-unknown/lib")).unwrap();
     assert_eq!(

@@ -360,12 +360,10 @@ fn abilists_target(target: &Target, os: Bsd) -> String {
 fn version_index(abi: &Abilists, target: &Target, os: Bsd) -> Result<usize> {
     let (major, minor) = target.bsd_version().context("not a BSD target")?;
     let want = match os {
-        Bsd::FreeBsd => (
-            1,
-            major
-                .checked_sub(7)
-                .context("FreeBSD release predates FBSD_1.0")?,
-        ),
+        Bsd::FreeBsd if major < 14 => {
+            bail!("{target} requires FreeBSD 14 or newer for __libc_start1 (FBSD_1.7)")
+        }
+        Bsd::FreeBsd => (1, major - 7),
         _ => (major, minor),
     };
     // The newest listed version not newer than the target's.

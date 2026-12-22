@@ -75,18 +75,21 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     prepare_for_targets(tc, target, &[])
 }
 
-/// Prepare one sysroot with the shared macOS minimum of a multi-target build.
-pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) -> Result<Sysroot> {
-    let rust_version = || match &tc.commit_date {
+fn rust_version(tc: &Toolchain) -> String {
+    match &tc.commit_date {
         Some(date) => format!("{}-{date}", tc.release),
         None => tc.release.clone(),
-    };
+    }
+}
+
+/// Prepare one sysroot with the shared macOS minimum of a multi-target build.
+pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) -> Result<Sysroot> {
     let musl_key = |source: bool| {
         let provider = if source { "source" } else { "rustup" };
         format!(
             "musl/{}-{provider}-{}-{VERSION}",
             target.triple,
-            rust_version()
+            rust_version(tc)
         )
     };
     if target.libc == Libc::Musl
@@ -125,7 +128,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             );
             // Vega's static unwinder comes from this toolchain's rust-src.
             if target.triple.contains("-vega-") {
-                key.push_str(&format!("-{}", rust_version()));
+                key.push_str(&format!("-{}", rust_version(tc)));
             }
             Some(cache::entry(&key, |out| {
                 glibc::build(tc, target, out)?;
@@ -171,7 +174,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
         }
         Libc::Darwin => Some(darwin::darwin_sdk(target, targets)?),
         Libc::Mingw => {
-            let key = format!("mingw/{}-{}-{VERSION}", target.triple, rust_version());
+            let key = mingw::cache_key(tc, target);
             Some(cache::entry(&key, |out| {
                 mingw::build(tc, target, out, personality)
             })?)

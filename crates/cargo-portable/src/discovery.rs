@@ -231,7 +231,7 @@ fn check_bfd(t: &Target, emulation: &str, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
-fn check_sdk(t: &Target, report: &mut Report) -> Result<()> {
+fn check_sdk(t: &Target, tc: Option<&toolchain::Toolchain>, report: &mut Report) -> Result<()> {
     match t.libc {
         Libc::Android(api) if cross_sysroot::android::portable()? => {
             let status = cross_sysroot::android::portable_status(t, api)?;
@@ -266,10 +266,16 @@ fn check_sdk(t: &Target, report: &mut Report) -> Result<()> {
                 "Using bundled macOS stubs. For a full SDK, set SDKROOT to the path from `cargo portable fetch-macos-sdk`."
             ),
         },
-        Libc::Mingw if t.triple == "i686-pc-windows-gnullvm" => report.add(
-            "info", "sdk", "The first build may download LLVM-MinGW for its i686 UCRT libraries (84 MB)."
-        ),
-        Libc::Mingw => report.add("info", "sdk", "The first build may download rust-mingw import libraries."),
+        Libc::Mingw => {
+            let Some(tc) = tc else { return Ok(()) };
+            if cross_sysroot::mingw::imports_available(tc, t)? {
+                report.add("ok", "sdk", "MinGW import libraries are cached or available locally.");
+            } else if t.triple == "i686-pc-windows-gnullvm" {
+                report.add("info", "sdk", "The first build may download LLVM-MinGW for its i686 UCRT libraries (84 MB).");
+            } else {
+                report.add("info", "sdk", "The first build may download rust-mingw import libraries.");
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -586,7 +592,7 @@ pub fn doctor(
             });
             report_std(&mut report, &t.triple, lib, installed);
         }
-        let sdk = check_sdk(t, &mut report);
+        let sdk = check_sdk(t, tc.ok(), &mut report);
         report.required("sdk", sdk);
         if let Err(e) = check_clang(t, rust.as_ref().ok(), &mut report) {
             report.add(

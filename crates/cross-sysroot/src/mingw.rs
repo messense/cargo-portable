@@ -7,6 +7,24 @@ use anyhow::{Context, Result, bail};
 
 use crate::{ATOMIC_RT, Target, Toolchain, VERSION, ar, cache, clang, data, download, toolchain};
 
+pub(crate) fn cache_key(tc: &Toolchain, target: &Target) -> String {
+    format!(
+        "mingw/{}-{}-{VERSION}",
+        target.triple,
+        crate::rust_version(tc)
+    )
+}
+
+/// Check whether preparation can use cached or local imports without downloading.
+/// Missing sources are errors offline; archive contents are checked at build time.
+pub fn imports_available(tc: &Toolchain, target: &Target) -> Result<bool> {
+    if cache::root()?.join(cache_key(tc, target)).is_dir() {
+        return Ok(true);
+    }
+    let (libs, crt) = download::mingw_sources(&target.triple)?;
+    Ok(libs.is_some() && (target.triple != "i686-pc-windows-gnu" || crt.is_some()))
+}
+
 pub(crate) fn build(
     tc: &Toolchain,
     target: &Target,

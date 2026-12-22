@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
@@ -134,23 +134,60 @@ pub(crate) fn unpack_tar_xz(
     Ok(n)
 }
 
+const LLVM_MINGW_URL: &str = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz";
+
+fn local_archive(var: &str) -> Result<Option<PathBuf>> {
+    let Some(path) = std::env::var_os(var).map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if !path.is_file() {
+        bail!("{var}={} is not a file", path.display());
+    }
+    Ok(Some(path))
+}
+
+/// Resolve local imports and any separate startup objects without downloading.
+pub(crate) fn mingw_sources(triple: &str) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
+    let libs = local_archive(env_vars::CARGO_PORTABLE_RUST_MINGW)?;
+    if libs.is_none() && offline() {
+        if triple == "i686-pc-windows-gnullvm" {
+            bail!(
+                "missing i686 UCRT libraries offline; set CARGO_PORTABLE_RUST_MINGW to a local copy of {LLVM_MINGW_URL}"
+            );
+        }
+        bail!(
+            "rust-mingw for {triple} is missing offline; run `cargo portable prepare --target {triple}` online or set CARGO_PORTABLE_RUST_MINGW"
+        );
+    }
+    let crt = if triple == "i686-pc-windows-gnu" {
+        let crt = local_archive(env_vars::CARGO_PORTABLE_I686_RUST_STD)?;
+        if crt.is_none() && offline() {
+            bail!(
+                "missing CRT objects offline; set CARGO_PORTABLE_I686_RUST_STD to rust-std-1.99.0-{triple}.tar.xz or run `cargo portable prepare --target {triple}` online"
+            );
+        }
+        crt
+    } else {
+        None
+    };
+    Ok((libs, crt))
+}
+
 /// rustup does not offer `rust-mingw` on non-Windows hosts, so fetch the
 /// import libraries and crt objects from the dist server for the active
 /// toolchain. `$CARGO_PORTABLE_RUST_MINGW` may point at the tarball instead.
 pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()> {
-    if triple == "i686-pc-windows-gnullvm" {
-        return i686_llvm_mingw(out);
-    }
-    let data = if let Some(p) = std::env::var_os(env_vars::CARGO_PORTABLE_RUST_MINGW) {
-        fs::read(&p).with_context(|| format!("failed to read {}", Path::new(&p).display()))?
+    let (libs, crt) = mingw_sources(triple)?;
+    let data = if let Some(p) = libs {
+        fs::read(&p).with_context(|| format!("failed to read {}", p.display()))?
+    } else if triple == "i686-pc-windows-gnullvm" {
+        fetch(LLVM_MINGW_URL)?
     } else {
-        if offline() {
-            bail!(
-                "rust-mingw for {triple} is missing offline; run `cargo portable prepare --target {triple}` online or set CARGO_PORTABLE_RUST_MINGW"
-            );
-        }
         fetch_rust_mingw(tc, triple)?
     };
+    if triple == "i686-pc-windows-gnullvm" {
+        return i686_llvm_mingw(&data, out);
+    }
     let prefix = Path::new("rust-mingw/lib/rustlib")
         .join(triple)
         .join("lib/self-contained");
@@ -161,7 +198,7 @@ pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()>
         bail!("the rust-mingw tarball has no {} files", prefix.display());
     }
     if triple == "i686-pc-windows-gnu" {
-        i686_crt_objects(triple, out)?;
+        i686_crt_objects(triple, crt.as_deref(), out)?;
     }
     if triple.ends_with("-windows-gnu") {
         add_memory_import(tc, triple, out)?;
@@ -172,24 +209,14 @@ pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()>
 /// Rust publishes std but no rust-mingw for i686 gnullvm. Take both startup
 /// objects from the same UCRT build as libmingw32: Rust's reference private
 /// mingw-w64 symbols that change between releases.
-fn i686_llvm_mingw(out: &Path) -> Result<()> {
-    const URL: &str = "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz";
+fn i686_llvm_mingw(data: &[u8], out: &Path) -> Result<()> {
     const SHA256: &str = "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be";
-    let data = if let Some(path) = std::env::var_os(env_vars::CARGO_PORTABLE_RUST_MINGW) {
-        fs::read(&path).with_context(|| format!("failed to read {}", Path::new(&path).display()))?
-    } else if offline() {
-        bail!(
-            "missing i686 UCRT libraries offline; set CARGO_PORTABLE_RUST_MINGW to a local copy of {URL}"
-        );
-    } else {
-        fetch(URL)?
-    };
-    let digest = crate::data::hex_sha256(&data);
+    let digest = crate::data::hex_sha256(data);
     if digest != SHA256 {
-        bail!("unexpected SHA-256 {digest} for {URL}");
+        bail!("unexpected SHA-256 {digest} for {LLVM_MINGW_URL}");
     }
     // Never install host tools, DLL runtimes or a competing libc++.
-    unpack_tar_xz(&data, out, 1, |p| {
+    unpack_tar_xz(data, out, 1, |p| {
         let name = p.strip_prefix("i686-w64-mingw32/lib").ok()?.to_str()?;
         (matches!(name, "crt2.o" | "dllcrt2.o")
             || (name.starts_with("lib")
@@ -241,13 +268,9 @@ fn add_memory_import(tc: &Toolchain, triple: &str, out: &Path) -> Result<()> {
 /// The `crt2.o` and `dllcrt2.o` in Rust 1.100's i686-pc-windows-gnu
 /// standard library are x86_64 objects; take them from 1.99's instead,
 /// which matches the rust-mingw used for this target.
-fn i686_crt_objects(triple: &str, out: &Path) -> Result<()> {
-    let data = if let Some(path) = std::env::var_os(env_vars::CARGO_PORTABLE_I686_RUST_STD) {
-        fs::read(&path).with_context(|| format!("failed to read {}", Path::new(&path).display()))?
-    } else if offline() {
-        bail!(
-            "missing CRT objects offline; set CARGO_PORTABLE_I686_RUST_STD to rust-std-1.99.0-{triple}.tar.xz or run `cargo portable prepare --target {triple}` online"
-        );
+fn i686_crt_objects(triple: &str, archive: Option<&Path>, out: &Path) -> Result<()> {
+    let data = if let Some(path) = archive {
+        fs::read(path).with_context(|| format!("failed to read {}", path.display()))?
     } else {
         fetch(&format!(
             "https://static.rust-lang.org/dist/rust-std-1.99.0-{triple}.tar.xz"
