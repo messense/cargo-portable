@@ -80,15 +80,9 @@ fn linker_in_rustflags_passes_source_std_sysroot_once() {
         commit_date: None,
     };
     // What `eval "$(cargo portable env)"` leaves for the next build.
-    let config = CargoConfig::load(
-        "build",
-        &[
-            "--config".into(),
-            r#"target.aarch64_be-unknown-linux-gnu.rustflags=["--sysroot=/std","-Copt-level=1"]"#
-                .into(),
-        ],
-    )
-    .unwrap();
+    let config = CargoConfig::for_test(
+        r#"target.aarch64_be-unknown-linux-gnu.rustflags="--sysroot=/std -Copt-level=1""#,
+    );
     let target = Target::parse("aarch64_be-unknown-linux-gnu").unwrap();
     let mut env = vec![
         (
@@ -123,14 +117,7 @@ fn multi_target_source_preserves_build_rustdocflags() {
     let tc = Toolchain::detect_read_only().unwrap();
     let targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
         .map(|triple| Target::parse(triple).unwrap());
-    let config = CargoConfig::load(
-        "doc",
-        &[
-            "--config".into(),
-            r#"build.rustdocflags="--cfg marker""#.into(),
-        ],
-    )
-    .unwrap();
+    let config = CargoConfig::for_test(r#"build.rustdocflags="--cfg marker""#);
     let prefix = target_prefix(&targets[0].triple);
     let mut env = vec![
         (
@@ -184,16 +171,10 @@ fn env_checks_all_targets_before_using_encoded_flags() {
     let tc = Toolchain::detect_read_only().unwrap();
     let targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
         .map(|triple| Target::parse(triple).unwrap());
-    let config = CargoConfig::load(
-        "build",
-        &[
-            "--config".into(),
-            r#"target.aarch64-unknown-linux-gnu.rustflags="--cfg first""#.into(),
-            "--config".into(),
-            r#"target.x86_64-unknown-linux-gnu.rustflags="--cfg other""#.into(),
-        ],
-    )
-    .unwrap();
+    let config = CargoConfig::for_test(
+        r#"target.aarch64-unknown-linux-gnu.rustflags="--cfg first"
+           target.x86_64-unknown-linux-gnu.rustflags="--cfg other""#,
+    );
     let prefix = target_prefix(&targets[0].triple);
     let mut vars = vec![
         (format!("{prefix}_LINKER"), "/wrap dir/cc".into()),

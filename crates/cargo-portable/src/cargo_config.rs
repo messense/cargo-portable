@@ -78,6 +78,18 @@ impl UserFlags {
 }
 
 impl CargoConfig {
+    /// A single override layer without project or Cargo home configuration.
+    #[cfg(test)]
+    pub fn for_test(toml: &str) -> Self {
+        Self {
+            cli: vec![Layer {
+                value: toml::from_str(toml).unwrap(),
+                root: PathBuf::new(),
+            }],
+            ..Self::default()
+        }
+    }
+
     pub fn has_layers(&self) -> bool {
         !self.files.is_empty() || !self.cli.is_empty()
     }
