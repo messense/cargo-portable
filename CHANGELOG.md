@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1
 
 - Support Linux glibc on ARMv4T, big-endian ARM (BE8), big-endian PowerPC64
   ELFv2, seven OpenEmbedded targets and three Vega targets with nightly Rust
