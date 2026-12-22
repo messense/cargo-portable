@@ -38,8 +38,10 @@ Darwin targets use a generated SDK by default, even on macOS hosts. In addition 
 
 - AppKit, Cocoa, Foundation
 - ApplicationServices, Carbon, CoreGraphics, CoreText, ImageIO
-- AudioToolbox, AVFoundation, CoreAudio, CoreMedia, CoreVideo, Vision
-- CoreFoundation, CoreServices, DiskArbitration, IOKit, OpenDirectory, Security, SystemConfiguration, UniformTypeIdentifiers (macOS 11.0 and later)
+- AudioToolbox, AVFoundation, CoreAudio, CoreMedia, CoreMIDI, CoreVideo, ScreenCaptureKit (macOS 12.3 and later), Vision
+- CoreBluetooth, CoreLocation, DiskArbitration, IOKit, SystemConfiguration
+- CoreFoundation, CoreServices, ServiceManagement, UniformTypeIdentifiers (macOS 11.0 and later), UserNotifications (macOS 10.14 and later)
+- LocalAuthentication, OpenDirectory, Security
 - Metal, MetalKit, OpenGL, QuartzCore
 - WebKit
 

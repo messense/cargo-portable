@@ -8,6 +8,11 @@
 - Preserve a source-built sysroot when rustdoc uses a custom linker, and avoid
   passing nested Cargo builds a target sysroot flag that splits at spaces.
 - Accept a concurrent MSVC SDK selection when the requested version is already active.
+- Add built-in macOS link stubs for CoreBluetooth, CoreLocation, CoreMIDI,
+  LocalAuthentication, ServiceManagement, UserNotifications (10.14+) and
+  ScreenCaptureKit (12.3+) from the osxcross Open SDK.
+- Remove static functions and constants from macOS framework stubs so links
+  fail when they reference symbols the system does not export.
 - Preserve `build.rustdocflags` when a multi-target build passes a source-built
   sysroot to rustdoc through a Cargo configuration array.
 - Fix C links on x86-64 illumos and Solaris for `long double _Complex`

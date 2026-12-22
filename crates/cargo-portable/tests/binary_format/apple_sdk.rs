@@ -67,6 +67,23 @@ fn macos_default_frameworks_follow_the_deployment_target() {
         "System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd";
     assert!(!intel.join(types).exists());
     assert!(big_sur.join(types).is_file());
+    let notifications =
+        "System/Library/Frameworks/UserNotifications.framework/UserNotifications.tbd";
+    assert!(!intel.join(notifications).exists());
+    assert!(
+        roots(&mut sysroot("x86_64-apple-darwin.10.14"))[0]
+            .join(notifications)
+            .is_file()
+    );
+    let capture = "System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit.tbd";
+    assert!(
+        !roots(&mut sysroot("aarch64-apple-darwin.12.2"))[0]
+            .join(capture)
+            .exists()
+    );
+    let screen = |spec| fs::read_to_string(roots(&mut sysroot(spec))[0].join(capture)).unwrap();
+    assert!(!screen("aarch64-apple-darwin.12.3").contains("_SCStreamFrameInfoScreenRect"));
+    assert!(screen("aarch64-apple-darwin.13.1").contains("_SCStreamFrameInfoScreenRect"));
     assert_eq!(
         roots(&mut sysroot("universal2-apple-darwin")),
         [big_sur.clone(), big_sur.clone()]
@@ -134,6 +151,43 @@ fn macos_default_frameworks_follow_the_deployment_target() {
         roots(sysroot("aarch64-apple-darwin").env("SDKROOT", &intel)),
         [intel]
     );
+}
+
+#[test]
+fn macos_builtin_sdk_links_documented_framework_imports() {
+    let dir = TempDir::new("macos-doc-frameworks");
+    let src = dir.path().join("main.c");
+    fs::write(&src, "int main(void) { return 0; }\n").unwrap();
+    for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        let target = cross_sysroot::Target::parse(triple).unwrap();
+        if !target_installed(triple) || cross_sysroot::clang::find(&target).is_err() {
+            continue;
+        }
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.args(["cc", "--target", &format!("{triple}.12.3")]);
+        for (framework, symbol) in [
+            ("CoreBluetooth", "_CBAdvertisementDataLocalNameKey"),
+            ("CoreLocation", "_CLLocationCoordinate2DIsValid"),
+            ("CoreMIDI", "_MIDIClientCreate"),
+            ("LocalAuthentication", "_LAErrorDomain"),
+            ("ScreenCaptureKit", "_SCStreamErrorDomain"),
+            ("ServiceManagement", "_SMJobBless"),
+            ("UserNotifications", "_UNErrorDomain"),
+        ] {
+            cmd.args(["-framework", framework])
+                .arg(format!("-Wl,-u,{symbol}"));
+        }
+        let out = cmd
+            .arg(&src)
+            .arg("-o")
+            .arg(dir.path().join("main"))
+            .env("CARGO_PORTABLE_CACHE_DIR", dir.path())
+            .env_remove("SDKROOT")
+            .env_remove("MACOSX_DEPLOYMENT_TARGET")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{triple}: {out:?}");
+    }
 }
 
 #[test]

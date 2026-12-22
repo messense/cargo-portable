@@ -15,8 +15,12 @@ impl Imports {
 
 impl Requirement {
     pub(super) fn framework(library: usize, path: &str, weak: bool) -> Option<Self> {
-        (path == "/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers")
-            .then_some(Self { library, symbol: None, since: MacosVersion(11, 0, 0), weak })
+        Some(Self {
+            library,
+            symbol: None,
+            since: cross_sysroot::darwin::framework_floor(path)?,
+            weak,
+        })
     }
 
     // Avoid reading the string table for providers with no deployment rules.

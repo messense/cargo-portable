@@ -23,10 +23,11 @@ macro_rules! darwin_stubs {
 // scripts/update-macos-stubs.py writes these and checks this list.
 static DARWIN_STUBS: &[(&str, &[u8])] = darwin_stubs![
     "AVFoundation" "AppKit" "ApplicationServices" "AudioToolbox" "Carbon" "Cocoa"
-    "CoreAudio" "CoreFoundation" "CoreGraphics" "CoreMedia" "CoreServices" "CoreText"
-    "CoreVideo" "DiskArbitration" "Foundation" "IOKit" "ImageIO" "Metal" "MetalKit"
-    "OpenDirectory" "OpenGL" "QuartzCore" "Security" "SystemConfiguration"
-    "UniformTypeIdentifiers" "Vision" "WebKit"
+    "CoreAudio" "CoreBluetooth" "CoreFoundation" "CoreGraphics" "CoreLocation" "CoreMIDI"
+    "CoreMedia" "CoreServices" "CoreText" "CoreVideo" "DiskArbitration" "Foundation"
+    "IOKit" "ImageIO" "LocalAuthentication" "Metal" "MetalKit" "OpenDirectory" "OpenGL"
+    "QuartzCore" "ScreenCaptureKit" "Security" "ServiceManagement" "SystemConfiguration"
+    "UniformTypeIdentifiers" "UserNotifications" "Vision" "WebKit"
     "libarchive" "libbz2" "libcurl" "libedit" "libexpat" "libexslt" "libffi" "libform"
     "libiconv" "liblzma" "libmenu" "libncurses" "libobjc" "libpam" "libpanel" "libpcap"
     "libresolv" "libsqlite3" "libutil" "libxml2" "libxslt" "libz"
@@ -44,6 +45,18 @@ static SDK_SETTINGS: &[u8] = include_bytes!("../data/SDKSettings.json");
 /// Install name only, outside framework search paths so it can only be
 /// selected explicitly by the driver's weak-load fallback.
 pub const DARWIN_WEAK_UTI: &str = "usr/lib/UniformTypeIdentifiers.tbd";
+
+/// Frameworks introduced after the oldest supported Intel deployment target.
+pub fn framework_floor(install: &str) -> Option<MacosVersion> {
+    match install.strip_prefix("/System/Library/Frameworks/")? {
+        "UserNotifications.framework/Versions/A/UserNotifications" => Some(MacosVersion(10, 14, 0)),
+        "UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers" => {
+            Some(MacosVersion(11, 0, 0))
+        }
+        "ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit" => Some(MacosVersion(12, 3, 0)),
+        _ => None,
+    }
+}
 
 /// Zig only ships Version. Clang 20 requires MaximumDeploymentTarget, and
 /// Clang 22 also needs a recognized SDK name to infer the supported targets.
@@ -103,11 +116,20 @@ fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersio
         fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
     }
     for &(name, data) in DARWIN_STUBS {
-        if name == "UniformTypeIdentifiers" && minimum < MacosVersion(11, 0, 0) {
-            let (header, _) = std::str::from_utf8(data)?
-                .split_once("exports:")
-                .context("missing UniformTypeIdentifiers exports")?;
-            fs::write(out.join(DARWIN_WEAK_UTI), format!("{header}...\n"))?;
+        let text = std::str::from_utf8(data)?;
+        let install = text
+            .lines()
+            .find_map(|line| line.strip_prefix("install-name:"))
+            .with_context(|| format!("{name}.tbd has no install-name"))?
+            .trim()
+            .trim_matches('\'');
+        if framework_floor(install).is_some_and(|floor| minimum < floor) {
+            if name == "UniformTypeIdentifiers" {
+                let (header, _) = text
+                    .split_once("exports:")
+                    .context("missing UniformTypeIdentifiers exports")?;
+                fs::write(out.join(DARWIN_WEAK_UTI), format!("{header}...\n"))?;
+            }
             continue;
         }
         let dir = if name.starts_with("lib") {
@@ -116,13 +138,6 @@ fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersio
             out.join(format!("System/Library/Frameworks/{name}.framework"))
         };
         fs::create_dir_all(&dir)?;
-        let text = std::str::from_utf8(data)?;
-        let install = text
-            .lines()
-            .find_map(|line| line.strip_prefix("install-name:"))
-            .with_context(|| format!("{name}.tbd has no install-name"))?
-            .trim()
-            .trim_matches('\'');
         let mut stub = text.to_owned();
         if !name.starts_with("lib")
             && let Some(symbols) = MACOS_ADDITIONS.get(install)

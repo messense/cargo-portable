@@ -6,9 +6,8 @@ current-version: 1.0.0
 compatibility-version: 1.0.0
 exports:
   - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:          [ _MTL4BufferRangeMake, _MTL4CommandQueueErrorDomain, _MTLAttributeStrideStatic,
-                     _MTLBinaryArchiveDomain, _MTLBufferLayoutStrideDynamic, _MTLCaptureErrorDomain,
-                     _MTLClearColorMake, _MTLCommandBufferEncoderInfoErrorKey, _MTLCommandBufferErrorDomain,
+    symbols:          [ _MTL4CommandQueueErrorDomain, _MTLBinaryArchiveDomain, _MTLCaptureErrorDomain,
+                     _MTLCommandBufferEncoderInfoErrorKey, _MTLCommandBufferErrorDomain,
                      _MTLCommonCounterClipperInvocations, _MTLCommonCounterClipperPrimitivesOut,
                      _MTLCommonCounterComputeKernelInvocations, _MTLCommonCounterFragmentCycles,
                      _MTLCommonCounterFragmentInvocations, _MTLCommonCounterFragmentsPassed,
@@ -18,16 +17,13 @@ exports:
                      _MTLCommonCounterSetTimestamp, _MTLCommonCounterTessellationCycles,
                      _MTLCommonCounterTessellationInputPatches, _MTLCommonCounterTimestamp,
                      _MTLCommonCounterTotalCycles, _MTLCommonCounterVertexCycles, _MTLCommonCounterVertexInvocations,
-                     _MTLCoordinate2DMake, _MTLCopyAllDevices, _MTLCopyAllDevicesWithObserver,
-                     _MTLCounterErrorDomain, _MTLCreateSystemDefaultDevice, _MTLDeviceErrorDomain,
-                     _MTLDeviceRemovalRequestedNotification, _MTLDeviceWasAddedNotification,
-                     _MTLDeviceWasRemovedNotification, _MTLDynamicLibraryDomain, _MTLIOCompressionContextAppendData,
-                     _MTLIOCompressionContextDefaultChunkSize, _MTLIOCreateCompressionContext, _MTLIOErrorDomain,
-                     _MTLIOFlushAndDestroyCompressionContext, _MTLIndirectCommandBufferExecutionRangeMake,
-                     _MTLLibraryErrorDomain, _MTLLogStateErrorDomain, _MTLOriginMake, _MTLPackedFloat3Make,
-                     _MTLPackedFloatQuaternionMake, _MTLRegionMake1D, _MTLRegionMake2D, _MTLRegionMake3D,
-                     _MTLRemoveDeviceObserver, _MTLSamplePositionMake, _MTLSizeMake, _MTLTensorDomain,
-                     _MTLTextureSwizzleChannelsMake, _NSDeviceCertificationiPhonePerformanceGaming,
+                     _MTLCopyAllDevices, _MTLCopyAllDevicesWithObserver, _MTLCounterErrorDomain,
+                     _MTLCreateSystemDefaultDevice, _MTLDeviceErrorDomain, _MTLDeviceRemovalRequestedNotification,
+                     _MTLDeviceWasAddedNotification, _MTLDeviceWasRemovedNotification, _MTLDynamicLibraryDomain,
+                     _MTLIOCompressionContextAppendData, _MTLIOCompressionContextDefaultChunkSize,
+                     _MTLIOCreateCompressionContext, _MTLIOErrorDomain, _MTLIOFlushAndDestroyCompressionContext,
+                     _MTLLibraryErrorDomain, _MTLLogStateErrorDomain, _MTLRemoveDeviceObserver, _MTLTensorDomain,
+                     _NSDeviceCertificationiPhonePerformanceGaming,
                      _NSProcessInfoPerformanceProfileDidChangeNotification, _NSProcessPerformanceProfileDefault,
                      _NSProcessPerformanceProfileSustained ]
 ...

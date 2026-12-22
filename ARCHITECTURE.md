@@ -503,7 +503,13 @@ complex division because the arm64 libSystem stub lacks those exports.
 from a checksum-pinned release of the
 [osxcross Open SDK](https://github.com/tpoechtrager/osxcross-open-sdk), which
 builds them from Apple's open source and public documentation only (0BSD).
-It skips the Open SDK's `libSystem` and `libc++`/`libc++abi`: C++ links use
+The script runs `fw_doc` from a checksum-pinned upstream commit for seven
+new frameworks and eight existing ones where upstream removed static
+declarations. It reads symbol introduction versions for the new frameworks
+from upstream's documentation lists.
+SDK assembly and Mach-O audits share `darwin::framework_floor` for
+UserNotifications (10.14), UniformTypeIdentifiers (11.0) and ScreenCaptureKit (12.3).
+The script skips the Open SDK's `libSystem` and `libc++`/`libc++abi`: C++ links use
 the libc++ that cargo-portable builds. `libresolv` is the Open SDK's
 `libresolv.9`, since `resolv.h` renames its functions to `res_9_*`, which
 only that library exports. The script adds the Objective-C classes and the

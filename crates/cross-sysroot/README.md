@@ -20,7 +20,7 @@ For each target it prepares, and caches:
 - illumos and Solaris (`x86_64`): stub libraries from the public symbols of
   the illumos sysroot's libraries, plus `crt1.o` and `crtbegin.o`;
 - macOS targets: a minimal SDK with `libSystem.tbd` and link stubs for
-  27 frameworks and the `/usr/lib` libraries (such as `libz`, `libsqlite3`,
+  34 frameworks and the `/usr/lib` libraries (such as `libz`, `libsqlite3`,
   `libxml2`, `libcurl` and `libobjc`) from the osxcross Open SDK (no
   framework headers);
 - Windows GNU (`x86_64`, `i686`) and gnullvm (`x86_64`, `aarch64`) targets:
@@ -55,12 +55,14 @@ cache directory plus `cargo-portable`.
 - **Refreshing illumos stubs:** run `scripts/update-illumos-stubs.py` to
   regenerate `data/illumos.symbols` from the pinned illumos sysroot archive.
 - **Refreshing macOS stubs:** run `scripts/update-macos-stubs.py` to copy the
-  framework and `/usr/lib` stubs from the pinned osxcross Open SDK release and
-  add the curated imports it lacks. To move to a newer release, update
+  framework and `/usr/lib` stubs from the pinned osxcross Open SDK release,
+  use Bash and a pinned upstream commit to generate seven new frameworks
+  and refresh eight others to exclude static declarations, and
+  add curated imports. To move to a newer release, update
   `RELEASE`, `SDK` and `SHA256` in the script. It checks that each stub is one
   of the Open SDK's own 0BSD files, that the 0BSD terms match `data/LICENSES`,
   and that `DARWIN_STUBS` and `DARWIN_LIB_ALIASES` in `src/darwin.rs` match the
-  release.
+  combined set of stubs.
 - **Checking macOS stubs against real systems:** a declaration in a stub
   doesn't prove that a macOS release exports the symbol. Two local checks
   compare every stub entry, including those in `data/macos-additions.json`,

@@ -1,0 +1,12 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+install-name:    '/System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement'
+current-version: 1.0.0
+compatibility-version: 1.0.0
+exports:
+  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:         [ _SMCopyAllJobDictionaries, _SMJobBless, _SMJobCopyDictionary, _SMJobRemove, _SMJobSubmit,
+                     _SMLoginItemSetEnabled, _kSMDomainSystemLaunchd, _kSMDomainUserLaunchd, _kSMErrorDomainFramework,
+                     _kSMErrorDomainIPC, _kSMErrorDomainLaunchd ]
+...

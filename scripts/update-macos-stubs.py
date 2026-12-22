@@ -7,7 +7,9 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -230,13 +232,64 @@ def add_exports(name, text):
     return text.replace("\nexports:\n", "\nexports:\n" + out, 1)
 
 
-with urllib.request.urlopen(URL, timeout=60) as response:
-    tarball = response.read()
-if hashlib.sha256(tarball).hexdigest() != SHA256:
-    raise SystemExit(f"unexpected checksum for {URL}")
+def download(url, checksum):
+    with urllib.request.urlopen(url, timeout=60) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise SystemExit(f"unexpected checksum for {url}")
+    return io.BytesIO(data)
+
+
+def doc_frameworks(stubs, license_text):
+    # PR #4 and the subsequent static declaration fix are not in a release yet.
+    commit = "0be2a034d7a7567f75fdfc2a83c73f3f4abe8061"
+    source = download(
+        f"https://codeload.github.com/tpoechtrager/osxcross-open-sdk/tar.gz/{commit}",
+        "98b0466b18a832c8e1792e4479f573722b4f2ac16cd334da6bc0d620c79e0167",
+    )
+    new = (
+        "CoreBluetooth", "CoreLocation", "CoreMIDI", "LocalAuthentication",
+        "ScreenCaptureKit", "ServiceManagement", "UserNotifications",
+    )
+    if set(new) & stubs.keys():
+        raise SystemExit("the release now includes PR #4; review the source build")
+    names = new + (
+        "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreMedia",
+        "Foundation", "Metal", "Vision",
+    )
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=source) as archive:
+        archive.extractall(tmp, filter="data")
+        root = Path(tmp) / f"osxcross-open-sdk-{commit}"
+        if (root / "data/licenses/0BSD.txt").read_text() != license_text:
+            raise SystemExit("Open SDK source and release licenses differ")
+        own = (root / "data/own-files.txt").read_text()
+        if not re.search(r"^System/Library/Frameworks/\*\.framework/Versions/\*/\*\.tbd\s+full\s+written$", own, re.M):
+            raise SystemExit("framework stubs are no longer listed as 0BSD")
+        subprocess.run(["bash", "-euo", "pipefail", "-c", '''
+            DATA=data HELPERS=helpers STAGE_FW=out STAGE_WORK=out SDK_VERSION=$1
+            shift
+            source lib/common.sh
+            source lib/frameworks.sh
+            for name; do fw_doc "$name"; done
+        ''', "fw_doc", SDK.removeprefix("MacOSX"), *names], cwd=root, check=True)
+        floors = dict(re.findall(r"^(\w+)\s+([\d.]+)$", (root / "data/frameworks.txt").read_text(), re.M))
+        for name in names:
+            stubs[name] = (root / f"out/{name}.framework/{name}.tbd").read_text()
+        # Existing frameworks retain their reviewed GATED rules.
+        for name in new:
+            floor = max((10, 12), tuple(map(int, floors[name].split("."))))
+            for line in (root / f"data/symbols/doc/{name}.txt").read_text().splitlines():
+                if not line.startswith("_"):
+                    continue
+                symbol, _, since, _ = line.split()
+                if since == "-" or tuple(map(int, since.split("."))) <= floor:
+                    continue
+                if exported_targets(stubs[name], symbol):
+                    GATED.setdefault(name, {})[symbol[1:]] = since
+
 
 stubs = {}
-with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:xz") as archive:
+with tarfile.open(fileobj=download(URL, SHA256), mode="r:xz") as archive:
     prefix = f"{SDK}.sdk/"
     meta = json.load(archive.extractfile(prefix + "OpenSDK.json"))
     license_text = archive.extractfile(prefix + "usr/share/licenses/open-sdk/own-files-0BSD/LICENSE.txt")
@@ -257,6 +310,8 @@ with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:xz") as archive:
         if not any(fnmatch.fnmatchcase(path, own) for own in meta["own_files"]):
             raise SystemExit(f"{path} is not one of the Open SDK's own (0BSD) files")
         stubs[name] = archive.extractfile(member).read().decode()
+
+doc_frameworks(stubs, license_text)
 
 # darwin.rs writes each stub as <name>.tbd and at its install name; these are the
 # Open SDK's other names for a stub.

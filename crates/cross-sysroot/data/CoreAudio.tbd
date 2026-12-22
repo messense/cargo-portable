@@ -6,11 +6,10 @@ current-version: 1.0.0
 compatibility-version: 1.0.0
 exports:
   - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:         [ _AudioChannelLayoutTag_GetNumberOfChannels, _AudioConvertHostTimeToNanos,
-                     _AudioConvertNanosToHostTime, _AudioDeviceAddIOProc, _AudioDeviceAddPropertyListener,
-                     _AudioDeviceCreateIOProcID, _AudioDeviceCreateIOProcIDWithBlock, _AudioDeviceDestroyIOProcID,
-                     _AudioDeviceGetCurrentTime, _AudioDeviceGetNearestStartTime, _AudioDeviceGetProperty,
-                     _AudioDeviceGetPropertyInfo, _AudioDeviceRead, _AudioDeviceRemoveIOProc,
+    symbols:         [ _AudioConvertHostTimeToNanos, _AudioConvertNanosToHostTime, _AudioDeviceAddIOProc,
+                     _AudioDeviceAddPropertyListener, _AudioDeviceCreateIOProcID, _AudioDeviceCreateIOProcIDWithBlock,
+                     _AudioDeviceDestroyIOProcID, _AudioDeviceGetCurrentTime, _AudioDeviceGetNearestStartTime,
+                     _AudioDeviceGetProperty, _AudioDeviceGetPropertyInfo, _AudioDeviceRead, _AudioDeviceRemoveIOProc,
                      _AudioDeviceRemovePropertyListener, _AudioDeviceSetProperty, _AudioDeviceStart,
                      _AudioDeviceStartAtTime, _AudioDeviceStop, _AudioDeviceTranslateTime, _AudioDriverPlugInClose,
                      _AudioDriverPlugInDeviceGetProperty, _AudioDriverPlugInDeviceGetPropertyInfo,
@@ -26,5 +25,5 @@ exports:
                      _AudioObjectIsPropertySettable, _AudioObjectRemovePropertyListener,
                      _AudioObjectRemovePropertyListenerBlock, _AudioObjectSetPropertyData, _AudioObjectShow,
                      _AudioStreamAddPropertyListener, _AudioStreamGetProperty, _AudioStreamGetPropertyInfo,
-                     _AudioStreamRemovePropertyListener, _AudioStreamSetProperty, _kAudioStreamAnyRate ]
+                     _AudioStreamRemovePropertyListener, _AudioStreamSetProperty ]
 ...

@@ -1,0 +1,15 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+install-name:    '/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation'
+current-version: 1.0.0
+compatibility-version: 1.0.0
+exports:
+  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:         [ _CLLocationCoordinate2DIsValid, _CLLocationCoordinate2DMake, _kCLDistanceFilterNone,
+                     _kCLErrorDomain, _kCLErrorUserInfoAlternateRegionKey, _kCLHeadingFilterNone,
+                     _kCLLocationAccuracyBest, _kCLLocationAccuracyBestForNavigation,
+                     _kCLLocationAccuracyHundredMeters, _kCLLocationAccuracyKilometer,
+                     _kCLLocationAccuracyNearestTenMeters, _kCLLocationAccuracyThreeKilometers,
+                     _kCLLocationCoordinate2DInvalid ]
+...

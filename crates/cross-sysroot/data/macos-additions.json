@@ -3,11 +3,71 @@
     "_AudioHardwareCreateProcessTap": "14.2",
     "_AudioHardwareDestroyProcessTap": "14.2"
   },
+  "/System/Library/Frameworks/CoreBluetooth.framework/Versions/A/CoreBluetooth": {
+    "_CBCentralManagerOptionRestoreIdentifierKey": "10.13",
+    "_CBCentralManagerRestoredStatePeripheralsKey": "10.13",
+    "_CBCentralManagerRestoredStateScanOptionsKey": "10.13",
+    "_CBCentralManagerRestoredStateScanServicesKey": "10.13",
+    "_CBConnectPeripheralOptionEnableAutoReconnect": "14.0",
+    "_CBConnectPeripheralOptionNotifyOnConnectionKey": "10.13",
+    "_CBConnectPeripheralOptionNotifyOnNotificationKey": "10.13",
+    "_CBConnectPeripheralOptionStartDelayKey": "10.13",
+    "_CBUUIDL2CAPPSMCharacteristicString": "10.13"
+  },
+  "/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation": {
+    "_CLLocationDistanceMax": "10.14",
+    "_CLTimeIntervalMax": "10.14",
+    "_kCLLocationAccuracyReduced": "11.0"
+  },
+  "/System/Library/Frameworks/CoreMIDI.framework/Versions/A/CoreMIDI": {
+    "_MIDIBluetoothDriverActivateAllConnections": "13.0",
+    "_MIDIBluetoothDriverDisconnect": "13.0",
+    "_MIDICIDeviceObjectKey": "15.0",
+    "_MIDICIDeviceWasAddedNotification": "15.0",
+    "_MIDICIDeviceWasRemovedNotification": "15.0",
+    "_MIDICIProfileObjectKey": "15.0",
+    "_MIDICIProfileWasRemovedNotification": "15.0",
+    "_MIDICIProfileWasUpdatedNotification": "15.0",
+    "_MIDIDestinationCreateWithProtocol": "11.0",
+    "_MIDIDeviceNewEntity": "11.0",
+    "_MIDIEventListAdd": "11.0",
+    "_MIDIEventListForEachEvent": "12.0",
+    "_MIDIEventListInit": "11.0",
+    "_MIDIEventPacketSysexBytesForGroup": "14.0",
+    "_MIDIInputPortCreateWithProtocol": "11.0",
+    "_MIDINetworkBonjourServiceType": "10.15",
+    "_MIDINetworkNotificationContactsDidChange": "10.15",
+    "_MIDINetworkNotificationSessionDidChange": "10.15",
+    "_MIDIReceivedEventList": "11.0",
+    "_MIDISendEventList": "11.0",
+    "_MIDISendUMPSysex": "14.0",
+    "_MIDISendUMPSysex8": "14.0",
+    "_MIDISourceCreateWithProtocol": "11.0",
+    "_MIDIUMPEndpointObjectKey": "15.0",
+    "_MIDIUMPEndpointWasAddedNotification": "15.0",
+    "_MIDIUMPEndpointWasRemovedNotification": "15.0",
+    "_MIDIUMPEndpointWasUpdatedNotification": "15.0",
+    "_MIDIUMPFunctionBlockObjectKey": "15.0",
+    "_MIDIUMPFunctionBlockWasUpdatedNotification": "15.0",
+    "_kMIDIPropertyAssociatedEndpoint": "15.0",
+    "_kMIDIPropertyNameConfigurationDictionary": "10.15",
+    "_kMIDIPropertyProtocolID": "11.0",
+    "_kMIDIPropertyUMPActiveGroupBitmap": "14.0",
+    "_kMIDIPropertyUMPCanTransmitGroupless": "14.0"
+  },
   "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit": {
     "_kIOMainPortDefault": "12.0"
   },
+  "/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit": {
+    "_SCStreamFrameInfoBoundingRect": "14.0",
+    "_SCStreamFrameInfoPresenterOverlayContentRect": "14.2",
+    "_SCStreamFrameInfoScreenRect": "13.1"
+  },
   "/System/Library/Frameworks/Security.framework/Versions/A/Security": {
     "_SecTrustCopyCertificateChain": "12.0"
+  },
+  "/System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement": {
+    "_SMAppServiceErrorDomain": "15.0"
   },
   "/usr/lib/libSystem.B.dylib": {
     "_DNSServiceAttributeCreate": "13.0",

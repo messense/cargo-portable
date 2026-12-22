@@ -224,7 +224,9 @@ impl DeploymentAudit {
             };
             for import in info.strong_after(min) {
                 let provider = &s.dylibs[import.library];
-                let name = import.symbol.unwrap_or("UniformTypeIdentifiers");
+                let name = import
+                    .symbol
+                    .unwrap_or_else(|| provider.rsplit('/').next().unwrap());
                 warnings.push(format!(
                     "{}: {name} from {provider} may be unavailable on macOS {min} (deployment floor {})",
                     s.arch, import.since
@@ -568,6 +570,17 @@ mod tests {
         let framework = changes.iter().find(|c| c.field == "system_import").unwrap();
         assert_eq!(framework.to["since"], "11.0");
         assert!(framework.regression);
+
+        load_dylib(
+            &mut commands,
+            "/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit",
+        );
+        let warnings = parse(&commands, 3).warnings(None);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("ScreenCaptureKit from") && w.contains("12.3"))
+        );
     }
 
     #[test]

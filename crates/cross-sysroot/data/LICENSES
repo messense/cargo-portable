@@ -1,8 +1,12 @@
 The macOS framework stubs and every lib*.tbd except libSystem.tbd come from
 the osxcross Open SDK for macOS 26.5, release 232a9d8
 (https://github.com/tpoechtrager/osxcross-open-sdk/releases/tag/232a9d8),
-which lists them among the files it wrote itself, under the BSD Zero Clause
-License below. scripts/update-macos-stubs.py copies them and adds the
+except AppKit, AudioToolbox, CoreAudio, CoreBluetooth, CoreGraphics,
+CoreLocation, CoreMIDI, CoreMedia, Foundation, LocalAuthentication, Metal,
+ScreenCaptureKit, ServiceManagement, UserNotifications and Vision, generated
+from https://github.com/tpoechtrager/osxcross-open-sdk/commit/0be2a034d7a7567f75fdfc2a83c73f3f4abe8061.
+The Open SDK lists these stubs among the files it wrote itself, under the
+BSD Zero Clause License below. scripts/update-macos-stubs.py adds the
 Objective-C classes and other imports listed in that script.
 
 BSD Zero Clause License

@@ -1,0 +1,23 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+install-name:    '/System/Library/Frameworks/CoreBluetooth.framework/Versions/A/CoreBluetooth'
+current-version: 1.0.0
+compatibility-version: 1.0.0
+exports:
+  - targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:         [ _CBATTErrorDomain, _CBAdvertisementDataIsConnectable, _CBAdvertisementDataLocalNameKey,
+                     _CBAdvertisementDataManufacturerDataKey, _CBAdvertisementDataOverflowServiceUUIDsKey,
+                     _CBAdvertisementDataServiceDataKey, _CBAdvertisementDataServiceUUIDsKey,
+                     _CBAdvertisementDataSolicitedServiceUUIDsKey, _CBAdvertisementDataTxPowerLevelKey,
+                     _CBCentralManagerOptionShowPowerAlertKey, _CBCentralManagerScanOptionAllowDuplicatesKey,
+                     _CBCentralManagerScanOptionSolicitedServiceUUIDsKey,
+                     _CBConnectPeripheralOptionNotifyOnDisconnectionKey, _CBErrorDomain,
+                     _CBPeripheralManagerOptionRestoreIdentifierKey, _CBPeripheralManagerOptionShowPowerAlertKey,
+                     _CBPeripheralManagerRestoredStateAdvertisementDataKey,
+                     _CBPeripheralManagerRestoredStateServicesKey, _CBUUIDCharacteristicAggregateFormatString,
+                     _CBUUIDCharacteristicExtendedPropertiesString, _CBUUIDCharacteristicFormatString,
+                     _CBUUIDCharacteristicObservationScheduleString, _CBUUIDCharacteristicUserDescriptionString,
+                     _CBUUIDCharacteristicValidRangeString, _CBUUIDClientCharacteristicConfigurationString,
+                     _CBUUIDServerCharacteristicConfigurationString ]
+...
