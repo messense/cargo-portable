@@ -317,8 +317,8 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         );
     }
     if let Linker::Bfd(_, emulation) = default {
-        if name == "bfd" && requested == basename {
-            return (Linker::Bfd(None, emulation), None);
+        if flag == "-fuse-ld" && requested == "bfd" {
+            return (default, None);
         }
         if !matches!(name, "mold" | "wild" | "gold")
             && (flag == "--ld-path"
@@ -608,6 +608,13 @@ mod tests {
         assert_eq!(pick("sparc-unknown-linux-gnu", &[]), bfd);
         assert_eq!(pick("sparc-unknown-linux-gnu", &["-fuse-ld=lld"]), bfd);
         assert_eq!(pick("sparc-unknown-linux-gnu", &["-fuse-ld=bfd"]), bfd);
+        assert_eq!(
+            pick(
+                "sparc-unknown-linux-gnu",
+                &["-fuse-ld=bfd", "--ld-path=ld.bfd"]
+            ),
+            (r#"Bfd(Some("ld.bfd"), "elf32_sparc")"#.into(), false)
+        );
         assert_eq!(
             pick(
                 "sparc-unknown-linux-gnu",
