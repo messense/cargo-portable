@@ -222,8 +222,8 @@ fn mingw_doctor_checks_offline_sources_without_preparing_imports() {
 
 #[test]
 fn android_doctor_checks_distribution_without_filling_the_cache() {
-    let dir = std::env::temp_dir().join(format!("portable-android-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let cache = dir.join("cache");
     let mut cmd = portable();
     cmd.args(["doctor", "--json", "--target", "armv7-linux-androideabi.21"])
@@ -245,15 +245,14 @@ fn android_doctor_checks_distribution_without_filling_the_cache() {
     );
     std::fs::write(dir.join("cross-sysroot-android-20261219.tar.xz"), "invalid").unwrap();
     check(
-        cmd.env("CARGO_PORTABLE_DATA", &dir)
+        cmd.env("CARGO_PORTABLE_DATA", dir)
             .env("CARGO_PORTABLE_DATA_UNVERIFIED", "1"),
         "has sha256",
     );
     check(
-        cmd.env("CARGO_PORTABLE_ANDROID_SYSROOT", &dir),
+        cmd.env("CARGO_PORTABLE_ANDROID_SYSROOT", dir),
         "incomplete portable Android sysroot",
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -350,7 +349,8 @@ fn catalog_survives_missing_compiler() {
 fn checks_selected_toolchain_without_preparing_a_build() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("portable-doctor-{}", std::process::id()));
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let rustlib = dir.join("lib/rustlib");
     fs::create_dir_all(rustlib.join("test-host/bin")).unwrap();
     fs::create_dir_all(rustlib.join("aarch64-unknown-linux-gnu/lib")).unwrap();
@@ -375,7 +375,7 @@ esac
     fs::set_permissions(&lld, fs::Permissions::from_mode(0o755)).unwrap();
     let run = |args: &[&str], success: bool| {
         let out = portable()
-            .current_dir(&dir)
+            .current_dir(dir)
             .args(args)
             .env("RUSTC", &rustc)
             .env("CLANG", dir.join("missing-clang"))
@@ -412,9 +412,9 @@ esac
         ("sparc-unknown-linux-gnu", "requires GNU ld"),
     ] {
         let out = portable()
-            .current_dir(&dir)
+            .current_dir(dir)
             .args(["build", "--audit", "--target", target])
-            .env("PATH", &dir)
+            .env("PATH", dir)
             .env("RUSTC", &rustc)
             .env("CARGO", dir.join("missing-cargo"))
             .env_remove("CLANG")
@@ -430,7 +430,7 @@ esac
     }
     let mut paths = portable();
     paths
-        .current_dir(&dir)
+        .current_dir(dir)
         .args(["doctor", "--json", "--target=aarch64-unknown-linux-gnu"])
         .env("RUSTC", &rustc)
         .env("CLANG", dir.join("missing-clang"))
@@ -666,14 +666,14 @@ esac
     fs::remove_file(lld).unwrap();
     let broken = run(&["doctor", "--target=aarch64-unknown-linux-gnu"], false);
     assert!(broken.contains("cannot run rust-lld") && broken.contains("CARGO_PORTABLE_CACHE_DIR"));
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 fn project_diagnoses_native_inputs_without_building() {
     use std::fs;
-    let dir = std::env::temp_dir().join(format!("portable-project-{}", std::process::id()));
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     for name in ["app", "pkg-config", "bindgen"] {
         let root = dir.join(name);
         fs::create_dir_all(root.join("src")).unwrap();
@@ -711,7 +711,7 @@ bindgen = { path = "../bindgen" }
     fs::write(dir.join("demo.c"), "int value(void) { return 1; }").unwrap();
     assert!(
         Command::new("cc")
-            .current_dir(&dir)
+            .current_dir(dir)
             .args(["-shared", "-nostdlib", "-fPIC", "demo.c", "-o"])
             .arg(&lib)
             .status()
@@ -720,7 +720,7 @@ bindgen = { path = "../bindgen" }
     );
     let run = |bad: bool| {
         let mut cmd = portable();
-        cmd.current_dir(&dir)
+        cmd.current_dir(dir)
             .args([
                 "doctor",
                 "--target=x86_64-unknown-linux-gnu.2.17",
@@ -772,5 +772,4 @@ bindgen = { path = "../bindgen" }
         );
     }
     assert!(!dir.join("app/target").exists());
-    fs::remove_dir_all(dir).unwrap();
 }

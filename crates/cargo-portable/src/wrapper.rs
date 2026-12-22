@@ -14,6 +14,7 @@ use crate::Tool;
 
 /// Vendored OpenSSL expands $(CC) and $(AR) unquoted. Move only the
 /// wrappers, keeping their paths stable across builds and `env` exports.
+#[cfg_attr(windows, allow(clippy::print_stderr))]
 pub(crate) fn make_root(root: &Path) -> Result<PathBuf> {
     let spaced = |p: &Path| p.to_string_lossy().contains(char::is_whitespace);
     if !spaced(root) {

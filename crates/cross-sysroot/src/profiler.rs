@@ -235,7 +235,8 @@ mod tests {
 
     #[test]
     fn prepare_requires_a_build_only_for_missing_runtimes_on_ported_targets() {
-        let root = std::env::temp_dir().join(format!("cp-profiler-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("sysroot");
         // Any attempt to build the runtime fails.
         let tc = Toolchain {
             rustc: root.join("missing-rustc"),
@@ -260,7 +261,6 @@ mod tests {
         assert!(prepare(&tc, &root, &ppc).is_err());
         fs::write(lib.join("libprofiler_builtins-0123456789abcdef.rlib"), b"").unwrap();
         assert_eq!(prepare(&tc, &root, &ppc).unwrap(), None);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

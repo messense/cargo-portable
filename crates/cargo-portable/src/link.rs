@@ -1044,12 +1044,12 @@ mod tests {
 
         // The prepared sysroot's copies win (i686-pc-windows-gnu, whose
         // rust-std crt objects are x86_64), each one independently.
-        let sr = std::env::temp_dir().join(format!("cp-mingw-crt-{}", std::process::id()));
-        std::fs::create_dir_all(&sr).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let sr = temp.path();
         std::fs::write(sr.join("crt2.o"), "").unwrap();
         let t = Target::parse("i686-pc-windows-gnu").unwrap();
         let mut env = env_for(&t);
-        env.sysroot = Some(&sr);
+        env.sysroot = Some(sr);
         assert_eq!(
             crt(&env, &["x.o", "-o", "x.exe"]),
             [path(sr.join("crt2.o"))]
@@ -1064,13 +1064,12 @@ mod tests {
             [path(sr.join("dllcrt2.o"))]
         );
         assert!(crt(&env, &["-nostdlib", "-shared", "x.o"]).is_empty());
-        std::fs::remove_dir_all(&sr).unwrap();
     }
 
     #[test]
     fn finds_libraries_no_search_dir_has() {
-        let dir = std::env::temp_dir().join(format!("cp-missing-libs-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         for f in ["libkernel32.a", "libfoo.dll.a", "bar.lib"] {
             std::fs::write(dir.join(f), "").unwrap();
         }
@@ -1088,7 +1087,6 @@ mod tests {
         ]);
         assert_eq!(missing_libs(&args), ["advapi32"]);
         assert_eq!(missing_libs(&s(&["-lbar"])), ["bar"]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1154,15 +1152,14 @@ mod tests {
         assert!(out.contains(&"-lkvm".into()));
 
         let nbsd = Target::parse("x86_64-unknown-netbsd.10.1").unwrap();
-        let sr = std::env::temp_dir().join(format!("cp-nbsd-link-{}", std::process::id()));
-        std::fs::create_dir_all(&sr).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let sr = temp.path();
         std::fs::write(sr.join("crtendS.o"), "").unwrap();
         let mut nbsd_env = env_for(&nbsd);
-        nbsd_env.sysroot = Some(&sr);
+        nbsd_env.sysroot = Some(sr);
         let out = lld_args(&nbsd_env, &s(&["x.o", "-o", "out"])).unwrap();
         assert!(out.contains(&"--dynamic-linker=/usr/libexec/ld.elf_so".into()));
         assert_eq!(out.last().unwrap(), &path(sr.join("crtendS.o")));
-        std::fs::remove_dir_all(&sr).unwrap();
 
         // rustc's OpenBSD links: compiler_builtins adds the host's /usr/lib.
         let obsd = Target::parse("x86_64-unknown-openbsd").unwrap();
@@ -1196,12 +1193,12 @@ mod tests {
         // 32-bit SPARC Linux uses GNU ld (single-pass): compiler_builtins must
         // precede -lm and -lc so references from compiler_builtins resolve.
         let sparc = Target::parse("sparc-unknown-linux-gnu.2.17").unwrap();
-        let rust_lib = std::env::temp_dir().join(format!("cp-sparc-rlib-{}", std::process::id()));
-        std::fs::create_dir_all(&rust_lib).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let rust_lib = temp.path();
         let builtins = rust_lib.join("libcompiler_builtins-1234.rlib");
         std::fs::write(&builtins, "").unwrap();
         let mut sparc_env = env_for(&sparc);
-        sparc_env.rust_libdir = &rust_lib;
+        sparc_env.rust_libdir = rust_lib;
         let out = lld_args(&sparc_env, &s(&["x.o", "-o", "out"])).unwrap();
         assert!(out.contains(&"--dynamic-linker=/lib/ld-linux.so.2".into()));
         assert!(out.contains(&"/sr/crtbeginS.o".into()));
@@ -1211,7 +1208,6 @@ mod tests {
         let m_pos = out.iter().position(|a| a == "-lm").unwrap();
         let c_pos = out.iter().position(|a| a == "-lc").unwrap();
         assert!(builtins_pos < m_pos && m_pos < c_pos, "{out:?}");
-        std::fs::remove_dir_all(&rust_lib).unwrap();
 
         let wasi = Target::parse("wasm32-wasip1").unwrap();
         let out = lld_args(&env_for(&wasi), &s(&["x.o", "-o", "out.wasm"])).unwrap();
@@ -1400,12 +1396,12 @@ mod tests {
 
     #[test]
     fn source_musl_supplies_the_shared_unwinder_for_native_links() {
-        let sr = std::env::temp_dir().join(format!("cp-source-musl-{}", std::process::id()));
-        std::fs::create_dir_all(&sr).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let sr = temp.path();
         std::fs::write(sr.join("libc.a"), []).unwrap();
         let target = Target::parse("riscv32gc-unknown-linux-musl").unwrap();
         let mut env = env_for(&target);
-        env.sysroot = Some(&sr);
+        env.sysroot = Some(sr);
         for (args, count) in [
             (&["x.o"][..], 1),
             (&["x.o", "-lgcc_s"], 1),
@@ -1420,13 +1416,12 @@ mod tests {
                 "{out:?}"
             );
         }
-        std::fs::remove_dir_all(sr).unwrap();
     }
 
     #[test]
     fn personality_fallback_is_only_for_default_library_links() {
-        let dir = std::env::temp_dir().join(format!("cp-personality-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         std::fs::write(dir.join("libcompiler_builtins-test.rlib"), []).unwrap();
         for (spec, rustc_flag) in [
             ("x86_64-unknown-linux-gnu", "-nodefaultlibs"),
@@ -1437,7 +1432,7 @@ mod tests {
         ] {
             let t = Target::parse(spec).unwrap();
             let mut env = env_for(&t);
-            env.rust_libdir = &dir;
+            env.rust_libdir = dir;
             let has_fallback = |args: &[&str]| {
                 lld_args(&env, &s(args))
                     .unwrap()
@@ -1447,7 +1442,6 @@ mod tests {
             assert!(has_fallback(&["x.o"]), "{spec}");
             assert!(!has_fallback(&["x.o", rustc_flag]), "{spec}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1534,8 +1528,8 @@ mod tests {
 
     #[test]
     fn keeps_supplied_latomic() {
-        let dir = std::env::temp_dir().join(format!("cp-atomic-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         std::fs::write(dir.join("libatomic.a"), []).unwrap();
         for spec in [
             "x86_64-unknown-linux-gnu",
@@ -1548,11 +1542,10 @@ mod tests {
             let out =
                 lld_args(&env, &s(&["x.o", "-L", dir.to_str().unwrap(), "-latomic"])).unwrap();
             assert!(out.contains(&"-latomic".into()), "{spec}: {out:?}");
-            env.extra_lib_dirs.push(dir.clone());
+            env.extra_lib_dirs.push(dir.to_owned());
             let out = lld_args(&env, &s(&["x.o", "-l", "atomic"])).unwrap();
             assert!(out.contains(&"atomic".into()), "{spec}: {out:?}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

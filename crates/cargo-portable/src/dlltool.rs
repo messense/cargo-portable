@@ -90,8 +90,8 @@ mod tests {
     use object::read::archive::ArchiveFile;
 
     fn symbols(machine: &str, extra: &[&str]) -> Vec<String> {
-        let dir = std::env::temp_dir().join(format!("cp-dlltool-{}-{machine}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let (def, lib) = (dir.join("k.def"), dir.join("k.lib"));
         std::fs::write(
             &def,
@@ -116,7 +116,6 @@ mod tests {
             .map(|s| String::from_utf8(s.unwrap().name().to_vec()).unwrap())
             .collect();
         out.sort();
-        std::fs::remove_dir_all(&dir).unwrap();
         out
     }
 

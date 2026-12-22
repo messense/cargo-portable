@@ -486,17 +486,6 @@ mod tests {
     use flate2::{Compression, Crc, write::GzEncoder, write::ZlibEncoder};
     use std::io::Write;
 
-    fn temp_test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "cp-macos-sdk-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn push_cpio_odc(buf: &mut Vec<u8>, name: &str, mode: u32, data: &[u8]) {
         let name_bytes = name.as_bytes();
         let namesize = name_bytes.len() + 1; // including trailing NUL
@@ -824,10 +813,11 @@ mod tests {
             Some("15.0".to_string())
         );
 
-        let out = temp_test_dir("e2e-odc");
-        extract_pkg_sdk(&pkg, &out).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path();
+        extract_pkg_sdk(&pkg, out).unwrap();
 
-        assert_eq!(darwin_sdk_version(&out).unwrap(), "15.0");
+        assert_eq!(darwin_sdk_version(out).unwrap(), "15.0");
         assert_eq!(
             fs::read_to_string(out.join("usr/include/stdio.h")).unwrap(),
             "int printf(const char *, ...);\n"
@@ -851,8 +841,6 @@ mod tests {
         }
         assert!(!out.join("usr/bin/outside").exists());
         assert!(!out.join("Library").exists());
-
-        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]
@@ -883,14 +871,14 @@ mod tests {
         let gz_payload = gz.finish().unwrap();
         let pkg = build_xar(&gz_payload, true);
 
-        let out = temp_test_dir("newc-gz");
-        extract_pkg_sdk(&pkg, &out).unwrap();
-        assert_eq!(darwin_sdk_version(&out).unwrap(), "14.5");
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path();
+        extract_pkg_sdk(&pkg, out).unwrap();
+        assert_eq!(darwin_sdk_version(out).unwrap(), "14.5");
         assert_eq!(
             fs::read_to_string(out.join("usr/lib/libSystem.tbd")).unwrap(),
             "--- !tapi-tbd\n"
         );
-        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]
@@ -905,26 +893,26 @@ mod tests {
         );
         push_cpio_odc(&mut cpio, "TRAILER!!!", 0, b"");
         let pkg = build_xar(&build_pbzx(&[(&cpio, false)]), false);
-        let out = temp_test_dir("traversal");
-        let err = extract_pkg_sdk(&pkg, &out).unwrap_err();
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path();
+        let err = extract_pkg_sdk(&pkg, out).unwrap_err();
         assert!(
             err.to_string().contains("unsafe path"),
             "unexpected error: {err:#}"
         );
-        let _ = fs::remove_dir_all(&out);
 
         // 2. Entry with absolute path
         let mut cpio = Vec::new();
         push_cpio_odc(&mut cpio, "/etc/passwd", S_IFREG | 0o644, b"pwn");
         push_cpio_odc(&mut cpio, "TRAILER!!!", 0, b"");
         let pkg = build_xar(&build_pbzx(&[(&cpio, false)]), false);
-        let out = temp_test_dir("abs");
-        let err = extract_pkg_sdk(&pkg, &out).unwrap_err();
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path();
+        let err = extract_pkg_sdk(&pkg, out).unwrap_err();
         assert!(
             err.to_string().contains("unsafe absolute path"),
             "unexpected error: {err:#}"
         );
-        let _ = fs::remove_dir_all(&out);
 
         // 3. Symlink escaping out of SDK root
         let mut cpio = Vec::new();
@@ -942,19 +930,20 @@ mod tests {
         );
         push_cpio_odc(&mut cpio, "TRAILER!!!", 0, b"");
         let pkg = build_xar(&build_pbzx(&[(&cpio, false)]), false);
-        let out = temp_test_dir("escape-symlink");
-        let err = extract_pkg_sdk(&pkg, &out).unwrap_err();
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path();
+        let err = extract_pkg_sdk(&pkg, out).unwrap_err();
         assert!(
             err.to_string().contains("escaping symlink"),
             "unexpected error: {err:#}"
         );
-        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]
     fn cpio_probe_accepts_a_complete_name_before_padding_or_payload() {
         for (append, header_len) in [push_cpio_odc, push_cpio_newc].into_iter().zip([76, 110]) {
-            let out = temp_test_dir("prefix");
+            let temp = tempfile::tempdir().unwrap();
+            let out = temp.path();
             let mut buf = Vec::new();
             append(&mut buf, "skip", S_IFREG, b"abc");
             let start = buf.len();
@@ -967,7 +956,7 @@ mod tests {
             );
             for n in [start + 3, start + 10, end - 1] {
                 assert_eq!(find_sdk_version_in_cpio_prefix(&buf[..n]), None);
-                let err = extract_cpio_sdk(&buf[..n], &out).unwrap_err();
+                let err = extract_cpio_sdk(&buf[..n], out).unwrap_err();
                 assert_eq!(
                     err.downcast_ref::<io::Error>().unwrap().kind(),
                     io::ErrorKind::UnexpectedEof
@@ -979,9 +968,8 @@ mod tests {
                 S_IFREG,
                 b"{}",
             );
-            extract_cpio_sdk(&buf[..], &out).unwrap();
+            extract_cpio_sdk(&buf[..], out).unwrap();
             assert_eq!(fs::read(out.join("SDKSettings.json")).unwrap(), b"{}");
-            fs::remove_dir_all(out).unwrap();
         }
     }
 
@@ -1045,13 +1033,13 @@ mod tests {
         let agent = http_agent().unwrap();
         let probed = probe_sdk_version(&agent, &pkg.url).unwrap().unwrap();
         let data = download::fetch(&pkg.url).unwrap();
-        let out = temp_test_dir("live-extract");
-        let res = extract_pkg_sdk(&data, &out);
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path();
+        let res = extract_pkg_sdk(&data, out);
         if let Err(e) = &res {
-            let _ = fs::remove_dir_all(&out);
             panic!("failed to extract real Apple pkg {}: {e:#}", pkg.url);
         }
-        let actual = darwin_sdk_version(&out).unwrap();
+        let actual = darwin_sdk_version(out).unwrap();
         assert_eq!(actual, probed);
         assert!(out.join("usr/include/stdio.h").is_file());
         assert!(out.join("usr/lib/libSystem.tbd").is_file());
@@ -1059,6 +1047,5 @@ mod tests {
             out.join("System/Library/Frameworks/CoreFoundation.framework/Headers/CoreFoundation.h")
                 .is_file()
         );
-        let _ = fs::remove_dir_all(&out);
     }
 }

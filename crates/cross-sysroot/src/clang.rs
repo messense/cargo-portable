@@ -209,14 +209,6 @@ mod tests {
     use super::vfs::{build_vfs_overlay, windows_vfs_cache_key};
     use super::*;
 
-    fn test_temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("cross-sysroot-clang-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn default_opts(libc: &Path) -> TargetFlagOptions<'_> {
         TargetFlagOptions {
             libc,
@@ -296,22 +288,22 @@ mod tests {
         assert!(zig.supports_no_default_config());
         assert!(!unknown.supports_no_default_config());
 
-        let pack = test_temp_dir("no-default-config");
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path();
         let t = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
         let with = build_target_flags(
             &t,
             &TargetFlagOptions {
                 no_default_config: true,
-                ..default_opts(&pack)
+                ..default_opts(pack)
             },
         );
-        let without = build_target_flags(&t, &default_opts(&pack));
+        let without = build_target_flags(&t, &default_opts(pack));
         assert_eq!(
             with.first().map(String::as_str),
             Some("--no-default-config")
         );
         assert!(!without.iter().any(|a| a == "--no-default-config"));
-        let _ = std::fs::remove_dir_all(&pack);
     }
 
     #[test]
@@ -324,7 +316,8 @@ mod tests {
 
     #[test]
     fn libcxx_headers_come_before_libc_headers() {
-        let pack = test_temp_dir("include-order");
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path();
         for d in [
             "include/aarch64-linux-gnu",
             "include/generic-glibc",
@@ -342,7 +335,7 @@ mod tests {
             &TargetFlagOptions {
                 libcxx: Some((Path::new("/libcxx"), Pack::Current)),
                 builtins: Some(Path::new("/zig/lib/include")),
-                ..default_opts(&pack)
+                ..default_opts(pack)
             },
         );
         let pos = |s: &str| f.iter().position(|a| a.ends_with(s)).unwrap();
@@ -362,13 +355,13 @@ mod tests {
         }
         assert!(f.contains(&"-D__GLIBC_MINOR__=28".to_string()));
         assert!(
-            !build_target_flags(&glibc, &default_opts(&pack))
+            !build_target_flags(&glibc, &default_opts(pack))
                 .iter()
                 .any(|a| a.contains("libcxx"))
         );
 
         let musl = Target::parse("aarch64-unknown-linux-musl").unwrap();
-        let mf = build_target_flags(&musl, &default_opts(&pack));
+        let mf = build_target_flags(&musl, &default_opts(pack));
         let mpos = |s: &str| mf.iter().position(|a| a.ends_with(s)).unwrap();
         assert!(!mf.iter().any(|a| a == "-idirafter"));
         assert!(!mf.iter().any(|a| a == "-internal-externc-isystem"));
@@ -382,7 +375,7 @@ mod tests {
             &darwin,
             &TargetFlagOptions {
                 shims: Some(Path::new("/darwin-shims")),
-                ..default_opts(&pack)
+                ..default_opts(pack)
             },
         );
         let shim_pos = df.iter().position(|a| a == "/darwin-shims").unwrap();
@@ -396,20 +389,19 @@ mod tests {
             &df[libc_pos - 3..libc_pos],
             ["-Xclang", "-internal-isystem", "-Xclang"]
         );
-
-        let _ = std::fs::remove_dir_all(&pack);
     }
 
     #[test]
     fn riscv64_flags() {
-        let pack = test_temp_dir("riscv64");
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path();
         for (spec, march) in [
             ("riscv64-oe-linux-gnu", "-march=rv64gc"),
             ("riscv64gc-unknown-linux-gnu.2.29", "-march=rv64gc"),
             ("riscv64a23-unknown-linux-gnu.2.39", "-march=rva23u64"),
         ] {
             let rv = Target::parse(spec).unwrap();
-            let compile = build_target_flags(&rv, &default_opts(&pack));
+            let compile = build_target_flags(&rv, &default_opts(pack));
             assert!(compile.windows(4).any(|w| {
                 w == [
                     march,
@@ -421,15 +413,15 @@ mod tests {
         }
 
         let x86 = Target::parse("x86_64-unknown-linux-gnu.2.28").unwrap();
-        let x86_flags = build_target_flags(&x86, &default_opts(&pack));
+        let x86_flags = build_target_flags(&x86, &default_opts(pack));
         assert!(!x86_flags.iter().any(|a| a.starts_with("-march=")));
         assert!(!x86_flags.iter().any(|a| a == "-mllvm"));
-        let _ = std::fs::remove_dir_all(&pack);
     }
 
     #[test]
     fn mingw_flags_and_case_insensitive_vfs_overlay() {
-        let pack = test_temp_dir("mingw-vfs");
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path();
         let inc = pack.join("include/any-windows-any");
         std::fs::create_dir_all(inc.join("sys")).unwrap();
         std::fs::create_dir_all(pack.join("parts")).unwrap();
@@ -438,7 +430,7 @@ mod tests {
         std::fs::write(inc.join("sys/sub.h"), "#define SUB_VFS_OK 7\n").unwrap();
 
         // Cache key includes pack id and hash of the include path.
-        let key = windows_vfs_cache_key(&pack, &inc);
+        let key = windows_vfs_cache_key(pack, &inc);
         assert!(key.starts_with("windows/vfs-0.17.1-3-"), "key={key}");
 
         let extra = pack.join("another root");
@@ -476,7 +468,7 @@ mod tests {
             &gnu,
             &TargetFlagOptions {
                 vfs_overlay: Some(&vfs_path),
-                ..default_opts(&pack)
+                ..default_opts(pack)
             },
         );
         assert!(gnu_flags.contains(&"-D__MSVCRT_VERSION__=0x600".to_string()));
@@ -488,7 +480,7 @@ mod tests {
         );
 
         let gnullvm = Target::parse("x86_64-pc-windows-gnullvm").unwrap();
-        let gnullvm_flags = build_target_flags(&gnullvm, &default_opts(&pack));
+        let gnullvm_flags = build_target_flags(&gnullvm, &default_opts(pack));
         assert!(
             !gnullvm_flags
                 .iter()
@@ -509,7 +501,7 @@ mod tests {
                 &TargetFlagOptions {
                     vfs_overlay: Some(&vfs_path),
                     no_default_config: clang.supports_no_default_config(),
-                    ..default_opts(&pack)
+                    ..default_opts(pack)
                 },
             );
             let out = clang
@@ -526,13 +518,12 @@ mod tests {
                 "VFS overlay did not resolve lowercase external-contents:\n{stderr}"
             );
         }
-
-        let _ = std::fs::remove_dir_all(&pack);
     }
 
     #[test]
     fn bindgen_args_shape_and_clang_syntax_check() {
-        let pack = test_temp_dir("bindgen");
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path();
         for d in [
             "include/any-darwin-any",
             "include/riscv-linux-gnu",
@@ -553,7 +544,7 @@ mod tests {
                 sdkroot: Some(&sdk),
                 no_default_config: true,
                 codegen: false,
-                ..default_opts(&pack)
+                ..default_opts(pack)
             },
         );
         let libc_pos = df
@@ -580,7 +571,7 @@ mod tests {
                 sdkroot: Some(&sdk),
                 no_default_config: true,
                 codegen: false,
-                ..default_opts(&pack)
+                ..default_opts(pack)
             },
         );
         assert!(rvf.contains(&"-march=rv64gc".to_string()));
@@ -596,7 +587,7 @@ mod tests {
             &TargetFlagOptions {
                 no_default_config: true,
                 codegen: false,
-                ..default_opts(&pack)
+                ..default_opts(pack)
             },
         );
         assert!(mf.contains(&"-D__MSVCRT_VERSION__=0x600".to_string()));
@@ -612,7 +603,7 @@ mod tests {
                         sdkroot,
                         no_default_config: clang.supports_no_default_config(),
                         codegen: false,
-                        ..default_opts(&pack)
+                        ..default_opts(pack)
                     },
                 );
                 let out = clang
@@ -629,13 +620,12 @@ mod tests {
                 );
             }
         }
-
-        let _ = std::fs::remove_dir_all(&pack);
     }
 
     #[test]
     fn wasi_cxx_defines_and_target_flags() {
-        let pack = test_temp_dir("wasi-flags");
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path();
         for d in ["include/wasm-wasi-musl", "include/generic-musl"] {
             std::fs::create_dir_all(pack.join(d)).unwrap();
         }
@@ -663,7 +653,7 @@ mod tests {
                 "{spec}"
             );
 
-            let c_flags = build_target_flags(&t, &default_opts(&pack));
+            let c_flags = build_target_flags(&t, &default_opts(pack));
             assert!(!c_flags.contains(&"-fno-exceptions".to_string()));
             assert!(!c_flags.contains(&"-pthread".to_string()));
 
@@ -671,7 +661,7 @@ mod tests {
                 &t,
                 &TargetFlagOptions {
                     libcxx: Some((Path::new("/libcxx"), Pack::Current)),
-                    ..default_opts(&pack)
+                    ..default_opts(pack)
                 },
             );
             assert!(cxx_flags.contains(&"-fno-exceptions".to_string()));
@@ -685,7 +675,7 @@ mod tests {
         assert!(defs.contains(&"-D_LIBCPP_HAS_FILESYSTEM=0".to_string()));
         assert!(defs.contains(&"-D_LIBCPP_HAS_MUSL_LIBC=1".to_string()));
 
-        let c_flags = build_target_flags(&threads, &default_opts(&pack));
+        let c_flags = build_target_flags(&threads, &default_opts(pack));
         for flag in ["-pthread", "-matomics", "-mbulk-memory", "-D_REENTRANT"] {
             assert!(c_flags.contains(&flag.to_string()), "missing {flag}");
         }
@@ -695,7 +685,7 @@ mod tests {
             &threads,
             &TargetFlagOptions {
                 libcxx: Some((Path::new("/libcxx"), Pack::Current)),
-                ..default_opts(&pack)
+                ..default_opts(pack)
             },
         );
         for flag in [
@@ -707,7 +697,5 @@ mod tests {
         ] {
             assert!(cxx_flags.contains(&flag.to_string()), "missing {flag}");
         }
-
-        let _ = std::fs::remove_dir_all(&pack);
     }
 }

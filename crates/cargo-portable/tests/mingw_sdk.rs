@@ -10,8 +10,8 @@ fn libcxx_locale_accepts_symbolic_vista_before_windows_h() {
     let Ok(cc) = clang::find(&target) else {
         return;
     };
-    let dir = std::env::temp_dir().join(format!("portable-locale-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     fs::write(
         dir.join("locale.cc"),
         "#include <locale>\n#include <windows.h>\nstatic_assert(_WIN32_WINNT == 0x0600, \"Vista\");\n",
@@ -20,7 +20,7 @@ fn libcxx_locale_accepts_symbolic_vista_before_windows_h() {
     let out = cc
         .compile_command(&target, true)
         .unwrap()
-        .current_dir(&dir)
+        .current_dir(dir)
         .args([
             "-D_WIN32_WINNT=_WIN32_WINNT_VISTA",
             "-fsyntax-only",
@@ -28,7 +28,6 @@ fn libcxx_locale_accepts_symbolic_vista_before_windows_h() {
         ])
         .output()
         .unwrap();
-    fs::remove_dir_all(dir).unwrap();
     assert!(out.status.success(), "{out:?}");
 }
 
@@ -40,9 +39,8 @@ fn virtual_alloc_from_app_is_a_lazy_api_set_import() {
         if tc.check_target_installed(triple).is_err() || clang::find(&target).is_err() {
             continue;
         }
-        let dir =
-            std::env::temp_dir().join(format!("portable-memory-{triple}-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         for (uses_api, body) in [
             (
                 true,
@@ -56,7 +54,7 @@ fn virtual_alloc_from_app_is_a_lazy_api_set_import() {
             )
             .unwrap();
             let out = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
-                .current_dir(&dir)
+                .current_dir(dir)
                 .args(["cc", "--target", triple, "main.c", "-o", "main.exe"])
                 .output()
                 .unwrap();
@@ -74,6 +72,5 @@ fn virtual_alloc_from_app_is_a_lazy_api_set_import() {
                 "{triple}: {imports:?}"
             );
         }
-        fs::remove_dir_all(dir).unwrap();
     }
 }

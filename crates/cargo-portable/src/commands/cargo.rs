@@ -483,18 +483,10 @@ mod tests {
         args.iter().map(OsString::from).collect()
     }
 
-    fn json_string_field(json: &str, key: &str) -> Option<String> {
-        serde_json::from_str::<serde_json::Value>(json)
-            .ok()?
-            .get(key)?
-            .as_str()
-            .map(str::to_owned)
-    }
-
     #[test]
     fn ensure_target_dir_writes_cachedir_tag_only_when_creating() {
-        let base = std::env::temp_dir().join(format!("cp-cachedir-tag-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
 
         // Fresh target dir (with missing parents) gets CACHEDIR.TAG.
         let fresh = base.join("nested/target");
@@ -517,23 +509,6 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(existing.join("CACHEDIR.TAG")).unwrap(),
             custom
-        );
-
-        std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn reads_cargo_metadata_target_dir() {
-        let json = r#"{"packages":[],"target_directory":"C:\\work\\t \"x\"\u00e9","version":1}"#;
-        assert_eq!(
-            json_string_field(json, "target_directory").unwrap(),
-            "C:\\work\\t \"x\"é"
-        );
-        // A package's metadata may use the key; only the top level counts.
-        let json = r#"{"packages":[{"metadata":{"target_directory":"/wrong"}}],"target_directory":"/a\r\ud83d\ude00","version":1}"#;
-        assert_eq!(
-            json_string_field(json, "target_directory").unwrap(),
-            "/a\r😀"
         );
     }
 
@@ -609,10 +584,10 @@ mod tests {
 
     #[test]
     fn features_can_enable_bindgen_outside_the_lockfile() {
-        let dir = std::env::temp_dir().join(format!("cargo-portable-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         std::fs::write(dir.join("Cargo.lock"), "version = 4\n").unwrap();
-        let check = |args: &[&str]| may_use_bindgen(Some(&dir), &os(args)).unwrap();
+        let check = |args: &[&str]| may_use_bindgen(Some(dir), &os(args)).unwrap();
         assert!(!check(&[]));
         assert!(!check(&["--", "--features", "foo"]));
         assert!(check(&["--features", "aws-lc-rs/bindgen"]));
@@ -620,19 +595,17 @@ mod tests {
         assert!(check(&["-F", "foo"]));
         assert!(check(&["-Ffoo"]));
         assert!(check(&["--all-features"]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn finds_cargo_projects_in_parent_directories() {
-        let root =
-            std::env::temp_dir().join(format!("cargo-portable-project-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
         let nested = root.join("crate/src");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(root.join("crate/Cargo.toml"), "").unwrap();
         assert!(in_cargo_project(&nested));
         assert!(in_cargo_project(&root.join("crate")));
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

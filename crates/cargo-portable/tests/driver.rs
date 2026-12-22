@@ -14,10 +14,8 @@ fn with_driver(label: &str, test: impl FnOnce(&Path)) {
         eprintln!("skipping {TARGET}: missing target or C compiler");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("portable-driver-{label}-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    test(&dir);
-    fs::remove_dir_all(dir).unwrap();
+    let dir = tempfile::Builder::new().prefix(label).tempdir().unwrap();
+    test(dir.path());
 }
 
 fn cc(dir: &Path, args: &[&str]) {

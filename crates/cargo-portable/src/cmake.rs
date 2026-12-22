@@ -199,8 +199,8 @@ mod tests {
 
     #[test]
     fn cmake_toolchain_sets_system_name_and_processor() {
-        let dir = std::env::temp_dir().join(format!("cp-cmake-tc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let cases = [
             ("x86_64-unknown-freebsd.14", "FreeBSD", "x86_64"),
             ("aarch64-unknown-freebsd", "FreeBSD", "aarch64"),
@@ -217,7 +217,7 @@ mod tests {
         for (spec, system, proc) in cases {
             let t = Target::parse(spec).unwrap();
             let tc = dir.join(format!("{spec}.cmake"));
-            write_cmake_toolchain(&tc, &t, false, &dir, Some(&dir), None, None).unwrap();
+            write_cmake_toolchain(&tc, &t, false, dir, Some(dir), None, None).unwrap();
             let text = std::fs::read_to_string(&tc).unwrap();
             assert!(
                 text.contains(&format!("set(CMAKE_SYSTEM_NAME {system})\n")),
@@ -233,6 +233,5 @@ mod tests {
                 "{spec}"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -2,18 +2,27 @@
 //! wrapper executables (`cc`, `c++`, `ar`, `ranlib`, `nm`), run them when invoked
 //! under those names, and merge universal2 macOS artifacts.
 
+#![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
+
+// Tool drivers write their own output and diagnostics when invoked by argv[0].
+#[allow(clippy::print_stdout)]
 mod archive;
 pub mod audit;
+#[allow(clippy::print_stderr)]
 mod cc;
 mod cmake;
 mod dlltool;
 pub mod env_vars;
 mod libstdcxx;
 #[cfg(target_os = "linux")]
+#[allow(clippy::print_stderr)]
 mod libtool;
+#[allow(clippy::print_stderr)]
 mod link;
 mod native_prefix;
+#[allow(clippy::print_stdout)]
 pub mod nm;
+#[allow(clippy::print_stderr)]
 mod pkg_config;
 mod setup;
 mod universal2;
@@ -170,6 +179,7 @@ pub fn run_cc(tc: &Toolchain, target: &Target, args: Vec<OsString>, cxx: bool) -
     run_cc_with_native_prefix(tc, target, args, cxx, None)
 }
 
+#[allow(clippy::print_stderr)]
 fn warn_fallback(err: &anyhow::Error, path: &Path) {
     eprintln!(
         "warning: embedded clang unavailable: {err:#}; falling back to {}",
@@ -233,6 +243,7 @@ fn strip_exe(name: &str) -> &str {
     }
 }
 
+#[allow(clippy::print_stdout)]
 fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
     let mut args = std::env::args_os();
     let Some(argv0) = args.next() else {

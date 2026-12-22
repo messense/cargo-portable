@@ -550,7 +550,8 @@ mod tests {
 
     #[test]
     fn lld_command_sets_dyld_fallback_to_sysroot_lib() {
-        let root = std::env::temp_dir().join(format!("cp-lld-dyld-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
         let bin = root.join("lib/rustlib/aarch64-apple-darwin/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let lld = bin.join("rust-lld");
@@ -561,6 +562,5 @@ mod tests {
             .expect("DYLD_FALLBACK_LIBRARY_PATH should be set on macOS");
         let dirs: Vec<PathBuf> = std::env::split_paths(dyld).collect();
         assert_eq!(dirs[0], root.join("lib"));
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

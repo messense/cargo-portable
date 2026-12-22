@@ -955,13 +955,12 @@ mod tests {
 
     #[test]
     fn library_spellings_resolve_to_one_file() {
-        let dir = std::env::temp_dir().join(format!("cp-msvc-lib-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("lib");
         write_lib(&dir, "WS2_32.Lib", b"x").unwrap();
         for n in ["ws2_32.lib", "Ws2_32.lib", "WS2_32.lib", "WS2_32.Lib"] {
             assert_eq!(fs::read(dir.join(n)).unwrap(), b"x", "{n}");
         }
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

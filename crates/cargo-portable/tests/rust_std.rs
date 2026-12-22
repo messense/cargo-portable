@@ -6,10 +6,8 @@ use std::process::Command;
 
 #[test]
 fn rustup_installs_only_for_the_selected_compiler() {
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("portable-rustup-{}", std::process::id()));
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
     let root = dir.join("pinned");
     let lib = root.join("lib/rustlib");
     fs::create_dir_all(lib.join("test-host/bin")).unwrap();
@@ -105,17 +103,17 @@ fn rustup_installs_only_for_the_selected_compiler() {
         fs::read_to_string(installs).unwrap(),
         "target add --toolchain pinned wasm32-wasip1\n"
     );
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn included_config_keeps_source_sysroot_with_global_flags() {
     use cross_sysroot::{Target, VERSION, cache, glibc};
     let triple = "mips-unknown-linux-gnu";
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("source std {}", std::process::id()));
+    let temp = tempfile::Builder::new()
+        .prefix("source std ")
+        .tempdir()
+        .unwrap();
+    let dir = temp.path().canonicalize().unwrap();
     fs::create_dir_all(dir.join(".cargo")).unwrap();
     fs::write(dir.join(".cargo/config.toml"), "include=['empty.toml']").unwrap();
     fs::write(dir.join(".cargo/empty.toml"), "").unwrap();
@@ -207,5 +205,4 @@ esac"#,
         flags.starts_with("--cfg\x1fcustom\x1f--sysroot="),
         "{flags:?}"
     );
-    fs::remove_dir_all(dir).unwrap();
 }

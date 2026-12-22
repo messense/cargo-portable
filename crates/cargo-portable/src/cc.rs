@@ -829,8 +829,8 @@ mod tests {
 
     #[test]
     fn build_wasm_ld_command_handles_flavor_libcxx_and_components() {
-        let dir = std::env::temp_dir().join(format!("cp-wasm-ld-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let bin = dir.join("bin");
         let gcc_ld = bin.join("gcc-ld");
         std::fs::create_dir_all(&gcc_ld).unwrap();
@@ -844,7 +844,7 @@ mod tests {
             native_prefix: None,
             libstdcxx: None,
             sdkroot: None,
-            rust_sysroot: dir.clone(),
+            rust_sysroot: dir.to_owned(),
             rust_lld: rust_lld.clone(),
             clang: None,
             #[cfg(feature = "embedded-clang")]
@@ -910,8 +910,6 @@ mod tests {
             .expect("PATH should be set with gcc-ld");
         let first = std::env::split_paths(path_env).next().unwrap();
         assert_eq!(first, gcc_ld);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1058,9 +1056,8 @@ mod tests {
             return;
         };
 
-        let dir = std::env::temp_dir().join(format!("cp-thinlto-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let src = dir.join("main.c");
         let obj = dir.join("main.o");
         let bin = dir.join("main");
@@ -1132,7 +1129,5 @@ mod tests {
         );
         let elf = std::fs::read(&bin).unwrap();
         assert!(elf.starts_with(b"\x7fELF"), "expected linked ELF binary");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

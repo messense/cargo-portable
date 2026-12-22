@@ -746,8 +746,11 @@ mod tests {
             }
         }
 
-        let dir = std::env::temp_dir().join(format!("cp bindgen data-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let temp = tempfile::Builder::new()
+            .prefix("cp bindgen data-")
+            .tempdir()
+            .unwrap();
+        let dir = temp.path();
         std::fs::create_dir_all(dir.join("parts")).unwrap();
         std::fs::create_dir_all(dir.join("include/aarch64-linux-gnu")).unwrap();
         std::fs::create_dir_all(dir.join("include/generic-glibc")).unwrap();
@@ -755,7 +758,7 @@ mod tests {
 
         let _guard = EnvGuard(std::env::var_os(env_vars::CARGO_PORTABLE_DATA));
         unsafe {
-            std::env::set_var(env_vars::CARGO_PORTABLE_DATA, &dir);
+            std::env::set_var(env_vars::CARGO_PORTABLE_DATA, dir);
         }
 
         let target = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();
@@ -806,7 +809,6 @@ mod tests {
         );
 
         drop(_guard);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

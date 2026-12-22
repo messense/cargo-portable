@@ -767,7 +767,9 @@ Every cache entry in [`crates/cross-sysroot/src/cache.rs`](crates/cross-sysroot/
 is built in a temporary directory under a file lock and renamed into place.
 [`crates/cross-sysroot/build.rs`](crates/cross-sysroot/build.rs) hashes
 `crates/cross-sysroot/src` into `CROSS_SYSROOT_SRC_HASH` so generator
-changes never reuse stale cached sysroots.
+changes never reuse stale cached sysroots. The crate-level tests live in
+[`unit_tests.rs`](crates/cross-sysroot/unit_tests.rs) outside that tree so
+editing them does not invalidate cached sysroots.
 Cache management includes `rust-std`, `musl-runtime` and `sources` entries
 with matching ownership receipts. MinGW and musl keys include the Rust commit
 date when available. Musl separates rustup and source-built standard libraries.

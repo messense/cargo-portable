@@ -3,6 +3,7 @@ use super::{Audit, resolver::Dependency};
 use cross_sysroot::Target;
 use serde_json::{Value, json};
 
+#[allow(clippy::print_stdout)]
 pub fn print_report(path: &str, audit: &Audit, target: Option<&Target>) {
     print!("{path}:\n{audit}");
     for warning in target.map(|t| audit.warnings(t)).unwrap_or_default() {

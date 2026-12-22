@@ -36,12 +36,11 @@ fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
             );
             continue;
         }
-        let dir =
-            std::env::temp_dir().join(format!("portable-{label}-{spec}-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::Builder::new().prefix(label).tempdir().unwrap();
+        let dir = temp.path();
         fs::write(dir.join("main.c"), source).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
-            .current_dir(&dir)
+            .current_dir(dir)
             .args(["cc", "--target", spec, "main.c", "-o", "check.exe"])
             .args(flags)
             .output()
@@ -61,7 +60,6 @@ fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
         {
             assert!(status.success(), "{spec}: {status}");
         }
-        fs::remove_dir_all(dir).unwrap();
     }
 }
 
