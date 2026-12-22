@@ -440,6 +440,9 @@ The link driver translates rustc's Solaris ld flags `-z ignore` and
 since `ld.so.1` does not read `DT_GNU_HASH`. Executables are not PIE, as with
 rustc's own illumos and Solaris links. C compiles target
 `x86_64-pc-solaris2.11`, and illumos adds `-D__illumos__` as its GCC does.
+Compiler-rt supplies x87 long double complex multiplication, division and
+integer powers. The driver adds `-lm` under `--as-needed` because `__divxc3`
+uses libm's `fmaxl`, `logbl` and `scalbnl`.
 C++ is rejected: libc++ supports neither OS. SPARC Solaris is not supported,
 as the illumos sysroot covers only x86.
 

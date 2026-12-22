@@ -283,6 +283,8 @@ fn long_double_complex_and_integer_powers() {
     check_c(
         "complex-powi",
         &[
+            "x86_64-unknown-illumos",
+            "x86_64-pc-solaris",
             "x86_64-unknown-linux-gnu.2.17",
             "x86_64-unknown-linux-musl",
             "i686-unknown-linux-gnu",

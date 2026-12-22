@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix C links on x86-64 illumos and Solaris for `long double _Complex`
+  multiplication and division and `__builtin_powil`.
+
 ## 0.10.2
 
 - Optimize source-built Rust standard libraries for all application profiles.

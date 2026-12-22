@@ -341,9 +341,10 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
             if libs {
                 tail.push("--as-needed".into());
                 if env.cxx {
-                    tail.extend([runtime, "-lm".into()]);
+                    tail.push(runtime);
                 }
-                tail.extend(["-lgcc_s", "--no-as-needed", "-lc"].map(String::from));
+                // compiler-rt's __divxc3 calls fmaxl, logbl and scalbnl.
+                tail.extend(["-lm", "-lgcc_s", "--no-as-needed", "-lc"].map(String::from));
                 tail.extend(compiler_builtins(env));
             }
         }

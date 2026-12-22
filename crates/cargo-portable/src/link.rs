@@ -1019,9 +1019,16 @@ mod tests {
         assert!(!out.contains(&path(sr.join("crt1.o"))));
         assert!(!out.iter().any(|a| a.starts_with("--dynamic-linker")));
         assert!(out.contains(&path(sr.join("crtbegin.o"))));
+        assert!(!out.iter().any(|a| a == "-lm"));
 
         let out = lld_args(&env_for(&t), &s(&["x.o", "-o", "out"])).unwrap();
-        assert!(out.ends_with(&s(&["--as-needed", "-lgcc_s", "--no-as-needed", "-lc"])));
+        assert!(out.ends_with(&s(&[
+            "--as-needed",
+            "-lm",
+            "-lgcc_s",
+            "--no-as-needed",
+            "-lc"
+        ])));
     }
 
     #[test]

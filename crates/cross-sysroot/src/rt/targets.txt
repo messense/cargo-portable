@@ -47,8 +47,10 @@ wasm32-wasip2 atomic divtc3 multc3
 wasm32-wasip3 atomic divtc3 multc3
 x86_64-apple-darwin extendhfxf2 os_version_check truncdfbf2 truncsfbf2 truncxfhf2
 x86_64-linux-android atomic divtc3 multc3 truncdfbf2 truncsfbf2
+x86_64-pc-solaris divxc3 mulxc3 powixf2
 x86_64-pc-windows-gnullvm divxc3 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf mulxc3 powixf2 truncdfbf2 truncsfbf2 truncxfhf2
 x86_64-unknown-freebsd divxc3 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf mulxc3 powixf2 truncdfbf2 truncsfbf2 truncxfhf2
+x86_64-unknown-illumos divxc3 mulxc3 powixf2
 x86_64-unknown-linux-gnu extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf truncdfbf2 truncsfbf2 truncxfhf2
 x86_64-unknown-linux-gnux32 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf truncdfbf2 truncsfbf2 truncxfhf2
 x86_64-unknown-linux-musl divxc3 extendhfxf2 fixunsxfti fixxfti floattixf floatuntixf mulxc3 powixf2 truncdfbf2 truncsfbf2 truncxfhf2
