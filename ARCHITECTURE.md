@@ -23,6 +23,8 @@ The workspace has two crates:
   version requirements and Android ABI markers. Bare `libc.so` alone does
   not identify a runtime. Diffs distinguish executables from shared libraries and
   compare numeric runtime version floors per provider and version family.
+  The text renderer names the provider and version or Android import;
+  `--json` retains the structured values.
   Android ELF audits read symbol versions from `DT_VERSYM`
   even without section headers. Diffs compare mandatory imports and loader
   features against the previous API floor, separately from the declared API.
@@ -167,7 +169,9 @@ directory for each triple and must have the same effective Rust flags.
   arguments (`-flavor gnu`, `darwin`, or `wasm`). Like `gcc`, `cc` adds
   startup objects and default libraries (`-lc`, and `-lc++` for `c++`)
   unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
-  (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). On ELF targets
+  (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). ELF partial
+  links (`-r`) leave startup objects, default libraries, PIE and the loader
+  to the final link. On ELF targets
   `-lstdc++` defaults to bundled `libc++` for build scripts written for gcc.
   GNU/Linux builds can opt into GCC's C++ headers and static archive with
   `CARGO_PORTABLE_GXX` or `-stdlib=libstdc++`. Setup records an explicit G++
@@ -245,6 +249,9 @@ requested glibc version. Building it needs that target's `core`: instrumenting
 the startup objects would put ASan redzones in the constructor table.
 Clang uses the ordinary GNU triple. For `gnumsan` it also passes
 `-fsanitize=memory` so native writes update the shadow memory Rust reads.
+Clang searches `rt/sanitizer` headers extracted into the cache after its own
+headers, so libc++ and user code can include the MSan interface even when
+the compiler ships without compiler-rt.
 Standalone executables link rustc's MSan archive. Rust links supply their
 own copy, and shared objects rely on the loading executable's runtime.
 The default is glibc 2.34 because the prebuilt runtimes call
@@ -354,7 +361,9 @@ generate versioned (`FBSD_1.x`) or unversioned stub libraries,
 `libc_nonshared.a` (with `__atomic_*` helpers grouped into `libc.so`),
 `Scrt1.o`, `crtbeginS.o`, and (on NetBSD) `crtendS.o` for `.eh_frame`
 registration. C compiles receive `-fPIE` because clang defaults to non-PIC on
-BSD while binaries link PIE. FreeBSD supplements Zig's lists with `libgeom`,
+BSD while binaries link PIE. FreeBSD startup calls `__libc_start1`, so
+both `doctor` and sysroot generation require FreeBSD 14 or later even though
+Zig lists older symbols. FreeBSD supplements Zig's lists with `libgeom`,
 `libkvm`, `libmemstat`, `libprocstat`, and `libdevstat` from the FreeBSD
 public APIs. The linker drops `-latomic` and the `-lgcc` rustc names on
 `powerpc64le` FreeBSD because `compiler_builtins` supplies those helpers.
@@ -459,6 +468,8 @@ a minimal SDK from Zig's `libSystem.tbd` (with aliases for `libc`, `libm`,
 `libpthread`, `libdl`, `libinfo`, and `librpcsvc`) and `SDKSettings.json`.
 `arm64e.x1-*` entries are stripped from `targets:` lists so `rust-lld` in
 Rust 1.99 and older can parse Xcode 27 `.tbd` files.
+On Apple Silicon, compiler-rt supplies `__divdc3` and `__divsc3` for C
+complex division because the arm64 libSystem stub lacks those exports.
 
 `scripts/update-macos-stubs.py` copies the framework and `usr/lib` stubs
 from a checksum-pinned release of the
@@ -506,7 +517,9 @@ discovers `CLTools_macOS*_SDK.pkg` entries, downloads the chosen release from
 Because rustup does not offer `rust-mingw` on non-Windows hosts,
 [`crates/cross-sysroot/src/download.rs`](crates/cross-sysroot/src/download.rs)
 downloads the matching `rust-mingw` tarball from `static.rust-lang.org` and
-verifies its `.sha256` file.
+verifies its `.sha256` file. Offline, `doctor` checks for the same cached
+sysroot or local archives as the build, including separate i686 GNU startup
+objects. Preparation validates archive contents.
 
 PE audits reject direct imports of only the opposite MinGW runtime:
 `windows-gnu` expects MSVCRT and `windows-gnullvm` expects UCRT. A static,

@@ -5,6 +5,13 @@
 - Optimize source-built Rust standard libraries for all application profiles.
   This also fixes C-only soft-float links that failed with undefined `fmal`
   and `rintl` on ARMv4T.
+- Supply missing MemorySanitizer headers for libc++ and user code when
+  targeting `x86_64-unknown-linux-gnumsan` with embedded or system Clang.
+- Reject FreeBSD releases before 14 in `doctor` and sysroot generation.
+  Report missing MinGW import libraries and startup objects offline in `doctor`.
+- Fix ELF partial links with `cc -r` and C complex division on Apple Silicon.
+- Show runtime versions and Android imports in `audit --diff` text output
+  without printing raw JSON.
 
 ## 0.10.1
 
