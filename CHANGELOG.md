@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve symbol names that look like libraries after `--trace-symbol` and WASI export options.
 - Handle `-l m`, `-l gcc_s` and other separated library options like their joined forms on musl.
 - Recognize libraries in every GNU ld spelling, such as `-Wl,-l,stdc++` and
   `-Wl,--library=m`, when supplying libc++ or dropping libraries that musl,

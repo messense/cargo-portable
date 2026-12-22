@@ -16,7 +16,7 @@ mod msvc;
 mod plan;
 mod wasi;
 
-use args::{LinkArg, LinkArgs, LinkOption, link_options};
+use args::{Edit, LinkArg, LinkArgs, LinkOption, edit_options, link_options};
 
 pub(crate) use args::{requests_library, takes_link_value, takes_target_value};
 pub use mingw::missing_libs;
@@ -426,14 +426,13 @@ fn has_dynamic_linker(user: &[String]) -> bool {
 
 /// Replace every option that asks for `from` with one argument, or drop it.
 fn replace_option(user: &mut Vec<String>, from: LinkOption, to: Option<&str>) {
-    let args = std::mem::take(user);
-    for (option, spelling) in link_options(&args) {
+    edit_options(user, |option| {
         if option == from {
-            user.extend(to.map(String::from));
+            to.map_or(Edit::Drop, |value| Edit::Replace(value.into()))
         } else {
-            user.extend_from_slice(spelling);
+            Edit::Keep
         }
-    }
+    });
 }
 
 /// Keep an explicitly supplied libatomic (including native prefixes). With
@@ -1250,6 +1249,29 @@ mod tests {
             // Relocatable links (-r / --relocatable) do not pull libc_nonshared.a.
             let reloc = lld_args(&env, &s(&["-r", "-nostdlib", "x.o", "-o", "out.o"])).unwrap();
             assert!(!reloc.contains(&"/sr/libc_nonshared.a".into()));
+        }
+    }
+
+    #[test]
+    fn library_filters_preserve_forwarded_symbol_names() {
+        for (spec, option, symbol) in [
+            ("wasm32-wasip1", "--export-if-defined", "-lm"),
+            ("wasm32-wasip1", "--trace-symbol", "-lm"),
+            ("x86_64-unknown-linux-musl", "--trace-symbol", "--library=m"),
+        ] {
+            let target = Target::parse(spec).unwrap();
+            let args = s(&[
+                "a.o",
+                "-lm",
+                &format!("-Wl,{option},{symbol}"),
+                "-Wl,--library=m",
+                "b.o",
+            ]);
+            let out = lld_args(&env_for(&target), &args).unwrap();
+            assert!(
+                out.windows(4).any(|w| w == ["a.o", option, symbol, "b.o"]),
+                "{spec}: {out:?}"
+            );
         }
     }
 

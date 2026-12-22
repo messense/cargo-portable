@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use cross_sysroot::{Bsd, GlibcVersion, Libc};
 
 use super::{
-    LinkEnv, LinkOption, Linker, compiler_builtins, defaults, filter_atomic, gnu_common,
-    has_dynamic_linker, is_compiler_builtins, is_relocatable, link_options, path, replace_option,
+    Edit, LinkEnv, LinkOption, Linker, compiler_builtins, defaults, edit_options, filter_atomic,
+    gnu_common, has_dynamic_linker, is_compiler_builtins, is_relocatable, path, replace_option,
 };
 
 /// rustc passes Solaris ld's `-z ignore` and `-z record`, which are GNU
@@ -30,28 +30,25 @@ fn solaris_as_needed(user: &mut Vec<String>) {
 /// Return whether the caller requested libgcc_s and libunwind, respectively.
 fn musl_libraries(user: &mut Vec<String>, self_contained: Option<&Path>) -> (bool, bool) {
     let (mut gcc_s, mut unwind) = (false, false);
-    let args = std::mem::take(user);
-    for (option, spelling) in link_options(&args) {
-        match option {
-            // musl folds these into libc.a. Rustup ships no empty archives for them.
-            LinkOption::Library(
-                "m" | "pthread" | "dl" | "rt" | "util" | "crypt" | "resolv" | "xnet",
-            ) => {}
-            LinkOption::Library("gcc_s") => {
-                gcc_s = true;
-                // Only rustup ships a static LLVM unwinder in place of GCC's.
-                user.push(match self_contained {
-                    Some(sc) => path(sc.join("libunwind.a")),
-                    None => "-lgcc_s".into(),
-                });
-            }
-            LinkOption::Library("unwind") => {
-                unwind = true;
-                user.push("-lunwind".into());
-            }
-            _ => user.extend_from_slice(spelling),
+    edit_options(user, |option| match option {
+        // musl folds these into libc.a. Rustup ships no empty archives for them.
+        LinkOption::Library(
+            "m" | "pthread" | "dl" | "rt" | "util" | "crypt" | "resolv" | "xnet",
+        ) => Edit::Drop,
+        LinkOption::Library("gcc_s") => {
+            gcc_s = true;
+            // Only rustup ships a static LLVM unwinder in place of GCC's.
+            Edit::Replace(match self_contained {
+                Some(sc) => path(sc.join("libunwind.a")),
+                None => "-lgcc_s".into(),
+            })
         }
-    }
+        LinkOption::Library("unwind") => {
+            unwind = true;
+            Edit::Replace("-lunwind".into())
+        }
+        _ => Edit::Keep,
+    });
     (gcc_s, unwind)
 }
 

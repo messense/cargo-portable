@@ -28,7 +28,7 @@ pub(crate) fn takes_link_value(a: &str) -> bool {
     )
 }
 
-/// GNU ld options, beyond the driver's own, whose value is the next argument.
+/// Linker options, beyond the driver's own, whose value is the next argument.
 fn takes_linker_value(a: &str) -> bool {
     takes_link_value(a)
         || matches!(
@@ -38,6 +38,10 @@ fn takes_linker_value(a: &str) -> bool {
                 | "--library"
                 | "--entry"
                 | "--undefined"
+                | "-y"
+                | "--trace-symbol"
+                | "--export"
+                | "--export-if-defined"
                 | "--script"
                 | "--rpath"
                 | "--soname"
@@ -149,6 +153,39 @@ pub(super) fn link_options<S: AsRef<str>>(
         };
         Some((option.unwrap_or(LinkOption::Other), spelling))
     })
+}
+
+pub(super) enum Edit {
+    Keep,
+    Drop,
+    Replace(String),
+}
+
+/// Compact the argument list in place. Each edit consumes a whole option
+/// and emits at most as many arguments, so it cannot overwrite unread input.
+pub(super) fn edit_options(args: &mut Vec<String>, mut edit: impl FnMut(LinkOption) -> Edit) {
+    let (mut read, mut write) = (0, 0);
+    while read < args.len() {
+        let (option, spelling) = link_options(&args[read..]).next().unwrap();
+        let len = spelling.len();
+        match edit(option) {
+            Edit::Keep => {
+                if read != write {
+                    for i in 0..len {
+                        args.swap(write + i, read + i);
+                    }
+                }
+                write += len;
+            }
+            Edit::Drop => {}
+            Edit::Replace(value) => {
+                args[write] = value;
+                write += 1;
+            }
+        }
+        read += len;
+    }
+    args.truncate(write);
 }
 
 /// Whether a driver or linker command requests a library `wanted` accepts.

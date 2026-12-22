@@ -332,6 +332,8 @@ line. The [platform-specific builders](crates/cargo-portable/src/link) supply
 the body, so BFD's startup `-nostdlib` cannot suppress the driver's runtime.
 They share one [argument reader](crates/cargo-portable/src/link/args.rs), which
 unpacks `-Wl,` and `-Xlinker` and recognizes each spelling of `-l` and `-L`.
+Library filters edit whole options in place, keeping operands such as the
+symbol after `--trace-symbol` with their option.
 For glibc, musl, BSD and Solaris/illumos, [`elf::Link`](crates/cargo-portable/src/link/elf.rs)
 translates driver arguments once, applies the selected libc's rules, then
 combines startup objects, user inputs and trailing libraries in that order.
