@@ -403,6 +403,7 @@ mod tests {
     fn riscv64_flags() {
         let pack = test_temp_dir("riscv64");
         for (spec, march) in [
+            ("riscv64-oe-linux-gnu", "-march=rv64gc"),
             ("riscv64gc-unknown-linux-gnu.2.29", "-march=rv64gc"),
             ("riscv64a23-unknown-linux-gnu.2.39", "-march=rva23u64"),
         ] {

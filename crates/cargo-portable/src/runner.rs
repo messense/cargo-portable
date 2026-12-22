@@ -33,14 +33,15 @@ impl Runner {
                 "mips64" | "mipsisa64r6" => "qemu-mips64",
                 "mips64el" | "mipsisa64r6el" => "qemu-mips64el",
                 "riscv32gc" => "qemu-riscv32",
-                "arm" | "armv5te" | "armv7" | "thumbv7neon" => "qemu-arm",
+                "arm" | "armv4t" | "armv5te" | "armv7" | "thumbv7neon" => "qemu-arm",
+                "armeb" => "qemu-armeb",
                 "powerpc" => "qemu-ppc",
                 "powerpc64le" => "qemu-ppc64le",
                 "powerpc64" => "qemu-ppc64",
                 "sparc" => "qemu-sparc32plus",
                 "sparc64" => "qemu-sparc64",
                 "s390x" => "qemu-s390x",
-                "riscv64gc" | "riscv64a23" => "qemu-riscv64",
+                "riscv64" | "riscv64gc" | "riscv64a23" => "qemu-riscv64",
                 "loongarch64" => "qemu-loongarch64",
                 _ => bail!("no QEMU runner for `{}`", target.triple),
             },
@@ -88,6 +89,9 @@ mod tests {
     #[test]
     fn selects_runner_by_target() {
         for (spec, name, program) in [
+            ("armv4t-unknown-linux-gnueabi", "qemu", "qemu-arm"),
+            ("armeb-unknown-linux-gnueabi", "qemu", "qemu-armeb"),
+            ("riscv64-oe-linux-gnu", "qemu", "qemu-riscv64"),
             ("armv7-unknown-linux-musleabihf", "qemu", "qemu-arm"),
             ("i686-unknown-linux-gnu", "qemu", "qemu-i386"),
             ("powerpc-unknown-linux-gnu", "qemu", "qemu-ppc"),

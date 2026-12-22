@@ -182,6 +182,7 @@ impl Target {
         GNU_ARCHES
             .iter()
             .flat_map(|a| a.rust.iter().copied())
+            .chain(crate::gnu_arch::VENDOR_TARGETS.iter().map(|t| t.0))
             .chain(crate::android::TRIPLES)
             .chain([
                 "x86_64-unknown-linux-musl",
@@ -285,7 +286,7 @@ impl Target {
             let v = match version {
                 Some(v) => v.parse()?,
                 None if crate::glibc::is_sanitizer(triple) => crate::glibc::SANITIZER_GLIBC,
-                None => arch.min_glibc,
+                None => arch.floor(triple),
             };
             Libc::Glibc(v)
         } else if triple.ends_with("-apple-darwin") {
@@ -395,10 +396,15 @@ impl Target {
             _ if self.arch().starts_with("mipsisa") => {
                 self.triple.replace("isa32r6", "").replace("isa64r6", "64")
             }
-            _ if matches!(self.arch(), "riscv64gc" | "riscv64a23") => {
-                self.triple.replacen(self.arch(), "riscv64", 1)
+            _ if self.arch() == "riscv64a23" => self.triple.replacen(self.arch(), "riscv64", 1),
+            _ if self.triple == "powerpc64-unknown-linux-gnuelfv2" => {
+                "powerpc64-unknown-linux-gnu".into()
             }
-            _ => self.native_triple().to_owned(),
+            _ => crate::gnu_arch::linux_abi(self.native_triple()).replacen(
+                "riscv64gc-",
+                "riscv64-",
+                1,
+            ),
         }
     }
 
@@ -483,7 +489,7 @@ impl Target {
     /// and SPARC64 `R_SPARC_64` relocations in PIC/PIE objects.
     pub fn requires_mold(&self) -> bool {
         matches!(
-            self.triple.as_str(),
+            crate::gnu_arch::linux_abi(&self.triple),
             "powerpc64-unknown-linux-gnu"
                 | "sparc64-unknown-linux-gnu"
                 | "sparc64-unknown-netbsd"
@@ -524,6 +530,40 @@ mod tests {
             assert!(crate::glibc::sanitizer_warning(&pinned).is_some());
         }
         assert!(Target::parse("x86_64-unknown-linux-gnuubsan").is_err());
+    }
+
+    #[test]
+    fn vendor_targets_keep_rust_identity_and_select_the_native_abi() {
+        for &(triple, abi) in crate::gnu_arch::VENDOR_TARGETS {
+            let target = Target::parse(triple).unwrap();
+            let base = Target::parse(abi).unwrap();
+            assert!(Target::supported_triples().any(|t| t == triple));
+            assert_eq!(target.triple, triple);
+            assert_eq!(target.clang_triple(), base.clang_triple());
+            assert_eq!(target.requires_mold(), base.requires_mold());
+            assert_eq!(
+                crate::glibc::ldso(&target).unwrap(),
+                crate::glibc::ldso(&base).unwrap()
+            );
+            crate::glibc::check_version(&target).unwrap();
+            if triple.contains("-vega-") {
+                assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 35, 0)));
+                let old = Target::parse(&format!("{triple}.2.34")).unwrap();
+                assert!(crate::glibc::check_version(&old).is_err());
+            } else {
+                assert_eq!(target.glibc(), base.glibc());
+            }
+        }
+        assert!(Target::parse("powerpc64-vega-linux-gnu").is_err());
+    }
+
+    #[test]
+    fn powerpc64_elfv2_uses_the_v2_loader_without_mold() {
+        let target = Target::parse("powerpc64-unknown-linux-gnuelfv2").unwrap();
+        assert_eq!(target.clang_triple(), "powerpc64-unknown-linux-gnu");
+        assert_eq!(crate::glibc::ldso(&target).unwrap(), "/lib64/ld64.so.2");
+        assert!(!target.requires_mold());
+        crate::glibc::check_version(&target).unwrap();
     }
 
     #[test]

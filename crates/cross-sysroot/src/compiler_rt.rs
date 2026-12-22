@@ -13,9 +13,14 @@ const TARGETS: &str = include_str!("rt/targets.txt");
 const ARCHIVE: &str = "libcompiler_rt.a";
 
 fn sources(target: &Target) -> Option<&'static str> {
+    // Both ELFv2 variants need the same sources, compiled for their own endianness.
+    let abi = match crate::gnu_arch::linux_abi(target.native_triple()) {
+        "powerpc64-unknown-linux-gnuelfv2" => "powerpc64le-unknown-linux-gnu",
+        triple => triple,
+    };
     TARGETS.lines().find_map(|line| {
         let (triple, names) = line.split_once(' ')?;
-        (triple == target.native_triple()).then_some(names)
+        (triple == abi).then_some(names)
     })
 }
 
@@ -201,6 +206,22 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elfv2_supplies_clear_cache_on_both_endiannesses() {
+        for triple in [
+            "powerpc64-unknown-linux-gnuelfv2",
+            "powerpc64le-oe-linux-gnu",
+        ] {
+            let target = Target::parse(triple).unwrap();
+            assert!(
+                sources(&target)
+                    .unwrap()
+                    .split_whitespace()
+                    .any(|s| s == "clear_cache")
+            );
+        }
+    }
 
     #[test]
     fn manifest_has_unique_targets_and_embedded_sources() {

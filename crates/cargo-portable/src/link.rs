@@ -354,7 +354,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
             let emulation = match target.arch() {
                 "x86_64" if !target.triple.ends_with("gnux32") => "elf_x86_64",
                 "aarch64" => "aarch64linux",
-                "riscv64gc" => "elf64lriscv",
+                "riscv64" | "riscv64gc" => "elf64lriscv",
                 "loongarch64" => "elf64loongarch",
                 arch => return fallback(format!("wild does not support {arch}")),
             };
@@ -1280,8 +1280,9 @@ mod tests {
     }
 
     #[test]
-    fn armv5_rust_links_prefer_nonwriting_sync_loads() {
+    fn legacy_arm_rust_links_prefer_nonwriting_sync_loads() {
         for spec in [
+            "armv4t-unknown-linux-gnueabi",
             "armv5te-unknown-linux-gnueabi",
             "armv5te-unknown-linux-musleabi",
         ] {
@@ -1292,6 +1293,20 @@ mod tests {
             let i = out.iter().position(|a| a == builtins).unwrap();
             assert!(out[i - 1].ends_with("libc_nonshared.a"), "{spec}: {out:?}");
         }
+    }
+
+    #[test]
+    fn glibc_variant_link_flags() {
+        let args = |spec: &str, input: &[&str]| {
+            let target = Target::parse(spec).unwrap();
+            lld_args(&env_for(&target), &s(input)).unwrap()
+        };
+        let be = "armeb-unknown-linux-gnueabi";
+        assert!(args(be, &["x.o"]).contains(&"--be8".into()));
+        assert!(!args(be, &["-r", "x.o"]).contains(&"--be8".into()));
+        let vega = args("armv7-vega-linux-gnueabihf", &["x.o"]);
+        assert!(vega.contains(&"-lunwind".into()));
+        assert!(!vega.contains(&"-lgcc_s".into()));
     }
 
     #[test]

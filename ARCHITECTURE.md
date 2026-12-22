@@ -193,7 +193,7 @@ directory for each triple and must have the same effective Rust flags.
   only on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64` (it rejects
   other emulations, and its `powerpc64le` output crashes). Any other
   `-fuse-ld=` value or target falls back to the target's default linker:
-  mold for big-endian PowerPC64 glibc and SPARC64 targets (Linux glibc, NetBSD
+  mold for ELFv1 PowerPC64 glibc and SPARC64 targets (Linux glibc, NetBSD
   and OpenBSD), GNU `ld` (`-m elf32_sparc -nostdlib`) for 32-bit SPARC Linux
   glibc, and `rust-lld` elsewhere. Builds check for mold or GNU `ld` even with
   cached stubs unless the caller supplies a linker. `doctor` warns about
@@ -216,11 +216,22 @@ directory for each triple and must have the same effective Rust flags.
 ## Sysroot generation by platform
 
 Sysroot generation normally uses `rustc --emit=obj`, `core::arch::global_asm!`
-and `rust-lld`. Source-built musl also needs Clang, big-endian PowerPC64 glibc
+and `rust-lld`. Source-built musl and Vega also need Clang. ELFv1 PowerPC64 glibc
 and SPARC64 targets (Linux glibc, NetBSD and OpenBSD) use mold, and 32-bit
 SPARC Linux glibc uses GNU `ld` (`elf32_sparc`).
 
 ### Linux glibc
+
+OpenEmbedded and Vega keep their vendor triples for rustc and build-std.
+`gnu_arch::VENDOR_TARGETS` maps them to the corresponding GNU targets for
+glibc symbols, Clang and supplemental compiler-rt sources. Vega starts at
+glibc 2.35 and has no shared `libgcc_s`. `glibc/vega.rs` builds static
+`libunwind.a` from rust-src with Clang for Rust and native links.
+
+Big-endian PowerPC64 ELFv2 shares the ELFv2 startup code, symbol versions
+and `/lib64/ld64.so.2` loader with little-endian PowerPC64. Clang uses
+`-mabi=elfv2` with the big-endian triple. For `armeb`, the linker converts
+instructions to BE8 in shared libraries and executables, not relocatable objects.
 
 The x86-64 `gnuasan`, `gnumsan` and `gnutsan` targets keep their Rust
 triples so rustc instruments Rust code and links the matching sanitizer
@@ -257,7 +268,7 @@ version (big-endian PowerPC and PowerPC64 use the parts of Zig
   C calls and Rust's `compiler_builtins` lacks: `__atomic_*` helpers (built
   from [`crates/cross-sysroot/src/rt/atomic.rs`](crates/cross-sysroot/src/rt/atomic.rs)),
   `__cpu_model` on x86, `__clear_cache` on ARM, `__aeabi_read_tp` on
-  32-bit ARM (using the `0xffff0fe0` kernel helper on `armv5te`), and the
+  32-bit ARM (using the `0xffff0fe0` kernel helper on `armv4t` and `armv5te`), and the
   `__sync_*` helpers on 32-bit ARM (built from
   [`crates/cross-sysroot/src/rt/arm_sync.rs`](crates/cross-sysroot/src/rt/arm_sync.rs)
   on the `0xffff0fc0` and `0xffff0fa0` kernel helpers), which clang calls

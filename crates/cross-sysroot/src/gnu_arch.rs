@@ -166,7 +166,7 @@ _start:
 "#
 );
 
-const PPC64LE_START: &str = ppc64_start!(
+const PPC64_ELFV2_START: &str = ppc64_start!(
     r#"
 .text
 .globl _start
@@ -382,8 +382,8 @@ pub(crate) const ARM_NONSHARED: &[(&str, &str)] = &[(
     ".arm\n.text\n.globl __aeabi_read_tp\n.hidden __aeabi_read_tp\n.type __aeabi_read_tp,%function\n__aeabi_read_tp:\n    mrc p15, 0, r0, c13, c0, 3\n    bx lr\n",
 )];
 
-// ARMv5 has no TPIDRURO; ask the kernel helper at 0xffff0fe0, as glibc does.
-const ARMV5_NONSHARED: &[(&str, &str)] = &[(
+// ARMv4T and ARMv5TE have no TPIDRURO; ask the kernel helper at 0xffff0fe0.
+const ARM_LEGACY_NONSHARED: &[(&str, &str)] = &[(
     "__aeabi_read_tp",
     ".text\n.globl __aeabi_read_tp\n.hidden __aeabi_read_tp\n.type __aeabi_read_tp,%function\n__aeabi_read_tp:\n    mvn r0, #0xf000\n    sub pc, r0, #31\n",
 )];
@@ -544,6 +544,21 @@ const PPC64: GnuArch = GnuArch {
     min_glibc: GlibcVersion::new(2, 17, 0),
 };
 
+const ARM_EABI: GnuArch = GnuArch {
+    rust: &["armv7-unknown-linux-gnueabi", "arm-unknown-linux-gnueabi"],
+    abilists: "arm-linux-gnueabi",
+    ldso: "/lib/ld-linux.so.3",
+    ptr64: false,
+    stat_ver: 3,
+    mknod_ver: 1,
+    start: ARM_START,
+    init_load: ARM_INIT_LOAD,
+    init_lit: ARM_INIT_LIT,
+    gcc_s: GCC_S_ARM,
+    nonshared_asm: ARM_NONSHARED,
+    min_glibc: GlibcVersion::new(2, 17, 0),
+};
+
 pub(crate) const GNU_ARCHES: &[GnuArch] = &[
     X86_64,
     GnuArch {
@@ -637,43 +652,21 @@ _start:
         ],
         abilists: "arm-linux-gnueabihf",
         ldso: "/lib/ld-linux-armhf.so.3",
-        ptr64: false,
-        stat_ver: 3,
-        mknod_ver: 1,
-        start: ARM_START,
-        init_load: ARM_INIT_LOAD,
-        init_lit: ARM_INIT_LIT,
-        gcc_s: GCC_S_ARM,
-        nonshared_asm: ARM_NONSHARED,
-        min_glibc: GlibcVersion::new(2, 17, 0),
+        ..ARM_EABI
+    },
+    ARM_EABI,
+    GnuArch {
+        rust: &["armeb-unknown-linux-gnueabi"],
+        abilists: "armeb-linux-gnueabi",
+        ..ARM_EABI
     },
     GnuArch {
-        rust: &["armv7-unknown-linux-gnueabi", "arm-unknown-linux-gnueabi"],
-        abilists: "arm-linux-gnueabi",
-        ldso: "/lib/ld-linux.so.3",
-        ptr64: false,
-        stat_ver: 3,
-        mknod_ver: 1,
-        start: ARM_START,
-        init_load: ARM_INIT_LOAD,
-        init_lit: ARM_INIT_LIT,
-        gcc_s: GCC_S_ARM,
-        nonshared_asm: ARM_NONSHARED,
-        min_glibc: GlibcVersion::new(2, 17, 0),
-    },
-    GnuArch {
-        rust: &["armv5te-unknown-linux-gnueabi"],
-        abilists: "arm-linux-gnueabi",
-        ldso: "/lib/ld-linux.so.3",
-        ptr64: false,
-        stat_ver: 3,
-        mknod_ver: 1,
-        start: ARM_START,
-        init_load: ARM_INIT_LOAD,
-        init_lit: ARM_INIT_LIT,
-        gcc_s: GCC_S_ARM,
-        nonshared_asm: ARMV5_NONSHARED,
-        min_glibc: GlibcVersion::new(2, 17, 0),
+        rust: &[
+            "armv4t-unknown-linux-gnueabi",
+            "armv5te-unknown-linux-gnueabi",
+        ],
+        nonshared_asm: ARM_LEGACY_NONSHARED,
+        ..ARM_EABI
     },
     GnuArch {
         rust: &["i686-unknown-linux-gnu", "i586-unknown-linux-gnu"],
@@ -708,10 +701,14 @@ _start:
     },
     PPC64,
     GnuArch {
-        rust: &["powerpc64le-unknown-linux-gnu"],
+        // glibc's ELFv2 symbol versions start at 2.17 on both endiannesses.
+        rust: &[
+            "powerpc64le-unknown-linux-gnu",
+            "powerpc64-unknown-linux-gnuelfv2",
+        ],
         abilists: "powerpc64le-linux-gnu",
         ldso: "/lib64/ld64.so.2",
-        start: PPC64LE_START,
+        start: PPC64_ELFV2_START,
         ..PPC64
     },
     GnuArch {
@@ -784,14 +781,51 @@ _start:
     },
 ];
 
+// Keep the vendor target for rustc, but use the matching Linux ABI for
+// glibc data, Clang and the supplemental compiler-rt source list.
+pub(crate) const VENDOR_TARGETS: &[(&str, &str)] = &[
+    ("aarch64-oe-linux-gnu", "aarch64-unknown-linux-gnu"),
+    ("armv7-oe-linux-gnueabihf", "armv7-unknown-linux-gnueabihf"),
+    ("i686-oe-linux-gnu", "i686-unknown-linux-gnu"),
+    ("powerpc64-oe-linux-gnu", "powerpc64-unknown-linux-gnu"),
+    ("powerpc64le-oe-linux-gnu", "powerpc64le-unknown-linux-gnu"),
+    ("riscv64-oe-linux-gnu", "riscv64gc-unknown-linux-gnu"),
+    ("x86_64-oe-linux-gnu", "x86_64-unknown-linux-gnu"),
+    ("aarch64-vega-linux-gnu", "aarch64-unknown-linux-gnu"),
+    (
+        "armv7-vega-linux-gnueabihf",
+        "armv7-unknown-linux-gnueabihf",
+    ),
+    ("x86_64-vega-linux-gnu", "x86_64-unknown-linux-gnu"),
+];
+
+pub(crate) fn linux_abi(triple: &str) -> &str {
+    VENDOR_TARGETS
+        .iter()
+        .find_map(|&(vendor, abi)| (vendor == triple).then_some(abi))
+        .unwrap_or(triple)
+}
+
+impl GnuArch {
+    pub(crate) fn floor(&self, triple: &str) -> GlibcVersion {
+        if triple.contains("-vega-") {
+            GlibcVersion::new(2, 35, 0)
+        } else {
+            self.min_glibc
+        }
+    }
+}
+
 pub(crate) fn gnu_arch(triple: &str) -> Result<&'static GnuArch> {
+    let abi = linux_abi(triple);
     GNU_ARCHES
         .iter()
-        .find(|a| a.rust.contains(&triple))
+        .find(|a| a.rust.contains(&abi))
         .with_context(|| {
             let known: Vec<_> = GNU_ARCHES
                 .iter()
                 .flat_map(|a| a.rust.iter().copied())
+                .chain(VENDOR_TARGETS.iter().map(|t| t.0))
                 .collect();
             format!(
                 "glibc target `{triple}` is not supported yet (supported: {})",

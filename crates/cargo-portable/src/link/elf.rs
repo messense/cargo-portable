@@ -114,7 +114,12 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
                 if env.cxx || args.iter().any(|a| a == "-pthread") {
                     tail.push("-lpthread".into());
                 }
-                tail.extend(["-lgcc_s", "--no-as-needed", "-lc"].map(String::from));
+                let unwind = if env.target.triple.contains("-vega-") {
+                    "-lunwind"
+                } else {
+                    "-lgcc_s"
+                };
+                tail.extend([unwind, "--no-as-needed", "-lc"].map(String::from));
                 tail.extend(compiler_builtins(env));
             }
             if let Some(sr) = env.sysroot
@@ -353,8 +358,13 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
     if env.target.is_elf() && !relocatable && !user.iter().any(|a| a == "--eh-frame-hdr") {
         out.push("--eh-frame-hdr".into());
     }
-    if matches!(env.target.arch(), "riscv32gc" | "riscv64gc" | "riscv64a23")
-        && !relocatable
+    if env.target.arch() == "armeb" && !relocatable {
+        out.push("--be8".into());
+    }
+    if matches!(
+        env.target.arch(),
+        "riscv32gc" | "riscv64" | "riscv64gc" | "riscv64a23"
+    ) && !relocatable
         && !user.iter().any(|a| a.contains("target-abi"))
     {
         let abi = if env.target.arch() == "riscv32gc" {
@@ -369,9 +379,9 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
             .iter()
             .map(|d| format!("-L{}", d.display())),
     );
-    // Rust's compiler_builtins also defines the ARMv5 __sync helpers, but
+    // Rust's compiler_builtins also defines the ARMv4T/ARMv5 __sync helpers, but
     // its CAS(0, 0) writes to read-only storage for LLVM atomic loads.
-    if env.target.arch() == "armv5te"
+    if matches!(env.target.arch(), "armv4t" | "armv5te")
         && !relocatable
         && let Some(sr) = env.sysroot
         && let Some(i) = user.iter().position(|a| is_compiler_builtins(Path::new(a)))

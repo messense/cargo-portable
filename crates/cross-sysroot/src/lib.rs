@@ -118,11 +118,15 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
     let portable_android = matches!(target.libc, Libc::Android(_)) && android::portable()?;
     let dir = match target.libc {
         Libc::Glibc(v) => {
-            let key = format!(
+            let mut key = format!(
                 "glibc/{}-{v}-{VERSION}-{}",
                 target.native_triple(),
                 cache::hash(glibc::abilists(target)?)
             );
+            // Vega's static unwinder comes from this toolchain's rust-src.
+            if target.triple.contains("-vega-") {
+                key.push_str(&format!("-{}", rust_version()));
+            }
             Some(cache::entry(&key, |out| {
                 glibc::build(tc, target, out)?;
                 personality(out)

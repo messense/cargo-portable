@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Support Linux glibc on ARMv4T, big-endian ARM (BE8), big-endian PowerPC64
+  ELFv2, seven OpenEmbedded targets and three Vega targets with nightly Rust
+  and `rust-src`. Vega also needs Clang to build static LLVM libunwind.
 - Support `sparc64-unknown-netbsd` and `sparc64-unknown-openbsd` with `mold`
   and `sparc-unknown-linux-gnu` (32-bit SPARC V8+) with GNU `ld`
   (`elf32_sparc`) on `PATH`, using nightly Rust and `rust-src`, including

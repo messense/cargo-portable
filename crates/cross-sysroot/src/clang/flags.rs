@@ -369,7 +369,7 @@ pub(super) fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) 
 
 pub(crate) fn add_abi_flags(f: &mut Vec<String>, target: &Target, codegen: bool) {
     f.extend(linux_abi_flags(target).iter().map(|s| s.to_string()));
-    if matches!(target.arch(), "riscv64gc" | "riscv64a23") {
+    if matches!(target.arch(), "riscv64" | "riscv64gc" | "riscv64a23") {
         let march = if target.arch() == "riscv64a23" {
             "rva23u64"
         } else {
@@ -398,6 +398,12 @@ pub(crate) fn linux_abi_flags(target: &Target) -> &'static [&'static str] {
         // soft float (emitting legacy 64-bit sync calls) and v7 for hard float.
         // Android's ARM targets compile for the NDK's ARMv7 instead.
         "arm" if !matches!(target.libc, Libc::Android(_)) => &["-march=armv6"],
+        "armv4t" => &["-march=armv4t"],
+        "armeb" => &["-march=armv8-a+crc", "-mfloat-abi=soft"],
+        "armv7" if target.triple == "armv7-vega-linux-gnueabihf" => {
+            &["-mcpu=cortex-a7", "-mfpu=neon-vfpv4"]
+        }
+        "powerpc64" if target.triple.ends_with("-gnuelfv2") => &["-mabi=elfv2"],
         "thumbv7neon" if target.libc == Libc::Musl => &["-mthumb", "-mfpu=neon"],
         "armv6" if target.bsd().is_some() => &["-mfloat-abi=hard", "-mfpu=vfpv2"],
         "armv7" if target.bsd().is_some() => &["-mfloat-abi=hard", "-mfpu=vfpv3-d16"],

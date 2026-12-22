@@ -1,8 +1,9 @@
 //! glibc sysroot generator: versioned stub shared libraries built from zig's
 //! `abilists`, plus `Scrt1.o`, `libc_nonshared.a` and a `libgcc_s.so.1` stub.
 //! The stub generation is a port of zig's `src/libs/glibc.zig`
-//! (`buildSharedObjects`). Everything is assembled by `rustc` and linked by
-//! `rust-lld` or mold; no C compiler is involved.
+//! (`buildSharedObjects`). Only Vega needs Clang, for static libunwind.
+
+mod vega;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -44,7 +45,11 @@ fn stub_linker(tc: &Toolchain, target: &Target) -> Result<std::process::Command>
         cmd.args(["-m", emulation, "-nostdlib"]);
         Ok(cmd)
     } else {
-        Ok(tc.lld("gnu"))
+        let mut cmd = tc.lld("gnu");
+        if target.arch() == "armeb" {
+            cmd.arg("--be8");
+        }
+        Ok(cmd)
     }
 }
 
@@ -270,10 +275,11 @@ fn version_index(abi: &Abilists<'_>, target: &Target) -> Result<usize> {
             list.join(", ")
         );
     };
-    if want < arch.min_glibc {
+    let floor = arch.floor(&target.triple);
+    if want < floor {
         bail!(
             "glibc {want} is older than {}, the oldest the Rust standard library supports on {}",
-            arch.min_glibc,
+            floor,
             target.triple
         );
     }
@@ -358,7 +364,11 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         format!("GROUP ( libc.so.6 libc_nonshared.a AS_NEEDED ( {ldso_name} ) )\n"),
     )?;
 
-    jobs.push(Box::new(|| build_gcc_s(tc, target, arch, work, out)));
+    if target.triple.contains("-vega-") {
+        jobs.push(Box::new(|| vega::build_unwind(tc, target, work, out)));
+    } else {
+        jobs.push(Box::new(|| build_gcc_s(tc, target, arch, work, out)));
+    }
     jobs.push(Box::new(|| build_crt(tc, target, arch, want, work, out)));
     let libc_symbols = &libc_symbols;
     jobs.push(Box::new(move || {
@@ -447,7 +457,7 @@ fn build_gcc_s(
         ]);
     }
     let frame_version = match arch.abilists {
-        "arm-linux-gnueabi" | "arm-linux-gnueabihf" => None,
+        "arm-linux-gnueabi" | "armeb-linux-gnueabi" | "arm-linux-gnueabihf" => None,
         "x86_64-linux-gnu" => Some("GCC_3.0"),
         "s390x-linux-gnu" | "sparc64-linux-gnu" => Some("GLIBC_2.2"),
         _ => Some("GLIBC_2.0"),
