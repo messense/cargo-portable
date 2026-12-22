@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-- Preserve symbol names that look like libraries after `--trace-symbol` and WASI export options.
-- Handle `-l m`, `-l gcc_s` and other separated library options like their joined forms on musl.
-- Recognize libraries in every GNU ld spelling, such as `-Wl,-l,stdc++` and
-  `-Wl,--library=m`, when supplying libc++ or dropping libraries that musl,
-  WASI and compiler-rt already cover.
+- Pass libraries to the linker as written instead of removing or renaming them.
+  Every spelling the linker accepts now works for libraries that a target has
+  under another name or inside libc, such as `-l m`, `-Wl,--library=m` and
+  `-Wl,-l,stdc++`. Option values that look like libraries, as in
+  `-Wl,--wrap,-lm`, are no longer lost.
 - Preserve non-UTF-8 `PATH` entries when adding cross tools to Cargo's search path.
 - Keep joined include options and `--target <triple>` out of linker inputs.
 - Preserve a source-built sysroot when rustdoc uses a custom linker, and avoid

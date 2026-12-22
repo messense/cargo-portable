@@ -42,6 +42,8 @@ pub(crate) fn build(
     // gnullvm links the UCRT, which has what this adds to msvcrt.
     if !target.is_gnullvm() {
         add_mingw_compat(tc, &target.triple, out)?;
+        // MSYS2 names winpthreads libwinpthread; rust-mingw ships it as libpthread.
+        fs::copy(out.join("libpthread.a"), out.join("libwinpthread.a"))?;
     } else if !out.join("libuuid.a").exists() {
         // CMake links every Windows program with -luuid, a static
         // library of COM GUIDs gnullvm's rust-mingw lacks. Code

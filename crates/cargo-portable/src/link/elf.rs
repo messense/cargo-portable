@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use cross_sysroot::{Bsd, GlibcVersion, Libc};
 
 use super::{
-    Edit, LinkEnv, LinkOption, Linker, compiler_builtins, defaults, edit_options, filter_atomic,
-    gnu_common, has_dynamic_linker, is_compiler_builtins, is_relocatable, path, replace_option,
+    LinkEnv, Linker, compiler_builtins, defaults, gnu_common, has_dynamic_linker,
+    is_compiler_builtins, is_relocatable, path, requests_library, takes_link_value,
 };
 
 /// rustc passes Solaris ld's `-z ignore` and `-z record`, which are GNU
@@ -26,30 +26,25 @@ fn solaris_as_needed(user: &mut Vec<String>) {
     }
 }
 
-/// Resolve musl's libraries in link order, after expanding -Wl and -Xlinker.
-/// Return whether the caller requested libgcc_s and libunwind, respectively.
-fn musl_libraries(user: &mut Vec<String>, self_contained: Option<&Path>) -> (bool, bool) {
-    let (mut gcc_s, mut unwind) = (false, false);
-    edit_options(user, |option| match option {
-        // musl folds these into libc.a. Rustup ships no empty archives for them.
-        LinkOption::Library(
-            "m" | "pthread" | "dl" | "rt" | "util" | "crypt" | "resolv" | "xnet",
-        ) => Edit::Drop,
-        LinkOption::Library("gcc_s") => {
-            gcc_s = true;
-            // Only rustup ships a static LLVM unwinder in place of GCC's.
-            Edit::Replace(match self_contained {
-                Some(sc) => path(sc.join("libunwind.a")),
-                None => "-lgcc_s".into(),
-            })
+/// A musl sysroot built from source has its own crt and links the system
+/// libgcc_s dynamically.
+pub(super) fn source_musl<'a>(env: &LinkEnv<'a>) -> Option<&'a Path> {
+    env.sysroot.filter(|sr| sr.join("libc.a").is_file())
+}
+
+/// `args` without the host's `/usr/lib`, which compiler_builtins names to find
+/// OpenBSD's libcompiler_rt.a. The sysroot has one.
+fn drop_host_libs(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let value = takes_link_value(arg).then(|| it.next()).flatten();
+        let host = arg == "-L/usr/lib" || arg == "-L" && value.is_some_and(|v| v == "/usr/lib");
+        if !host {
+            out.extend([Some(arg), value].into_iter().flatten().cloned());
         }
-        LinkOption::Library("unwind") => {
-            unwind = true;
-            Edit::Replace("-lunwind".into())
-        }
-        _ => Edit::Keep,
-    });
-    (gcc_s, unwind)
+    }
+    out
 }
 
 /// Keep startup objects, user inputs and trailing libraries in link order.
@@ -70,15 +65,17 @@ pub(super) struct Link<'a> {
 impl<'a> Link<'a> {
     pub(super) fn new(env: &'a LinkEnv<'a>, args: &'a [String]) -> Self {
         let mut user = Vec::new();
-        let (shared, is_static) = gnu_common(args, &mut user);
+        let (shared, is_static) = if env.target.bsd() == Some(Bsd::OpenBsd) {
+            gnu_common(&drop_host_libs(args), &mut user)
+        } else {
+            gnu_common(args, &mut user)
+        };
         // Use the exact archive rather than adding GCC's directory to -L, where
         // it could shadow the pinned sysroot's other libraries.
         let runtime = env
             .libstdcxx
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "-lc++".into());
-        replace_option(&mut user, LinkOption::Library("stdc++"), Some(&runtime));
-        filter_atomic(env, &mut user);
         let relocatable = is_relocatable(&user);
         // A partial link leaves startup and runtime selection to the final link.
         let (start, libs) = if relocatable {
@@ -193,13 +190,12 @@ impl<'a> Link<'a> {
     pub(super) fn musl(mut self) -> Result<Vec<String>> {
         let env = self.env;
         let (out, user, tail) = (&mut self.out, &mut self.user, &mut self.tail);
-        // Source-built musl has its own crt and links the system libgcc_s
-        // dynamically. Only rustup ships a static LLVM unwinder.
-        let source = env.sysroot.filter(|sr| sr.join("libc.a").is_file());
+        let source = source_musl(env);
         let sc = source
             .map(Path::to_owned)
             .unwrap_or_else(|| env.rust_libdir.join("self-contained"));
-        let (gcc_s, unwind) = musl_libraries(user, source.is_none().then_some(&sc));
+        let gcc_s = requests_library(self.args, |lib| lib == "gcc_s");
+        let unwind = requests_library(self.args, |lib| lib == "unwind");
         // Link against the sysroot's stub libc.so for a shared object,
         // which must not carry its own libc.a, or when the shared unwinder
         // is asked for, as rustc does with `-C target-feature=-crt-static`.
@@ -285,9 +281,6 @@ impl<'a> Link<'a> {
         let (out, user, tail) = (&mut self.out, &mut self.user, &mut self.tail);
         let executable = !self.shared && !self.relocatable;
         if os == Bsd::OpenBsd {
-            // compiler_builtins names the host's /usr/lib to find
-            // OpenBSD's libcompiler_rt.a; the sysroot has one.
-            replace_option(user, LinkOption::SearchDir("/usr/lib"), None);
             // rustc emits no IBT or BTI landing pads, which OpenBSD
             // enforces on CPUs that have them. SPARC64 has neither, and
             // mold warns on `-z nobtcfi`.
@@ -295,9 +288,6 @@ impl<'a> Link<'a> {
                 out.extend(["-z".to_string(), "nobtcfi".to_string()]);
             }
         }
-        // compiler_builtins stands in for the libgcc.a that rustc names
-        // on powerpc64le FreeBSD.
-        replace_option(user, LinkOption::Library("gcc"), None);
         // NetBSD's RISC-V ld.elf_so fails to bind a PLT slot to an
         // undefined weak function at startup, as rustc's `-z now` asks;
         // its other ports leave the slot zero. Bound lazily, the slot is
@@ -447,6 +437,11 @@ impl<'a> Link<'a> {
             user.insert(i, path(sr.join("libc_nonshared.a")));
         }
         out.extend(user);
+        out.extend(
+            env.late_lib_dirs
+                .iter()
+                .map(|d| format!("-L{}", d.display())),
+        );
         out.extend(tail);
         // rust-lld puts .ARM.exidx between .rel.dyn and .rel.plt. With BIND_NOW,
         // ld.so before glibc 2.23 (bug 14341) reads them as one table and treats

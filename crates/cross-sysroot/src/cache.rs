@@ -187,6 +187,7 @@ const NAMESPACES: &[&str] = &[
     "libcxx",
     "libcxx18",
     "libstdcxx",
+    "stub-libs",
     "profiler",
     "wrappers",
 ];

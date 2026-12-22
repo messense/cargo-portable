@@ -1,8 +1,7 @@
 use anyhow::Result;
 
 use super::{
-    LinkArg, LinkArgs, LinkEnv, LinkOption, compiler_builtins, defaults, is_driver_only,
-    is_relocatable, path, replace_option,
+    LinkArg, LinkArgs, LinkEnv, compiler_builtins, defaults, is_driver_only, is_relocatable, path,
 };
 
 /// A build system's own link line (`cc x.o -o x.wasm`), with rustup's
@@ -18,10 +17,6 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             LinkArg::Driver(a) if is_driver_only(a) => {}
             LinkArg::Driver(a) | LinkArg::Linker(a) => user.push(a.into()),
         }
-    }
-    // wasi-libc folds libm and libpthread into libc.a.
-    for lib in ["m", "pthread"] {
-        replace_option(&mut user, LinkOption::Library(lib), None);
     }
     let relocatable = is_relocatable(&user);
     let mut out = Vec::new();

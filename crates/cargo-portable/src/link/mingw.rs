@@ -3,8 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::{
-    LinkEnv, LinkOption, compiler_builtins, defaults, filter_atomic, gnu_common, is_relocatable,
-    link_options, path, replace_option,
+    LinkEnv, compiler_builtins, defaults, gnu_common, is_relocatable, option_values, path,
 };
 
 pub(super) fn emulation(target: &cross_sysroot::Target) -> Result<&'static str> {
@@ -61,16 +60,6 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             i += 1;
         }
     }
-    // MSYS2 names winpthreads libwinpthread; rust-mingw ships it as
-    // libpthread.
-    if !env.target.is_gnullvm() {
-        replace_option(
-            &mut user,
-            LinkOption::Library("winpthread"),
-            Some("-lpthread"),
-        );
-    }
-    filter_atomic(env, &mut user);
     let relocatable = is_relocatable(&user);
     let mut out = Vec::new();
     if !relocatable
@@ -97,8 +86,6 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         })));
     }
     out.extend(user);
-    // Import libraries generated for this link, searched after every other
-    // directory so the user's own libraries win.
     out.extend(
         env.late_lib_dirs
             .iter()
@@ -157,14 +144,8 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
 /// The `-l` libraries of a MinGW `rust-lld` command that none of its `-L`
 /// directories holds, under any name lld's MinGW driver searches.
 pub fn missing_libs(lld_args: &[String]) -> Vec<String> {
-    let (mut dirs, mut libs): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-    for (option, _) in link_options(lld_args) {
-        match option {
-            LinkOption::SearchDir(dir) => dirs.push(dir),
-            LinkOption::Library(lib) if !lib.starts_with(':') => libs.push(lib),
-            _ => {}
-        }
-    }
+    let dirs: Vec<&str> = option_values(lld_args, "-L", "--library-path").collect();
+    let libs = option_values(lld_args, "-l", "--library").filter(|lib| !lib.starts_with(':'));
     let mut missing: Vec<String> = Vec::new();
     for lib in libs {
         let names = [

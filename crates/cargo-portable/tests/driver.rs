@@ -239,3 +239,75 @@ fn dependencies_use_driver_outputs_not_temporary_objects() {
         check(&["-MMD", "main.c"], "main.d", "main.o");
     });
 }
+
+/// Build scripts written for gcc name libraries that these targets have under
+/// another name or inside libc.
+#[test]
+fn linker_finds_gcc_library_names() {
+    let tc = Toolchain::detect().unwrap();
+    let folded: &[&str] = &["-lm", "-lpthread"];
+    let mut tested = 0;
+    for (triple, libs) in [
+        ("x86_64-unknown-linux-gnu", &["-lstdc++"][..]),
+        (
+            "x86_64-unknown-linux-musl",
+            &["-lgcc_s", "-lstdc++", "-ldl"],
+        ),
+        ("x86_64-unknown-freebsd", &["-lgcc", "-lstdc++"]),
+        ("x86_64-pc-windows-gnu", &["-lwinpthread"]),
+        ("wasm32-wasip1", &[]),
+    ] {
+        if tc.check_target_installed(triple).is_err()
+            || clang::find(&Target::parse(triple).unwrap()).is_err()
+        {
+            eprintln!("skipping {triple}: missing target or C compiler");
+            continue;
+        }
+        tested += 1;
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
+                .current_dir(dir.path())
+                .args(["cc", "--target", triple])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let ok = |args: &[&str]| {
+            let out = run(args);
+            assert!(out.status.success(), "{triple} {args:?}: {out:?}");
+        };
+        fs::write(dir.path().join("main.c"), "int main(void) { return 0; }").unwrap();
+        ok(&["-c", "main.c", "-o", "main.o"]);
+        for lib in folded.iter().chain(libs) {
+            ok(&["main.o", lib, "-o", "app"]);
+        }
+        ok(&["main.o", "-Wl,--wrap,-lm", "-o", "app"]);
+        let out = run(&["main.o", "-lmissing", "-o", "app"]);
+        assert!(!out.status.success(), "{triple}: {out:?}");
+        if triple.starts_with("wasm") {
+            continue;
+        }
+
+        ok(&["main.o", "-latomic", "-o", "app"]);
+        // A supplied libatomic wins over the fallback.
+        fs::write(
+            dir.path().join("own.c"),
+            "int own(void); int main(void) { return own(); }",
+        )
+        .unwrap();
+        fs::write(dir.path().join("atomic.c"), "int own(void) { return 0; }").unwrap();
+        ok(&["-c", "own.c", "-o", "own.o"]);
+        ok(&["-c", "atomic.c", "-o", "atomic.o"]);
+        let object = fs::read(dir.path().join("atomic.o")).unwrap();
+        fs::create_dir(dir.path().join("native")).unwrap();
+        cross_sysroot::ar::write(
+            &dir.path().join("native/libatomic.a"),
+            &[("atomic.o".into(), object)],
+            cross_sysroot::ar::Kind::Gnu,
+        )
+        .unwrap();
+        ok(&["own.o", "-Lnative", "-latomic", "-o", "app"]);
+    }
+    eprintln!("linked for {tested} targets");
+}

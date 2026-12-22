@@ -14,13 +14,15 @@ mod elf;
 mod mingw;
 mod msvc;
 mod plan;
+mod stubs;
 mod wasi;
 
-use args::{Edit, LinkArg, LinkArgs, LinkOption, edit_options, link_options};
+use args::{LinkArg, LinkArgs, option_values};
 
 pub(crate) use args::{requests_library, takes_link_value, takes_target_value};
 pub use mingw::missing_libs;
 pub use msvc::{msvc_libpaths, msvc_static_crt};
+pub(crate) use stubs::add_stub_libs;
 
 /// What the link driver knows beyond the command line.
 pub struct LinkEnv<'a> {
@@ -32,10 +34,10 @@ pub struct LinkEnv<'a> {
     /// rustup's library directory for the target: `compiler_builtins` and
     /// the `self-contained` crt objects.
     pub rust_libdir: &'a Path,
-    /// Extra `-L` directories, such as the cached libc++.
+    /// `-L` directories searched before the caller's, such as the cached libc++.
     pub extra_lib_dirs: Vec<PathBuf>,
-    /// `-L` directories searched last: MinGW import libraries generated for
-    /// libraries the link names but rust-mingw lacks.
+    /// `-L` directories searched last: a fallback libatomic, and MinGW import
+    /// libraries generated for libraries the link names but rust-mingw lacks.
     pub late_lib_dirs: Vec<PathBuf>,
     /// Invoked as `c++`, so include the selected C++ runtime by default.
     pub cxx: bool,
@@ -424,48 +426,6 @@ fn has_dynamic_linker(user: &[String]) -> bool {
     })
 }
 
-/// Replace every option that asks for `from` with one argument, or drop it.
-fn replace_option(user: &mut Vec<String>, from: LinkOption, to: Option<&str>) {
-    edit_options(user, |option| {
-        if option == from {
-            to.map_or(Edit::Drop, |value| Edit::Replace(value.into()))
-        } else {
-            Edit::Keep
-        }
-    });
-}
-
-/// Keep an explicitly supplied libatomic (including native prefixes). With
-/// no such library, let the sysroot's compiler-rt helpers satisfy the calls.
-fn filter_atomic(env: &LinkEnv, user: &mut Vec<String>) {
-    let atomic = LinkOption::Library("atomic");
-    if !link_options(user).any(|(option, _)| option == atomic) {
-        return;
-    }
-    let names: &[&str] = if env.target.libc == Libc::Mingw {
-        &[
-            "libatomic.a",
-            "libatomic.dll.a",
-            "atomic.dll.a",
-            "atomic.lib",
-            "libatomic.dll",
-            "atomic.dll",
-        ]
-    } else {
-        &["libatomic.a", "libatomic.so"]
-    };
-    let dirs = link_options(user).filter_map(|(option, _)| match option {
-        LinkOption::SearchDir(dir) => Some(Path::new(dir)),
-        _ => None,
-    });
-    if !dirs
-        .chain(env.extra_lib_dirs.iter().map(PathBuf::as_path))
-        .any(|d| names.iter().any(|n| d.join(n).is_file()))
-    {
-        replace_option(user, atomic, None);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -746,22 +706,8 @@ mod tests {
         let out = lld_args(&env, &s(&["x.o", "-o", "out"])).unwrap();
         assert!(out.contains(&"/sr/Scrt1.o".into()) && out.contains(&"-lc".into()));
         assert!(out.iter().position(|a| a == "x.o") < out.iter().position(|a| a == "-lc"));
-        let out = lld_args(&env, &s(&["-nostartfiles", "-latomic", "x.o"])).unwrap();
+        let out = lld_args(&env, &s(&["-nostartfiles", "x.o"])).unwrap();
         assert!(!out.iter().any(|a| a.contains("crt")) && out.contains(&"-lc".into()));
-        assert!(!out.contains(&"-latomic".into()));
-        // musl's libc.a holds libm, and rustup ships no libm.a.
-        let musl = Target::parse("aarch64-unknown-linux-musl").unwrap();
-        let env = LinkEnv {
-            target: &musl,
-            sysroot: None,
-            ..env
-        };
-        let out = lld_args(&env, &s(&["x.o", "-lm", "-latomic", "-lz"])).unwrap();
-        assert!(
-            !out.contains(&"-lm".into())
-                && !out.contains(&"-latomic".into())
-                && out.contains(&"-lz".into())
-        );
     }
 
     fn env_for(t: &Target) -> LinkEnv<'_> {
@@ -1066,10 +1012,7 @@ mod tests {
         let out = lld_args(&env_for(&t), &args).unwrap();
         let pos = |a: &str| out.iter().position(|x| x == a).unwrap();
         assert!(pos("--as-needed") < pos("-lsocket") && pos("-lsocket") < pos("-lssp"));
-        assert!(
-            !out.iter()
-                .any(|a| a == "ignore" || a == "-latomic" || a == "-std=c99")
-        );
+        assert!(!out.iter().any(|a| a == "ignore" || a == "-std=c99"));
         assert!(out.contains(&"--dynamic-linker=/usr/lib/amd64/ld.so.1".into()));
         assert!(
             out.contains(&"--hash-style=sysv".into()) && out.contains(&"--eh-frame-hdr".into())
@@ -1177,22 +1120,15 @@ mod tests {
         assert!(!out.iter().any(|a| a.contains("crt1-command.o")));
         assert!(!out.contains(&"-lc".into()));
 
-        // C++ on WASI links -lc++ before -lc and drops -lm/-lpthread.
+        // C++ on WASI links -lc++ before -lc.
         let mut wasi_cxx = env_for(&wasi);
         wasi_cxx.cxx = true;
         wasi_cxx.extra_lib_dirs = vec![PathBuf::from("/libcxx")];
-        let out = lld_args(
-            &wasi_cxx,
-            &s(&["x.o", "-lm", "-lpthread", "-l", "m", "-o", "out.wasm"]),
-        )
-        .unwrap();
+        let out = lld_args(&wasi_cxx, &s(&["x.o", "-o", "out.wasm"])).unwrap();
         let cxx_pos = out.iter().position(|a| a == "-lc++").unwrap();
         let c_pos = out.iter().position(|a| a == "-lc").unwrap();
         assert!(cxx_pos < c_pos, "{out:?}");
         assert!(out.contains(&"-L/libcxx".into()));
-        assert!(!out.contains(&"-lm".into()));
-        assert!(!out.contains(&"-lpthread".into()));
-        assert!(!out.contains(&"-l".into()));
 
         let p3 = Target::parse("wasm32-wasip3").unwrap();
         let out = lld_args(&env_for(&p3), &s(&["x.o", "-o", "out.wasm"])).unwrap();
@@ -1253,69 +1189,36 @@ mod tests {
     }
 
     #[test]
-    fn library_filters_preserve_forwarded_symbol_names() {
-        for (spec, option, symbol) in [
-            ("wasm32-wasip1", "--export-if-defined", "-lm"),
-            ("wasm32-wasip1", "--trace-symbol", "-lm"),
-            ("x86_64-unknown-linux-musl", "--trace-symbol", "--library=m"),
+    fn libraries_and_option_values_reach_the_linker_unchanged() {
+        let forwarded = [
+            "--wrap",
+            "-lm",
+            "--library=m",
+            "-l",
+            "gcc_s",
+            "-lstdc++",
+            "-latomic",
+            "-lgcc",
+            "-lwinpthread",
+            "-L",
+            "/usr/lib",
+        ];
+        for spec in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "x86_64-unknown-freebsd",
+            "x86_64-unknown-openbsd",
+            "x86_64-unknown-illumos",
+            "x86_64-pc-windows-gnu",
+            "aarch64-linux-android.21",
+            "wasm32-wasip1",
         ] {
             let target = Target::parse(spec).unwrap();
-            let args = s(&[
-                "a.o",
-                "-lm",
-                &format!("-Wl,{option},{symbol}"),
-                "-Wl,--library=m",
-                "b.o",
-            ]);
+            let args = s(&["a.o", &format!("-Wl,{}", forwarded.join(",")), "b.o"]);
             let out = lld_args(&env_for(&target), &args).unwrap();
-            assert!(
-                out.windows(4).any(|w| w == ["a.o", option, symbol, "b.o"]),
-                "{spec}: {out:?}"
-            );
+            let start = out.iter().position(|a| a == "a.o").unwrap();
+            assert_eq!(out[start + 1..][..forwarded.len()], forwarded, "{spec}");
         }
-    }
-
-    #[test]
-    fn musl_accepts_separated_libraries_in_place() {
-        let t = Target::parse("x86_64-unknown-linux-musl").unwrap();
-        let env = env_for(&t);
-        for mode in ["-static", "-pie", "-shared"] {
-            let joined = s(&[mode, "a.o", "-lgcc_s", "-l", "custom", "b.o", "-lunwind"]);
-            let split = s(&[
-                mode,
-                "a.o",
-                "-l",
-                "m",
-                "-l",
-                "gcc_s",
-                "-Wl,--library=m",
-                "-l",
-                "custom",
-                "-Wl,-l,pthread",
-                "-Wl,--library,dl",
-                "b.o",
-                "-Xlinker",
-                "-l",
-                "-Xlinker",
-                "unwind",
-            ]);
-            assert_eq!(
-                lld_args(&env, &split).unwrap(),
-                lld_args(&env, &joined).unwrap()
-            );
-        }
-        let out = lld_args(&env, &s(&["-o", "-l", "m", "-L", "-lm", "x.o"])).unwrap();
-        assert!(out.windows(5).any(|w| w == ["-o", "-l", "m", "-L", "-lm"]));
-        let out = lld_args(
-            &env,
-            &s(&["-Wl,--output,-l,m", "-Wl,--library-path,-l,gcc_s", "x.o"]),
-        )
-        .unwrap();
-        assert!(
-            out.windows(6)
-                .any(|w| w == ["--output", "-l", "m", "--library-path", "-l", "gcc_s"])
-        );
-        assert!(!out.iter().any(|a| a.starts_with("--dynamic-linker")));
     }
 
     #[test]
@@ -1342,9 +1245,6 @@ mod tests {
             let stub = out.iter().position(|a| a == "-L/sr").unwrap();
             let static_libc = out.iter().position(|a| *a == format!("-L{sc}")).unwrap();
             assert!(stub < static_libc, "{out:?}");
-            // The unwinder links statically, so only libc is needed.
-            assert!(!out.contains(&"-lgcc_s".into()), "{out:?}");
-            assert!(out.contains(&format!("{sc}/libunwind.a")), "{out:?}");
         }
         assert!(
             exe.contains(&"--dynamic-linker=/lib/ld-musl-aarch64.so.1".into()),
@@ -1357,8 +1257,12 @@ mod tests {
         );
         // Links with crt-static, and C executables, stay static.
         let native = lld_args(&env, &s(&["-static", "x.o", "-lgcc_s"])).unwrap();
-        assert!(!dynamic_linker(&native) && !native.contains(&"-lgcc_s".into()));
-        assert!(native.contains(&format!("{sc}/libunwind.a")));
+        assert!(!dynamic_linker(&native));
+        for gcc_s in ["-Wl,-l,gcc_s", "-Wl,--library=gcc_s"] {
+            assert!(dynamic_linker(
+                &lld_args(&env, &s(&["x.o", gcc_s])).unwrap()
+            ));
+        }
         let shadowed = lld_args(&env, &s(&["-static-pie", "-L/native", "-lunwind"])).unwrap();
         let unwind = shadowed.iter().position(|a| a == "-lunwind").unwrap();
         assert!(shadowed[unwind + 1..].contains(&format!("{sc}/libunwind.a")));
@@ -1391,7 +1295,9 @@ mod tests {
         ] {
             let out = lld_args(&env, &s(args)).unwrap();
             assert_eq!(
-                out.iter().filter(|a| *a == "-lgcc_s").count(),
+                option_values(&out, "-l", "--library")
+                    .filter(|lib| *lib == "gcc_s")
+                    .count(),
                 count,
                 "{out:?}"
             );
@@ -1455,20 +1361,6 @@ mod tests {
     }
 
     #[test]
-    fn android_strips_missing_latomic() {
-        let t = Target::parse("armv7-linux-androideabi.21").unwrap();
-        let out = lld_args(
-            &env_for(&t),
-            &s(&["-shared", "x.o", "-latomic", "-l", "atomic"]),
-        )
-        .unwrap();
-        assert!(
-            !out.iter()
-                .any(|a| matches!(a.as_str(), "-latomic" | "-l" | "atomic"))
-        );
-    }
-
-    #[test]
     fn android_links_executables_and_shared_libraries() {
         for (spec, linker) in [
             ("aarch64-linux-android.21", "/system/bin/linker64"),
@@ -1507,40 +1399,27 @@ mod tests {
     }
 
     #[test]
-    fn keeps_supplied_latomic() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path();
-        std::fs::write(dir.join("libatomic.a"), []).unwrap();
+    fn late_library_directories_follow_the_callers() {
         for spec in [
             "x86_64-unknown-linux-gnu",
             "x86_64-unknown-linux-musl",
             "x86_64-unknown-freebsd",
+            "x86_64-unknown-illumos",
             "i686-pc-windows-gnu",
+            "armv7-linux-androideabi.21",
         ] {
             let t = Target::parse(spec).unwrap();
-            let mut env = env_for(&t);
-            let out =
-                lld_args(&env, &s(&["x.o", "-L", dir.to_str().unwrap(), "-latomic"])).unwrap();
-            assert!(out.contains(&"-latomic".into()), "{spec}: {out:?}");
-            env.extra_lib_dirs.push(dir.to_owned());
-            let out = lld_args(&env, &s(&["x.o", "-l", "atomic"])).unwrap();
-            assert!(out.contains(&"atomic".into()), "{spec}: {out:?}");
+            let out = lld_args(&env_for(&t), &s(&["x.o", "-L/native", "-latomic"])).unwrap();
+            let pos = |dir| out.iter().rposition(|a| a == dir).unwrap();
+            assert!(pos("-L/native") < pos("-L/gen"), "{spec}: {out:?}");
         }
     }
 
     #[test]
-    fn bsd_strips_latomic_and_lgcc() {
-        for spec in [
-            "x86_64-unknown-freebsd.14",
-            "powerpc64le-unknown-freebsd.14",
-            "x86_64-unknown-netbsd.10.1",
-        ] {
+    fn bsd_omits_the_linux_build_id() {
+        for spec in ["x86_64-unknown-freebsd.14", "x86_64-unknown-netbsd.10.1"] {
             let t = Target::parse(spec).unwrap();
-            let out =
-                lld_args(&env_for(&t), &s(&["x.o", "-latomic", "-lgcc", "-o", "out"])).unwrap();
-            assert!(!out.contains(&"-latomic".into()), "{spec}: {out:?}");
-            assert!(!out.contains(&"-lgcc".into()), "{spec}: {out:?}");
-            // BSD does not receive Linux's --build-id=sha1.
+            let out = lld_args(&env_for(&t), &s(&["x.o", "-o", "out"])).unwrap();
             assert!(!out.iter().any(|a| a.starts_with("--build-id")));
         }
     }
@@ -1556,39 +1435,6 @@ mod tests {
         let arm = Target::parse("aarch64-unknown-netbsd").unwrap();
         let out = lld_args(&env_for(&arm), &args).unwrap();
         assert!(!out.windows(2).any(|w| w == ["-z", "lazy"]), "{out:?}");
-    }
-
-    #[test]
-    fn gcc_library_names_map_to_shipped_ones() {
-        // snmalloc-sys and others name gcc's libstdc++; ELF links get libc++
-        // in the same place, joined or split.
-        let t = Target::parse("aarch64-unknown-linux-gnu").unwrap();
-        let out = lld_args(
-            &env_for(&t),
-            &s(&["x.o", "-lstdc++", "y.o", "-l", "stdc++", "-lz", "-o", "out"]),
-        )
-        .unwrap();
-        let user: Vec<&str> = out
-            .iter()
-            .map(String::as_str)
-            .skip_while(|a| *a != "x.o")
-            .take(4)
-            .collect();
-        assert_eq!(user, ["x.o", "-lc++", "y.o", "-lc++"]);
-        assert!(!out.iter().any(|a| a.contains("stdc++")));
-
-        // windows-gnu: MSYS2's libwinpthread is rust-mingw's libpthread, and
-        // there is no libatomic.
-        let t = Target::parse("x86_64-pc-windows-gnu").unwrap();
-        let args = s(&["x.o", "-lwinpthread", "-latomic", "-lbcrypt", "-o", "x.exe"]);
-        let out = lld_args(&env_for(&t), &args).unwrap();
-        let pthread = out.iter().position(|a| a == "-lpthread").unwrap();
-        assert!(pthread < out.iter().position(|a| a == "-lbcrypt").unwrap());
-        assert!(!out.contains(&"-lwinpthread".into()) && !out.contains(&"-latomic".into()));
-        // llvm-mingw has a real libwinpthread, so gnullvm keeps the name.
-        let t = Target::parse("x86_64-pc-windows-gnullvm").unwrap();
-        let out = lld_args(&env_for(&t), &args).unwrap();
-        assert!(out.contains(&"-lwinpthread".into()));
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub mod musl;
 pub mod profiler;
 pub mod reporter;
 pub mod solarish;
+mod stub_libs;
 pub mod target;
 pub mod toolchain;
 
@@ -37,6 +38,7 @@ use anyhow::Result;
 
 pub use darwin::{DARWIN_WEAK_UTI, MACOS_ADDITIONS, darwin_sdk_version};
 pub use mingw::{mingw_dxguid, mingw_import_lib};
+pub use stub_libs::stub_libs;
 pub use target::{Bsd, GlibcVersion, Libc, Solarish, Target};
 pub use toolchain::Toolchain;
 

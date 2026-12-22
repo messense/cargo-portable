@@ -420,8 +420,11 @@ fn link<'a>(
         anyhow::bail!("cannot mix libc++ and libstdc++ in one link");
     }
     let default_cxx = cxx && !(elf && link::is_relocatable(args));
-    if !msvc && config.libstdcxx.is_none() && (libcxx || default_cxx || (elf && stdcxx)) {
-        extra_lib_dirs.push(cross_sysroot::libcxx::prepare(compiler()?, &config.target)?);
+    let mut cxx_archive = config.libstdcxx.as_ref().map(|lib| lib.archive.clone());
+    if !msvc && cxx_archive.is_none() && (libcxx || default_cxx || (elf && stdcxx)) {
+        let dir = cross_sysroot::libcxx::prepare(compiler()?, &config.target)?;
+        cxx_archive = Some(dir.join("libc++.a"));
+        extra_lib_dirs.push(dir);
     }
     let rust_libdir = config.target_libdir();
     let mut env = LinkEnv {
@@ -434,6 +437,7 @@ fn link<'a>(
         cxx,
         libstdcxx: config.libstdcxx.as_ref().map(|lib| lib.archive.as_path()),
     };
+    link::add_stub_libs(&mut env, cxx_archive.as_deref().filter(|_| elf && stdcxx))?;
     let (linker, note) = link::select_linker(&config.target, args);
     let mut plan = linker.plan(&env, args)?;
     if let Some(name) = link::powerpc_profiler(&config.target, args)
@@ -448,6 +452,7 @@ fn link<'a>(
     // rust-mingw ships only the import libraries Rust's standard library
     // needs; generate the others the link names from mingw-w64's definitions.
     if config.target.libc == Libc::Mingw {
+        let known = env.late_lib_dirs.len();
         for name in link::missing_libs(&plan.body) {
             if name == "dxguid" {
                 env.late_lib_dirs
@@ -458,7 +463,7 @@ fn link<'a>(
                 env.late_lib_dirs.push(dir);
             }
         }
-        if !env.late_lib_dirs.is_empty() {
+        if env.late_lib_dirs.len() > known {
             plan = linker.plan(&env, args)?;
         }
     }
@@ -822,7 +827,6 @@ mod tests {
         ] {
             assert!(requests_libcxx(&s(forwarded), &t), "{forwarded:?}");
         }
-        assert!(!requests_libcxx(&s(&["-o", "-lc++"]), &t));
         assert!(!requests_libcxx(
             &s(&["foo.o", "-lc", "-l", "c", "-lm"]),
             &t

@@ -331,9 +331,17 @@ keeps startup options such as lld's `-flavor` and MinGW's `-m` on the command
 line. The [platform-specific builders](crates/cargo-portable/src/link) supply
 the body, so BFD's startup `-nostdlib` cannot suppress the driver's runtime.
 They share one [argument reader](crates/cargo-portable/src/link/args.rs), which
-unpacks `-Wl,` and `-Xlinker` and recognizes each spelling of `-l` and `-L`.
-Library filters edit whole options in place, keeping operands such as the
-symbol after `--trace-symbol` with their option.
+unpacks `-Wl,` and `-Xlinker`.
+
+Only the linker can tell a library from another option's value, as in
+`-Wl,--wrap,-lm`, so the driver never removes or renames a library the caller
+names. Where a target has that library under another name or inside libc,
+[`add_stub_libs`](crates/cargo-portable/src/link/stubs.rs) adds a search
+directory with a stub: an empty archive, or a linker script naming the real
+one. The driver still scans for a few names to decide what to prepare, such as
+libc++ for `-lc++`. That scan can mistake a value for a library, so it must
+not edit the command.
+
 For glibc, musl, BSD and Solaris/illumos, [`elf::Link`](crates/cargo-portable/src/link/elf.rs)
 translates driver arguments once, applies the selected libc's rules, then
 combines startup objects, user inputs and trailing libraries in that order.
@@ -343,8 +351,9 @@ For example:
   `.rel.dyn` and `.rel.plt`, which breaks `BIND_NOW` in older `ld.so`
   (glibc bug 14341), so `-z lazy` is appended.
 - `-latomic` (passed unconditionally on 32-bit targets by crates such as
-  `openssl-sys`) is dropped because `libc.so` groups `libc_nonshared.a`,
-  which supplies the `__atomic_*` helpers.
+  `openssl-sys`) finds an empty archive because `libc.so` groups
+  `libc_nonshared.a`, which supplies the `__atomic_*` helpers. Its directory
+  comes last, so a libatomic the caller supplies wins.
 
 ### Linux musl
 
@@ -361,12 +370,10 @@ musl. Dynamic C++ links use `libgcc_s` for unwinding on these targets.
 On a cold offline build or with a local archive, setup validates the source
 before compiling Rust std unless a cached runtime or sysroot suffices.
 
-The linker handles joined and separated library arguments (`-lm` and `-l m`)
-alike, including unwinder selection and arguments forwarded through `-Wl` or `-Xlinker`.
 Targets with prebuilt std use rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
-`crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`), dropping `-lm`,
-`-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv`, `-lxnet`, and
-`-latomic` because musl folds them into `libc.a`. On 32-bit x86 and 32-bit
+`crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`). As in an installed musl,
+`-lm`, `-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv` and `-lxnet`
+find empty archives because `libc.a` holds their code. On 32-bit x86 and 32-bit
 ARM musl, [`crates/cross-sysroot/src/musl.rs`](crates/cross-sysroot/src/musl.rs)
 builds a `libc_nonshared.a` with the `__atomic_*` helpers (plus the
 `__sync_*` helpers and the weak EH personality routine on 32-bit ARM, and
@@ -384,7 +391,7 @@ For big-endian PowerPC64, which Alpine does not ship, the `powerpc64` loader
 accepts `libc.musl-ppc64.so.1` as itself like any other `libc.*` name.
 The link driver searches the stub ahead of the self-contained
 directory, uses `Scrt1.o` and `--dynamic-linker=/lib/ld-musl-<arch>.so.1` for
-executables, and replaces `-lgcc_s` with the self-contained `libunwind.a`.
+executables, and resolves `-lgcc_s` to the self-contained `libunwind.a`.
 The output then needs only libc: minimal musl systems have no `libgcc_s`, and
 a wheel repaired on a glibc host would bundle glibc's.
 
@@ -400,8 +407,8 @@ BSD while binaries link PIE. FreeBSD startup calls `__libc_start1`, so
 both `doctor` and sysroot generation require FreeBSD 14 or later even though
 Zig lists older symbols. FreeBSD supplements Zig's lists with `libgeom`,
 `libkvm`, `libmemstat`, `libprocstat`, and `libdevstat` from the FreeBSD
-public APIs. The linker drops `-latomic` and the `-lgcc` rustc names on
-`powerpc64le` FreeBSD because `compiler_builtins` supplies those helpers.
+public APIs. `-latomic` and the `-lgcc` rustc names on `powerpc64le` FreeBSD
+find empty archives because `compiler_builtins` supplies those helpers.
 FreeBSD's ARMv6, ARMv7, RISC-V and PowerPC ports build std from source.
 PowerPC enters Rust's implementation of the C `_start` directly. ARM passes
 the stack arguments and loader registers through a shim to the same routine.
@@ -576,8 +583,8 @@ mixed or delay-only runtime does not establish the target ABI.
   `rust-mingw` and `crt2.o`/`dllcrt2.o` come from Rust 1.99 (the last
   release with working 32-bit `rust-mingw` and `crt2.o`), and rustup's
   `rsbegin.o` and `rsend.o` are patched so DWARF panic unwinding works under
-  `rust-lld`. Links map MSYS2's `-lwinpthread` to rust-mingw's `libpthread`
-  and drop `-latomic`, which rust-mingw lacks.
+  `rust-lld`. The sysroot copies rust-mingw's `libpthread.a` to MSYS2's name,
+  `libwinpthread.a`, because lld's MinGW driver reads no linker scripts.
 - **`windows-gnullvm`**: links UCRT and `libunwind` like `llvm-mingw`.
   Rust publishes no `rust-mingw` for `i686-pc-windows-gnullvm`, so this target
   takes only i686 archives and `crt2.o`/`dllcrt2.o` from a SHA-256-pinned
