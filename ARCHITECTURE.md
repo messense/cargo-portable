@@ -330,6 +330,8 @@ run the command. [`Linker::plan`](crates/cargo-portable/src/link/plan.rs)
 keeps startup options such as lld's `-flavor` and MinGW's `-m` on the command
 line. The [platform-specific builders](crates/cargo-portable/src/link) supply
 the body, so BFD's startup `-nostdlib` cannot suppress the driver's runtime.
+They share one [argument reader](crates/cargo-portable/src/link/args.rs), which
+unpacks `-Wl,` and `-Xlinker` and recognizes each spelling of `-l` and `-L`.
 For glibc, musl, BSD and Solaris/illumos, [`elf::Link`](crates/cargo-portable/src/link/elf.rs)
 translates driver arguments once, applies the selected libc's rules, then
 combines startup objects, user inputs and trailing libraries in that order.

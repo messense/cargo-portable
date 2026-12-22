@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use cross_sysroot::{Bsd, GlibcVersion, Libc};
 
 use super::{
-    LinkEnv, Linker, compiler_builtins, defaults, filter_atomic, gnu_common, has_dynamic_linker,
-    is_compiler_builtins, is_relocatable, path, rename_lib,
+    LinkEnv, LinkOption, Linker, compiler_builtins, defaults, filter_atomic, gnu_common,
+    has_dynamic_linker, is_compiler_builtins, is_relocatable, link_options, path, replace_option,
 };
 
 /// rustc passes Solaris ld's `-z ignore` and `-z record`, which are GNU
@@ -30,43 +30,14 @@ fn solaris_as_needed(user: &mut Vec<String>) {
 /// Return whether the caller requested libgcc_s and libunwind, respectively.
 fn musl_libraries(user: &mut Vec<String>, self_contained: Option<&Path>) -> (bool, bool) {
     let (mut gcc_s, mut unwind) = (false, false);
-    let mut args = std::mem::take(user).into_iter();
-    user.reserve(args.len());
-    while let Some(arg) = args.next() {
-        // Forwarded GNU ld operands can themselves look like library options.
-        let value = if super::takes_link_value(&arg)
-            || matches!(
-                arg.as_str(),
-                "--output"
-                    | "--library-path"
-                    | "--library"
-                    | "--entry"
-                    | "--undefined"
-                    | "--script"
-                    | "--rpath"
-                    | "--soname"
-                    | "-h"
-                    | "-R"
-                    | "-I"
-                    | "--dynamic-linker"
-                    | "-dynamic-linker"
-                    | "-Map"
-                    | "--Map"
-                    | "--version-script"
-            ) {
-            args.next()
-        } else {
-            None
-        };
-        let name = if arg == "-l" {
-            value.as_deref()
-        } else {
-            arg.strip_prefix("-l")
-        };
-        match name {
+    let args = std::mem::take(user);
+    for (option, spelling) in link_options(&args) {
+        match option {
             // musl folds these into libc.a. Rustup ships no empty archives for them.
-            Some("m" | "pthread" | "dl" | "rt" | "util" | "crypt" | "resolv" | "xnet") => continue,
-            Some("gcc_s") => {
+            LinkOption::Library(
+                "m" | "pthread" | "dl" | "rt" | "util" | "crypt" | "resolv" | "xnet",
+            ) => {}
+            LinkOption::Library("gcc_s") => {
                 gcc_s = true;
                 // Only rustup ships a static LLVM unwinder in place of GCC's.
                 user.push(match self_contained {
@@ -74,14 +45,11 @@ fn musl_libraries(user: &mut Vec<String>, self_contained: Option<&Path>) -> (boo
                     None => "-lgcc_s".into(),
                 });
             }
-            Some("unwind") => {
+            LinkOption::Library("unwind") => {
                 unwind = true;
                 user.push("-lunwind".into());
             }
-            _ => {
-                user.push(arg);
-                user.extend(value);
-            }
+            _ => user.extend_from_slice(spelling),
         }
     }
     (gcc_s, unwind)
@@ -112,7 +80,7 @@ impl<'a> Link<'a> {
             .libstdcxx
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "-lc++".into());
-        rename_lib(&mut user, "stdc++", Some(&runtime));
+        replace_option(&mut user, LinkOption::Library("stdc++"), Some(&runtime));
         filter_atomic(env, &mut user);
         let relocatable = is_relocatable(&user);
         // A partial link leaves startup and runtime selection to the final link.
@@ -322,7 +290,7 @@ impl<'a> Link<'a> {
         if os == Bsd::OpenBsd {
             // compiler_builtins names the host's /usr/lib to find
             // OpenBSD's libcompiler_rt.a; the sysroot has one.
-            drop_lib_dir(user, "/usr/lib");
+            replace_option(user, LinkOption::SearchDir("/usr/lib"), None);
             // rustc emits no IBT or BTI landing pads, which OpenBSD
             // enforces on CPUs that have them. SPARC64 has neither, and
             // mold warns on `-z nobtcfi`.
@@ -332,7 +300,7 @@ impl<'a> Link<'a> {
         }
         // compiler_builtins stands in for the libgcc.a that rustc names
         // on powerpc64le FreeBSD.
-        rename_lib(user, "gcc", None);
+        replace_option(user, LinkOption::Library("gcc"), None);
         // NetBSD's RISC-V ld.elf_so fails to bind a PLT slot to an
         // undefined weak function at startup, as rustc's `-z now` asks;
         // its other ports leave the slot zero. Bound lazily, the slot is
@@ -514,19 +482,5 @@ impl<'a> Link<'a> {
             }
         }
         out
-    }
-}
-/// Drop `-L<dir>` and `-L <dir>`.
-fn drop_lib_dir(user: &mut Vec<String>, dir: &str) {
-    let joined = format!("-L{dir}");
-    let mut i = 0;
-    while i < user.len() {
-        if user[i] == joined {
-            user.remove(i);
-        } else if user[i] == "-L" && user.get(i + 1).is_some_and(|d| d == dir) {
-            user.drain(i..i + 2);
-        } else {
-            i += 1;
-        }
     }
 }

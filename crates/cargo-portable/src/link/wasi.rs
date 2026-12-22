@@ -1,6 +1,9 @@
 use anyhow::Result;
 
-use super::{LinkEnv, compiler_builtins, defaults, is_driver_only, is_relocatable, path};
+use super::{
+    LinkArg, LinkArgs, LinkEnv, LinkOption, compiler_builtins, defaults, is_driver_only,
+    is_relocatable, path, replace_option,
+};
 
 /// A build system's own link line (`cc x.o -o x.wasm`), with rustup's
 /// self-contained wasi-libc as the C library. rustc links WASI through our
@@ -9,27 +12,16 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     let sc = env.rust_libdir.join("self-contained");
     let mut user = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let a = a.as_str();
-        if let Some(rest) = a.strip_prefix("-Wl,") {
-            user.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
-        } else if a == "-Xlinker" {
-            user.extend(it.next().cloned());
-        } else if super::takes_target_value(a) {
-            it.next();
-        } else if a == "-l" {
-            if let Some(lib) = it.next()
-                && !matches!(lib.as_str(), "m" | "pthread")
-            {
-                user.push("-l".into());
-                user.push(lib.clone());
-            }
-        } else if matches!(a, "-lm" | "-lpthread") {
-            // wasi-libc folds libm and libpthread into libc.a.
-        } else if !matches!(a, "-shared" | "-pie" | "-no-pie" | "-rdynamic") && !is_driver_only(a) {
-            user.push(a.into());
+    for arg in LinkArgs::new(args) {
+        match arg {
+            LinkArg::Driver("-shared" | "-pie" | "-no-pie" | "-rdynamic") => {}
+            LinkArg::Driver(a) if is_driver_only(a) => {}
+            LinkArg::Driver(a) | LinkArg::Linker(a) => user.push(a.into()),
         }
+    }
+    // wasi-libc folds libm and libpthread into libc.a.
+    for lib in ["m", "pthread"] {
+        replace_option(&mut user, LinkOption::Library(lib), None);
     }
     let relocatable = is_relocatable(&user);
     let mut out = Vec::new();

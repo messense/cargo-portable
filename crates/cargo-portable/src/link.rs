@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use cross_sysroot::{Libc, Target, target::DefaultLinker};
 
 mod android;
+mod args;
 mod darwin;
 mod elf;
 mod mingw;
@@ -15,6 +16,9 @@ mod msvc;
 mod plan;
 mod wasi;
 
+use args::{LinkArg, LinkArgs, LinkOption, link_options};
+
+pub(crate) use args::{requests_library, takes_link_value, takes_target_value};
 pub use mingw::missing_libs;
 pub use msvc::{msvc_libpaths, msvc_static_crt};
 
@@ -198,32 +202,6 @@ pub(crate) fn selects_linker(a: &str) -> bool {
     a.starts_with("-fuse-ld=") || a.starts_with("--ld-path=")
 }
 
-pub(crate) fn takes_target_value(a: &str) -> bool {
-    matches!(a, "-target" | "--target")
-}
-
-/// Link options whose value is the next argument.
-pub(crate) fn takes_link_value(a: &str) -> bool {
-    matches!(
-        a,
-        "-o" | "-Xlinker"
-            | "-u"
-            | "-L"
-            | "-l"
-            | "-framework"
-            | "-weak_framework"
-            | "-reexport_framework"
-            | "-rpath"
-            | "-dependency_info"
-            | "-install_name"
-            | "-e"
-            | "-T"
-            | "-z"
-            | "-soname"
-            | "-exported_symbols_list"
-    )
-}
-
 /// The driver acts on these during linking, but neither clang -c nor ld needs them.
 pub(crate) fn suppresses_link_defaults(a: &str) -> bool {
     matches!(a, "-nodefaultlibs" | "-nostartfiles" | "-nostdlib")
@@ -254,7 +232,7 @@ fn is_driver_only(a: &str) -> bool {
         || a.starts_with("--target=")
         || a.starts_with("-O")
         || (a.starts_with("-f") && a != "-flavor" && a != "-framework")
-        || a.starts_with("-W") && !a.starts_with("-Wl,")
+        || a.starts_with("-W")
         || a.starts_with("-std=")
         || a.starts_with("-stdlib=")
         || a.starts_with("-D")
@@ -281,14 +259,13 @@ pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Optio
     if !cross_sysroot::profiler::replaces_rustup(target) || is_relocatable(args) {
         return None;
     }
-    let pic = args
-        .iter()
-        .rev()
-        .find_map(|arg| match arg.strip_prefix("-Wl,").unwrap_or(arg) {
+    let pic = LinkArgs::new(args)
+        .filter_map(|arg| match arg.as_str() {
             "-pie" | "--pie" | "-static-pie" | "-shared" => Some(true),
             "-no-pie" | "--no-pie" | "-static" => Some(false),
             _ => None,
-        });
+        })
+        .last();
     if pic == Some(false) {
         return None;
     }
@@ -397,16 +374,15 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
 /// Generic gcc → GNU ld translation shared by ELF and MinGW.
 fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
     let (mut shared, mut is_static) = (false, false);
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let a = a.as_str();
-        if let Some(rest) = a.strip_prefix("-Wl,") {
-            out.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
-        } else if a == "-Xlinker" {
-            out.extend(it.next().cloned());
-        } else if takes_target_value(a) {
-            it.next();
-        } else if a == "-mwindows" || a == "-mconsole" {
+    for arg in LinkArgs::new(args) {
+        let a = match arg {
+            LinkArg::Driver(a) => a,
+            LinkArg::Linker(a) => {
+                out.push(a.into());
+                continue;
+            }
+        };
+        if a == "-mwindows" || a == "-mconsole" {
             out.extend(["--subsystem".into(), a[2..].to_string()]);
         } else if is_driver_only(a) {
         } else if a == "-shared" {
@@ -434,11 +410,7 @@ pub(crate) fn relocatable_flag(arg: &str) -> bool {
 }
 
 pub(crate) fn is_relocatable(user: &[String]) -> bool {
-    user.iter().any(|a| {
-        relocatable_flag(a)
-            || a.strip_prefix("-Wl,")
-                .is_some_and(|flags| flags.split(',').any(relocatable_flag))
-    })
+    LinkArgs::new(user).any(|a| relocatable_flag(a.as_str()))
 }
 
 fn has_dynamic_linker(user: &[String]) -> bool {
@@ -452,27 +424,14 @@ fn has_dynamic_linker(user: &[String]) -> bool {
     })
 }
 
-/// Replace `-l<from>` (or `-l <from>`) with one argument, or drop it.
-fn rename_lib(user: &mut Vec<String>, from: &str, to: Option<&str>) {
-    let joined = format!("-l{from}");
-    let mut i = 0;
-    while i < user.len() {
-        let len = if user[i] == joined {
-            1
-        } else if user[i] == "-l" && user.get(i + 1).is_some_and(|l| l == from) {
-            2
+/// Replace every option that asks for `from` with one argument, or drop it.
+fn replace_option(user: &mut Vec<String>, from: LinkOption, to: Option<&str>) {
+    let args = std::mem::take(user);
+    for (option, spelling) in link_options(&args) {
+        if option == from {
+            user.extend(to.map(String::from));
         } else {
-            i += 1;
-            continue;
-        };
-        match to {
-            Some(to) => {
-                user.splice(i..i + len, [to.to_owned()]);
-                i += 1;
-            }
-            None => {
-                user.drain(i..i + len);
-            }
+            user.extend_from_slice(spelling);
         }
     }
 }
@@ -480,7 +439,8 @@ fn rename_lib(user: &mut Vec<String>, from: &str, to: Option<&str>) {
 /// Keep an explicitly supplied libatomic (including native prefixes). With
 /// no such library, let the sysroot's compiler-rt helpers satisfy the calls.
 fn filter_atomic(env: &LinkEnv, user: &mut Vec<String>) {
-    if !user.iter().any(|a| a == "-latomic" || a == "atomic") {
+    let atomic = LinkOption::Library("atomic");
+    if !link_options(user).any(|(option, _)| option == atomic) {
         return;
     }
     let names: &[&str] = if env.target.libc == Libc::Mingw {
@@ -495,19 +455,15 @@ fn filter_atomic(env: &LinkEnv, user: &mut Vec<String>) {
     } else {
         &["libatomic.a", "libatomic.so"]
     };
-    let dirs = user.iter().enumerate().filter_map(|(i, arg)| {
-        let dir = arg.strip_prefix("-L")?;
-        Some(if dir.is_empty() {
-            Path::new(user.get(i + 1)?)
-        } else {
-            Path::new(dir)
-        })
+    let dirs = link_options(user).filter_map(|(option, _)| match option {
+        LinkOption::SearchDir(dir) => Some(Path::new(dir)),
+        _ => None,
     });
     if !dirs
         .chain(env.extra_lib_dirs.iter().map(PathBuf::as_path))
         .any(|d| names.iter().any(|n| d.join(n).is_file()))
     {
-        rename_lib(user, "atomic", None);
+        replace_option(user, atomic, None);
     }
 }
 
@@ -1310,9 +1266,11 @@ mod tests {
                 "m",
                 "-l",
                 "gcc_s",
+                "-Wl,--library=m",
                 "-l",
                 "custom",
                 "-Wl,-l,pthread",
+                "-Wl,--library,dl",
                 "b.o",
                 "-Xlinker",
                 "-l",

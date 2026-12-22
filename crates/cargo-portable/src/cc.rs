@@ -408,8 +408,7 @@ fn link<'a>(
     let mut extra_lib_dirs = Vec::new();
     // ELF links default to libc++ even when build scripts request -lstdc++.
     let elf = config.target.is_elf();
-    let stdcxx = args.iter().any(|a| a == "-lstdc++")
-        || args.windows(2).any(|w| w[0] == "-l" && w[1] == "stdc++");
+    let stdcxx = link::requests_library(args, |lib| lib == "stdc++");
     // MSVC targets link Microsoft's C++ library, which the objects name.
     let msvc = config.target.libc == Libc::Msvc;
     let libcxx = requests_libcxx(args, &config.target);
@@ -816,6 +815,14 @@ mod tests {
         assert!(requests_libcxx(&s(&["foo.o", "-lc++abi"]), &t));
         assert!(requests_libcxx(&s(&["foo.o", "-l", "c++", "-l", "c"]), &t));
         assert!(requests_libcxx(&s(&["foo.o", "-l", "c++abi"]), &t));
+        for forwarded in [
+            &["-Wl,-l,c++"][..],
+            &["-Wl,--library=c++"],
+            &["-Xlinker", "-lc++"],
+        ] {
+            assert!(requests_libcxx(&s(forwarded), &t), "{forwarded:?}");
+        }
+        assert!(!requests_libcxx(&s(&["-o", "-lc++"]), &t));
         assert!(!requests_libcxx(
             &s(&["foo.o", "-lc", "-l", "c", "-lm"]),
             &t

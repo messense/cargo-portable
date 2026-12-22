@@ -3,8 +3,8 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::{
-    LinkEnv, compiler_builtins, defaults, filter_atomic, gnu_common, is_relocatable, path,
-    rename_lib,
+    LinkEnv, LinkOption, compiler_builtins, defaults, filter_atomic, gnu_common, is_relocatable,
+    link_options, path, replace_option,
 };
 
 pub(super) fn emulation(target: &cross_sysroot::Target) -> Result<&'static str> {
@@ -64,7 +64,11 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     // MSYS2 names winpthreads libwinpthread; rust-mingw ships it as
     // libpthread.
     if !env.target.is_gnullvm() {
-        rename_lib(&mut user, "winpthread", Some("-lpthread"));
+        replace_option(
+            &mut user,
+            LinkOption::Library("winpthread"),
+            Some("-lpthread"),
+        );
     }
     filter_atomic(env, &mut user);
     let relocatable = is_relocatable(&user);
@@ -154,16 +158,11 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
 /// directories holds, under any name lld's MinGW driver searches.
 pub fn missing_libs(lld_args: &[String]) -> Vec<String> {
     let (mut dirs, mut libs): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-    let mut it = lld_args.iter().map(String::as_str);
-    while let Some(a) = it.next() {
-        if a == "-L" {
-            dirs.extend(it.next());
-        } else if a == "-l" {
-            libs.extend(it.next());
-        } else if let Some(d) = a.strip_prefix("-L") {
-            dirs.push(d);
-        } else if let Some(l) = a.strip_prefix("-l").filter(|l| !l.starts_with(':')) {
-            libs.push(l);
+    for (option, _) in link_options(lld_args) {
+        match option {
+            LinkOption::SearchDir(dir) => dirs.push(dir),
+            LinkOption::Library(lib) if !lib.starts_with(':') => libs.push(lib),
+            _ => {}
         }
     }
     let mut missing: Vec<String> = Vec::new();

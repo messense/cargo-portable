@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use super::{LinkEnv, defaults, is_driver_only, read_response};
+use super::{LinkArg, LinkArgs, LinkEnv, defaults, is_driver_only, read_response};
 
 /// Translate a linker flag for `rust-lld -flavor darwin`.
 ///
@@ -74,32 +74,28 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     } else {
         env.target.arch().to_string()
     };
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let a = a.as_str();
-        if let Some(rest) = a.strip_prefix("-Wl,") {
-            for item in rest.split(',').filter(|x| !x.is_empty()) {
-                push_darwin_arg(&mut user, item.to_string());
+    let mut it = LinkArgs::new(args);
+    while let Some(arg) = it.next() {
+        let a = match arg {
+            LinkArg::Driver(a) => a,
+            LinkArg::Linker(a) => {
+                push_darwin_arg(&mut user, a.into());
+                continue;
             }
-        } else if a == "-Xlinker" {
-            if let Some(next) = it.next() {
-                push_darwin_arg(&mut user, next.clone());
-            }
-        } else if a == "-isysroot" || a == "--sysroot" || a == "-iframework" {
+        };
+        if a == "-isysroot" || a == "--sysroot" || a == "-iframework" {
             // rustc's -isysroot names Xcode's SDK on macOS, whose .tbd files
             // rust-lld may not read; the SDK comes from LinkEnv instead.
             // -iframework only adds a header search path.
-            it.next();
+            it.value();
         } else if a.starts_with("--sysroot=") {
         } else if let Some(v) = a.strip_prefix("-mmacosx-version-min=") {
             min = v.to_string();
         } else if a == "-arch" {
-            arch = it.next().cloned().unwrap_or(arch);
-        } else if super::takes_target_value(a) {
-            it.next();
+            arch = it.value().map_or(arch, String::from);
         } else if a == "-l" {
             // ld64 (rust-lld -flavor darwin) only accepts joined `-l<name>`.
-            if let Some(lib) = it.next() {
+            if let Some(lib) = it.value() {
                 user.push(format!("-l{lib}"));
             }
         } else if a == "-dynamiclib" || a == "-shared" {

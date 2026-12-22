@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 
-use super::{LinkEnv, defaults};
+use super::{LinkArg, LinkArgs, LinkEnv, defaults};
 
 /// Whether MSVC code links the static runtime (`libcmt`) rather than the
 /// DLL one (`msvcrt`): asked for on the command line as clang does, or by
@@ -55,24 +55,24 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             format!("{l}.lib")
         }
     };
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let a = a.as_str();
-        if let Some(rest) = a.strip_prefix("-Wl,") {
-            out.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
-        } else if a == "-Xlinker" {
-            out.extend(it.next().cloned());
-        } else if a == "-o" {
-            out.push(format!("/out:{}", it.next().context("-o needs a value")?));
+    let mut it = LinkArgs::new(args);
+    while let Some(arg) = it.next() {
+        let a = match arg {
+            LinkArg::Driver(a) => a,
+            LinkArg::Linker(a) => {
+                out.push(a.into());
+                continue;
+            }
+        };
+        if a == "-o" {
+            out.push(format!("/out:{}", it.value().context("-o needs a value")?));
         } else if a == "-L" {
             out.push(format!(
                 "/libpath:{}",
-                it.next().context("-L needs a value")?
+                it.value().context("-L needs a value")?
             ));
         } else if a == "-l" {
-            out.push(lib(it.next().context("-l needs a value")?));
-        } else if super::takes_target_value(a) {
-            it.next();
+            out.push(lib(it.value().context("-l needs a value")?));
         } else if a == "-shared" {
             out.push("/dll".into());
         } else if a == "-mwindows" || a == "-mconsole" {
