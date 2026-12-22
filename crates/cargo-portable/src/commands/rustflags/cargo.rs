@@ -1,9 +1,11 @@
-use super::{TargetFlags, has_sysroot, resolve, shared_sysroot};
-use crate::cargo_config::{self, CargoConfig, UserFlags};
+use std::ffi::OsString;
+
 use anyhow::Result;
 use cargo_config2::Flags;
 use cargo_portable::{Target, Toolchain, env_vars};
-use std::ffi::OsString;
+
+use super::{TargetFlags, has_sysroot, resolve, shared_sysroot};
+use crate::cargo_config::{self, CargoConfig, UserFlags};
 
 // A target array masks build flags. Cargo still merges target config and env.
 fn add_override(
@@ -52,9 +54,19 @@ pub(in crate::commands) fn linker_in_rustflags(
     } else {
         &[]
     };
-    let resolved = resolve(tc, targets, config, env, docs, forwarded)?;
     let mut global_rust = cargo_config::global_flags("RUSTFLAGS").filter(|_| multi);
     let mut global_doc = cargo_config::global_flags("RUSTDOCFLAGS").filter(|_| multi && docs);
+    // Global flags mask target settings, including fallible rustc cfg probes.
+    let target_docs = docs
+        && global_doc.is_none()
+        && (global_rust.is_none() || env.iter().any(|(k, _)| k.ends_with("_RUSTFLAGS")));
+    let fields: &[&str] = match (global_rust.is_none(), target_docs) {
+        (true, true) => &["rustflags", "rustdocflags"],
+        (true, false) => &["rustflags"],
+        (false, true) => &["rustdocflags"],
+        (false, false) => &[],
+    };
+    let resolved = resolve(tc, targets, config, env, fields, forwarded)?;
     if global_rust.is_some() || global_doc.is_some() {
         let root = shared_sysroot(tc, &resolved)?;
         let runtimes: Vec<_> = resolved.iter().filter_map(|t| t.runtime.clone()).collect();
@@ -76,7 +88,7 @@ pub(in crate::commands) fn linker_in_rustflags(
             flags.flags.extend_from_slice(runtimes);
             env.push((format!("CARGO_ENCODED_{key}"), flags.encode()?));
         }
-        if global_rust.is_some() && (root.is_none() || global_doc.is_some() || !docs) {
+        if fields.is_empty() {
             return Ok(overrides);
         }
     }
@@ -106,9 +118,7 @@ pub(in crate::commands) fn linker_in_rustflags(
                     runtime.take(),
                 )?;
             }
-            if global_doc.is_none()
-                && let Some(doc) = &mut doc
-            {
+            if let Some(doc) = &mut doc {
                 add_override(
                     &mut overrides,
                     triple,
@@ -128,9 +138,7 @@ pub(in crate::commands) fn linker_in_rustflags(
         };
         let mut flags = Flags::from(vec![format!("-Clinker={linker}")]);
         // Rustdoc doesn't read RUSTFLAGS. Doctests need the linker too.
-        let doc = if let Some(doc) =
-            doc.filter(|_| global_doc.is_none() && (test || sysroot.is_some()))
-        {
+        let doc = if let Some(doc) = doc.filter(|_| test || sysroot.is_some()) {
             let Some(user) = doc.for_linker(multi) else {
                 continue;
             };

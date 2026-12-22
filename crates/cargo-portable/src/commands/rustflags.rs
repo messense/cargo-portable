@@ -31,14 +31,9 @@ fn resolve<'a>(
     targets: &'a [Target],
     config: &CargoConfig,
     env: &[(String, String)],
-    docs: bool,
+    fields: &[&str],
     forwarded: &[OsString],
 ) -> Result<Vec<TargetFlags<'a>>> {
-    let fields: &[&str] = if docs {
-        &["rustflags", "rustdocflags"]
-    } else {
-        &["rustflags"]
-    };
     let mut resolved = Vec::with_capacity(targets.len());
     for target in targets {
         let triple = &target.triple;
@@ -47,7 +42,9 @@ fn resolve<'a>(
         let sysroot = env.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
         let cfgs = config.matching_cfgs(&tc.rustc, triple, fields)?;
         let rust = config.user_flags(triple, &cfgs, &prefix, "rustflags");
-        let doc = docs.then(|| config.user_flags(triple, &cfgs, &prefix, "rustdocflags"));
+        let doc = fields
+            .contains(&"rustdocflags")
+            .then(|| config.user_flags(triple, &cfgs, &prefix, "rustdocflags"));
         let runtime = profiler_flag(
             tc,
             target,

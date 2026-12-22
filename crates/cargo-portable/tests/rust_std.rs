@@ -191,5 +191,21 @@ esac"#,
             .get("CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_RUSTFLAGS")
             .is_none()
     );
+    // The probe deliberately rejects --print=cfg. Global flags mask this table.
+    fs::create_dir_all(dir.join("lib/rustlib/wasm32-wasip1/lib/self-contained")).unwrap();
+    fs::write(
+        dir.join(".cargo/empty.toml"),
+        "[target.'cfg(unix)']\nrustflags=['--cfg','masked']",
+    )
+    .unwrap();
+    let flags = run(
+        &["check", "--target", "wasm32-wasip1"],
+        "RUSTFLAGS",
+        "--cfg custom",
+    );
+    assert!(
+        flags.starts_with("--cfg\x1fcustom\x1f--sysroot="),
+        "{flags:?}"
+    );
     fs::remove_dir_all(dir).unwrap();
 }

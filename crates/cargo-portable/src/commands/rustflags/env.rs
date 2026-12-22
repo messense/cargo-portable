@@ -12,7 +12,7 @@ pub(in crate::commands) fn rustflags_env(
     config: &CargoConfig,
     vars: &mut Vec<(String, String)>,
 ) -> Result<()> {
-    let resolved = resolve(tc, targets, config, vars, false, &[])?;
+    let resolved = resolve(tc, targets, config, vars, &["rustflags"], &[])?;
     if !resolved
         .iter()
         .any(|t| t.runtime.is_some() || t.sysroot.is_some())
