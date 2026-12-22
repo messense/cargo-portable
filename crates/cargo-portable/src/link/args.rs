@@ -158,6 +158,13 @@ fn takes_linker_value(flag: &str) -> bool {
             | "--entry"
             | "--undefined"
             | "-undefined"
+            | "--undefined-glob"
+            | "--init"
+            | "-init"
+            | "--fini"
+            | "-fini"
+            | "--keep-unique"
+            | "--why-live"
             | "--script"
             | "--rpath"
             | "--soname"
@@ -240,6 +247,25 @@ mod tests {
         ]
         .map(String::from);
         assert!(requested_libraries(&args).eq(["m", "c", "gcc_s", "c++", "unwind", "stdc++"]));
+    }
+
+    #[test]
+    fn library_requests_skip_symbol_operands() {
+        for option in [
+            "--trace-symbol",
+            "--wrap",
+            "--undefined",
+            "--undefined-glob",
+            "--init",
+            "-init",
+            "--fini",
+            "-fini",
+            "--keep-unique",
+            "--why-live",
+        ] {
+            let args = [format!("-Wl,{option},-lgcc_s,-lm")];
+            assert!(requested_libraries(&args).eq(["m"]), "{option}");
+        }
     }
 
     #[test]

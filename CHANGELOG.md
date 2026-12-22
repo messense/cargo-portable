@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Avoid switching musl links to dynamic or reporting C++ runtime conflicts
-  when a traced symbol looks like a library request.
+  when a symbol passed to a linker option, such as `--trace-symbol` or
+  `--init`, looks like a library request.
 - Pass libraries to the linker as written instead of removing or renaming them.
   Every spelling the linker accepts now works for libraries that a target has
   under another name or inside libc, such as `-l m`, `-Wl,--library=m` and
