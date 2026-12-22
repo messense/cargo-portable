@@ -13,6 +13,7 @@ const SYMBOLS: &[(&str, &str, [u8; 4])] = include!("android_symbols.rs");
 #[derive(Debug, Default)]
 pub(super) struct AndroidApi {
     declared: Option<u32>,
+    bionic: bool,
     imports: Vec<Import>,
 }
 
@@ -93,6 +94,9 @@ impl AndroidApi {
             .max();
         let mut result = Self {
             declared,
+            bionic: providers.values().any(|&(lib, version)| {
+                lib == "libc.so" && (version == "LIBC" || version.starts_with("LIBC_"))
+            }),
             imports: Vec::new(),
         };
         // Bare libc.so is also used by musl. An unversioned name alone
@@ -175,7 +179,7 @@ impl AndroidApi {
     }
 
     pub(super) fn has_metadata(&self) -> bool {
-        self.declared.is_some() || !self.imports.is_empty()
+        self.declared.is_some() || self.bionic || self.imports.iter().any(|i| i.version.is_some())
     }
 
     pub(super) fn minimum(&self) -> Option<u32> {

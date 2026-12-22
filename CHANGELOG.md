@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve coverage instrumentation with spaced multi-target cache paths and encoded Rust flags in Windows PowerShell 5.1. Ignore unrelated target names above Cargo output directories and tolerate identical concurrent wrapper writes.
+- Reject duplicate `audit` targets and sysroots, detect incompatible libc dependencies in ELF shared libraries, and explain Rust-only restrictions in `sysroot`, `cc` and `c++`.
 - Preserve targetless Cargo JSON output, shell-encoded Rust flags and source-built sysroot paths containing spaces. Reject conflicting deployment pins and accept `audit --` and repeated `--offline` flags.
 - Instrument native dependencies for `gnumsan` so MemorySanitizer sees C and C++ writes to Rust buffers.
 - Check for missing mold, invalid local musl sources and unsupported Apple outputs before compilation. Align `doctor` with offline settings, warn about older SPARC64 mold versions, and support `prepare` for Rust-only targets.

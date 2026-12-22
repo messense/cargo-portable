@@ -120,7 +120,13 @@ pub(crate) fn build(
         eprintln!("cargo-portable: note: {SDK_HINT}");
         return Ok(cargo_portable::child_exit_code(status.code()));
     }
-    artifacts.retain_target(triple);
+    let target_dir = if options.isolated {
+        &build_dir
+    } else {
+        root.parent()
+            .expect("wrapper root under Cargo target directory")
+    };
+    artifacts.retain_target(triple, target_dir, &build_dir);
     ensure!(artifacts.images.is_empty(), "{SDK_HINT}");
     let mut found = false;
     for path in artifacts

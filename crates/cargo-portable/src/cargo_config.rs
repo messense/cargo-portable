@@ -46,6 +46,16 @@ pub struct UserFlags {
 }
 
 impl UserFlags {
+    // Setting target rustflags masks build.rustflags. Move that fallback into
+    // the override, leaving actual target settings for Cargo to merge.
+    pub fn take_build_flags(&mut self) -> Vec<String> {
+        if self.target_env.is_none() {
+            std::mem::take(&mut self.effective.flags)
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn into_target_env(self) -> Flags {
         self.target_env.unwrap_or(self.effective)
     }

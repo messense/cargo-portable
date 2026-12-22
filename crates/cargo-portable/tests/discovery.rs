@@ -97,15 +97,17 @@ fn rust_only_targets_check_rust_without_exporting_native_tools() {
                 .iter()
                 .any(|c| c["check"] == "clang" || c["check"] == "sdk")
         );
-        let env = portable()
-            .args(["env", "--target", target])
-            .output()
-            .unwrap();
-        assert!(!env.status.success() && env.stdout.is_empty());
-        assert!(
-            String::from_utf8_lossy(&env.stderr).contains("Rust only"),
-            "{env:?}"
-        );
+        for command in ["env", "sysroot", "cc", "c++"] {
+            let out = portable()
+                .args([command, "--target", target])
+                .output()
+                .unwrap();
+            assert!(!out.status.success() && out.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("Rust only"),
+                "{out:?}"
+            );
+        }
     }
 }
 

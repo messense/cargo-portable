@@ -109,8 +109,10 @@ fn artifact_dirs(path: &Path) -> impl Iterator<Item = &str> {
 }
 
 impl Artifacts {
-    pub fn retain_target(&mut self, triple: &str) {
-        let matches = |p: &PathBuf| artifact_dirs(p).any(|dir| dir == triple);
+    pub fn retain_target(&mut self, triple: &str, target_dir: &Path, build_dir: &Path) {
+        let outputs = target_dir.join(triple);
+        let intermediates = build_dir.join(triple);
+        let matches = |p: &PathBuf| p.starts_with(&outputs) || p.starts_with(&intermediates);
         self.images.retain(matches);
         self.files.retain(matches);
     }
@@ -268,11 +270,12 @@ mod tests {
     #[test]
     fn target_validation_ignores_host_dependency_libraries() {
         let mut outputs = Artifacts::default();
-        outputs.record(r#"{"reason":"compiler-artifact","filenames":["out/debug/deps/libhost.so","out/debug/deps/libhost.a"]}"#);
-        outputs.record(r#"{"reason":"compiler-artifact","filenames":["out/aarch64-apple-ios/debug/libapp.a","out/aarch64-apple-ios/debug/libapp.dylib"]}"#);
-        outputs.retain_target("aarch64-apple-ios");
-        let archive = PathBuf::from("out/aarch64-apple-ios/debug/libapp.a");
-        let image = PathBuf::from("out/aarch64-apple-ios/debug/libapp.dylib");
+        outputs.record(r#"{"reason":"compiler-artifact","filenames":["aarch64-apple-ios/repo/out/debug/deps/libhost.so","aarch64-apple-ios/repo/out/debug/deps/libhost.a"]}"#);
+        outputs.record(r#"{"reason":"compiler-artifact","filenames":["aarch64-apple-ios/repo/out/aarch64-apple-ios/debug/libapp.a","aarch64-apple-ios/repo/build/aarch64-apple-ios/debug/deps/libapp.dylib"]}"#);
+        let root = Path::new("aarch64-apple-ios/repo");
+        outputs.retain_target("aarch64-apple-ios", &root.join("out"), &root.join("build"));
+        let archive = root.join("out/aarch64-apple-ios/debug/libapp.a");
+        let image = root.join("build/aarch64-apple-ios/debug/deps/libapp.dylib");
         assert_eq!(outputs.files, [archive, image.clone()]);
         assert_eq!(outputs.images, [image].into());
     }

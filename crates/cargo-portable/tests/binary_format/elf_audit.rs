@@ -82,6 +82,8 @@ fn android_api_checks_provider_binding_and_abi() {
             assert_eq!(ok, lib != "libc.so", "{err}");
             assert_eq!(err.contains("memfd_create@LIBC_R"), !ok, "{err}");
             assert!(audit(&format!("{target}.30"), &file).0);
+            let (ok, _, err) = audit(&format!("{arch}-unknown-linux-gnu"), &file);
+            assert_eq!(ok, lib != "libc.so", "{err}");
         }
         build(
             arch,
@@ -101,7 +103,7 @@ fn android_api_checks_provider_binding_and_abi() {
 }
 
 #[test]
-fn glibc_shared_library_is_not_android() {
+fn glibc_shared_library_requires_glibc() {
     let dir = TempDir::new("glibc-android");
     let Some(build) = elf_builder(dir.path()) else {
         return;
@@ -120,13 +122,51 @@ fn glibc_shared_library_is_not_android() {
         );
         let file = dir.path().join("app.so");
         assert!(audit("aarch64-unknown-linux-gnu.2.17", &file).0);
-        let (ok, _, err) = audit("aarch64-linux-android.24", &file);
-        assert!(!ok && err.contains("glibc"), "{err}");
+        for target in [
+            "aarch64-linux-android.24",
+            "aarch64-unknown-linux-musl",
+            "aarch64-unknown-freebsd",
+        ] {
+            let (ok, _, err) = audit(target, &file);
+            assert!(!ok && err.contains("glibc"), "{err}");
+        }
         let (ok, text, err) = audit("x86_64-unknown-linux-gnuasan.2.17", &file);
         assert!(
             !ok && err.contains("aarch64") && !text.contains("warning:"),
             "{text}{err}"
         );
+    }
+}
+
+#[test]
+fn shared_library_libc_sonames_distinguish_runtimes() {
+    let dir = TempDir::new("libc-sonames");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    let cases = [
+        ("libc.musl-x86_64.so.1", "x86_64-unknown-linux-musl"),
+        ("libc.so.7", "x86_64-unknown-freebsd"),
+        ("libc.so.12", "x86_64-unknown-netbsd"),
+        ("libc.so.1", "x86_64-unknown-illumos"),
+        ("libc.so.6", "x86_64-unknown-linux-gnu"),
+    ];
+    for lib in cases.iter().map(|c| c.0).chain(["libc.so"]) {
+        build("x86_64", lib, "void f(void) {}", &["-shared"]);
+        build(
+            "x86_64",
+            "app.so",
+            "extern void f(void); void call(void) { f(); }",
+            &["-shared", lib],
+        );
+        for (expected, target) in cases {
+            let (ok, _, err) = audit(target, &dir.path().join("app.so"));
+            assert_eq!(
+                ok,
+                lib == expected || lib == "libc.so",
+                "{target}: {lib}: {err}"
+            );
+        }
     }
 }
 
@@ -580,7 +620,7 @@ fn audit_checks_elf_loaders_and_freebsd_versions() {
 
     link("/lib/ld-musl-x86_64.so.1");
     let (ok, text, stderr) = audit("x86_64-unknown-linux-musl", &app);
-    assert!(ok, "{text}{stderr}");
+    assert!(!ok && stderr.contains("libc.so.7"), "{text}{stderr}");
     let (ok, _, stderr) = audit("x86_64-unknown-linux-gnu", &app);
     assert!(
         !ok && stderr.contains("expected /lib64/ld-linux-x86-64.so.2"),

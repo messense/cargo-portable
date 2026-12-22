@@ -19,7 +19,9 @@ The workspace has two crates:
   parses each input once. `audit --diff` passes two same-format reports to
   `audit::diff` instead of applying target or recursive checks. ELF reuses the
   parser's `requires_interpreter` flag to distinguish a missing loader from
-  static linking. Diffs distinguish executables from shared libraries and
+  static linking. Target checks also reject foreign libc sonames, glibc
+  version requirements and Android ABI markers. Bare `libc.so` alone does
+  not identify a runtime. Diffs distinguish executables from shared libraries and
   compare numeric runtime version floors per provider and version family.
   Android ELF audits read symbol versions from `DT_VERSYM`
   even without section headers. Diffs compare mandatory imports and loader
@@ -36,8 +38,8 @@ unsupported targets fail before wrapper setup. Without `--target`, Cargo
 commands pass through, even if Cargo selects a target from its configuration.
 For freestanding WebAssembly, SGX and Apple static libraries, `doctor` checks
 Rust prerequisites without probing native tools. `prepare` installs only
-the Rust standard library for these targets. `env` explains that these
-Rust-only builds have no wrapper environment to export.
+the Rust standard library for these targets. `env`, `sysroot`, `cc` and
+`c++` explain that these Rust-only builds have no native toolchain.
 
 For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<target>/<key>/`.
 The key hashes the wrapper config (including Clang's path and version) and
@@ -616,8 +618,10 @@ by target spec, since the glibc headers differ by version, and by the
 `linker_in_rustflags` adds `-Lall=<dir>` when the target's effective
 rustflags (or the global ones in a multi-target build) request either
 option and the target's library directory has no `libprofiler_builtins-*`,
-so a later rustup std that ships one wins. `cargo portable env` does the same
-for the flags set when it runs. Only Linux, FreeBSD, NetBSD, illumos and
+so a later rustup std that ships one wins. Multi-target builds pass per-target
+profiler paths as Cargo configuration arrays to preserve spaces and include
+any build flags the target setting would mask. `cargo portable env` exports
+profiler paths for the flags set when it runs. Only Linux, FreeBSD, NetBSD, illumos and
 Solaris are ported: they bound the profile sections with `__start_` and
 `__stop_` symbols, as `InstrProfilingPlatformLinux.c` expects. The raw
 profile layout must match the counters rustc's LLVM emits, so a rustc whose

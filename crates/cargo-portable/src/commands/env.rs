@@ -80,13 +80,7 @@ pub(crate) fn run(
         }
         match shell {
             Shell::Fish => println!("set -gx {k} {};", fish_quote(&v)),
-            Shell::Powershell => println!(
-                "$env:{k} = \"{}\"",
-                v.replace('`', "``")
-                    .replace('"', "`\"")
-                    .replace('$', "`$")
-                    .replace('\x1f', "`u{1f}")
-            ),
+            Shell::Powershell => println!("$env:{k} = \"{}\"", ps_escape(&v)),
             Shell::Sh => println!("export {k}={}", sh_quote(&v)),
         }
     }
@@ -166,7 +160,6 @@ fn format_path_lines(
     prepend: &[PathBuf],
     append: &[PathBuf],
 ) -> Vec<String> {
-    let ps_escape = |s: &str| s.replace('`', "``").replace('"', "`\"").replace('$', "`$");
     let mut lines = Vec::with_capacity(prepend.len() + append.len());
     for dir in prepend.iter().rev() {
         let dir = dir.to_string_lossy();
@@ -187,6 +180,14 @@ fn format_path_lines(
         lines.push(line);
     }
     lines
+}
+
+fn ps_escape(s: &str) -> String {
+    s.replace('`', "``")
+        .replace('"', "`\"")
+        .replace('$', "`$")
+        // Windows PowerShell 5.1 predates Unicode escape sequences.
+        .replace('\x1f', "$([char]0x1f)")
 }
 
 fn fish_quote(s: &str) -> String {
@@ -214,6 +215,14 @@ fn single_quote(s: &str, separator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershell_only_interpolates_the_separator() {
+        assert_eq!(
+            ps_escape("--cfg\x1f$(value)"),
+            "--cfg$([char]0x1f)`$(value)"
+        );
+    }
 
     #[test]
     #[cfg(unix)]

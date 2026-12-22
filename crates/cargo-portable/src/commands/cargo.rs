@@ -624,42 +624,53 @@ fn linker_in_rustflags(
             .find(|(k, _)| *k == target_key)
             .map(|(_, v)| v.clone());
         let cfgs = config.matching_cfgs(&tc.rustc, &t.triple, &["rustflags", "rustdocflags"])?;
-        let user = config.user_flags(&t.triple, &cfgs, &prefix, "rustflags");
-        let runtime = profiler_flag(tc, t, sysroot.as_deref(), forwarded, &user.effective.flags)?;
+        let mut user = config.user_flags(&t.triple, &cfgs, &prefix, "rustflags");
+        let mut runtime =
+            profiler_flag(tc, t, sysroot.as_deref(), forwarded, &user.effective.flags)?;
         // Cargo splits target environment variables on spaces without quoting.
-        // An array override keeps the sysroot scoped to this triple, even if
-        // the linker itself must stay in CARGO_TARGET_*_LINKER.
-        let sysroot = if multi && let Some(root) = sysroot.as_ref().filter(|s| s.contains(' ')) {
-            env.retain(|(k, _)| *k != target_key);
-            let mut add = |kind: &str| -> Result<()> {
-                overrides.push("--config".into());
-                overrides.push(
-                    format!(
-                        "target.\"{}\".{kind}={}",
-                        t.triple,
-                        serde_json::to_string(&[root])?
+        // Scope generated paths to this triple even when the linker must
+        // stay in CARGO_TARGET_*_LINKER or the user supplies a linker.
+        let sysroot =
+            if multi && (runtime.is_some() || sysroot.as_ref().is_some_and(|s| s.contains(' '))) {
+                env.retain(|(k, _)| *k != target_key);
+                let mut add = |kind: &str, flags: &[String]| -> Result<()> {
+                    overrides.push("--config".into());
+                    overrides.push(
+                        format!(
+                            "target.\"{}\".{kind}={}",
+                            t.triple,
+                            serde_json::to_string(flags)?
+                        )
+                        .into(),
+                    );
+                    Ok(())
+                };
+                if global_rust.is_none() {
+                    let mut generated = Vec::new();
+                    if !has_sysroot(&user.effective) {
+                        generated.extend(sysroot.clone());
+                    }
+                    generated.extend(runtime.take());
+                    if !generated.is_empty() {
+                        generated.extend(user.take_build_flags());
+                        add("rustflags", &generated)?;
+                    }
+                }
+                if docs
+                    && let Some(root) = &sysroot
+                    && global_doc.is_none()
+                    && !has_sysroot(
+                        &config
+                            .user_flags(&t.triple, &cfgs, &prefix, "rustdocflags")
+                            .effective,
                     )
-                    .into(),
-                );
-                Ok(())
+                {
+                    add("rustdocflags", std::slice::from_ref(root))?;
+                }
+                None
+            } else {
+                sysroot
             };
-            if global_rust.is_none() && !has_sysroot(&user.effective) {
-                add("rustflags")?;
-            }
-            if docs
-                && global_doc.is_none()
-                && !has_sysroot(
-                    &config
-                        .user_flags(&t.triple, &cfgs, &prefix, "rustdocflags")
-                        .effective,
-                )
-            {
-                add("rustdocflags")?;
-            }
-            None
-        } else {
-            sysroot
-        };
         let Some((name, linker)) = env.iter_mut().find(|(k, _)| *k == key) else {
             continue;
         };

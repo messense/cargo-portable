@@ -246,7 +246,13 @@ fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
         use std::io::Write;
         let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
         tmp.write_all(data)?;
-        tmp.persist(path)?;
+        // Windows can deny replacement while another process reads the
+        // winning writer's file. Accept only an identical completed write.
+        if let Err(err) = tmp.persist(path)
+            && fs::read(path).ok().as_deref() != Some(data)
+        {
+            return Err(err.into());
+        }
     }
     Ok(())
 }
@@ -343,8 +349,23 @@ pub(crate) fn link_exe(exe: &Path, link: &Path) -> Result<()> {
             ) => {}
         Err(e) => return Err(e.into()),
     }
-    // argv[0] keeps the link's name for hard links and copies alike. An
-    // upgrade can keep the size, so compare the contents.
+    if wrapper_matches(exe, link)? {
+        return Ok(());
+    }
+    if fs::hard_link(exe, &tmp).is_err() {
+        fs::copy(exe, &tmp)?;
+    }
+    if let Err(err) = fs::rename(&tmp, link)
+        && !wrapper_matches(exe, link)?
+    {
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+// argv[0] keeps the link's name for hard links and copies alike. An
+// upgrade can keep the size, so compare the contents.
+fn wrapper_matches(exe: &Path, link: &Path) -> Result<bool> {
     let (old, new) = (fs::symlink_metadata(link), fs::metadata(exe)?);
     if let Ok(old) = old
         && old.is_file()
@@ -354,18 +375,12 @@ pub(crate) fn link_exe(exe: &Path, link: &Path) -> Result<()> {
         {
             use std::os::unix::fs::MetadataExt;
             if old.dev() == new.dev() && old.ino() == new.ino() {
-                return Ok(());
+                return Ok(true);
             }
         }
-        if fs::read(link)? == fs::read(exe)? {
-            return Ok(());
-        }
+        return Ok(fs::read(link)? == fs::read(exe)?);
     }
-    if fs::hard_link(exe, &tmp).is_err() {
-        fs::copy(exe, &tmp)?;
-    }
-    fs::rename(&tmp, link)?;
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]

@@ -13,6 +13,15 @@ use super::{
 };
 use crate::{discovery, runner};
 
+fn native_targets(specs: &[String], command: &str) -> Result<(Vec<Target>, bool)> {
+    for spec in specs {
+        if discovery::rust_only(spec)?.is_some() {
+            bail!("`{spec}` supports Rust only; `{command}` requires a native toolchain");
+        }
+    }
+    expand_targets(specs)
+}
+
 // A wrapper environment can represent only one deployment pin per triple.
 // `prepare` expands each spec separately because it only warms the cache.
 fn expand_targets(specs: &[String]) -> Result<(Vec<Target>, bool)> {
@@ -249,7 +258,7 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
             project: project.then_some(options),
         })
     } else {
-        let (targets, _) = expand_targets(&specs)?;
+        let (targets, _) = native_targets(&specs, "sysroot")?;
         Ok(CliAction::Sysroot { targets })
     }
 }
@@ -279,10 +288,10 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
         } else if a == "--recursive" {
             recursive = true;
             continue;
-        } else if a == "--sysroot" {
-            sysroot = Some(PathBuf::from(it.next().context("--sysroot needs a value")?));
-            continue;
-        } else if let Some(v) = strip_os_prefix(&a, "--sysroot=") {
+        } else if let Some(v) = option_value(&a, "--sysroot", &mut it)? {
+            if sysroot.is_some() {
+                bail!("pass --sysroot only once");
+            }
             sysroot = Some(PathBuf::from(v));
             continue;
         } else if a == "--json" {
@@ -291,10 +300,11 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
         } else if a == "--deny-absolute-rpath" {
             deny_absolute_rpath = true;
             continue;
-        } else if a == "--target" {
-            os_to_utf8(&it.next().context("--target needs a value")?, "--target")?
-        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
-            os_to_utf8(v, "--target")?
+        } else if let Some(v) = option_value(&a, "--target", &mut it)? {
+            if target.is_some() {
+                bail!("pass --target only once");
+            }
+            os_to_utf8(&v, "--target")?
         } else if a.as_encoded_bytes().starts_with(b"-") {
             bail!(
                 "unexpected argument `{}` for `audit`\n\n{AUDIT_USAGE}",
@@ -530,14 +540,7 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
         (true, None) => EnvFormat::Json,
         (false, shell) => EnvFormat::Shell(shell.unwrap_or(Shell::Sh)),
     };
-    for spec in &specs {
-        if discovery::rust_only(spec)?.is_some() {
-            bail!(
-                "`{spec}` supports Rust only; `env` has no native toolchain environment to export for this target"
-            );
-        }
-    }
-    let (targets, _) = expand_targets(&specs)?;
+    let (targets, _) = native_targets(&specs, "env")?;
     Ok(CliAction::Env {
         targets,
         native_prefix,
@@ -571,7 +574,7 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
             rest.push(a);
         }
     }
-    let (mut targets, universal) = expand_targets(&specs)?;
+    let (mut targets, universal) = native_targets(&specs, if cxx { "c++" } else { "cc" })?;
     if universal {
         bail!("{UNIVERSAL2} is not supported here; run once per macOS target");
     }
@@ -796,6 +799,29 @@ mod tests {
 
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn audit_rejects_duplicate_and_empty_options() {
+        for (option, value) in [
+            ("--target", "aarch64-unknown-linux-gnu"),
+            ("--sysroot", "dir"),
+        ] {
+            for (args, reason) in [
+                (
+                    os(&["audit", option, value, &format!("{option}=other"), "app"]),
+                    "only once",
+                ),
+                (
+                    os(&["audit", &format!("{option}="), "app"]),
+                    "needs a value",
+                ),
+                (os(&["audit", option, "--", "app"]), "needs a value"),
+            ] {
+                let err = parse_cli(args).unwrap_err().to_string();
+                assert!(err.contains(option) && err.contains(reason), "{err}");
+            }
+        }
     }
 
     #[test]

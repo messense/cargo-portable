@@ -44,6 +44,34 @@ impl Audit {
         }
     }
 
+    // Shared objects usually lack PT_INTERP. Only reject positive evidence
+    // of a foreign runtime: bare libc.so alone is ambiguous (e.g. musl vs Android).
+    fn check_libc(&self, target: &Target) -> Result<()> {
+        if !matches!(target.libc, Libc::Glibc(_)) && !self.glibc.is_empty() {
+            bail!("ELF requires glibc symbol versions, incompatible with `{target}`");
+        }
+        if !matches!(target.libc, Libc::Android(_)) && self.is_android() {
+            bail!("ELF targets Android, incompatible with `{target}`");
+        }
+        for lib in &self.needed {
+            let foreign = match lib.as_str() {
+                "libc.so.6" if !matches!(target.libc, Libc::Glibc(_)) => "glibc",
+                "libc.so.7" if !matches!(target.libc, Libc::Bsd(Bsd::FreeBsd, ..)) => "FreeBSD",
+                "libc.so.12" if !matches!(target.libc, Libc::Bsd(Bsd::NetBsd, ..)) => "NetBSD",
+                "libc.so.1" if !matches!(target.libc, Libc::Solarish(_)) => "illumos/Solaris",
+                name if name.starts_with("libc.musl-")
+                    && name.ends_with(".so.1")
+                    && target.libc != Libc::Musl =>
+                {
+                    "musl"
+                }
+                _ => continue,
+            };
+            bail!("ELF depends on {foreign} ({lib}), incompatible with `{target}`");
+        }
+        Ok(())
+    }
+
     /// Check the platform and loader, returning mandatory glibc requirements above the pin.
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
         if !supports_target(target) {
@@ -67,11 +95,9 @@ impl Audit {
                 );
             }
         }
+        self.check_libc(target)?;
         match target.libc {
             Libc::Android(pin) => {
-                if !self.glibc.is_empty() || self.needed.iter().any(|lib| lib == "libc.so.6") {
-                    bail!("ELF depends on glibc, incompatible with Android `{target}`");
-                }
                 self.android.check(pin)?;
                 self.check_android_loader(pin)?;
                 Ok(Vec::new())

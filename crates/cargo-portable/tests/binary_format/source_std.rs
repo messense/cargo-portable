@@ -3,6 +3,34 @@ use object::read::elf::{FileHeader, ProgramHeader as _};
 use object::{Endianness, Object as _, elf};
 
 #[test]
+#[ignore = "requires i686 musl and x86_64 GNU std, clang and the header pack"]
+fn multi_target_coverage_with_spaced_cache() {
+    let dir = TempDir::new("multi-coverage");
+    let musl = "i686-unknown-linux-musl";
+    let out = Command::new(cargo_portable_bin())
+        .args([
+            "build",
+            "--target",
+            musl,
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "--manifest-path",
+        ])
+        .arg(hello_manifest())
+        .env("CARGO_TARGET_DIR", dir.path().join("target dir"))
+        .env("CARGO_PORTABLE_CACHE_DIR", dir.path().join("cache dir"))
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTFLAGS")
+        .env("CARGO_BUILD_RUSTFLAGS", "-Cinstrument-coverage")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let bytes = fs::read(dir.path().join("target dir").join(musl).join("debug/hello")).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    assert!(file.section_by_name("__llvm_covmap").is_some());
+}
+
+#[test]
 fn source_cache_commands_require_matching_receipts() {
     let dir = TempDir::new("source-cache");
     let cache = |op: &str| {
