@@ -165,6 +165,37 @@ impl Entry {
     }
 }
 
+const NAMESPACES: &[&str] = &[
+    "clang",
+    "compiler-rt",
+    "data",
+    "glibc",
+    "musl",
+    "musl-runtime",
+    "rust-std",
+    "sources",
+    "freebsd",
+    "netbsd",
+    "openbsd",
+    "illumos",
+    "darwin",
+    "mingw",
+    "windows",
+    "msvc",
+    "macos-sdk",
+    "msvc-sdk",
+    "libcxx",
+    "libcxx18",
+    "libstdcxx",
+    "profiler",
+    "wrappers",
+];
+
+fn nested_namespace(parent: &str, key: &str) -> bool {
+    // Import libraries have one additional level for the architecture.
+    matches!(key, "mingw/dxguid" | "mingw/implib") || parent == "mingw/implib"
+}
+
 /// Inspect only known namespaces. The override can point at a shared directory;
 /// never infer ownership from a directory name, or descend through a symlink.
 pub fn entries() -> Result<Vec<Entry>> {
@@ -178,34 +209,11 @@ pub fn entries() -> Result<Vec<Entry>> {
         "expected a non-symlink cache directory: {}",
         root.display()
     );
-    let mut namespaces = vec![
-        "clang",
-        "compiler-rt",
-        "data",
-        "glibc",
-        "musl",
-        "musl-runtime",
-        "rust-std",
-        "sources",
-        "freebsd",
-        "netbsd",
-        "openbsd",
-        "illumos",
-        "darwin",
-        "mingw",
-        "windows",
-        "msvc",
-        "macos-sdk",
-        "msvc-sdk",
-        "libcxx",
-        "libcxx18",
-        "libstdcxx",
-        "profiler",
-        "wrappers",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect::<Vec<_>>();
+    let mut namespaces = NAMESPACES
+        .iter()
+        .copied()
+        .map(String::from)
+        .collect::<Vec<_>>();
     while let Some(namespace) = namespaces.pop() {
         let parent = root.join(&namespace);
         if !parent.try_exists()? || !parent.symlink_metadata()?.is_dir() {
@@ -217,9 +225,7 @@ pub fn entries() -> Result<Vec<Entry>> {
                 continue;
             }
             let key = format!("{namespace}/{}", item.file_name().to_string_lossy());
-            if matches!(key.as_str(), "mingw/dxguid" | "mingw/implib")
-                || namespace == "mingw/implib"
-            {
+            if nested_namespace(&namespace, &key) {
                 namespaces.push(key);
                 continue;
             }

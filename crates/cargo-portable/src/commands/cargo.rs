@@ -62,8 +62,8 @@ fn cache_wrapper_root(tc: &Toolchain, clang: Option<&Clang>) -> Result<PathBuf> 
     let clang = clang.map(|c| {
         (
             c.exe.as_path(),
-            c.version().unwrap_or_default(),
             c.zig_builtins.as_deref(),
+            c.version().unwrap_or_default(),
         )
     });
     let sdkroot = std::env::var_os(env_vars::SDKROOT);
@@ -77,7 +77,7 @@ fn cache_wrapper_root(tc: &Toolchain, clang: Option<&Clang>) -> Result<PathBuf> 
 fn wrapper_cache_key(
     rust_sysroot: &Path,
     sdkroot: Option<&OsStr>,
-    clang: Option<(&Path, String, Option<&Path>)>,
+    clang: Option<(&Path, Option<&Path>, String)>,
 ) -> String {
     let mut id = Vec::new();
     let mut part = |tag: &str, value: Option<&[u8]>| {
@@ -95,8 +95,8 @@ fn wrapper_cache_key(
     );
     part("version", Some(env!("CARGO_PKG_VERSION").as_bytes()));
     part("sdkroot", sdkroot.map(OsStr::as_encoded_bytes));
-    let (exe, version, zig) = match &clang {
-        Some((exe, version, zig)) => (Some(*exe), Some(version.as_str()), *zig),
+    let (exe, zig, version) = match &clang {
+        Some((exe, zig, version)) => (Some(*exe), *zig, Some(version.as_str())),
         None => (None, None, None),
     };
     part("clang", exe.map(|p| p.as_os_str().as_encoded_bytes()));
@@ -802,7 +802,7 @@ mod tests {
     fn wrapper_cache_key_separates_sdks_and_compilers() {
         let rust = Path::new("/rust");
         let clang = |exe: &'static str, version: &str| {
-            Some((Path::new(exe), version.to_string(), None::<&Path>))
+            Some((Path::new(exe), None::<&Path>, version.to_string()))
         };
         let key = |sdk: Option<&str>, c| wrapper_cache_key(rust, sdk.map(OsStr::new), c);
         let base = key(
@@ -842,6 +842,24 @@ mod tests {
             assert_ne!(&base, other, "case {i}");
         }
         assert_ne!(others[1], others[2], "unset and empty SDKROOT");
+        let zig = |headers: &str| {
+            wrapper_cache_key(
+                rust,
+                None,
+                Some((Path::new("zig"), Some(Path::new(headers)), "20".into())),
+            )
+        };
+        assert_ne!(zig("headers"), zig("other"));
+        // Cached wrapper paths depend on the original tagged byte order.
+        let legacy = concat!(
+            "rust_sysroot=/rust\0version=",
+            env!("CARGO_PKG_VERSION"),
+            "\0sdkroot\0clang=zig\0clang_version=20\0clang_zig_builtins=headers\0"
+        );
+        assert_eq!(
+            zig("headers"),
+            cross_sysroot::cache::hash(legacy.as_bytes())
+        );
     }
 
     #[test]

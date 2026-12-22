@@ -119,22 +119,22 @@ pub fn msvc_vfs_overlay(dirs: &[PathBuf]) -> Result<PathBuf> {
     Ok(dir.join("vfs.json"))
 }
 
-pub(super) fn build_vfs_overlay(roots: &[PathBuf]) -> Result<String> {
-    let mut out = String::from("{\"version\":0,\"case-sensitive\":false,\"roots\":[");
+pub(super) fn build_vfs_overlay(roots: &[PathBuf]) -> Result<Vec<u8>> {
+    let mut out = br#"{"version":0,"case-sensitive":false,"roots":["#.to_vec();
     for (i, root) in roots.iter().enumerate() {
         if i > 0 {
-            out.push(',');
+            out.push(b',');
         }
         write_vfs_dir(&mut out, root, &root.to_string_lossy())?;
     }
-    out.push_str("]}");
+    out.extend_from_slice(b"]}");
     Ok(out)
 }
 
-fn write_vfs_dir(out: &mut String, dir: &Path, name: &str) -> Result<()> {
-    out.push_str("{\"type\":\"directory\",\"name\":");
-    write_json_str(out, name);
-    out.push_str(",\"contents\":[");
+fn write_vfs_dir(out: &mut Vec<u8>, dir: &Path, name: &str) -> Result<()> {
+    out.extend_from_slice(br#"{"type":"directory","name":"#);
+    serde_json::to_writer(&mut *out, name)?;
+    out.extend_from_slice(br#","contents":["#);
 
     let mut entries: Vec<(String, PathBuf, bool)> = Vec::new();
     for entry in std::fs::read_dir(dir)? {
@@ -166,39 +166,18 @@ fn write_vfs_dir(out: &mut String, dir: &Path, name: &str) -> Result<()> {
 
     for (i, (entry_name, path, is_dir)) in entries.iter().enumerate() {
         if i > 0 {
-            out.push(',');
+            out.push(b',');
         }
         if *is_dir {
             write_vfs_dir(out, path, entry_name)?;
         } else {
-            out.push_str("{\"type\":\"file\",\"name\":");
-            write_json_str(out, entry_name);
-            out.push_str(",\"external-contents\":");
-            write_json_str(out, &path.to_string_lossy());
-            out.push('}');
+            out.extend_from_slice(br#"{"type":"file","name":"#);
+            serde_json::to_writer(&mut *out, entry_name)?;
+            out.extend_from_slice(br#","external-contents":"#);
+            serde_json::to_writer(&mut *out, &path.to_string_lossy())?;
+            out.push(b'}');
         }
     }
-    out.push_str("]}");
+    out.extend_from_slice(b"]}");
     Ok(())
-}
-
-pub(super) fn write_json_str(out: &mut String, s: &str) {
-    use std::fmt::Write;
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\x08' => out.push_str("\\b"),
-            '\x0c' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
 }

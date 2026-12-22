@@ -205,7 +205,7 @@ impl Clang {
 mod tests {
     use super::discovery::parse_zig_lib_dir;
     use super::flags::{TargetFlagOptions, build_target_flags};
-    use super::vfs::{build_vfs_overlay, windows_vfs_cache_key, write_json_str};
+    use super::vfs::{build_vfs_overlay, windows_vfs_cache_key};
     use super::*;
 
     fn test_temp_dir(name: &str) -> PathBuf {
@@ -440,17 +440,32 @@ mod tests {
         let key = windows_vfs_cache_key(&pack, &inc);
         assert!(key.starts_with("windows/vfs-0.17.1-3-"), "key={key}");
 
-        // JSON escaping handles quotes, backslashes, and control characters.
-        let mut escaped = String::new();
-        write_json_str(&mut escaped, "a\"b\\c\n\t\x01");
-        assert_eq!(escaped, "\"a\\\"b\\\\c\\n\\t\\u0001\"");
-
-        // Generated VFS overlay has sorted deterministic entries.
-        let json = build_vfs_overlay(std::slice::from_ref(&inc)).unwrap();
-        assert!(json.starts_with("{\"version\":0,\"case-sensitive\":false,\"roots\":["));
-        let sub_pos = json.find("\"name\":\"sys\"").unwrap();
-        let win_pos = json.find("\"name\":\"windows.h\"").unwrap();
-        assert!(sub_pos < win_pos, "entries should be sorted: {json}");
+        let extra = pack.join("another root");
+        std::fs::create_dir(&extra).unwrap();
+        let name = if cfg!(unix) {
+            "a\"b\\c\n\t\x01.h"
+        } else {
+            "a b.h"
+        };
+        std::fs::write(extra.join(name), []).unwrap();
+        let roots = [inc.clone(), extra.clone()];
+        let json = build_vfs_overlay(&roots).unwrap();
+        assert_eq!(json, build_vfs_overlay(&roots).unwrap());
+        let overlay: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(overlay["version"], 0);
+        assert_eq!(overlay["case-sensitive"], false);
+        let dirs = &overlay["roots"];
+        assert_eq!(dirs[0]["name"], inc.to_string_lossy().as_ref());
+        let contents = &dirs[0]["contents"];
+        assert_eq!(contents[0]["name"], "sys");
+        assert_eq!(contents[0]["contents"][0]["name"], "sub.h");
+        assert_eq!(contents[1]["name"], "windows.h");
+        let file = &dirs[1]["contents"][0];
+        assert_eq!(file["name"], name);
+        assert_eq!(
+            file["external-contents"],
+            extra.join(name).to_string_lossy().as_ref()
+        );
 
         let vfs_path = pack.join("vfs.json");
         std::fs::write(&vfs_path, &json).unwrap();

@@ -41,7 +41,44 @@ fn source_cache_commands_require_matching_receipts() {
             .unwrap()
     };
     let empty_digest = cross_sysroot::data::hex_sha256(&[]);
-    let keys = ["musl-runtime/test", "rust-std/test", "sources/test"];
+    let keys = [
+        "mingw/dxguid/test",
+        "mingw/implib/i686/test",
+        "mingw/implib/x86_64/test",
+        "mingw/test",
+        "musl-runtime/test",
+        "rust-std/test",
+        "sources/test",
+    ];
+    let ignored = [
+        "unknown/test",
+        "mingw/other/test",
+        "mingw/implib/i686/extra/test",
+    ];
+    for key in ignored {
+        let entry = dir.path().join(key);
+        fs::create_dir_all(&entry).unwrap();
+        fs::write(
+            entry.join(".cargo-portable-v1"),
+            format!("{key}\n{empty_digest}"),
+        )
+        .unwrap();
+    }
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("outside/test");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(
+            outside.join(".cargo-portable-v1"),
+            format!("mingw/implib/link/test\n{empty_digest}"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            dir.path().join("outside"),
+            dir.path().join("mingw/implib/link"),
+        )
+        .unwrap();
+    }
     for key in keys {
         let entry = dir.path().join(key);
         fs::create_dir_all(&entry).unwrap();
@@ -67,6 +104,11 @@ fn source_cache_commands_require_matching_receipts() {
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid sources/test"));
     assert!(cache("clean").status.success());
+    for key in ignored {
+        assert!(dir.path().join(key).is_dir());
+    }
+    #[cfg(unix)]
+    assert!(dir.path().join("outside/test").is_dir());
     for key in keys {
         assert!(!dir.path().join(key).exists());
         assert!(dir.path().join(key).with_extension("other").is_dir());

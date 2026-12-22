@@ -413,6 +413,14 @@ mod tests {
         let path = dir.path().join("config");
         let original =
             "target=x86_64-unknown-linux-gnu.2.17\nrust_sysroot=rust dir\nrust_lld=bin/lld\n";
+        for pin in [
+            "clang=bin/clang\nclang_version=clang version 20\n",
+            "clang=bin/zig\nclang_version=clang version 20\nclang_zig_builtins=zig headers\n",
+        ] {
+            let text = format!("{original}{pin}");
+            fs::write(&path, &text)?;
+            assert_eq!(Config::read(dir.path())?.serialize()?, text);
+        }
         fs::write(&path, original)?;
         let mut config = Config::read(dir.path())?;
         assert_eq!(config.serialize()?, original);
