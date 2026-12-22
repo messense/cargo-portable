@@ -89,7 +89,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 
 /// Even 64-bit targets need helpers for wide or misaligned atomics.
 fn build_nonshared(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Result<()> {
-    let arm = target.arch().starts_with("arm") || target.arch().starts_with("thumb");
+    let arm = crate::target::arm_or_thumb(target.arch());
     let x86 = matches!(target.arch(), "i686" | "i586");
     let mut members = Vec::new();
     let mut add = |name: &str, src: &str| -> Result<()> {

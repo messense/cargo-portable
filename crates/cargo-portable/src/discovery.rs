@@ -158,12 +158,9 @@ fn check_baseline(t: &Target) -> Result<()> {
         Libc::Glibc(_) => glibc::check_version(t)?,
         Libc::Bsd(..) => cross_sysroot::bsd::check_target(t)?,
         Libc::Darwin => {
-            let mut version = t.macos_deployment_target();
-            if !version.contains('.') {
-                version.push_str(".0");
-            }
-            version.parse::<cross_sysroot::target::MacosVersion>()
-                .context("invalid macOS deployment target; unset MACOSX_DEPLOYMENT_TARGET or use e.g. 11.0")?;
+            t.macos_deployment_version().context(
+                "invalid macOS deployment target; unset MACOSX_DEPLOYMENT_TARGET or use e.g. 11.0",
+            )?;
         }
         _ => {}
     }

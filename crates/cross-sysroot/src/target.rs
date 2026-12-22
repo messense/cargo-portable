@@ -8,6 +8,10 @@ use anyhow::{Context, Result, bail};
 
 pub(crate) use crate::gnu_arch::{GCC_S, GNU_ARCHES, GnuArch, gnu_arch};
 
+pub(crate) fn arm_or_thumb(arch: &str) -> bool {
+    arch.starts_with("arm") || arch.starts_with("thumb")
+}
+
 /// A glibc version such as `2.17` or `2.2.5`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct GlibcVersion {
@@ -415,6 +419,15 @@ impl Target {
         }
         std::env::var(crate::env_vars::MACOSX_DEPLOYMENT_TARGET)
             .unwrap_or_else(|_| MacosVersion::floor(self.arch()).to_string())
+    }
+
+    /// Parse the effective deployment target. Only the environment accepts a bare major.
+    pub fn macos_deployment_version(&self) -> Result<MacosVersion> {
+        let mut version = self.macos_deployment_target();
+        if !version.contains('.') {
+            version.push_str(".0");
+        }
+        version.parse()
     }
 
     /// The spec string without defaults filled in, used for directory names.

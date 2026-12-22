@@ -13,7 +13,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::ar;
-use crate::target::{GlibcVersion, GnuArch, Target};
+use crate::target::{GlibcVersion, GnuArch, Target, arm_or_thumb};
 use crate::toolchain::{Toolchain, run};
 
 /// zig's `lib/libc/glibc/abilists` (zig 0.17.1), vendored.
@@ -763,7 +763,7 @@ unsafe extern "C" {
     let a = target.arch();
     if matches!(a, "x86_64" | "i686" | "i586") {
         sources.insert("cpu_model".into(), include_str!("rt/cpu_model.rs").into());
-    } else if a.starts_with("aarch64") || a.starts_with("arm") || a.starts_with("thumb") {
+    } else if a.starts_with("aarch64") || arm_or_thumb(a) {
         sources.insert(
             "clear_cache".into(),
             include_str!("rt/clear_cache.rs").into(),
@@ -773,7 +773,7 @@ unsafe extern "C" {
     // routine, which C programs linked without std lack. Nothing unwinds
     // through those helpers, so a weak one that fails (_URC_FAILURE) is
     // enough; std's own definition wins in Rust programs.
-    if a.starts_with("arm") || a.starts_with("thumb") {
+    if arm_or_thumb(a) {
         sources.insert("eh_personality".into(), ARM_EH_PERSONALITY.into());
         sources.insert("arm_sync".into(), crate::ARM_SYNC_RT.into());
     }

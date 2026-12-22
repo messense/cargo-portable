@@ -6,6 +6,7 @@ use anyhow::Result;
 
 use super::Clang;
 use super::vfs::{glibc_vfs_overlay, msvc_vfs_overlay, windows_vfs_overlay};
+use crate::target::arm_or_thumb;
 use crate::{Bsd, Libc, Target, cache, data, libcxx::Pack};
 
 /// Clang flags `bindgen` (`BINDGEN_EXTRA_CLANG_ARGS_<target>`) needs to parse
@@ -100,7 +101,7 @@ fn glibc_arch(arch: &str) -> &str {
         "x86_64" | "i686" | "i586" => "x86",
         "aarch64_be" => "aarch64",
         a if a.starts_with("mips") => "mips",
-        a if a.starts_with("arm") || a.starts_with("thumb") => "arm",
+        a if arm_or_thumb(a) => "arm",
         a if a.starts_with("riscv") => "riscv",
         "powerpc64le" | "powerpc64" | "powerpc" => "powerpc",
         "sparc64" => "sparc",
@@ -112,7 +113,7 @@ fn glibc_arch(arch: &str) -> &str {
 fn musl_arch(arch: &str) -> &str {
     match arch {
         "i686" | "i586" => "x86",
-        a if a.starts_with("arm") || a.starts_with("thumb") => "arm",
+        a if arm_or_thumb(a) => "arm",
         "powerpc64le" => "powerpc64",
         "aarch64_be" => "aarch64",
         "mipsel" => "mips",

@@ -172,11 +172,6 @@ pub(crate) fn parse_base_urls(raw: Option<&str>, default: &str) -> Vec<String> {
     urls
 }
 
-fn allow_unverified(raw: Option<&str>) -> bool {
-    raw.map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false)
-}
-
 fn resolve_download_plan(
     data_url: Option<&str>,
     unverified_env: Option<&str>,
@@ -188,7 +183,7 @@ fn resolve_download_plan(
         .into_iter()
         .map(|base| format!("{base}/{filename}"))
         .collect();
-    if allow_unverified(unverified_env) {
+    if crate::env_vars::parse_flag(unverified_env.map(std::ffi::OsStr::new)) {
         let cache_key = format!(
             "data/{PACK_VERSION}-{name}-unverified-{}",
             cache::hash(urls.join(",").as_bytes())
@@ -321,11 +316,10 @@ mod tests {
 
     #[test]
     fn allow_unverified_only_on_explicit_opt_out() {
-        for truthy in ["1", " 1 ", "true", "TRUE", "yes", "Yes"] {
-            assert!(
-                allow_unverified(Some(truthy)),
-                "expected true for {truthy:?}"
-            );
+        let (name, pinned) = PARTS[0];
+        let checksum = |raw| resolve_download_plan(None, raw, name, pinned).expected_sha256;
+        for truthy in ["1", " 1 ", "true", "TRUE", "yes", " Yes "] {
+            assert_eq!(checksum(Some(truthy)), None, "{truthy:?}");
         }
         for falsy in [
             None,
@@ -335,7 +329,7 @@ mod tests {
             Some("no"),
             Some("2"),
         ] {
-            assert!(!allow_unverified(falsy), "expected false for {falsy:?}");
+            assert_eq!(checksum(falsy).as_deref(), Some(pinned), "{falsy:?}");
         }
     }
 

@@ -78,15 +78,11 @@ pub(crate) fn darwin_sdk(target: &Target, targets: &[Target]) -> Result<PathBuf>
     );
     // Universal2 uses ARM's default for both slices. Keep the original target
     // unpinned so wrappers still distinguish defaults from explicit overrides.
-    let mut minimum = targets
+    let minimum = targets
         .iter()
         .find(|t| t.triple == "aarch64-apple-darwin" && t.macos_version == target.macos_version)
         .unwrap_or(target)
-        .macos_deployment_target();
-    if !minimum.contains('.') {
-        minimum.push_str(".0");
-    }
-    let minimum = minimum.parse::<MacosVersion>()?;
+        .macos_deployment_version()?;
     key.push_str(&format!("-{minimum}-{}", cache::hash(DARWIN_ADDITIONS)));
     cache::entry(&key, |out| build_darwin_sdk(&tbd, &settings, out, minimum))
 }

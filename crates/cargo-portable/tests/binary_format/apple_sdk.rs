@@ -123,11 +123,19 @@ fn macos_default_frameworks_follow_the_deployment_target() {
         "{legacy:?}"
     );
     assert_eq!(
+        roots(sysroot("x86_64-apple-darwin").env("MACOSX_DEPLOYMENT_TARGET", "12")),
+        [monterey]
+    );
+    assert_eq!(
         roots(sysroot("x86_64-apple-darwin").env("MACOSX_DEPLOYMENT_TARGET", "14.2")),
         [taps]
     );
     assert_eq!(
-        roots(sysroot("aarch64-apple-darwin").env("SDKROOT", &intel)),
+        roots(
+            sysroot("aarch64-apple-darwin")
+                .env("SDKROOT", &intel)
+                .env("MACOSX_DEPLOYMENT_TARGET", "bad")
+        ),
         [intel]
     );
 }

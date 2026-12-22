@@ -55,6 +55,8 @@ fn doctor_checks_build_deployment_versions_and_reports_invalid_apple_env_as_json
         ("x86_64-unknown-openbsd.7.7", None, true),
         ("aarch64-apple-darwin", Some((mac, "15.300")), true),
         ("aarch64-apple-darwin", Some((mac, "15")), false),
+        ("aarch64-apple-darwin", Some((mac, "10.15")), false),
+        ("aarch64-apple-darwin.13.0.1", Some((mac, "bad")), false),
         (
             "aarch64-apple-ios",
             Some(("IPHONEOS_DEPLOYMENT_TARGET", "bad")),
@@ -67,10 +69,19 @@ fn doctor_checks_build_deployment_versions_and_reports_invalid_apple_env_as_json
             .output()
             .unwrap();
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        let failed = report["checks"].as_array().unwrap().iter().any(|row| {
+        let checks = report["checks"].as_array().unwrap();
+        let failed = checks.iter().any(|row| {
             row["level"] == "blocker" && (row["check"] == "baseline" || row["check"] == "target")
         });
         assert_eq!(failed, blocker, "{report}");
+        if env == Some((mac, "15")) {
+            assert!(
+                checks
+                    .iter()
+                    .any(|row| row["message"] == "Deployment baseline: macOS 15"),
+                "{report}"
+            );
+        }
         assert_eq!(report["ok"], out.status.success());
     }
 }
@@ -188,7 +199,14 @@ fn mingw_doctor_checks_offline_sources_without_preparing_imports() {
     );
     let mut llvm = command("i686-pc-windows-gnullvm");
     check(&mut llvm, "blocker", "missing i686 UCRT libraries offline");
-    check(llvm.env("CARGO_NET_OFFLINE", "false"), "info", "LLVM-MinGW");
+    check(
+        llvm.env("CARGO_NET_OFFLINE", "1"),
+        "blocker",
+        "missing i686 UCRT libraries offline",
+    );
+    for value in ["false", "TRUE", " Yes "] {
+        check(llvm.env("CARGO_NET_OFFLINE", value), "info", "LLVM-MinGW");
+    }
 }
 
 #[test]
