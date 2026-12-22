@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve `build.rustdocflags` when a multi-target build passes a source-built
+  sysroot to rustdoc through a Cargo configuration array.
 - Fix C links on x86-64 illumos and Solaris for `long double _Complex`
   multiplication and division and `__builtin_powil`.
 - Fix `cc` and `c++` treating the directory in `-B dir` as a linker input.

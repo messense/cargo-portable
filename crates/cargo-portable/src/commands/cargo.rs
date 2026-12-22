@@ -663,13 +663,13 @@ fn linker_in_rustflags(
                 if docs
                     && let Some(root) = &sysroot
                     && global_doc.is_none()
-                    && !has_sysroot(
-                        &config
-                            .user_flags(&t.triple, &cfgs, &prefix, "rustdocflags")
-                            .effective,
-                    )
                 {
-                    add("rustdocflags", std::slice::from_ref(root))?;
+                    let mut doc = config.user_flags(&t.triple, &cfgs, &prefix, "rustdocflags");
+                    if !has_sysroot(&doc.effective) {
+                        let mut generated = vec![root.clone()];
+                        generated.extend(doc.take_build_flags());
+                        add("rustdocflags", &generated)?;
+                    }
                 }
                 None
             } else {
@@ -719,8 +719,9 @@ fn linker_in_rustflags(
                 let Ok(value) = flags.encode_space_separated() else {
                     continue;
                 };
-                *name = target_key;
+                *name = target_key.clone();
                 *linker = value;
+                env.retain(|(k, v)| *k != target_key || !v.starts_with("--sysroot="));
             }
             if let Some(doc) = doc {
                 env.push((format!("{prefix}_RUSTDOCFLAGS"), doc));
@@ -997,6 +998,57 @@ mod tests {
             parts,
             ["-Clinker=/wrap/cc", "--sysroot=/std", "-Copt-level=1"]
         );
+    }
+
+    #[test]
+    fn multi_target_source_preserves_build_rustdocflags() {
+        if cargo_config::global_flags("RUSTDOCFLAGS").is_some() {
+            return;
+        }
+        let tc = Toolchain::detect_read_only().unwrap();
+        let targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+            .map(|triple| Target::parse(triple).unwrap());
+        let config = CargoConfig::load(
+            "doc",
+            &os(&["--config", r#"build.rustdocflags=["--cfg","marker"]"#]),
+        )
+        .unwrap();
+        let prefix = target_prefix(&targets[0].triple);
+        let mut env = vec![
+            (
+                format!("{prefix}_RUSTFLAGS"),
+                "--sysroot=/source std".into(),
+            ),
+            (format!("{prefix}_LINKER"), "/wrap/cc".into()),
+        ];
+        let overrides = linker_in_rustflags(&tc, &targets, &config, "doc", &[], &mut env).unwrap();
+        assert!(overrides.contains(&OsString::from(r#"target."aarch64-unknown-linux-gnu".rustdocflags=["--sysroot=/source std","--cfg","marker"]"#)), "{overrides:?}");
+    }
+
+    #[test]
+    fn multi_target_source_replaces_setup_flags() {
+        if cargo_config::global_flags("RUSTFLAGS").is_some() {
+            return;
+        }
+        let tc = Toolchain::detect_read_only().unwrap();
+        let targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+            .map(|triple| Target::parse(triple).unwrap());
+        let prefix = target_prefix(&targets[0].triple);
+        let key = format!("{prefix}_RUSTFLAGS");
+        let mut env = vec![
+            (key.clone(), "--sysroot=/source".into()),
+            (format!("{prefix}_LINKER"), "/wrap/cc".into()),
+        ];
+        linker_in_rustflags(
+            &tc,
+            &targets,
+            &CargoConfig::default(),
+            "build",
+            &[],
+            &mut env,
+        )
+        .unwrap();
+        assert_eq!(env, [(key, "-Clinker=/wrap/cc --sysroot=/source".into())]);
     }
 
     #[test]
