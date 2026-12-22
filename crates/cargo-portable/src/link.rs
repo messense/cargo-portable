@@ -12,6 +12,7 @@ mod darwin;
 mod elf;
 mod mingw;
 mod msvc;
+mod plan;
 mod wasi;
 
 pub use mingw::missing_libs;
@@ -197,14 +198,20 @@ pub(crate) fn selects_linker(a: &str) -> bool {
     a.starts_with("-fuse-ld=") || a.starts_with("--ld-path=")
 }
 
+pub(crate) fn takes_target_value(a: &str) -> bool {
+    matches!(a, "-target" | "--target")
+}
+
+/// The driver acts on these during linking, but neither clang -c nor ld needs them.
+pub(crate) fn suppresses_link_defaults(a: &str) -> bool {
+    matches!(a, "-nodefaultlibs" | "-nostartfiles" | "-nostdlib")
+}
+
 /// Flags a compiler driver accepts that mean nothing to the linker.
 fn is_driver_only(a: &str) -> bool {
     matches!(
         a,
-        "-nodefaultlibs"
-            | "-nostartfiles"
-            | "-nostdlib"
-            | "-pthread"
+        "-pthread"
             | "-pipe"
             | "-w"
             | "-pedantic"
@@ -213,6 +220,7 @@ fn is_driver_only(a: &str) -> bool {
             | "-static-libstdc++"
             | "-fno-use-linker-plugin"
     ) || selects_linker(a)
+        || suppresses_link_defaults(a)
         || a.starts_with("--unwindlib=")
         || a.starts_with("--rtlib=")
         || a.starts_with("-B")
@@ -366,22 +374,6 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
     }
 }
 
-impl Linker<'_> {
-    /// Translate the driver arguments using the same linker that will run them.
-    pub fn args(&self, env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
-        match env.target.libc {
-            Libc::Android(api) => android::args(env, args, api),
-            Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Solarish(_) => {
-                elf::args(env, args, self)
-            }
-            Libc::Mingw => mingw::args(env, args),
-            Libc::Darwin => darwin::args(env, args),
-            Libc::Wasi => wasi::args(env, args),
-            Libc::Msvc => msvc::args(env, args),
-        }
-    }
-}
-
 /// Generic gcc → GNU ld translation shared by ELF and MinGW.
 fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
     let (mut shared, mut is_static) = (false, false);
@@ -505,7 +497,7 @@ mod tests {
 
     fn lld_args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         let (linker, _) = select_linker(env.target, args);
-        linker.args(env, args)
+        Ok(linker.plan(env, args)?.args().map(String::from).collect())
     }
 
     fn s(v: &[&str]) -> Vec<String> {
@@ -808,6 +800,108 @@ mod tests {
             cxx: false,
             libstdcxx: None,
         }
+    }
+
+    #[test]
+    fn linker_startup_options_stay_outside_response_files() {
+        let linux = "x86_64-unknown-linux-gnu";
+        for (triple, selector, prefix, posix, windows) in [
+            (linux, "lld", &["-flavor", "gnu"][..], true, false),
+            (linux, "mold", &[], false, false),
+            (linux, "wild", &["-m", "elf_x86_64"], false, false),
+            (
+                "sparc-unknown-linux-gnu",
+                "bfd",
+                &["-m", "elf32_sparc", "-nostdlib"],
+                false,
+                false,
+            ),
+            (
+                "i686-pc-windows-gnu",
+                "lld",
+                &["-flavor", "gnu", "-m", "i386pe"],
+                false,
+                cfg!(windows),
+            ),
+            (
+                "aarch64-pc-windows-msvc",
+                "lld",
+                &["-flavor", "link"],
+                false,
+                true,
+            ),
+            (
+                "aarch64-apple-darwin",
+                "lld",
+                &["-flavor", "darwin"],
+                false,
+                false,
+            ),
+            ("wasm32-wasip1", "lld", &["-flavor", "wasm"], true, false),
+            (
+                "aarch64-linux-android.21",
+                "lld",
+                &["-flavor", "gnu"],
+                true,
+                false,
+            ),
+        ] {
+            let target = Target::parse(triple).unwrap();
+            let args = s(&[&format!("-fuse-ld={selector}"), "first file.o", "second.o"]);
+            let (linker, note) = select_linker(&target, &args);
+            assert_eq!(note, None);
+            let mut plan = linker.plan(&env_for(&target), &args).unwrap();
+            assert_eq!(plan.prefix, prefix, "{triple} {selector}");
+            assert!(
+                !plan
+                    .body
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "-flavor" | "-nostdlib" | "-m"))
+            );
+            assert!(
+                plan.body
+                    .windows(2)
+                    .any(|w| w == ["first file.o", "second.o"])
+            );
+            plan.body.push("x".repeat(4096));
+            let mut cmd = std::process::Command::new(selector);
+            cmd.args(&plan.prefix);
+            let rsp = plan.append_body(&mut cmd).unwrap().unwrap();
+            let mut expected: Vec<OsString> = prefix.iter().map(OsString::from).collect();
+            if posix {
+                expected.push("--rsp-quoting=posix".into());
+            }
+            let mut path = OsString::from("@");
+            path.push(rsp.path());
+            expected.push(path);
+            assert!(cmd.get_args().eq(&expected), "{cmd:?}");
+            assert_eq!(
+                std::fs::read_to_string(rsp.path()).unwrap(),
+                response_file(&plan.body, windows)
+            );
+        }
+    }
+
+    #[test]
+    fn response_threshold_counts_prefix_and_utf8_bytes() {
+        let target = Target::parse("x86_64-unknown-linux-gnu").unwrap();
+        let mut plan = Linker::RustLld
+            .plan(&env_for(&target), &s(&["main.o"]))
+            .unwrap();
+        // 12 bytes for `-flavor gnu `, two for é, one separator.
+        plan.body = vec![format!("é{}", "x".repeat(4080))];
+        let mut short = std::process::Command::new("rust-lld");
+        short.args(&plan.prefix);
+        assert!(plan.append_body(&mut short).unwrap().is_none());
+        assert!(short.get_args().eq(plan.args()));
+        plan.body[0].push('x');
+        let mut long = std::process::Command::new("rust-lld");
+        long.args(&plan.prefix);
+        let rsp = plan.append_body(&mut long).unwrap().unwrap();
+        assert_eq!(
+            split_gcc(&std::fs::read_to_string(rsp.path()).unwrap()),
+            plan.body
+        );
     }
 
     #[test]

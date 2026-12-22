@@ -190,9 +190,10 @@ directory for each triple and must have the same effective Rust flags.
   `--no-insert-timestamp`, and macOS adds `-headerpad_max_install_names` and
   `-no_warn_duplicate_libraries`. ThinLTO passes through to `rust-lld` for
   pure-Rust `-Clto=thin` builds and for cross-language LTO when the clang
-  bitcode version matches `rustc`'s LLVM version. Link lines over 4096 bytes
-  are written to a temporary response file with POSIX or Windows quoting as
-  required by `rust-lld`. For Linux targets, the last `-fuse-ld=mold` or
+  bitcode version matches `rustc`'s LLVM version. At 4096 bytes or more,
+  the driver writes the link arguments after the startup options to a
+  temporary response file using the linker's quoting rules. For Linux
+  targets, the last `-fuse-ld=mold` or
   `-fuse-ld=wild` (overriding the `-fuse-ld=lld` rustc passes), or the last
   `--ld-path=`, which clang lets override any `-fuse-ld=`, runs that
   linker with the same GNU ld arguments instead; wild also gets `-m
@@ -305,8 +306,10 @@ the generator scopes `RUSTC_BOOTSTRAP` to each generated crate in its rustc
 subprocess.
 
 The driver selects the linker once, then uses it to build the link line and
-run the command. [`Linker::args`](crates/cargo-portable/src/link.rs) dispatches
-to [platform-specific argument builders](crates/cargo-portable/src/link).
+run the command. [`Linker::plan`](crates/cargo-portable/src/link/plan.rs)
+keeps startup options such as lld's `-flavor` and MinGW's `-m` on the command
+line. The [platform-specific builders](crates/cargo-portable/src/link) supply
+the body, so BFD's startup `-nostdlib` cannot suppress the driver's runtime.
 For example:
 
 - On 32-bit ARM with glibc < 2.23, `rust-lld` places `.ARM.exidx` between

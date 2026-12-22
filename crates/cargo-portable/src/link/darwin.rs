@@ -165,8 +165,6 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     }
     let sdk_version = cross_sysroot::darwin_sdk_version(sdk).unwrap_or_else(|_| min.clone());
     let mut out: Vec<String> = [
-        "-flavor",
-        "darwin",
         "-arch",
         &arch,
         "-platform_version",

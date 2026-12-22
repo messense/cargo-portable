@@ -5,6 +5,8 @@ use std::process::Command;
 
 use cross_sysroot::{Libc, Target};
 
+use crate::link::{relocatable_flag, selects_linker, suppresses_link_defaults, takes_target_value};
+
 const SOURCE_EXTS: &[&str] = &[
     "c", "cc", "cpp", "cxx", "c++", "C", "m", "mm", "s", "S", "asm", "i", "ii",
 ];
@@ -85,7 +87,7 @@ pub(super) fn takes_link_value(a: &str) -> bool {
 
 /// Options whose value is the next argument.
 fn takes_value(a: &str) -> bool {
-    a == "-target" || a == "--target" || takes_compile_value(a) || takes_link_value(a)
+    takes_target_value(a) || takes_compile_value(a) || takes_link_value(a)
 }
 
 /// `args` without any `--target`: ours names the target, and cc-rs's can
@@ -94,9 +96,9 @@ pub(super) fn clang_args(args: &[String], linking: bool) -> Vec<&str> {
     let mut out = Vec::new();
     let mut it = args.iter().map(String::as_str);
     while let Some(a) = it.next() {
-        if a == "-target" || a == "--target" {
+        if takes_target_value(a) {
             it.next();
-        } else if !a.starts_with("--target=") && (linking || !crate::link::selects_linker(a)) {
+        } else if !a.starts_with("--target=") && (linking || !selects_linker(a)) {
             out.push(a);
             if takes_value(a) {
                 out.extend(it.next());
@@ -112,8 +114,9 @@ fn is_link_only(a: &str) -> bool {
         || a.starts_with("-L")
         || a.starts_with("-o")
         || a.starts_with("-Wl,")
-        || crate::link::relocatable_flag(a)
-        || crate::link::selects_linker(a)
+        || relocatable_flag(a)
+        || selects_linker(a)
+        || suppresses_link_defaults(a)
         || a.starts_with("--plugin-opt=")
         || a.starts_with("-plugin-opt=")
         || a.starts_with("--thinlto-")
@@ -127,9 +130,6 @@ fn is_link_only(a: &str) -> bool {
                 | "-no-pie"
                 | "-rdynamic"
                 | "-dynamiclib"
-                | "-nostdlib"
-                | "-nodefaultlibs"
-                | "-nostartfiles"
         )
         || (!a.starts_with('-')
             && [".o", ".obj", ".a", ".lib", ".so", ".dylib", ".tbd"]
@@ -198,7 +198,7 @@ pub(super) fn one_step(args: &[String]) -> OneStep<'_> {
                 Some(lang)
             }
             .filter(|&v| v != "none");
-        } else if a == "-target" || a == "--target" || takes_link_value(a) {
+        } else if takes_target_value(a) || takes_link_value(a) {
             it.next();
         } else if takes_compile_value(a) {
             out.compile.push(a);

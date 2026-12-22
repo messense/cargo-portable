@@ -22,8 +22,6 @@ pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<Strin
         _ => 4096,
     };
     let mut out = vec![
-        "-flavor".into(),
-        "gnu".into(),
         format!("-L{}", platform.display()),
         format!("-L{}", lib.display()),
     ];

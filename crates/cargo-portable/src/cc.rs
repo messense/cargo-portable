@@ -436,19 +436,20 @@ fn link<'a>(
         libstdcxx: config.libstdcxx.as_ref().map(|lib| lib.archive.as_path()),
     };
     let (linker, note) = link::select_linker(&config.target, args);
-    let mut lld_args = linker.args(&env, args)?;
+    let mut plan = linker.plan(&env, args)?;
     if let Some(name) = link::powerpc_profiler(&config.target, args)
         && rust_libdir.join(name).is_file()
     {
         let tc = Toolchain::with_rustc(config.rust_sysroot.join("bin/rustc"))?;
         let archive =
             cross_sysroot::profiler::cached(&tc, &config.target)?.join("libprofiler_builtins.rlib");
-        lld_args.push(format!("--remap-inputs=*{name}={}", archive.display()));
+        plan.body
+            .push(format!("--remap-inputs=*{name}={}", archive.display()));
     }
     // rust-mingw ships only the import libraries Rust's standard library
     // needs; generate the others the link names from mingw-w64's definitions.
     if config.target.libc == Libc::Mingw {
-        for name in link::missing_libs(&lld_args) {
+        for name in link::missing_libs(&plan.body) {
             if name == "dxguid" {
                 env.late_lib_dirs
                     .push(cross_sysroot::mingw_dxguid(compiler()?, &config.target)?);
@@ -459,106 +460,56 @@ fn link<'a>(
             }
         }
         if !env.late_lib_dirs.is_empty() {
-            lld_args = linker.args(&env, args)?;
+            plan = linker.plan(&env, args)?;
         }
     }
     // Keep this archive last and lazy. rustc passes -nodefaultlibs even for
     // normal final links; the user and sysroot providers must win first.
     if !args.iter().any(|a| a == "-nostdlib")
-        && let Some(runtime) = config.cached_runtime(&lld_args)
+        && let Some(runtime) = config.cached_runtime(&plan.body)
     {
-        lld_args.push(runtime.display().to_string());
+        plan.body.push(runtime.display().to_string());
     }
-    let mingw = config.target.libc == Libc::Mingw;
     if let Some(note) = note {
         eprintln!("cargo-portable: note: {note}");
     }
-    // mold and wild take the GNU ld arguments rust-lld gets after
-    // `-flavor gnu`; wild also needs the emulation, or it assumes the host's.
-    // `head` counts the arguments that must stay on the command line.
-    let (mut cmd, mut lld_args, head) = match linker {
+    let mut cmd = match linker {
         link::Linker::RustLld => {
-            // `-flavor` and MinGW's `-m` must stay on the command line,
-            // where lld looks for them.
-            let head = if mingw { 4 } else { 2 };
-            let cmd = if config.target.libc == Libc::Wasi && !link::is_relocatable(&lld_args) {
+            if config.target.libc == Libc::Wasi && !link::is_relocatable(&plan.body) {
                 component_linker(config)
             } else {
                 None
             }
-            .unwrap_or_else(|| cross_sysroot::toolchain::lld_command(&config.rust_lld));
-            (cmd, lld_args, head)
+            .unwrap_or_else(|| cross_sysroot::toolchain::lld_command(&config.rust_lld))
         }
-        link::Linker::Mold(program) => (Command::new(program), lld_args[2..].to_vec(), 0),
-        link::Linker::Wild(program, emulation) => {
-            let mut args = vec!["-m".to_string(), emulation.to_string()];
-            args.extend_from_slice(&lld_args[2..]);
-            (Command::new(program), args, 2)
-        }
-        link::Linker::Bfd(program, emulation) => {
-            let exe = match program {
-                Some(p) => PathBuf::from(p),
-                None => cross_sysroot::toolchain::find_bfd(emulation)
-                    .with_context(|| format!("{}", config.target))?,
-            };
-            let mut args = vec![
-                "-m".to_string(),
-                emulation.to_string(),
-                "-nostdlib".to_string(),
-            ];
-            args.extend_from_slice(&lld_args[2..]);
-            (Command::new(exe), args, 3)
-        }
+        link::Linker::Mold(program)
+        | link::Linker::Wild(program, _)
+        | link::Linker::Bfd(Some(program), _) => Command::new(program),
+        link::Linker::Bfd(None, emulation) => Command::new(
+            cross_sysroot::toolchain::find_bfd(emulation)
+                .with_context(|| format!("{}", config.target))?,
+        ),
     };
     if crate::env_vars::is_verbose() {
         eprintln!(
             "cargo-portable: {} {}",
             Path::new(cmd.get_program()).display(),
-            lld_args.join(" ")
+            plan.args().collect::<Vec<_>>().join(" ")
         );
     }
-    let (head, rest) = lld_args.split_at_mut(head);
-    cmd.args(head.iter());
+    cmd.args(&plan.prefix);
     let capture = if config.target.libc == Libc::Darwin && config.sdkroot.is_none() {
-        Some(DarwinOutput::capture(&mut cmd, rest)?)
+        Some(DarwinOutput::capture(&mut cmd, &mut plan.body)?)
     } else {
         None
     };
-    let run = |cmd| {
-        let code = exec_lld(cmd, config);
-        if let Some(capture) = capture {
-            let replay = capture.finish(&config.target, matches!(code, Ok(ExitCode::SUCCESS)));
-            return code.and_then(|code| replay.map(|()| code));
-        }
-        code
-    };
-    if head
-        .iter()
-        .chain(rest.iter())
-        .map(|a| a.len() + 1)
-        .sum::<usize>()
-        < 4096
-    {
-        cmd.args(rest);
-        return run(cmd);
+    let _rsp = plan.append_body(&mut cmd)?;
+    let code = exec_lld(cmd, config);
+    if let Some(capture) = capture {
+        let replay = capture.finish(&config.target, matches!(code, Ok(ExitCode::SUCCESS)));
+        return code.and_then(|code| replay.map(|()| code));
     }
-    // Windows limits a command line to 32K characters, which a link line
-    // easily exceeds, so pass long ones in a response file.
-    // ELF (including Android) and wasm accept an explicit tokenizer. MinGW
-    // uses the host default, lld-link uses Windows, and Mach-O uses GNU.
-    let windows_quoting = msvc || (cfg!(windows) && mingw);
-    if linker == link::Linker::RustLld
-        && (elf || matches!(config.target.libc, Libc::Android(_) | Libc::Wasi))
-    {
-        cmd.arg("--rsp-quoting=posix");
-    }
-    let mut rsp = tempfile::Builder::new().suffix(".rsp").tempfile()?;
-    rsp.write_all(link::response_file(rest, windows_quoting).as_bytes())
-        .with_context(|| format!("failed to write {}", rsp.path().display()))?;
-    let mut arg = OsString::from("@");
-    arg.push(rsp.path());
-    cmd.arg(arg);
-    run(cmd)
+    code
 }
 
 // Let ld64 choose the output (including its install name and signature).
@@ -707,6 +658,45 @@ mod tests {
         assert!(is_compile_only(&s(&["-x", "c", "-", "-E"])));
         assert!(is_compile_only(&s(&["-x", "c", "-", "-c"])));
         assert!(one_step(&s(&["main.o", "-o", "-"])).sources.is_empty());
+    }
+
+    #[test]
+    fn only_forwarded_include_flags_override_the_elf_interpreter() {
+        let target = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
+        let env = LinkEnv {
+            target: &target,
+            sysroot: Some(Path::new("/sr")),
+            sdkroot: None,
+            rust_libdir: Path::new("/rust/lib"),
+            extra_lib_dirs: vec![],
+            late_lib_dirs: vec![],
+            cxx: false,
+            libstdcxx: None,
+        };
+        let translate = |flags: &[&str]| {
+            let mut args = s(&["-Iinc", "-I", "headers.c", "main.o"]);
+            args.extend(s(flags));
+            assert!(one_step(&args).sources.is_empty());
+            let out = link::Linker::RustLld
+                .plan(&env, &link_args(args))
+                .unwrap()
+                .body;
+            assert!(
+                !out.iter()
+                    .any(|a| matches!(a.as_str(), "-Iinc" | "headers.c"))
+            );
+            out
+        };
+        let default = "--dynamic-linker=/lib/ld-linux-aarch64.so.1";
+        assert!(translate(&[]).iter().any(|a| a == default));
+        for flags in [
+            &["-Wl,-I,/custom loader"][..],
+            &["-Xlinker", "-I", "-Xlinker", "/custom loader"],
+        ] {
+            let out = translate(flags);
+            assert!(out.windows(2).any(|w| w == ["-I", "/custom loader"]));
+            assert!(!out.iter().any(|a| a == default));
+        }
     }
 
     #[test]
@@ -943,7 +933,7 @@ mod tests {
             cxx: false,
             libstdcxx: None,
         };
-        let lld = link::Linker::RustLld.args(&env, &link_in).unwrap();
+        let lld = link::Linker::RustLld.plan(&env, &link_in).unwrap().body;
         assert!(!lld.iter().any(|a| a.starts_with("-flto")));
         assert!(lld.contains(&"-plugin-opt=O2".into()));
         assert!(lld.contains(&"-plugin-opt=mcpu=generic".into()));
@@ -1104,8 +1094,8 @@ mod tests {
             cxx: false,
             libstdcxx: None,
         };
-        let lld_args = link::Linker::RustLld
-            .args(
+        let plan = link::Linker::RustLld
+            .plan(
                 &env,
                 &s(&[
                     "-flto=thin",
@@ -1117,12 +1107,12 @@ mod tests {
             )
             .unwrap();
         let link_out = cross_sysroot::toolchain::lld_command(&rust_lld)
-            .args(&lld_args)
+            .args(plan.args())
             .output()
             .unwrap();
         assert!(
             link_out.status.success(),
-            "rust-lld ThinLTO link failed:\nargs: {lld_args:?}\nstderr: {}",
+            "rust-lld ThinLTO link failed:\nargs: {plan:?}\nstderr: {}",
             String::from_utf8_lossy(&link_out.stderr)
         );
         let elf = std::fs::read(&bin).unwrap();

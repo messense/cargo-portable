@@ -73,6 +73,22 @@ fn arm_warns_only_when_overriding_immediate_binding() {
 }
 
 #[test]
+fn long_link_preserves_paths_through_both_response_files() {
+    with_driver("response", |dir| {
+        fs::write(dir.join("main.c"), "int main(void) { return 0; }").unwrap();
+        cc(dir, &["-c", "main.c", "-o", "entrée point.o"]);
+        let padding = "-L'unused search path' ".repeat(240);
+        fs::write(
+            dir.join("link.rsp"),
+            format!("{padding}'entrée point.o' -o 'linked app'"),
+        )
+        .unwrap();
+        cc(dir, &["@link.rsp"]);
+        assert!(dir.join("linked app").is_file());
+    });
+}
+
+#[test]
 fn compiler_and_linker_flags_stay_in_their_phase() {
     with_driver("phases", |dir| {
         fs::write(dir.join("main.c"), "int main(void) { return 0; }").unwrap();

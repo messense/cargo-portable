@@ -45,7 +45,7 @@ pub fn msvc_libpaths(env: &LinkEnv) -> Result<Vec<String>> {
 /// give clang for MSVC targets, as `lld-link` options. As with clang, the
 /// default libraries are the C runtime and `oldnames`.
 pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
-    let mut out: Vec<String> = ["-flavor", "link", "/nologo", "/Brepro", "/ignore:4099"]
+    let mut out: Vec<String> = ["/nologo", "/Brepro", "/ignore:4099"]
         .map(String::from)
         .into();
     let lib = |l: &str| {
@@ -71,7 +71,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             ));
         } else if a == "-l" {
             out.push(lib(it.next().context("-l needs a value")?));
-        } else if a == "-target" || a == "--target" {
+        } else if super::takes_target_value(a) {
             it.next();
         } else if a == "-shared" {
             out.push("/dll".into());

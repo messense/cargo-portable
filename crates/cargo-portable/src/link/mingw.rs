@@ -7,14 +7,17 @@ use super::{
     rename_lib,
 };
 
-pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
-    let emulation = match env.target.arch() {
+pub(super) fn emulation(target: &cross_sysroot::Target) -> Result<&'static str> {
+    Ok(match target.arch() {
         "x86_64" => "i386pep",
         "i686" | "i586" => "i386pe",
         "aarch64" => "arm64pe",
         "thumbv7a" => "thumb2pe",
         a => anyhow::bail!("unsupported windows-gnu architecture {a}"),
-    };
+    })
+}
+
+pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     // rustc passes gnullvm links `-nolibc` (no C runtime libraries, but
     // the unwinder it names with --unwindlib) instead of `-nodefaultlibs`.
@@ -65,12 +68,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     }
     filter_atomic(env, &mut user);
     let relocatable = is_relocatable(&user);
-    let mut out = vec![
-        "-flavor".to_string(),
-        "gnu".to_string(),
-        "-m".to_string(),
-        emulation.to_string(),
-    ];
+    let mut out = Vec::new();
     if !relocatable
         && !user
             .iter()

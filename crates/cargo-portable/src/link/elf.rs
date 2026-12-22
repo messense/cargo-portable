@@ -46,7 +46,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
         defaults(args)
     };
     let executable = !shared && !relocatable;
-    let mut out = vec!["-flavor".to_string(), "gnu".to_string()];
+    let mut out = Vec::new();
     let mut tail = Vec::new();
     match env.target.libc {
         Libc::Glibc(_) => {

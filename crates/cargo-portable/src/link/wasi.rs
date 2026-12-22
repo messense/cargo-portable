@@ -32,7 +32,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         }
     }
     let relocatable = is_relocatable(&user);
-    let mut out = vec!["-flavor".to_string(), "wasm".to_string()];
+    let mut out = Vec::new();
     // WASIp3's libc switches stacks between tasks without shared memory.
     if env.target.triple == "wasm32-wasip3" && !relocatable {
         out.push("--cooperative-threading".into());
