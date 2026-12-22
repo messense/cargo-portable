@@ -27,16 +27,12 @@ enum Quoting {
 impl Linker<'_> {
     pub(crate) fn plan(&self, env: &LinkEnv, args: &[String]) -> Result<LinkPlan> {
         use Quoting::*;
+        let elf = || elf::Link::new(env, args);
         let (prefix, quoting, body) = match env.target.libc {
-            Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Solarish(_) => {
-                let (prefix, quoting) = match self {
-                    Self::RustLld => (vec!["-flavor", "gnu"], ExplicitPosix),
-                    Self::Mold(_) => (vec![], Gnu),
-                    Self::Wild(_, emulation) => (vec!["-m", *emulation], Gnu),
-                    Self::Bfd(_, emulation) => (vec!["-m", *emulation, "-nostdlib"], Gnu),
-                };
-                (prefix, quoting, elf::args(env, args, self)?)
-            }
+            Libc::Glibc(_) => return Ok(self.elf_plan(elf().glibc(self)?)),
+            Libc::Musl => return Ok(self.elf_plan(elf().musl()?)),
+            Libc::Bsd(os, ..) => return Ok(self.elf_plan(elf().bsd(os, self))),
+            Libc::Solarish(_) => return Ok(self.elf_plan(elf().solarish())),
             Libc::Android(api) => (
                 vec!["-flavor", "gnu"],
                 ExplicitPosix,
@@ -60,6 +56,21 @@ impl Linker<'_> {
             body,
             quoting,
         })
+    }
+
+    fn elf_plan(&self, body: Vec<String>) -> LinkPlan {
+        use Quoting::*;
+        let (prefix, quoting) = match self {
+            Self::RustLld => (vec!["-flavor", "gnu"], ExplicitPosix),
+            Self::Mold(_) => (vec![], Gnu),
+            Self::Wild(_, emulation) => (vec!["-m", *emulation], Gnu),
+            Self::Bfd(_, emulation) => (vec!["-m", *emulation, "-nostdlib"], Gnu),
+        };
+        LinkPlan {
+            prefix,
+            body,
+            quoting,
+        }
     }
 }
 
