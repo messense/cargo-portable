@@ -202,6 +202,28 @@ pub(crate) fn takes_target_value(a: &str) -> bool {
     matches!(a, "-target" | "--target")
 }
 
+/// Link options whose value is the next argument.
+pub(crate) fn takes_link_value(a: &str) -> bool {
+    matches!(
+        a,
+        "-o" | "-Xlinker"
+            | "-u"
+            | "-L"
+            | "-l"
+            | "-framework"
+            | "-weak_framework"
+            | "-reexport_framework"
+            | "-rpath"
+            | "-dependency_info"
+            | "-install_name"
+            | "-e"
+            | "-T"
+            | "-z"
+            | "-soname"
+            | "-exported_symbols_list"
+    )
+}
+
 /// The driver acts on these during linking, but neither clang -c nor ld needs them.
 pub(crate) fn suppresses_link_defaults(a: &str) -> bool {
     matches!(a, "-nodefaultlibs" | "-nostartfiles" | "-nostdlib")
@@ -384,7 +406,7 @@ fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
             out.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
         } else if a == "-Xlinker" {
             out.extend(it.next().cloned());
-        } else if a == "-target" {
+        } else if takes_target_value(a) {
             it.next();
         } else if a == "-mwindows" || a == "-mconsole" {
             out.extend(["--subsystem".into(), a[2..].to_string()]);
@@ -1282,6 +1304,47 @@ mod tests {
     }
 
     #[test]
+    fn musl_accepts_separated_libraries_in_place() {
+        let t = Target::parse("x86_64-unknown-linux-musl").unwrap();
+        let env = env_for(&t);
+        for mode in ["-static", "-pie", "-shared"] {
+            let joined = s(&[mode, "a.o", "-lgcc_s", "-l", "custom", "b.o", "-lunwind"]);
+            let split = s(&[
+                mode,
+                "a.o",
+                "-l",
+                "m",
+                "-l",
+                "gcc_s",
+                "-l",
+                "custom",
+                "-Wl,-l,pthread",
+                "b.o",
+                "-Xlinker",
+                "-l",
+                "-Xlinker",
+                "unwind",
+            ]);
+            assert_eq!(
+                lld_args(&env, &split).unwrap(),
+                lld_args(&env, &joined).unwrap()
+            );
+        }
+        let out = lld_args(&env, &s(&["-o", "-l", "m", "-L", "-lm", "x.o"])).unwrap();
+        assert!(out.windows(5).any(|w| w == ["-o", "-l", "m", "-L", "-lm"]));
+        let out = lld_args(
+            &env,
+            &s(&["-Wl,--output,-l,m", "-Wl,--library-path,-l,gcc_s", "x.o"]),
+        )
+        .unwrap();
+        assert!(
+            out.windows(6)
+                .any(|w| w == ["--output", "-l", "m", "--library-path", "-l", "gcc_s"])
+        );
+        assert!(!out.iter().any(|a| a.starts_with("--dynamic-linker")));
+    }
+
+    #[test]
     fn musl_links_dynamically_for_shared_objects_and_libgcc_s() {
         let t = Target::parse("aarch64-unknown-linux-musl").unwrap();
         let env = env_for(&t);
@@ -1348,6 +1411,7 @@ mod tests {
         for (args, count) in [
             (&["x.o"][..], 1),
             (&["x.o", "-lgcc_s"], 1),
+            (&["x.o", "-l", "gcc_s"], 1),
             (&["x.o", "-nodefaultlibs"], 0),
             (&["x.o", "-static"], 0),
         ] {

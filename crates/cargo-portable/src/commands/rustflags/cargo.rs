@@ -106,7 +106,8 @@ pub(in crate::commands) fn linker_in_rustflags(
         // Cargo splits target environment variables on spaces without quoting.
         // Scope generated paths to this triple even when the linker must
         // stay in CARGO_TARGET_*_LINKER or the user supplies a linker.
-        if multi && (runtime.is_some() || sysroot.as_ref().is_some_and(|s| s.contains(' '))) {
+        let spaced_sysroot = sysroot.as_ref().is_some_and(|s| s.contains(' '));
+        if multi && (runtime.is_some() || spaced_sysroot) {
             env.retain(|(k, _)| *k != target_key);
             if global_rust.is_none() {
                 add_override(
@@ -133,44 +134,40 @@ pub(in crate::commands) fn linker_in_rustflags(
         let Some((_, linker)) = env.iter().find(|(k, _)| *k == key) else {
             continue;
         };
-        let Some(user) = user.for_linker(multi) else {
-            continue;
-        };
+        let keep_linker = multi && user.has_target_linker();
         let mut flags = Flags::from(vec![format!("-Clinker={linker}")]);
-        // Rustdoc doesn't read RUSTFLAGS. Doctests need the linker too.
-        let doc = if let Some(doc) = doc.filter(|_| test || sysroot.is_some()) {
-            let Some(user) = doc.for_linker(multi) else {
-                continue;
-            };
-            let mut doc = if test {
+        // A custom doctest linker doesn't replace rustc's linker or rustdoc's sysroot.
+        let doc = doc.filter(|_| test || sysroot.is_some()).and_then(|user| {
+            let mut doc = if test && !(multi && user.has_target_linker()) {
                 flags.clone()
             } else {
                 Flags::default()
             };
-            if !has_sysroot(&user) {
+            if !has_sysroot(&user.effective) {
                 doc.flags.extend(sysroot.clone());
             }
-            doc.flags.extend(user.flags);
+            if doc.flags.is_empty() {
+                return None;
+            }
+            doc.flags.extend(user.into_export(multi).flags);
             Some(doc)
-        } else {
-            None
-        };
+        });
         // An environment from `cargo portable env` already has the sysroot,
         // and rustc rejects a second one.
-        if !has_sysroot(&user) {
+        if !has_sysroot(&user.effective) {
             flags.flags.extend(sysroot);
         }
         flags.flags.extend(runtime);
-        flags.flags.extend(user.flags);
+        flags.flags.extend(user.into_export(multi).flags);
         if multi {
             // Unlike encoded flags, target variables cannot quote paths with spaces.
             let Ok(doc) = doc.map(|d| d.encode_space_separated()).transpose() else {
                 continue;
             };
-            if global_rust.is_none() {
-                let Ok(value) = flags.encode_space_separated() else {
-                    continue;
-                };
+            if global_rust.is_none()
+                && !keep_linker
+                && let Ok(value) = flags.encode_space_separated()
+            {
                 env.retain(|(k, _)| *k != target_key && *k != key);
                 env.push((target_key, value));
             }
@@ -178,7 +175,8 @@ pub(in crate::commands) fn linker_in_rustflags(
                 env.push((format!("{prefix}_RUSTDOCFLAGS"), doc));
             }
         } else {
-            env.retain(|(k, _)| *k != key);
+            // Nested Cargo calls may clear encoded flags and rely on a usable sysroot.
+            env.retain(|(k, _)| *k != key && !(spaced_sysroot && *k == target_key));
             env.push((env_vars::CARGO_ENCODED_RUSTFLAGS.into(), flags.encode()?));
             if let Some(doc) = doc {
                 env.push(("CARGO_ENCODED_RUSTDOCFLAGS".into(), doc.encode()?));

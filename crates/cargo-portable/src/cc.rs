@@ -21,7 +21,7 @@ use cross_sysroot::{Libc, Target, Toolchain, cache, compiler_rt};
 
 use args::{
     OneStep, clang_args, defer_host_headers, is_compile_only, link_args, no_object, one_step,
-    raw_assembly, requests_libcxx, take_stdlib, takes_link_value,
+    raw_assembly, requests_libcxx, take_stdlib,
 };
 use diagnostics::{MACOS_SDK_HINT, exec_compile, exec_lld};
 use msvc::msvc_runtime;
@@ -540,7 +540,7 @@ impl DarwinOutput {
                         .to_owned(),
                 );
                 reports.push((path, Some(original)));
-            } else if takes_link_value(arg) {
+            } else if link::takes_link_value(arg) {
                 it.next();
             }
         }
@@ -674,17 +674,24 @@ mod tests {
             libstdcxx: None,
         };
         let translate = |flags: &[&str]| {
-            let mut args = s(&["-Iinc", "-I", "headers.c", "main.o"]);
+            let mut args = s(&[
+                "-Iinc",
+                "-I",
+                "headers.c",
+                "--target",
+                "other-triple",
+                "main.o",
+            ]);
             args.extend(s(flags));
             assert!(one_step(&args).sources.is_empty());
             let out = link::Linker::RustLld
                 .plan(&env, &link_args(args))
                 .unwrap()
                 .body;
-            assert!(
-                !out.iter()
-                    .any(|a| matches!(a.as_str(), "-Iinc" | "headers.c"))
-            );
+            assert!(!out.iter().any(|a| matches!(
+                a.as_str(),
+                "-Iinc" | "headers.c" | "--target" | "other-triple"
+            )));
             out
         };
         let default = "--dynamic-linker=/lib/ld-linux-aarch64.so.1";
@@ -772,16 +779,24 @@ mod tests {
             "-isysroot/other",
             "-idirafter",
             "khronos",
+            "-iquote/dir",
+            "-iframework/Frameworks",
+            "-includeconfig.h",
+            "-imacrosmacros.h",
+            "-include-pch",
+            "prefix.c",
+            "-iframeworkwithsysroot",
+            "SDK frameworks",
             "src.c.o",
             "-Xlinker",
-            "-x",
+            "-includefoo",
             "-o",
             "app",
         ]);
         assert!(one_step(&args).sources.is_empty());
         assert_eq!(
             link_args(args),
-            s(&["src.c.o", "-Xlinker", "-x", "-o", "app"])
+            s(&["src.c.o", "-Xlinker", "-includefoo", "-o", "app"])
         );
     }
 

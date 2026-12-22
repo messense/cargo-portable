@@ -95,7 +95,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             min = v.to_string();
         } else if a == "-arch" {
             arch = it.next().cloned().unwrap_or(arch);
-        } else if a == "-target" {
+        } else if super::takes_target_value(a) {
             it.next();
         } else if a == "-l" {
             // ld64 (rust-lld -flavor darwin) only accepts joined `-l<name>`.

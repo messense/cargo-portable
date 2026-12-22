@@ -1,6 +1,6 @@
 //! Target expansion and environment setup for Cargo cross-compilation builds.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -73,6 +73,7 @@ struct BindgenTarget {
 /// variables scoped to each target, and `SDKROOT` off macOS.
 #[derive(Clone, Debug)]
 pub struct Setup {
+    /// UTF-8 variables. Use [`Setup::apply`] to include a non-UTF-8 `PATH`.
     pub env: Vec<(String, String)>,
     /// `CMAKE_TOOLCHAIN_FILE_<triple>` for each target, naming a CMake
     /// toolchain file next to its wrappers, for `cmake` crates to use.
@@ -81,6 +82,7 @@ pub struct Setup {
     pub path_prepend: Vec<PathBuf>,
     /// Wrapper `bin/` directories appended to `PATH` (for example `*-windows-gnu` `dlltool`).
     pub path_append: Vec<PathBuf>,
+    non_utf8_path: Option<OsString>,
     bindgen_targets: Vec<BindgenTarget>,
     clang: Option<(PathBuf, Option<PathBuf>, Option<String>)>,
 }
@@ -383,13 +385,17 @@ impl Setup {
                 ));
             }
         }
+        let mut non_utf8_path = None;
         if !path_prepend.is_empty() || !path_append.is_empty() {
             let joined = join_path_env(
                 &path_prepend,
                 std::env::var_os("PATH").as_deref(),
                 &path_append,
             )?;
-            env.push(("PATH".into(), joined));
+            match joined.into_string() {
+                Ok(path) => env.push(("PATH".into(), path)),
+                Err(path) => non_utf8_path = Some(path),
+            }
         }
         let clang = clang.map(|c| {
             let version = c.version().ok();
@@ -400,12 +406,13 @@ impl Setup {
             cmake_env,
             path_prepend,
             path_append,
+            non_utf8_path,
             bindgen_targets,
             clang,
         })
     }
 
-    /// All environment variables to export.
+    /// UTF-8 environment variables. Use [`Setup::apply`] for a lossless `PATH`.
     pub fn env_vars(&self) -> Vec<(String, String)> {
         self.env.clone()
     }
@@ -438,6 +445,9 @@ impl Setup {
 
     /// Apply this setup's environment variables to a command.
     pub fn apply(&self, cmd: &mut Command) {
+        if let Some(path) = &self.non_utf8_path {
+            cmd.env("PATH", path);
+        }
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
     }
 }
@@ -446,15 +456,14 @@ fn join_path_env(
     prepend: &[PathBuf],
     existing: Option<&OsStr>,
     append: &[PathBuf],
-) -> Result<String> {
+) -> Result<OsString> {
     let mut paths = Vec::with_capacity(prepend.len() + append.len());
     paths.extend(prepend.iter().cloned());
     if let Some(p) = existing {
         paths.extend(std::env::split_paths(p));
     }
     paths.extend(append.iter().cloned());
-    let joined = std::env::join_paths(paths).context("cannot add to PATH")?;
-    Ok(joined.to_string_lossy().into_owned())
+    std::env::join_paths(paths).context("cannot add to PATH")
 }
 
 fn format_bindgen_env(target: &Target, args: &[String]) -> (String, String) {
@@ -707,6 +716,7 @@ mod tests {
             cmake_env: vec![],
             path_prepend: vec![],
             path_append: vec![],
+            non_utf8_path: None,
             bindgen_targets: vec![BindgenTarget {
                 target: target.clone(),
                 sdkroot: None,

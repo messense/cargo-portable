@@ -328,7 +328,13 @@ fn set_current(dir: &Path, id: &str) -> Result<()> {
     // Builds read the selection without taking the per-architecture cache locks.
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(id.as_bytes())?;
-    tmp.persist(dir.join("current"))?;
+    let current = dir.join("current");
+    // On Windows a reader can prevent replacement after another fetch won.
+    if let Err(err) = tmp.persist(&current)
+        && fs::read(&current).ok().as_deref() != Some(id.as_bytes())
+    {
+        return Err(err.into());
+    }
     Ok(())
 }
 
@@ -807,6 +813,21 @@ mod tests {
         reader.read_to_string(&mut previous)?;
         assert_eq!(previous, "old_sdk");
         assert_eq!(fs::read_to_string(current)?, "new_sdk");
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn locked_sdk_selection_only_accepts_the_same_version() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir()?;
+        set_current(dir.path(), "selected")?;
+        let _reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(dir.path().join("current"))?;
+        set_current(dir.path(), "selected")?;
+        assert!(set_current(dir.path(), "other").is_err());
         Ok(())
     }
 

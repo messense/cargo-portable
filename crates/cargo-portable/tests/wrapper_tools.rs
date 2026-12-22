@@ -6,13 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // Exercise the exported environment without requiring rustup targets or an SDK.
-struct Project(PathBuf);
+struct Project(tempfile::TempDir);
 
 impl Project {
     fn new(target: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("portable-tools-{}-{target}", std::process::id()));
-        fs::create_dir(&root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         fs::create_dir_all(root.join(format!("lib/rustlib/{target}/lib"))).unwrap();
         let rustc = root.join("rustc");
         fs::write(
@@ -24,30 +23,29 @@ impl Project {
         let noop = root.join("noop");
         fs::write(&noop, "#!/bin/sh\n").unwrap();
         fs::set_permissions(noop, fs::Permissions::from_mode(0o755)).unwrap();
-        Self(root)
+        Self(dir)
     }
 
     fn noop(&self) -> PathBuf {
-        self.0.join("noop")
+        self.0.path().join("noop")
     }
 
     fn env(&self, target: &str) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-portable"));
-        cmd.current_dir(&self.0)
-            .args(["portable", "env", "--target", target])
-            .env_clear()
-            .env("PATH", &self.0)
-            .env("RUSTC", self.0.join("rustc"))
-            .env("CLANG", self.noop())
-            .env("CARGO_TARGET_DIR", self.0.join("real project/target"))
-            .env("CARGO_PORTABLE_CACHE_DIR", self.0.join("cache"));
-        cmd
+        self.command("env", target)
     }
-}
 
-impl Drop for Project {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+    fn command(&self, action: &str, target: &str) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-portable"));
+        let root = self.0.path();
+        cmd.current_dir(root)
+            .args(["portable", action, "--target", target])
+            .env_clear()
+            .env("PATH", root)
+            .env("RUSTC", root.join("rustc"))
+            .env("CLANG", self.noop())
+            .env("CARGO_TARGET_DIR", root.join("real project/target"))
+            .env("CARGO_PORTABLE_CACHE_DIR", root.join("cache"));
+        cmd
     }
 }
 
@@ -62,13 +60,48 @@ fn exports(cmd: &mut Command) -> String {
 }
 
 #[test]
+fn cargo_inherits_non_utf8_path_entries() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let target = "x86_64-apple-darwin";
+    let project = Project::new(target);
+    let path = std::ffi::OsStr::from_bytes(b"/early:/bad\xff:/late");
+    let cargo = project.0.path().join("cargo");
+    fs::write(
+        &cargo,
+        r#"#!/bin/sh
+case $1 in
+    metadata) printf '{"target_directory":"%s/target","workspace_root":"%s"}' "$PWD" "$PWD";;
+    check) printf %s "$PATH" > inherited;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    exports(
+        project
+            .command("check", target)
+            .env("CARGO", cargo)
+            .env("PATH", path)
+            .env("CARGO_PORTABLE_BINDGEN", "0"),
+    );
+    let inherited = fs::read(project.0.path().join("inherited")).unwrap();
+    assert!(
+        inherited.windows(path.len()).any(|p| p == path.as_bytes()),
+        "{inherited:?}"
+    );
+    assert!(inherited.len() > path.len());
+    assert!(exports(project.env(target).env("PATH", path)).contains("export PATH="));
+}
+
+#[test]
 fn make_tools_avoid_spaces_in_project_path() {
     let target = "wasm32-wasip1";
     let project = Project::new(target);
     for cache in ["cache", "space dir/cache é"] {
         let mut cmd = project.env(target);
-        cmd.env("CARGO_PORTABLE_CACHE_DIR", project.0.join(cache))
-            .env("TMPDIR", &project.0);
+        cmd.env("CARGO_PORTABLE_CACHE_DIR", project.0.path().join(cache))
+            .env("TMPDIR", project.0.path());
         let env = exports(&mut cmd);
         assert_eq!(env, exports(&mut cmd));
         for tool in ["CC", "CXX", "AR", "RANLIB"] {
@@ -111,7 +144,7 @@ fn cross_nm_is_target_scoped_and_available_to_autoconf() {
     if Command::new("cmake").arg("--version").output().is_err() {
         return;
     }
-    let script = project.0.join("check.cmake");
+    let script = project.0.path().join("check.cmake");
     fs::write(
         &script,
         "include(\"${toolchain}\")\nmessage(STATUS \"nm=${CMAKE_NM}\")\n",
@@ -140,7 +173,7 @@ fn cross_nm_is_target_scoped_and_available_to_autoconf() {
 fn cross_strip_is_next_to_cc_only_without_user_overrides() {
     let target = "aarch64-apple-darwin";
     let project = Project::new(target);
-    let strip = project.0.join("llvm-strip-18");
+    let strip = project.0.path().join("llvm-strip-18");
     std::os::unix::fs::symlink(project.noop(), &strip).unwrap();
     let sibling = |env: &str| {
         let cc = env
@@ -176,13 +209,13 @@ fn cross_strip_is_next_to_cc_only_without_user_overrides() {
 fn msvc_appends_manifest_tool_without_exposing_host_compilers() {
     let target = "x86_64-pc-windows-msvc";
     let project = Project::new(target);
-    fs::create_dir_all(project.0.join("crt/include")).unwrap();
-    fs::create_dir_all(project.0.join("crt/lib/x86_64")).unwrap();
+    fs::create_dir_all(project.0.path().join("crt/include")).unwrap();
+    fs::create_dir_all(project.0.path().join("crt/lib/x86_64")).unwrap();
     let mut cmd = project.env(target);
-    cmd.env("CARGO_PORTABLE_MSVC_SDK", &project.0);
+    cmd.env("CARGO_PORTABLE_MSVC_SDK", project.0.path());
     assert!(!exports(&mut cmd).contains("export PATH="));
 
-    let mt = project.0.join("llvm-mt-18");
+    let mt = project.0.path().join("llvm-mt-18");
     std::os::unix::fs::symlink(project.noop(), &mt).unwrap();
     let env = exports(&mut cmd);
     let bin = env

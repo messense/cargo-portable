@@ -115,7 +115,9 @@ measure the commands without generated wrappers.
 `cargo-portable` exports only target-scoped variables (`CARGO_TARGET_<T>_LINKER`,
 `CC_<t>`, `CXX_<t>`, `AR_<t>`, `RANLIB_<t>`, `CXXSTDLIB_<t>`, and optionally
 `CMAKE_TOOLCHAIN_FILE_<t>` with `--cmake` and `BINDGEN_EXTRA_CLANG_ARGS_<t>`
-with `--bindgen`), plus `PATH` for cross tools. Build commands export
+with `--bindgen`), plus `PATH` for cross tools. `Setup::apply` preserves the
+native `PATH` even when the UTF-8 `Setup.env` view cannot represent it.
+Shell and JSON exports describe only the directories to add. Build commands export
 `BINDGEN_EXTRA_CLANG_ARGS_<t>` for cross targets and host glibc or musl
 when the workspace's `Cargo.lock` lists `bindgen`, is absent, or the command
 selects extra features. Other builds avoid the header pack download. `CARGO_PORTABLE_BINDGEN`
@@ -141,8 +143,11 @@ per target for both Cargo and `env`, without changing the library's `Setup`.
 When `cargo portable <cmd>` builds a single target, `linker_in_rustflags` in
 [`rustflags/cargo.rs`](crates/cargo-portable/src/commands/rustflags/cargo.rs)
 passes `-Clinker=<wrapper>` ahead of the user's flags in
-`CARGO_ENCODED_RUSTFLAGS`. Tests also pass the linker and sysroot to rustdoc
-alongside the user's rustdoc flags. With `--target`, rustflags apply
+`CARGO_ENCODED_RUSTFLAGS`. Nested Cargo calls that clear encoded flags can
+still use Setup's target-specific sysroot unless its path contains spaces,
+which Cargo would split. Tests also pass the linker and sysroot to rustdoc alongside the
+user's rustdoc flags. A custom target rustdoc linker does not suppress the
+rustc wrapper or rustdoc's sysroot. With `--target`, rustflags apply
 only to target artifacts, so host artifacts stay cached. Cargo also gives
 each set of rustflags its own build script output directory, keeping CMake
 from reusing another compiler's configuration.
@@ -173,8 +178,9 @@ directory for each triple and must have the same effective Rust flags.
   case-insensitive JSON VFS overlay (`-ivfsoverlay`) over `any-windows-any`
   headers.
 - **Link-only invocations** translate gcc-style link lines into `rust-lld`
-  arguments (`-flavor gnu`, `darwin`, or `wasm`). Driver search prefixes
-  (`-Bdir` or `-B dir`) stay out of the linker inputs. Like `gcc`, `cc` adds
+  arguments (`-flavor gnu`, `darwin`, or `wasm`). Driver target options,
+  include flags and search prefixes (`-Bdir` or `-B dir`) stay out of the
+  linker inputs. Like `gcc`, `cc` adds
   startup objects and default libraries (`-lc`, and `-lc++` for `c++`)
   unless `-nostartfiles`, `-nodefaultlibs`, or `-nostdlib` is present
   (`rustc` passes `-nodefaultlibs`, and `-nolibc` on `gnullvm`). ELF partial
@@ -345,6 +351,8 @@ musl. Dynamic C++ links use `libgcc_s` for unwinding on these targets.
 On a cold offline build or with a local archive, setup validates the source
 before compiling Rust std unless a cached runtime or sysroot suffices.
 
+The linker handles joined and separated library arguments (`-lm` and `-l m`)
+alike, including unwinder selection and arguments forwarded through `-Wl` or `-Xlinker`.
 Targets with prebuilt std use rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
 `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`), dropping `-lm`,
 `-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv`, `-lxnet`, and

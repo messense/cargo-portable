@@ -16,7 +16,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             user.extend(rest.split(',').filter(|x| !x.is_empty()).map(String::from));
         } else if a == "-Xlinker" {
             user.extend(it.next().cloned());
-        } else if a == "-target" {
+        } else if super::takes_target_value(a) {
             it.next();
         } else if a == "-l" {
             if let Some(lib) = it.next()

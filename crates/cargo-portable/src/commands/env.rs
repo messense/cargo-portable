@@ -47,6 +47,7 @@ pub(crate) fn run(
     )?;
     let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
     let mut vars = s.env_vars();
+    vars.retain(|(k, _)| k != "PATH");
     rustflags_env(&tc, &targets, config, &mut vars)?;
     if env_vars::parse_flag(std::env::var_os(env_vars::CARGO_NET_OFFLINE).as_deref()) {
         vars.push((env_vars::CARGO_NET_OFFLINE.into(), "true".into()));
@@ -58,8 +59,7 @@ pub(crate) fn run(
         vars.extend(s.bindgen_env()?);
     }
     let EnvFormat::Shell(shell) = format else {
-        let env: std::collections::BTreeMap<_, _> =
-            vars.into_iter().filter(|(k, _)| k != "PATH").collect();
+        let env: std::collections::BTreeMap<_, _> = vars.into_iter().collect();
         let output = serde_json::json!({
             "env": env,
             "path_prepend": serde_json::to_value(&s.path_prepend)?,
@@ -70,20 +70,15 @@ pub(crate) fn run(
     };
     let sep = if cfg!(windows) { ';' } else { ':' };
     for (k, v) in vars {
-        // PATH holds this process's PATH plus our directories. Print only the
-        // additions against the shell's own PATH, so eval-ing the output never
-        // replaces the PATH of the shell that runs it.
-        if k == "PATH" {
-            for line in format_path_lines(shell, sep, &s.path_prepend, &s.path_append) {
-                println!("{line}");
-            }
-            continue;
-        }
         match shell {
             Shell::Fish => println!("set -gx {k} {};", fish_quote(&v)),
             Shell::Powershell => println!("$env:{k} = \"{}\"", ps_escape(&v)),
             Shell::Sh => println!("export {k}={}", sh_quote(&v)),
         }
+    }
+    // Always extend the shell's own PATH, even when it isn't UTF-8.
+    for line in format_path_lines(shell, sep, &s.path_prepend, &s.path_append) {
+        println!("{line}");
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -5,7 +5,10 @@ use std::process::Command;
 
 use cross_sysroot::{Libc, Target};
 
-use crate::link::{relocatable_flag, selects_linker, suppresses_link_defaults, takes_target_value};
+use crate::link::{
+    relocatable_flag, selects_linker, suppresses_link_defaults, takes_link_value,
+    takes_target_value,
+};
 
 const SOURCE_EXTS: &[&str] = &[
     "c", "cc", "cpp", "cxx", "c++", "C", "m", "mm", "s", "S", "asm", "i", "ii",
@@ -50,38 +53,18 @@ fn takes_compile_value(a: &str) -> bool {
             | "-U"
             | "-F"
             | "-include"
+            | "-include-pch"
             | "-imacros"
             | "-isystem"
             | "-iquote"
             | "-idirafter"
             | "-iframework"
+            | "-iframeworkwithsysroot"
             | "-isysroot"
             | "-MF"
             | "-MT"
             | "-MQ"
             | "-arch"
-    )
-}
-
-/// Link options whose value is the next argument.
-pub(super) fn takes_link_value(a: &str) -> bool {
-    matches!(
-        a,
-        "-o" | "-Xlinker"
-            | "-u"
-            | "-L"
-            | "-l"
-            | "-framework"
-            | "-weak_framework"
-            | "-reexport_framework"
-            | "-rpath"
-            | "-dependency_info"
-            | "-install_name"
-            | "-e"
-            | "-T"
-            | "-z"
-            | "-soname"
-            | "-exported_symbols_list"
     )
 }
 
@@ -260,6 +243,10 @@ pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
                 || a.starts_with("-MF")
                 || a.starts_with("-MQ")
                 || a.starts_with("-MT")
+                || a.starts_with("-include")
+                || a.starts_with("-imacros")
+                || a.starts_with("-iquote")
+                || a.starts_with("-iframework")
                 || a.starts_with("-idirafter")
                 || a.starts_with("-isysroot")
                 || a.starts_with("-isystem") => {}

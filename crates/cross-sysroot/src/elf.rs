@@ -16,7 +16,15 @@ pub(crate) type Job<'a> = Box<dyn FnOnce() -> Result<()> + Send + 'a>;
 pub(crate) fn run_jobs(jobs: Vec<Job<'_>>) -> Result<()> {
     std::thread::scope(|s| {
         let handles: Vec<_> = jobs.into_iter().map(|j| s.spawn(j)).collect();
-        handles.into_iter().try_for_each(|h| h.join().unwrap())
+        // Join even after an error so the scope doesn't discard a later panic payload.
+        let mut result = Ok(());
+        for handle in handles {
+            let job = handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            result = result.and(job);
+        }
+        result
     })
 }
 

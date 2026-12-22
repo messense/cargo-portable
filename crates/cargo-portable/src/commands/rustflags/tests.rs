@@ -94,7 +94,27 @@ fn linker_in_rustflags_passes_source_std_sysroot_once() {
             "--sysroot=/std".into(),
         ),
     ];
+    let mut spaced = env.clone();
+    spaced[1].1 = "--sysroot=/source std".into();
+    linker_in_rustflags(
+        &tc,
+        std::slice::from_ref(&target),
+        &source_config(),
+        "build",
+        &[],
+        &mut spaced,
+    )
+    .unwrap();
+    assert_eq!(
+        spaced,
+        [(
+            "CARGO_ENCODED_RUSTFLAGS".into(),
+            "-Clinker=/wrap/cc\x1f--sysroot=/source std".into()
+        )]
+    );
+    let fallback = env[1].clone();
     linker_in_rustflags(&tc, &[target], &config, "build", &[], &mut env).unwrap();
+    assert!(env.contains(&fallback));
     let rf = env
         .iter()
         .find_map(|(k, v)| (k == "CARGO_ENCODED_RUSTFLAGS").then_some(v.as_str()))
@@ -144,6 +164,51 @@ fn multi_target_source_preserves_build_rustdocflags() {
         overrides.contains(&OsString::from(expected)),
         "{overrides:?}"
     );
+}
+
+#[test]
+fn custom_doc_linker_keeps_both_source_sysroots() {
+    if cargo_config::global_flags("RUSTDOCFLAGS").is_some()
+        || cargo_config::global_flags("RUSTFLAGS").is_some()
+    {
+        return;
+    }
+    let tc = Toolchain::detect_read_only().unwrap();
+    let targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+        .map(|triple| Target::parse(triple).unwrap());
+    let config = CargoConfig::for_test(
+        r#"
+        build.rustflags = ""
+        target.aarch64-unknown-linux-gnu.rustflags = ""
+        target.aarch64-unknown-linux-gnu.rustdocflags = ["-Clinker=custom"]
+        target.x86_64-unknown-linux-gnu.rustflags = ["-Clinker=rust-linker"]
+        target.x86_64-unknown-linux-gnu.rustdocflags = ["-Clinker=doc-linker"]
+    "#,
+    );
+    let prefix = target_prefix(&targets[0].triple);
+    let other = target_prefix(&targets[1].triple);
+    for cmd in ["doc", "test"] {
+        let mut env = vec![
+            (format!("{prefix}_RUSTFLAGS"), "--sysroot=/source".into()),
+            (format!("{prefix}_LINKER"), "/wrap/cc".into()),
+            (format!("{other}_RUSTFLAGS"), "--sysroot=/other".into()),
+            (format!("{other}_LINKER"), "/other/cc".into()),
+        ];
+        linker_in_rustflags(&tc, &targets, &config, cmd, &[], &mut env).unwrap();
+        assert_eq!(
+            env,
+            [
+                (format!("{other}_RUSTFLAGS"), "--sysroot=/other".into()),
+                (format!("{other}_LINKER"), "/other/cc".into()),
+                (
+                    format!("{prefix}_RUSTFLAGS"),
+                    "-Clinker=/wrap/cc --sysroot=/source".into()
+                ),
+                (format!("{prefix}_RUSTDOCFLAGS"), "--sysroot=/source".into()),
+                (format!("{other}_RUSTDOCFLAGS"), "--sysroot=/other".into()),
+            ]
+        );
+    }
 }
 
 #[test]

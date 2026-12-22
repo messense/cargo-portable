@@ -60,20 +60,21 @@ impl UserFlags {
         self.target_env.as_ref().unwrap_or(&self.effective)
     }
 
-    pub fn for_linker(self, multi: bool) -> Option<Flags> {
-        if !multi || self.target_env.is_none() {
-            return Some(self.effective);
+    pub fn has_target_linker(&self) -> bool {
+        self.target_env.is_some()
+            && self
+                .effective
+                .flags
+                .iter()
+                .any(|f| f.starts_with("-Clinker=") || f.starts_with("linker="))
+    }
+
+    pub fn into_export(self, multi: bool) -> Flags {
+        if multi {
+            self.target_env.unwrap_or(self.effective)
+        } else {
+            self.effective
         }
-        // Appending another linker would override the user's choice.
-        if self
-            .effective
-            .flags
-            .iter()
-            .any(|f| f.starts_with("-Clinker=") || f.starts_with("linker="))
-        {
-            return None;
-        }
-        self.target_env
     }
 }
 
