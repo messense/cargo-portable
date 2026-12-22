@@ -228,6 +228,12 @@ and `rust-lld`. Source-built musl and Vega also need Clang. ELFv1 PowerPC64 glib
 and SPARC64 targets (Linux glibc, NetBSD and OpenBSD) use mold, and 32-bit
 SPARC Linux glibc uses GNU `ld` (`elf32_sparc`).
 
+Within `cross-sysroot`, `abilists.rs` reads Zig's byte encodings. glibc
+keeps all three version bytes; BSD consumes the third but uses only major
+and minor. `elf.rs` runs scoped jobs, assembles and links stubs, and emits
+common definitions such as `__dso_handle`. Each family chooses its linker,
+symbols, version maps, sonames and startup code.
+
 When rustup has no prebuilt std, `Toolchain::build_std` uses nightly Cargo's
 release profile at opt-level 3. Debug and release applications share this
 cached std. It retains bitcode for LTO and splits `compiler_builtins` into

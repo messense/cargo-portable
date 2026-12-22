@@ -10,8 +10,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
+use crate::elf::{self, Stubs};
 use crate::target::{Libc, Solarish, Target};
-use crate::toolchain::{Toolchain, run};
+use crate::toolchain::Toolchain;
 
 /// Each library's exported functions and objects, from
 /// `scripts/update-illumos-stubs.py`.
@@ -67,7 +68,7 @@ fn stub_asm(syms: &[(&str, Option<u64>)], is_libc: bool, solaris: bool) -> Strin
         .map(|s| s.0)
         .chain(extra.iter().copied())
     {
-        let _ = writeln!(s, ".globl {name}\n.type {name}, %function\n{name}: .long 0");
+        elf::function(&mut s, name);
     }
     s.push_str(".data\n");
     if is_libc {
@@ -82,11 +83,7 @@ fn stub_asm(syms: &[(&str, Option<u64>)], is_libc: bool, solaris: bool) -> Strin
         if CRT_OBJECTS.contains(&name) {
             continue;
         }
-        let _ = writeln!(
-            s,
-            ".balign 8\n.globl {name}\n.type {name}, %object\n.size {name}, {size}\n{name}: .fill {}, 1, 0",
-            size.max(1)
-        );
+        elf::object(&mut s, name, size, size.max(1));
     }
     s.push_str(".section .note.GNU-stack,\"\",%progbits\n");
     s
@@ -99,7 +96,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let work = work_dir.as_path();
     fs::create_dir_all(work)?;
 
-    let mut jobs: Vec<Box<dyn FnOnce() -> Result<()> + Send + '_>> = vec![];
+    let stubs = Stubs {
+        tc,
+        target,
+        work,
+        out,
+    };
+    let mut jobs: Vec<elf::Job<'_>> = vec![];
     for (soname, syms) in libraries()? {
         let name = soname
             .split_once(".so")
@@ -113,12 +116,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         fs::write(out.join(format!("{name}.so")), script)?;
         let asm = stub_asm(&syms, name == "libc", solaris);
         jobs.push(Box::new(move || {
-            let obj = tc.assemble(&target.triple, &asm, work, &format!("stub_{name}"))?;
-            run(tc
-                .lld("gnu")
-                .args(["-shared", "-z", "noexecstack", "-soname", soname, "-o"])
-                .arg(out.join(soname))
-                .arg(obj))
+            stubs.link(tc.lld("gnu"), &format!("stub_{name}"), &asm, soname, None)
         }));
     }
     jobs.push(Box::new(|| {
@@ -130,19 +128,16 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         )
     }));
     jobs.push(Box::new(|| {
-        crate::glibc::gcc_stub(tc, target, work, out, crate::target::GCC_S)
+        stubs.gcc_stub(tc.lld("gnu"), crate::target::GCC_S)
     }));
     jobs.push(Box::new(|| {
         let obj = tc.compile_obj(&target.triple, CRT1, work, "crt1")?;
         fs::copy(obj, out.join("crt1.o"))?;
-        let obj = tc.assemble(&target.triple, CRTBEGIN, work, "crtbegin")?;
+        let obj = tc.assemble(&target.triple, &elf::dso_handle(true), work, "crtbegin")?;
         fs::copy(obj, out.join("crtbegin.o"))?;
         Ok(())
     }));
-    std::thread::scope(|s| {
-        let handles: Vec<_> = jobs.into_iter().map(|j| s.spawn(j)).collect();
-        handles.into_iter().try_for_each(|h| h.join().unwrap())
-    })?;
+    elf::run_jobs(jobs)?;
     fs::remove_dir_all(work)?;
     Ok(())
 }
@@ -203,9 +198,6 @@ pub unsafe extern "C" fn _start_crt(argc: i32, argv: *mut *mut u8, exit_handler:
     }
 }
 "#;
-
-/// GCC's `crtbegin.o` part that C++ code needs: a hidden `__dso_handle`.
-const CRTBEGIN: &str = ".data\n.balign 8\n.globl __dso_handle\n.hidden __dso_handle\n.type __dso_handle, %object\n.size __dso_handle, 8\n__dso_handle: .quad __dso_handle\n.section .note.GNU-stack,\"\",%progbits\n";
 
 #[cfg(test)]
 mod tests {

@@ -10,8 +10,9 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::abilists::Reader;
+use crate::elf::{self, Stubs};
 use crate::target::{Bsd, Target};
-use crate::toolchain::{Toolchain, run};
+use crate::toolchain::Toolchain;
 
 mod freebsd;
 mod openbsd;
@@ -402,7 +403,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         fs::write(work.join("all.map"), map)?;
     }
 
-    let mut jobs: Vec<Box<dyn FnOnce() -> Result<()> + Send + '_>> = vec![];
+    let stubs = Stubs {
+        tc,
+        target,
+        work,
+        out,
+    };
+    let mut jobs: Vec<elf::Job<'_>> = vec![];
     let extra = if os == Bsd::FreeBsd {
         freebsd::EXTRA
     } else {
@@ -443,17 +450,18 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }
         let name = l.name;
         jobs.push(Box::new(move || {
-            let obj = tc.assemble(&target.triple, &asm, work, &format!("stub_{name}"))?;
-            let mut cmd = stub_linker(tc, target);
-            cmd.args(["-shared", "-z", "noexecstack"]);
-            if os == Bsd::FreeBsd {
-                let map = if name == "c" { "libc.map" } else { "all.map" };
-                cmd.arg("--version-script").arg(work.join(map));
-            }
-            run(cmd
-                .args(["-soname", &soname, "-o"])
-                .arg(out.join(&soname))
-                .arg(obj))
+            let map = match (os, name) {
+                (Bsd::FreeBsd, "c") => Some("libc.map"),
+                (Bsd::FreeBsd, _) => Some("all.map"),
+                _ => None,
+            };
+            stubs.link(
+                stub_linker(tc, target),
+                &format!("stub_{name}"),
+                &asm,
+                &soname,
+                map,
+            )
         }));
     }
     match os {
@@ -499,12 +507,9 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }
         crate::ar::write(&out.join(name), &members, crate::ar::Kind::Gnu)
     }));
-    jobs.push(Box::new(|| build_unwinder(tc, target, os, work, out)));
+    jobs.push(Box::new(|| build_unwinder(stubs, os)));
     jobs.push(Box::new(|| build_crt(tc, target, os, ptr64, work, out)));
-    std::thread::scope(|s| {
-        let handles: Vec<_> = jobs.into_iter().map(|j| s.spawn(j)).collect();
-        handles.into_iter().try_for_each(|h| h.join().unwrap())
-    })?;
+    elf::run_jobs(jobs)?;
     fs::remove_dir_all(work)?;
     Ok(())
 }
@@ -513,28 +518,19 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 /// with GCC's symbol versions (FreeBSD's is LLVM libunwind with the same
 /// ABI). OpenBSD's is `libc++abi.so`, which holds LLVM libunwind's
 /// unversioned `_Unwind_*` functions but not `__gcc_personality_v0`.
-fn build_unwinder(tc: &Toolchain, target: &Target, os: Bsd, work: &Path, out: &Path) -> Result<()> {
+fn build_unwinder(stubs: Stubs<'_>, os: Bsd) -> Result<()> {
+    let target = stubs.target;
+    let cmd = stub_linker(stubs.tc, target);
     let gcc_s = match target.arch() {
         "armv6" | "armv7" => crate::gnu_arch::GCC_S_ARM,
         _ => crate::target::GCC_S,
     };
-    let mut s = String::from(".text\n");
     if os == Bsd::OpenBsd {
+        let mut s = String::from(".text\n");
         for (n, _) in gcc_s.iter().filter(|(n, _)| n.starts_with("_Unwind_")) {
-            let _ = writeln!(s, ".globl {n}\n.type {n}, %function\n{n}: .long 0");
+            elf::function(&mut s, n);
         }
-        let obj = tc.assemble(&target.triple, &s, work, "cxxabi")?;
-        return run(stub_linker(tc, target)
-            .args([
-                "-shared",
-                "-z",
-                "noexecstack",
-                "-soname",
-                "libc++abi.so",
-                "-o",
-            ])
-            .arg(out.join("libc++abi.so"))
-            .arg(obj));
+        return stubs.link(cmd, "cxxabi", &s, "libc++abi.so", None);
     }
     let mut symbols = gcc_s.to_vec();
     if os == Bsd::NetBsd && target.requires_mold() {
@@ -546,7 +542,7 @@ fn build_unwinder(tc: &Toolchain, target: &Target, os: Bsd, work: &Path, out: &P
             ("__deregister_frame_info", "GCC_3.0"),
         ]);
     }
-    crate::glibc::gcc_stub(tc, target, work, out, &symbols)
+    stubs.gcc_stub(cmd, &symbols)
 }
 
 /// `Scrt1.o`: the OS's `_start` for PIE executables, `environ` and
@@ -608,9 +604,7 @@ fn build_crt(
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
     fs::copy(obj, out.join("Scrt1.o"))?;
 
-    let mut dso = format!(
-        ".data\n.balign {size}\n.globl __dso_handle\n.hidden __dso_handle\n.type __dso_handle, %object\n.size __dso_handle, {size}\n__dso_handle: {word} __dso_handle\n.section .note.GNU-stack,\"\",%progbits\n"
-    );
+    let mut dso = elf::dso_handle(ptr64);
     if os == Bsd::OpenBsd {
         // The stack protector's canary on OpenBSD, which ld.so fills with
         // random data (crtbeginS.c).

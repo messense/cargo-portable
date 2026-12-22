@@ -14,8 +14,9 @@ use anyhow::{Context, Result, bail};
 
 use crate::abilists::Reader;
 use crate::ar;
+use crate::elf::{self, Stubs};
 use crate::target::{GlibcVersion, GnuArch, Target, arm_or_thumb};
-use crate::toolchain::{Toolchain, run};
+use crate::toolchain::Toolchain;
 
 /// zig's `lib/libc/glibc/abilists` (zig 0.17.1), vendored.
 pub static ABILISTS: &[u8] = include_bytes!("../data/abilists");
@@ -284,7 +285,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 
     // Everything below is independent; run the compiler and linker jobs in parallel.
     let mut libc_symbols = BTreeSet::new();
-    let mut jobs: Vec<Box<dyn FnOnce() -> Result<()> + Send + '_>> = vec![];
+    let stubs = Stubs {
+        tc,
+        target,
+        work,
+        out,
+    };
+    let mut jobs: Vec<elf::Job<'_>> = vec![];
     for (li, &(name, sover, removed)) in LIBS.iter().enumerate() {
         if removed.is_some_and(|r| want >= r) {
             // Merged into libc since 2.34, but rustc still passes -lpthread etc.
@@ -309,13 +316,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             )?;
         }
         jobs.push(Box::new(move || {
-            let obj = tc.assemble(&target.triple, &asm, work, &format!("stub_{name}"))?;
-            run(stub_linker(tc, target)?
-                .args(["-shared", "-z", "noexecstack", "--version-script"])
-                .arg(work.join("all.map"))
-                .args(["-soname", &soname, "-o"])
-                .arg(out.join(&soname))
-                .arg(obj))
+            stubs.link(
+                stub_linker(tc, target)?,
+                &format!("stub_{name}"),
+                &asm,
+                &soname,
+                Some("all.map"),
+            )
         }));
     }
     fs::write(
@@ -326,7 +333,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     if target.triple.contains("-vega-") {
         jobs.push(Box::new(|| vega::build_unwind(tc, target, work, out)));
     } else {
-        jobs.push(Box::new(|| build_gcc_s(tc, target, arch, work, out)));
+        jobs.push(Box::new(|| build_gcc_s(stubs, arch)));
     }
     jobs.push(Box::new(|| build_crt(tc, target, arch, want, work, out)));
     let libc_symbols = &libc_symbols;
@@ -334,23 +341,14 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         build_nonshared(tc, target, arch, want, libc_symbols, work, out)
     }));
 
-    std::thread::scope(|s| {
-        let handles: Vec<_> = jobs.into_iter().map(|j| s.spawn(j)).collect();
-        handles.into_iter().try_for_each(|h| h.join().unwrap())
-    })?;
+    elf::run_jobs(jobs)?;
     fs::remove_dir_all(work)?;
     Ok(())
 }
 
 /// `libgcc_s.so.1` stub exporting the GCC unwinder ABI with GCC's symbol
 /// versions. The real one is on every glibc system.
-fn build_gcc_s(
-    tc: &Toolchain,
-    target: &Target,
-    arch: &GnuArch,
-    work: &Path,
-    out: &Path,
-) -> Result<()> {
+fn build_gcc_s(stubs: Stubs<'_>, arch: &GnuArch) -> Result<()> {
     // GCC kept the historical glibc versions of the DWARF registration API
     // on most Linux targets. ARM EHABI has no DWARF frame registry.
     let mut symbols = arch.gcc_s.to_vec();
@@ -434,36 +432,7 @@ fn build_gcc_s(
             ("__deregister_frame_info_bases", "GCC_3.0"),
         ]);
     }
-    gcc_stub(tc, target, work, out, &symbols)
-}
-
-pub(crate) fn gcc_stub(
-    tc: &Toolchain,
-    target: &Target,
-    work: &Path,
-    out: &Path,
-    symbols: &[(&str, &str)],
-) -> Result<()> {
-    let mut s = String::from(".text\n");
-    let mut versions = BTreeSet::new();
-    for (n, v) in symbols {
-        versions.insert(v);
-        let _ = writeln!(
-            s,
-            ".globl {n}_s\n.type {n}_s, %function\n.symver {n}_s, {n}@@{v}, remove\n{n}_s: .long 0"
-        );
-    }
-    let map: String = versions.iter().map(|v| format!("{v} {{ }};\n")).collect();
-    fs::write(work.join("gcc_s.map"), map)?;
-    let obj = tc.assemble(&target.triple, &s, work, "gcc_s")?;
-    run(stub_linker(tc, target)?
-        .args(["-shared", "-z", "noexecstack", "--version-script"])
-        .arg(work.join("gcc_s.map"))
-        .args(["-soname", "libgcc_s.so.1", "-o"])
-        .arg(out.join("libgcc_s.so.1"))
-        .arg(obj))?;
-    fs::write(out.join("libgcc_s.so"), "INPUT ( libgcc_s.so.1 )\n")?;
-    Ok(())
+    stubs.gcc_stub(stub_linker(stubs.tc, stubs.target)?, &symbols)
 }
 
 /// `Scrt1.o` (`_start`, `_IO_stdin_used`, the ABI note and, before 2.34,
@@ -526,30 +495,10 @@ pub unsafe extern "C" fn __libc_csu_init(c: i32, v: *const *const u8, e: *const 
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
     fs::copy(obj, out.join("Scrt1.o"))?;
 
-    crtbegin(tc, target, work, out, arch.ptr64)?;
+    elf::crtbegin(tc, target, work, out, arch.ptr64)?;
     if !target.requires_mold() && target.bfd_emulation().is_none() {
         lld_crt(tc, target, work, out, arch.ptr64)?;
     }
-    Ok(())
-}
-
-fn dso_handle(ptr64: bool) -> String {
-    let word = if ptr64 { ".quad" } else { ".long" };
-    let size = if ptr64 { 8 } else { 4 };
-    format!(
-        ".data\n.balign {size}\n.globl __dso_handle\n.hidden __dso_handle\n.type __dso_handle, %object\n.size __dso_handle, {size}\n__dso_handle: {word} __dso_handle\n.section .note.GNU-stack,\"\",%progbits\n"
-    )
-}
-
-pub(crate) fn crtbegin(
-    tc: &Toolchain,
-    target: &Target,
-    work: &Path,
-    out: &Path,
-    ptr64: bool,
-) -> Result<()> {
-    let obj = tc.assemble(&target.triple, &dso_handle(ptr64), work, "crtbeginS")?;
-    fs::copy(obj, out.join("crtbeginS.o"))?;
     Ok(())
 }
 
@@ -619,7 +568,7 @@ static INIT: extern "C" fn() = ctors;
 #[unsafe(link_section = ".fini_array")]
 static FINI: extern "C" fn() = dtors;
 "#,
-        dso_handle(ptr64)
+        elf::dso_handle(ptr64)
     );
     let obj = tc.compile_obj(&target.triple, &src, work, "lld_crtbeginS")?;
     fs::copy(obj, dir.join("crtbeginS.o"))?;

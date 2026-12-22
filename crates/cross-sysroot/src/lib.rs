@@ -15,6 +15,7 @@ pub mod compiler_rt;
 pub mod darwin;
 pub mod data;
 pub mod download;
+mod elf;
 pub mod env_vars;
 pub mod glibc;
 mod gnu_arch;

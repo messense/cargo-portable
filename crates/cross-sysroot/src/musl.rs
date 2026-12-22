@@ -6,7 +6,6 @@
 //! rustup ships.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,8 +14,9 @@ use object::{Object as _, ObjectSymbol as _, SymbolFlags, SymbolKind};
 
 mod source;
 
+use crate::elf::{self, Stubs};
 use crate::target::Target;
-use crate::toolchain::{Toolchain, run};
+use crate::toolchain::Toolchain;
 use crate::{ARM_SYNC_RT, ATOMIC_RT, ar, glibc};
 
 const STACK_CHK_FAIL_LOCAL: &str = r#"#![no_std]
@@ -194,6 +194,12 @@ fn source_runtime(target: &Target, out: &Path) -> Result<()> {
 /// A stub `libc.so` exporting every function and object rustup's `libc.a`
 /// defines with default visibility (musl hides its internals).
 fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Result<()> {
+    let stubs = Stubs {
+        tc,
+        target,
+        work,
+        out,
+    };
     let mut libc_a = tc
         .target_libdir(&target.triple)
         .join("self-contained/libc.a");
@@ -205,12 +211,12 @@ fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Resul
         } else {
             crate::target::GCC_S
         };
-        glibc::gcc_stub(tc, target, work, out, gcc_s)?;
+        stubs.gcc_stub(tc.lld("gnu"), gcc_s)?;
         let ptr64 = !matches!(
             target.arch(),
             "mips" | "mipsel" | "riscv32gc" | "thumbv7neon" | "powerpc"
         );
-        glibc::crtbegin(tc, target, work, out, ptr64)?;
+        elf::crtbegin(tc, target, work, out, ptr64)?;
     }
     // name -> (is a function, size, weak); a strong definition wins.
     let mut syms: BTreeMap<String, (bool, u64, bool)> = BTreeMap::new();
@@ -251,22 +257,14 @@ fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Resul
     }
     let mut s = String::from(".text\n");
     for name in syms.iter().filter(|(_, d)| d.0).map(|(n, _)| n) {
-        let _ = writeln!(s, ".globl {name}\n.type {name}, %function\n{name}: .long 0");
+        elf::function(&mut s, name);
     }
     s.push_str(".data\n");
     for (name, &(_, size, _)) in syms.iter().filter(|(_, d)| !d.0) {
-        let _ = writeln!(
-            s,
-            ".balign 8\n.globl {name}\n.type {name}, %object\n.size {name}, {size}\n{name}: .fill {size}, 1, 0"
-        );
+        elf::object(&mut s, name, size, size);
     }
     let soname = soname(target)?;
-    let obj = tc.assemble(&target.triple, &s, work, "stub_c")?;
-    run(tc
-        .lld("gnu")
-        .args(["-shared", "-z", "noexecstack", "-soname", &soname, "-o"])
-        .arg(out.join(&soname))
-        .arg(obj))?;
+    stubs.link(tc.lld("gnu"), "stub_c", &s, &soname, None)?;
     // `-lc` looks for libc.so.
     fs::write(out.join("libc.so"), format!("INPUT ( {soname} )\n"))?;
     Ok(())
