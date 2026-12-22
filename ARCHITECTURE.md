@@ -350,8 +350,11 @@ NetBSD ARM, MIPS, PowerPC and SPARC64 and OpenBSD PowerPC and SPARC64 entry
 conventions. MIPS exports `__start` as well as `_start` for rust-lld's default
 entry point.
 
-NetBSD ports other than `x86_64` build std from source. Zig's RISC-V lists
-start at NetBSD 11.0, so `riscv64gc` defaults to that release. Executables
+NetBSD ports other than `x86_64` build std from source. On SPARC64 the
+`libgcc_s` stub exports `__register_frame_info` and `__deregister_frame_info`
+at `GCC_3.0` so mold keeps `crtbeginS.o`'s weak imports for ld.elf_so.
+Zig's RISC-V lists start at NetBSD 11.0, so `riscv64gc` defaults to that
+release. Executables
 on this port bind lazily because NetBSD's RISC-V ld.elf_so fails when it
 eagerly binds a PLT slot to an undefined weak function.
 

@@ -392,7 +392,17 @@ fn netbsd_source_std_elf() {
         }
         let bytes = fs::read(build_hello(triple, dir.path(), &[])).unwrap();
         // MIPS lld expects __start and can silently leave e_entry at zero.
-        assert_ne!(object::File::parse(&*bytes).unwrap().entry(), 0, "{triple}");
+        let file = object::File::parse(&*bytes).unwrap();
+        assert_ne!(file.entry(), 0, "{triple}");
+        if target.requires_mold() {
+            let imports = file.imports().unwrap();
+            for hook in ["__register_frame_info", "__deregister_frame_info"] {
+                assert!(
+                    imports.iter().any(|i| i.name() == hook.as_bytes()),
+                    "{triple}: missing {hook}"
+                );
+            }
+        }
         let audit = Audit::parse(&bytes).unwrap();
         audit.check_arch(&target).unwrap();
         assert_eq!(audit.interpreter.as_deref(), Some("/usr/libexec/ld.elf_so"));

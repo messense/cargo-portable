@@ -576,7 +576,17 @@ fn build_unwinder(tc: &Toolchain, target: &Target, os: Bsd, work: &Path, out: &P
             .arg(out.join("libc++abi.so"))
             .arg(obj));
     }
-    crate::glibc::gcc_stub(tc, target, work, out, gcc_s)
+    let mut symbols = gcc_s.to_vec();
+    if os == Bsd::NetBsd && target.requires_mold() {
+        // mold resolves weak references absent from the stub to zero instead
+        // of leaving them for ld.elf_so. NetBSD's libgcc-std.ver.in puts
+        // both hooks used by NETBSD_CRTBEGIN in GCC_3.0.
+        symbols.extend([
+            ("__register_frame_info", "GCC_3.0"),
+            ("__deregister_frame_info", "GCC_3.0"),
+        ]);
+    }
+    crate::glibc::gcc_stub(tc, target, work, out, &symbols)
 }
 
 /// `Scrt1.o`: the OS's `_start` for PIE executables, `environ` and
