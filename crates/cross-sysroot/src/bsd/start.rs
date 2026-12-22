@@ -90,3 +90,44 @@ _start:
     b ___start
 .size _start, . - _start
 "#;
+
+// NetBSD lib/csu/arch/sparc64/crt0.S: cleanup in %g3, ps_strings in %g1.
+pub(super) const NETBSD_SPARC64: &str = r#"
+.text
+.align 4
+.register %g2,#scratch
+.register %g3,#scratch
+.globl _start
+.globl __start
+.type _start, %function
+_start:
+__start:
+    clr %fp
+    clr %g4
+    mov %g3, %o0
+    ba,pt %icc, ___start
+    mov %g1, %o1
+.size _start, . - _start
+"#;
+
+// OpenBSD lib/csu/sparc64/md_init.h: %sp + 2175 points to argc, argv, envp;
+// ld.so passes cleanup in %g1.
+pub(super) const OPENBSD_SPARC64: &str = r#"
+.text
+.align 4
+.globl _start
+.globl __start
+.type _start, %function
+_start:
+__start:
+    clr %fp
+    add %sp, 2175, %o4
+    ldx [%o4], %o0
+    add %o4, 8, %o1
+    sllx %o0, 3, %o2
+    add %o2, %o1, %o2
+    add %o2, 8, %o2
+    ba,pt %icc, ___start
+    mov %g1, %o3
+.size _start, . - _start
+"#;

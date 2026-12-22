@@ -375,12 +375,12 @@ impl Toolchain {
     pub fn compile_obj(&self, triple: &str, src: &str, dir: &Path, name: &str) -> Result<PathBuf> {
         let rs = dir.join(format!("{name}.rs"));
         let mut cmd = Command::new(&self.rustc);
-        // SPARC64 ships stable std but still gates global_asm!. Only enable
-        // the feature for this generated object, never the user's build.
-        if triple == "sparc64-unknown-linux-gnu" {
+        // SPARC targets still gate global_asm!. Only enable the feature for
+        // this generated object, never the user's build.
+        if triple.starts_with("sparc") {
             cmd.env(crate::env_vars::RUSTC_BOOTSTRAP, name);
         }
-        if triple.starts_with("mips") || triple == "sparc64-unknown-linux-gnu" {
+        if triple.starts_with("mips") || triple.starts_with("sparc") {
             cmd.arg("-Zcrate-attr=feature(asm_experimental_arch)");
         }
         std::fs::write(&rs, src)?;
@@ -485,6 +485,41 @@ pub fn which(name: &str) -> Option<PathBuf> {
         let exe = dir.join(format!("{name}.exe"));
         exe.is_file().then_some(exe)
     })
+}
+
+/// Find a GNU `ld` executable on `PATH` supporting `emulation`.
+pub fn find_bfd(emulation: &str) -> Result<PathBuf> {
+    let candidates: &[&str] = match emulation {
+        "elf32_sparc" => &["sparc-linux-gnu-ld", "sparc64-linux-gnu-ld", "ld.bfd", "ld"],
+        _ => &["ld.bfd", "ld"],
+    };
+    for name in candidates {
+        let Some(path) = which(name) else {
+            continue;
+        };
+        if supports_bfd_emulation(&path, emulation) {
+            return Ok(path);
+        }
+    }
+    bail!(
+        "requires GNU ld with {emulation} emulation on PATH (for example `sparc-linux-gnu-ld`, `sparc64-linux-gnu-ld`, or multiarch `ld.bfd`)"
+    )
+}
+
+/// Whether `ld` is a GNU `ld` that reports `emulation` in `ld -V`.
+pub fn supports_bfd_emulation(ld: &Path, emulation: &str) -> bool {
+    let Ok(out) = Command::new(ld).arg("-V").output() else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    text.split_whitespace().any(|tok| tok == emulation)
 }
 
 /// The newest `<name>-NN` on `PATH` (as Debian installs LLVM tools), else

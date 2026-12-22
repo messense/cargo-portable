@@ -414,6 +414,8 @@ pub(crate) fn linux_abi_flags(target: &Target) -> &'static [&'static str] {
         // Rust uses the secure PLT, the only kind rust-lld links.
         "powerpc" if target.triple.ends_with("muslspe") => &["-msecure-plt", "-mspe"],
         "powerpc" => &["-msecure-plt"],
+        // Rust's sparc-unknown-linux-gnu uses the V8+ ABI on V9 hardware.
+        "sparc" => &["-mcpu=v9"],
         _ => &[],
     }
 }

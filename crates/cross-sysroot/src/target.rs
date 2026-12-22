@@ -238,12 +238,14 @@ impl Target {
                 "i586-unknown-netbsd",
                 "i686-unknown-netbsd",
                 "riscv64gc-unknown-netbsd",
+                "sparc64-unknown-netbsd",
                 "x86_64-unknown-openbsd",
                 "i686-unknown-openbsd",
                 "aarch64-unknown-openbsd",
                 "powerpc-unknown-openbsd",
                 "powerpc64-unknown-openbsd",
                 "riscv64gc-unknown-openbsd",
+                "sparc64-unknown-openbsd",
                 "x86_64-unknown-illumos",
                 "x86_64-pc-solaris",
                 "wasm32-wasip1",
@@ -475,6 +477,25 @@ impl Target {
             Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Solarish(_)
         )
     }
+
+    /// Whether `rust-lld` cannot link this target and `mold` is required.
+    /// `rust-lld` rejects PowerPC64 ELFv1 objects, SPARC64 TLS relocations,
+    /// and SPARC64 `R_SPARC_64` relocations in PIC/PIE objects.
+    pub fn requires_mold(&self) -> bool {
+        matches!(
+            self.triple.as_str(),
+            "powerpc64-unknown-linux-gnu"
+                | "sparc64-unknown-linux-gnu"
+                | "sparc64-unknown-netbsd"
+                | "sparc64-unknown-openbsd"
+        )
+    }
+
+    /// GNU ld emulation when neither `rust-lld` nor `mold` supports the target.
+    /// Neither linker supports 32-bit SPARC (`EM_SPARC` / `EM_SPARC32PLUS`).
+    pub fn bfd_emulation(&self) -> Option<&'static str> {
+        (self.triple == "sparc-unknown-linux-gnu").then_some("elf32_sparc")
+    }
 }
 
 impl fmt::Display for Target {
@@ -622,5 +643,44 @@ mod tests {
         assert_eq!(threads.pack_part(), "wasi");
         assert!(!threads.is_elf());
         assert!(Target::parse("wasm32-wasip1-threads.1").is_err());
+    }
+
+    #[test]
+    fn sparc_targets_and_linker_requirements() {
+        for triple in [
+            "sparc-unknown-linux-gnu",
+            "sparc64-unknown-linux-gnu",
+            "sparc64-unknown-netbsd",
+            "sparc64-unknown-openbsd",
+        ] {
+            assert!(Target::supported_triples().any(|t| t == triple), "{triple}");
+        }
+        let sparc32 = Target::parse("sparc-unknown-linux-gnu").unwrap();
+        assert_eq!(sparc32.glibc(), Some(GlibcVersion::new(2, 17, 0)));
+        assert!(!sparc32.requires_mold());
+        assert_eq!(sparc32.bfd_emulation(), Some("elf32_sparc"));
+        assert_eq!(sparc32.clang_triple(), "sparc-unknown-linux-gnu");
+
+        for triple in [
+            "sparc64-unknown-linux-gnu",
+            "sparc64-unknown-netbsd",
+            "sparc64-unknown-openbsd",
+        ] {
+            let t = Target::parse(triple).unwrap();
+            assert!(t.requires_mold(), "{triple}");
+            assert_eq!(t.bfd_emulation(), None, "{triple}");
+        }
+        assert_eq!(
+            Target::parse("sparc64-unknown-netbsd")
+                .unwrap()
+                .clang_triple(),
+            "sparc64-unknown-netbsd10.1"
+        );
+        assert_eq!(
+            Target::parse("sparc64-unknown-openbsd")
+                .unwrap()
+                .clang_triple(),
+            "sparc64-unknown-openbsd8.0"
+        );
     }
 }

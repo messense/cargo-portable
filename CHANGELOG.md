@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Support `sparc64-unknown-netbsd` and `sparc64-unknown-openbsd` with `mold`
+  and `sparc-unknown-linux-gnu` (32-bit SPARC V8+) with GNU `ld`
+  (`elf32_sparc`) on `PATH`, using nightly Rust and `rust-src`, including
+  C/C++, `--runner qemu` (`qemu-sparc32plus`), and ELF audits.
+
 ## 0.10.0
 
 - Build and audit Rust `staticlib` archives for the x86-64 iOS simulator

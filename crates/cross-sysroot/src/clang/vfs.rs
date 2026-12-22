@@ -42,6 +42,20 @@ pub(super) fn glibc_vfs_overlay(
             "external-contents": gnu.join("stubs-64-v2.h")
         }));
     }
+    // Zig keeps only the 64-bit SPARC generated stub and soname lists; the
+    // 32-bit SPARC lists match them.
+    if arch == "sparc" {
+        let gnu = pack.join("include/sparc-linux-gnu/gnu");
+        for (name, target) in [
+            ("stubs-32.h", "stubs-64.h"),
+            ("lib-names-32.h", "lib-names-64.h"),
+        ] {
+            roots.push(serde_json::json!({
+                "type": "file", "name": gnu.join(name),
+                "external-contents": gnu.join(target)
+            }));
+        }
+    }
     for (minor, header) in [(28, "threads.h"), (32, "sys/single_threaded.h")] {
         if version < crate::GlibcVersion::new(2, minor, 0) {
             roots.push(serde_json::json!({

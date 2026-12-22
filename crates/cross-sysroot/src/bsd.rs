@@ -405,11 +405,22 @@ pub fn check_target(target: &Target) -> Result<()> {
     target_indices(&Abilists::parse(os, abilists(os))?, target, os).map(|_| ())
 }
 
+fn stub_linker(tc: &Toolchain, target: &Target) -> std::process::Command {
+    if target.requires_mold() {
+        std::process::Command::new("mold")
+    } else {
+        tc.lld("gnu")
+    }
+}
+
 /// Build a complete sysroot for a BSD `target` into `out`.
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let os = target.bsd().context("not a BSD target")?;
     let abi = Abilists::parse(os, abilists(os))?;
     let (ti, tv) = target_indices(&abi, target, os)?;
+    if target.requires_mold() && crate::toolchain::which("mold").is_none() {
+        bail!("{target} requires mold; install mold on PATH");
+    }
     let (os_major, _) = target.bsd_version().unwrap();
     let ptr64 = matches!(
         target.arch(),
@@ -473,7 +484,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         let name = l.name;
         jobs.push(Box::new(move || {
             let obj = tc.assemble(&target.triple, &asm, work, &format!("stub_{name}"))?;
-            let mut cmd = tc.lld("gnu");
+            let mut cmd = stub_linker(tc, target);
             cmd.args(["-shared", "-z", "noexecstack"]);
             if os == Bsd::FreeBsd {
                 let map = if name == "c" { "libc.map" } else { "all.map" };
@@ -553,8 +564,7 @@ fn build_unwinder(tc: &Toolchain, target: &Target, os: Bsd, work: &Path, out: &P
             let _ = writeln!(s, ".globl {n}\n.type {n}, %function\n{n}: .long 0");
         }
         let obj = tc.assemble(&target.triple, &s, work, "cxxabi")?;
-        return run(tc
-            .lld("gnu")
+        return run(stub_linker(tc, target)
             .args([
                 "-shared",
                 "-z",
@@ -826,8 +836,10 @@ _start:
         (Bsd::NetBsd, "armv6" | "armv7") => start::NETBSD_ARM,
         (Bsd::NetBsd, "mipsel") => start::NETBSD_MIPS,
         (Bsd::NetBsd, "powerpc") => start::NETBSD_PPC,
+        (Bsd::NetBsd, "sparc64") => start::NETBSD_SPARC64,
         (Bsd::OpenBsd, "powerpc") => start::OPENBSD_PPC,
         (Bsd::OpenBsd, "powerpc64") => start::OPENBSD_PPC64,
+        (Bsd::OpenBsd, "sparc64") => start::OPENBSD_SPARC64,
         // NetBSD lib/csu/arch/x86_64/crt0.S: ld.elf_so passes the cleanup
         // function in %rdx and ps_strings in %rbx.
         (Bsd::NetBsd, "x86_64") => {
@@ -1098,7 +1110,11 @@ mod tests {
 
     #[test]
     fn netbsd_exports_unversioned() {
-        let asm = libc_asm("x86_64-unknown-netbsd");
-        assert!(asm.contains(".globl malloc\n") && !asm.contains(".symver"));
+        for spec in ["x86_64-unknown-netbsd", "sparc64-unknown-netbsd"] {
+            let asm = libc_asm(spec);
+            assert!(asm.contains(".globl malloc\n") && !asm.contains(".symver"));
+        }
+        let openbsd = libc_asm("sparc64-unknown-openbsd");
+        assert!(openbsd.contains(".globl getexecpath\n") && !openbsd.contains(".symver"));
     }
 }

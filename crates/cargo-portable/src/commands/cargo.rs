@@ -229,18 +229,22 @@ pub(crate) fn build_sgx(rest: &[OsString], config: &CargoConfig) -> Result<ExitC
     Ok(cargo_portable::child_exit_code(status.code()))
 }
 
-// A warm glibc cache skips the stub linker, but the final link still needs
-// mold. Check before compiling dependencies unless the user supplies a path.
+// A warm sysroot cache skips the stub linker, but the final link still needs
+// mold or GNU ld. Check before compiling dependencies unless the user supplies a path.
 pub(super) fn preflight_linkers(
     tc: &Toolchain,
     targets: &[Target],
     config: &CargoConfig,
 ) -> Result<()> {
-    for target in targets
-        .iter()
-        .filter(|t| cross_sysroot::glibc::requires_mold(t))
-    {
-        let Err(missing) = crate::discovery::mold_path(target) else {
+    for target in targets {
+        let missing = if target.requires_mold() {
+            crate::discovery::mold_path(target).err()
+        } else if let Some(emulation) = target.bfd_emulation() {
+            crate::discovery::bfd_path(target, emulation).err()
+        } else {
+            None
+        };
+        let Some(missing) = missing else {
             continue;
         };
         let triple = &target.triple;

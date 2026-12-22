@@ -85,9 +85,11 @@ cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unkn
 
 ## Faster linking with mold or wild
 
-`powerpc64-unknown-linux-gnu` and `sparc64-unknown-linux-gnu` require [mold](https://github.com/rui314/mold) on the build host's `PATH` for both sysroot generation and final linking. `cargo-portable` selects it automatically. No Rust flags or cross-GCC installation are needed. Cross-language LTO is unavailable on these two targets.
+`powerpc64-unknown-linux-gnu`, `sparc64-unknown-linux-gnu`, `sparc64-unknown-netbsd`, and `sparc64-unknown-openbsd` require [mold](https://github.com/rui314/mold) on the build host's `PATH` for both sysroot generation and final linking. `cargo-portable` selects it automatically. No Rust flags or cross-GCC installation are needed. Cross-language LTO is unavailable on these targets.
 
 For SPARC64 builds with C or C++ dependencies, use **mold 2.41.0 or newer**. Older versions, including Ubuntu 24.04's mold 2.30.0, can reject `R_SPARC_UA64` relocations even in position-independent code. If the linker suggests recompiling with `-fPIC` for this relocation, upgrade mold and check the selected version with `cargo portable doctor --target sparc64-unknown-linux-gnu`.
+
+`sparc-unknown-linux-gnu` requires GNU `ld` with `elf32_sparc` emulation on `PATH` (for example `sparc-linux-gnu-ld`, `sparc64-linux-gnu-ld` from `binutils-sparc64-linux-gnu`, or multiarch `ld.bfd`) because neither `rust-lld` nor `mold` supports 32-bit SPARC. `cargo-portable` still generates the versioned glibc sysroot and compiles C/C++ with Clang without any external sysroot or cross-GCC. Pass `--ld-path=/path/to/ld` to override discovery.
 
 Other targets use `rust-lld` by default. For Linux targets, pass `-fuse-ld=mold` or `-fuse-ld=wild` to link with mold or [wild](https://github.com/davidlattimore/wild) while keeping the same sysroot and glibc pin:
 

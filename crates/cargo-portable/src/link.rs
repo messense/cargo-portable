@@ -240,6 +240,9 @@ pub enum Linker<'a> {
     Mold(&'a str),
     /// wild, run as this name on `PATH` or path, with its GNU ld emulation.
     Wild(&'a str, &'static str),
+    /// GNU ld (BFD), run as this name/path (or auto-discovered when `None`),
+    /// with its GNU ld emulation.
+    Bfd(Option<&'a str>, &'static str),
 }
 
 /// rustup's 32-bit PowerPC runtime uses BSS-PLT calls. The secure PLT stubs
@@ -274,12 +277,15 @@ pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Optio
 /// use. As with gcc and clang, the last `-fuse-ld=` wins, so a user's
 /// `-Clink-arg=-fuse-ld=mold` overrides the `-fuse-ld=lld` rustc passes.
 /// As with clang, the last `--ld-path=` takes precedence over any
-/// `-fuse-ld=`. mold and wild run only for Linux targets, and wild only on
-/// the architectures it links correctly (on powerpc64le it writes binaries
-/// that crash). PowerPC64 ELFv1 and SPARC64 GNU require mold.
+/// `-fuse-ld=`. mold and wild run only for Linux targets (plus BSD targets
+/// that require mold), and wild only on the architectures it links correctly
+/// (on powerpc64le it writes binaries that crash). PowerPC64 ELFv1 and SPARC64
+/// targets require mold; 32-bit SPARC Linux requires GNU ld.
 pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Option<String>) {
-    let default = if cross_sysroot::glibc::requires_mold(target) {
+    let default = if target.requires_mold() {
         Linker::Mold("mold")
+    } else if let Some(emulation) = target.bfd_emulation() {
+        Linker::Bfd(None, emulation)
     } else {
         Linker::RustLld
     };
@@ -298,11 +304,35 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
     if matches!(name, "lld" | "rust-lld" | "lld-link") {
         return (default, None);
     }
-    if matches!(default, Linker::Mold(_)) && name != "mold" {
+    if matches!(default, Linker::Mold(_)) {
+        if name == "mold" {
+            return (Linker::Mold(requested), None);
+        }
         return (
             default,
             Some(format!(
                 "{} requires mold; ignoring {flag}={requested}",
+                target.triple
+            )),
+        );
+    }
+    if let Linker::Bfd(_, emulation) = default {
+        if name == "bfd" && requested == basename {
+            return (Linker::Bfd(None, emulation), None);
+        }
+        if !matches!(name, "mold" | "wild" | "gold")
+            && (flag == "--ld-path"
+                || requested.contains(['/', '\\'])
+                || name == "bfd"
+                || name == "ld"
+                || name.ends_with("-ld"))
+        {
+            return (Linker::Bfd(Some(requested), emulation), None);
+        }
+        return (
+            default,
+            Some(format!(
+                "{} requires GNU ld ({emulation}); ignoring {flag}={requested}",
                 target.triple
             )),
         );
@@ -559,7 +589,12 @@ mod tests {
             pick(x86, &["--ld-path=/Bin/LD.Mold.exe"]),
             (r#"Mold("/Bin/LD.Mold.exe")"#.into(), false)
         );
-        for spec in ["powerpc64-unknown-linux-gnu", "sparc64-unknown-linux-gnu"] {
+        for spec in [
+            "powerpc64-unknown-linux-gnu",
+            "sparc64-unknown-linux-gnu",
+            "sparc64-unknown-netbsd",
+            "sparc64-unknown-openbsd",
+        ] {
             let mold = (r#"Mold("mold")"#.to_string(), false);
             assert_eq!(pick(spec, &[]), mold);
             assert_eq!(pick(spec, &["-fuse-ld=lld"]), mold);
@@ -569,6 +604,32 @@ mod tests {
                 (r#"Mold("/opt/mold")"#.into(), false)
             );
         }
+        let bfd = (r#"Bfd(None, "elf32_sparc")"#.to_string(), false);
+        assert_eq!(pick("sparc-unknown-linux-gnu", &[]), bfd);
+        assert_eq!(pick("sparc-unknown-linux-gnu", &["-fuse-ld=lld"]), bfd);
+        assert_eq!(pick("sparc-unknown-linux-gnu", &["-fuse-ld=bfd"]), bfd);
+        assert_eq!(
+            pick(
+                "sparc-unknown-linux-gnu",
+                &["-fuse-ld=sparc64-linux-gnu-ld"]
+            ),
+            (
+                r#"Bfd(Some("sparc64-linux-gnu-ld"), "elf32_sparc")"#.into(),
+                false
+            )
+        );
+        assert_eq!(
+            pick("sparc-unknown-linux-gnu", &["--ld-path=/opt/ld"]),
+            (r#"Bfd(Some("/opt/ld"), "elf32_sparc")"#.into(), false)
+        );
+        assert_eq!(
+            pick("sparc-unknown-linux-gnu", &["-fuse-ld=mold"]),
+            (bfd.0.clone(), true)
+        );
+        assert_eq!(
+            pick("sparc-unknown-linux-gnu", &["-fuse-ld=wild"]),
+            (bfd.0, true)
+        );
         assert_eq!(pick("powerpc64-unknown-linux-musl", &[]), lld);
         assert_eq!(pick("powerpc64le-unknown-linux-gnu", &[]), lld);
         // rustc passes -fuse-ld=lld first; the user's link-arg comes later.
@@ -989,6 +1050,32 @@ mod tests {
             assert!(out.contains(&lib.into()), "{lib}");
         }
         assert!(!out.contains(&"-lgcc_s".into()));
+
+        // OpenBSD SPARC64 uses mold, which does not accept -z nobtcfi.
+        let obsd_sparc64 = Target::parse("sparc64-unknown-openbsd").unwrap();
+        let out = lld_args(&env_for(&obsd_sparc64), &s(&["x.o", "-o", "out"])).unwrap();
+        assert!(out.contains(&"--dynamic-linker=/usr/libexec/ld.so".into()));
+        assert!(!out.windows(2).any(|w| w == ["-z", "nobtcfi"]));
+
+        // 32-bit SPARC Linux uses GNU ld (single-pass): compiler_builtins must
+        // precede -lm and -lc so references from compiler_builtins resolve.
+        let sparc = Target::parse("sparc-unknown-linux-gnu.2.17").unwrap();
+        let rust_lib = std::env::temp_dir().join(format!("cp-sparc-rlib-{}", std::process::id()));
+        std::fs::create_dir_all(&rust_lib).unwrap();
+        let builtins = rust_lib.join("libcompiler_builtins-1234.rlib");
+        std::fs::write(&builtins, "").unwrap();
+        let mut sparc_env = env_for(&sparc);
+        sparc_env.rust_libdir = &rust_lib;
+        let out = lld_args(&sparc_env, &s(&["x.o", "-o", "out"])).unwrap();
+        assert!(out.contains(&"--dynamic-linker=/lib/ld-linux.so.2".into()));
+        assert!(out.contains(&"/sr/crtbeginS.o".into()));
+        assert!(!out.contains(&"/sr/lld/crtbeginS.o".into()));
+        let builtins_str = path(builtins);
+        let builtins_pos = out.iter().position(|a| a == &builtins_str).unwrap();
+        let m_pos = out.iter().position(|a| a == "-lm").unwrap();
+        let c_pos = out.iter().position(|a| a == "-lc").unwrap();
+        assert!(builtins_pos < m_pos && m_pos < c_pos, "{out:?}");
+        std::fs::remove_dir_all(&rust_lib).unwrap();
 
         let wasi = Target::parse("wasm32-wasip1").unwrap();
         let out = lld_args(&env_for(&wasi), &s(&["x.o", "-o", "out.wasm"])).unwrap();

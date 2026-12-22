@@ -31,19 +31,20 @@ pub(crate) fn abilists(target: &Target) -> Result<&'static [u8]> {
     })
 }
 
-/// rust-lld rejects PowerPC64 ELFv1 objects and SPARC64 TLS relocations.
+/// Whether `rust-lld` cannot link `target` and `mold` is required.
 pub fn requires_mold(target: &Target) -> bool {
-    matches!(
-        target.triple.as_str(),
-        "powerpc64-unknown-linux-gnu" | "sparc64-unknown-linux-gnu"
-    )
+    target.requires_mold()
 }
 
-fn stub_linker(tc: &Toolchain, target: &Target) -> std::process::Command {
-    if requires_mold(target) {
-        std::process::Command::new("mold")
+fn stub_linker(tc: &Toolchain, target: &Target) -> Result<std::process::Command> {
+    if target.requires_mold() {
+        Ok(std::process::Command::new("mold"))
+    } else if let Some(emulation) = target.bfd_emulation() {
+        let mut cmd = std::process::Command::new(crate::toolchain::find_bfd(emulation)?);
+        cmd.args(["-m", emulation, "-nostdlib"]);
+        Ok(cmd)
     } else {
-        tc.lld("gnu")
+        Ok(tc.lld("gnu"))
     }
 }
 
@@ -299,8 +300,11 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         .position(|t| *t == arch.abilists)
         .with_context(|| format!("`{}` is not in abilists", arch.abilists))?;
     let tv = version_index(&abi, target)?;
-    if requires_mold(target) && crate::toolchain::which("mold").is_none() {
+    if target.requires_mold() && crate::toolchain::which("mold").is_none() {
         bail!("{target} requires mold; install mold on PATH");
+    }
+    if let Some(emulation) = target.bfd_emulation() {
+        crate::toolchain::find_bfd(emulation).with_context(|| format!("{target}"))?;
     }
 
     let work_dir = out.join("work");
@@ -341,7 +345,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }
         jobs.push(Box::new(move || {
             let obj = tc.assemble(&target.triple, &asm, work, &format!("stub_{name}"))?;
-            run(stub_linker(tc, target)
+            run(stub_linker(tc, target)?
                 .args(["-shared", "-z", "noexecstack", "--version-script"])
                 .arg(work.join("all.map"))
                 .args(["-soname", &soname, "-o"])
@@ -382,7 +386,10 @@ fn build_gcc_s(
     // on most Linux targets. ARM EHABI has no DWARF frame registry.
     let mut symbols = arch.gcc_s.to_vec();
     if arch.abilists.starts_with("mips")
-        || matches!(arch.abilists, "powerpc64-linux-gnu" | "sparc64-linux-gnu")
+        || matches!(
+            arch.abilists,
+            "powerpc64-linux-gnu" | "sparc-linux-gnu" | "sparc64-linux-gnu"
+        )
     {
         symbols.push(("__clear_cache", "GCC_3.0"));
     }
@@ -480,7 +487,7 @@ pub(crate) fn gcc_stub(
     let map: String = versions.iter().map(|v| format!("{v} {{ }};\n")).collect();
     fs::write(work.join("gcc_s.map"), map)?;
     let obj = tc.assemble(&target.triple, &s, work, "gcc_s")?;
-    run(stub_linker(tc, target)
+    run(stub_linker(tc, target)?
         .args(["-shared", "-z", "noexecstack", "--version-script"])
         .arg(work.join("gcc_s.map"))
         .args(["-soname", "libgcc_s.so.1", "-o"])
@@ -551,7 +558,7 @@ pub unsafe extern "C" fn __libc_csu_init(c: i32, v: *const *const u8, e: *const 
     fs::copy(obj, out.join("Scrt1.o"))?;
 
     crtbegin(tc, target, work, out, arch.ptr64)?;
-    if !requires_mold(target) {
+    if !target.requires_mold() && target.bfd_emulation().is_none() {
         lld_crt(tc, target, work, out, arch.ptr64)?;
     }
     Ok(())
@@ -869,6 +876,13 @@ mod tests {
         assert!(
             libc_asm("aarch64-linux-gnu", GlibcVersion::new(2, 17, 0))
                 .contains("memcpy@@GLIBC_2.17")
+        );
+        // 32-bit SPARC Linux is present in abilists from 2.17 through 2.44.
+        check_version(&Target::parse("sparc-unknown-linux-gnu.2.17").unwrap()).unwrap();
+        check_version(&Target::parse("sparc-unknown-linux-gnu.2.44").unwrap()).unwrap();
+        assert!(
+            libc_asm("sparc-linux-gnu", GlibcVersion::new(2, 17, 0))
+                .contains("__libc_start_main@@GLIBC_2.0")
         );
     }
 }
