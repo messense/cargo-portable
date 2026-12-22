@@ -292,7 +292,7 @@ impl Toolchain {
     /// Sysroot generation itself needs core before the user's Cargo can run.
     fn build_std(&self, triple: &str) -> Result<PathBuf> {
         let id = crate::cache::hash(output(Command::new(&self.rustc).arg("-vV"))?.as_bytes());
-        crate::cache::entry(&format!("rust-std/{triple}-{id}-v3"), |out| {
+        crate::cache::entry(&format!("rust-std/{triple}-{id}-v4"), |out| {
             crate::reporter::status(format_args!("building std for {triple}"));
             let work = out.join("work");
             fs::create_dir(&work)?;
@@ -301,15 +301,9 @@ impl Toolchain {
             // helpers out of it without std.
             fs::write(
                 work.join("Cargo.toml"),
-                "cargo-features=['profile-rustflags']\n[workspace]\n[package]\nname='portable_std'\nversion='0.0.0'\nedition='2021'\n[lib]\npath='lib.rs'\n[profile.dev]\ndebug=0\nrustflags=['-Cembed-bitcode=yes']\n[profile.dev.package.compiler_builtins]\ncodegen-units=10000\nrustflags=['-Cembed-bitcode=yes']\n",
+                "cargo-features=['profile-rustflags']\n[workspace]\n[package]\nname='portable_std'\nversion='0.0.0'\nedition='2021'\n[lib]\npath='lib.rs'\n[profile.release]\nrustflags=['-Cembed-bitcode=yes']\n[profile.release.package.compiler_builtins]\ncodegen-units=10000\nrustflags=['-Cembed-bitcode=yes']\n",
             )?;
             fs::write(work.join("lib.rs"), "")?;
-            // LLVM's MIPS32r6 backend traps emitting unoptimized core.
-            let opt = if triple.starts_with("mipsisa32r6") {
-                "1"
-            } else {
-                "0"
-            };
             let messages = output(
                 Command::new(
                     self.sysroot
@@ -318,11 +312,13 @@ impl Toolchain {
                 )
                 .current_dir(&work)
                 .env(crate::env_vars::RUSTC, &self.rustc)
-                .env("CARGO_PROFILE_DEV_OPT_LEVEL", opt)
+                // One cached std serves all application profiles, including debug.
+                .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "3")
                 .env(crate::env_vars::CARGO_ENCODED_RUSTFLAGS, "")
                 .env("CARGO_BUILD_BUILD_DIR", work.join("target"))
                 .args([
                     "build",
+                    "--release",
                     "--lib",
                     "-Zbuild-std=std,panic_abort,test",
                     "--message-format=json-render-diagnostics",

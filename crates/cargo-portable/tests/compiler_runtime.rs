@@ -225,6 +225,21 @@ int main(void) {
 }
 
 #[test]
+fn soft_float_builtins_link_without_libm() {
+    check_c(
+        "soft-float",
+        &["armv4t-unknown-linux-gnueabi"],
+        r#"
+int main(void) {
+    volatile double x = 3;
+    return (int)(x * x) != 9;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
 fn powerpc_double_double_arithmetic() {
     check_c(
         "long-double",

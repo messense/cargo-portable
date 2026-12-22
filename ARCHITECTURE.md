@@ -220,6 +220,11 @@ and `rust-lld`. Source-built musl and Vega also need Clang. ELFv1 PowerPC64 glib
 and SPARC64 targets (Linux glibc, NetBSD and OpenBSD) use mold, and 32-bit
 SPARC Linux glibc uses GNU `ld` (`elf32_sparc`).
 
+When rustup has no prebuilt std, `Toolchain::build_std` uses nightly Cargo's
+release profile at opt-level 3. Debug and release applications share this
+cached std. It retains bitcode for LTO and splits `compiler_builtins` into
+small objects so C-only links can pull in individual helpers.
+
 ### Linux glibc
 
 OpenEmbedded and Vega keep their vendor triples for rustc and build-std.
@@ -304,7 +309,7 @@ For example:
 ### Linux musl
 
 Targets without rustup std build musl 1.2.5 and its startup objects from
-source, link dynamically and use the system `libgcc_s.so.1`. Thumbv7 NEON
+source with `-Os`, link dynamically and use the system `libgcc_s.so.1`. Thumbv7 NEON
 uses ARMv7 hard float with `-mthumb -mfpu=neon` and ARM EHABI unwind symbols.
 PowerPC SPE adds `-mspe` to the PowerPC triple and uses `ld-musl-powerpc-sf.so.1`
 instead of the ordinary `ld-musl-powerpc.so.1`. On a source cache miss,

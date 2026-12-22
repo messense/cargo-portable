@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Optimize source-built Rust standard libraries for all application profiles.
+  This also fixes C-only soft-float links that failed with undefined `fmal`
+  and `rintl` on ARMv4T.
+
 ## 0.10.1
 
 - Support Linux glibc on ARMv4T, big-endian ARM (BE8), big-endian PowerPC64
