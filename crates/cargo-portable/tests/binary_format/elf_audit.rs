@@ -823,6 +823,7 @@ fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
             "--manifest-path",
         ])
         .arg(hello_manifest())
+        .env_remove("CARGO_TARGET_DIR")
         .output()
         .unwrap();
     assert!(configured.status.success(), "{configured:?}");
