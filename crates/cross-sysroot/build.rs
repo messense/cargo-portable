@@ -48,7 +48,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src");
     let mut h = DefaultHasher::new();
-    let mut embedded = [("builtins", String::new()), ("profile", String::new())];
+    let mut embedded = ["builtins", "profile", "sanitizer"].map(|dir| (dir, String::new()));
     hash_dir(Path::new("src"), &mut h, &mut embedded);
     let out = std::env::var_os("OUT_DIR").unwrap();
     for (rt, files) in embedded {

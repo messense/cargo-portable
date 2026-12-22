@@ -22,3 +22,7 @@ and `instr_prof_interface.h` from `compiler-rt/include/profile` in
 0a5579eb649d3634a9c30ac873300cc2944fa070, the LLVM 23.1 of Rust 1.100.1 that
 `scripts/build-clang.sh` also builds. When Rust moves to a new LLVM major,
 refresh them from its `src/llvm-project` commit and update `LLVM_MAJOR`.
+
+`sanitizer/` contains `msan_interface.h` and `common_interface_defs.h` from
+`compiler-rt/include/sanitizer` at the same Rust LLVM commit. Refresh both
+when updating the profile runtime.

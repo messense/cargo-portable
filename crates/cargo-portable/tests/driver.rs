@@ -149,7 +149,11 @@ fn msan_tracks_c_writes_to_rust_memory() {
     run(&mut Command::new(dir.join("app")));
 
     // Native configure probes must link without rustc providing the runtime.
-    fs::write(dir.join("probe.c"), "int main(void) { return 0; }").unwrap();
+    fs::write(
+        dir.join("probe.c"),
+        "#include <sanitizer/msan_interface.h>\nint main(void) { int x = 42; __msan_check_mem_is_initialized(&x, sizeof x); return 0; }",
+    )
+    .unwrap();
     run(Command::new(cc).args(["probe.c", "fill.o", "-o", "probe"]));
     run(&mut Command::new(dir.join("probe")));
 }

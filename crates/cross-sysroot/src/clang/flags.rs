@@ -61,7 +61,7 @@ pub(super) fn target_flags_for(
         }
         _ => None,
     };
-    Ok(build_target_flags(
+    let mut flags = build_target_flags(
         target,
         &TargetFlagOptions {
             libc: &libc,
@@ -77,7 +77,22 @@ pub(super) fn target_flags_for(
                 && clang.is_some_and(Clang::crashes_on_openbsd_stack_guard),
             codegen,
         },
-    ))
+    );
+    if target.triple == "x86_64-unknown-linux-gnumsan" {
+        // libc++ and user code need the public MSan interface even when
+        // Clang ships without compiler-rt. Prefer the driver's own headers.
+        let dir = cache::entry(&format!("glibc/msan-{}", crate::VERSION), |out| {
+            let include = out.join("sanitizer");
+            std::fs::create_dir(&include)?;
+            const HEADERS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sanitizer.rs"));
+            for &(name, bytes) in HEADERS {
+                std::fs::write(include.join(name), bytes)?;
+            }
+            Ok(())
+        })?;
+        flags.extend(["-idirafter".into(), dir.display().to_string()]);
+    }
+    Ok(flags)
 }
 
 fn glibc_arch(arch: &str) -> &str {
