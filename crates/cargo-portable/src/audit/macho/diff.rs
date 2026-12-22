@@ -32,7 +32,8 @@ pub fn macho(old: &DeploymentAudit, new: &DeploymentAudit) -> Result<Vec<Change>
             "min_macos",
             json!(a.min_macos.map(|v| v.to_string())),
             json!(b.min_macos.map(|v| v.to_string())),
-            a.min_macos.zip(b.min_macos).is_some_and(|(x, y)| y > x),
+            a.min_macos
+                .is_some_and(|x| b.min_macos.is_none_or(|y| y > x)),
         );
         changes.libraries("dylibs", &a.dylibs, &b.dylibs);
         changes.record("rpaths", json!(a.rpaths), json!(b.rpaths), false);

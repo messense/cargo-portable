@@ -100,7 +100,21 @@ pub struct Artifacts {
     pub images: BTreeSet<PathBuf>,
 }
 
+// Cargo puts each target's outputs under <triple>/<profile>/. Host dependencies
+// of build scripts can emit both shared and static libraries without a triple.
+fn artifact_dirs(path: &Path) -> impl Iterator<Item = &str> {
+    path.ancestors()
+        .skip(1)
+        .filter_map(|p| p.file_name()?.to_str())
+}
+
 impl Artifacts {
+    pub fn retain_target(&mut self, triple: &str) {
+        let matches = |p: &PathBuf| artifact_dirs(p).any(|dir| dir == triple);
+        self.images.retain(matches);
+        self.files.retain(matches);
+    }
+
     pub fn record(&mut self, line: &str) {
         let Ok(msg) = serde_json::from_str::<Value>(line) else {
             return;
@@ -190,13 +204,8 @@ impl Artifacts {
         let mut audited = false;
         let mut failed = 0;
         for path in self.images {
-            // Cargo puts each target's outputs under <triple>/<profile>/.
-            // Host dependencies of build scripts can also emit shared
-            // libraries, but their paths have no target component.
-            let target = path.ancestors().skip(1).find_map(|dir| {
-                let name = dir.file_name()?.to_str()?;
-                requested.iter().find(|t| t.triple == name)
-            });
+            let target =
+                artifact_dirs(&path).find_map(|name| requested.iter().find(|t| t.triple == name));
             let Some(target) = target else {
                 continue;
             };
@@ -254,6 +263,18 @@ mod tests {
         );
         assert_eq!(adjust(mac, &["--path", "."]), ["--path", "."]);
         assert_eq!(adjust("wasm32-wasip1", &["pkg"]), ["pkg"]);
+    }
+
+    #[test]
+    fn target_validation_ignores_host_dependency_libraries() {
+        let mut outputs = Artifacts::default();
+        outputs.record(r#"{"reason":"compiler-artifact","filenames":["out/debug/deps/libhost.so","out/debug/deps/libhost.a"]}"#);
+        outputs.record(r#"{"reason":"compiler-artifact","filenames":["out/aarch64-apple-ios/debug/libapp.a","out/aarch64-apple-ios/debug/libapp.dylib"]}"#);
+        outputs.retain_target("aarch64-apple-ios");
+        let archive = PathBuf::from("out/aarch64-apple-ios/debug/libapp.a");
+        let image = PathBuf::from("out/aarch64-apple-ios/debug/libapp.dylib");
+        assert_eq!(outputs.files, [archive, image.clone()]);
+        assert_eq!(outputs.images, [image].into());
     }
 
     #[test]

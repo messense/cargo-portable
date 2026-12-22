@@ -229,6 +229,35 @@ pub(crate) fn build_sgx(rest: &[OsString], config: &CargoConfig) -> Result<ExitC
     Ok(cargo_portable::child_exit_code(status.code()))
 }
 
+// A warm glibc cache skips the stub linker, but the final link still needs
+// mold. Check before compiling dependencies unless the user supplies a path.
+pub(super) fn preflight_linkers(
+    tc: &Toolchain,
+    targets: &[Target],
+    config: &CargoConfig,
+) -> Result<()> {
+    for target in targets
+        .iter()
+        .filter(|t| cross_sysroot::glibc::requires_mold(t))
+    {
+        let Err(missing) = crate::discovery::mold_path(target) else {
+            continue;
+        };
+        let triple = &target.triple;
+        let cfgs = config.matching_cfgs(&tc.rustc, triple, &["rustflags"])?;
+        let user = config.user_flags(triple, &cfgs, &target_prefix(triple), "rustflags");
+        if !user.effective.flags.iter().any(|flag| {
+            let flag = flag.strip_prefix("-C").unwrap_or(flag);
+            flag.starts_with("linker=")
+                || (flag.contains(std::path::is_separator)
+                    && (flag.contains("--ld-path=") || flag.contains("-fuse-ld=")))
+        }) {
+            return Err(missing);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     let CargoArgs {
         build,
@@ -262,6 +291,12 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     }
     let (tc, clang) =
         Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc()?)?)?;
+    if matches!(
+        cmd,
+        "build" | "b" | "test" | "t" | "run" | "r" | "bench" | "install"
+    ) {
+        preflight_linkers(&tc, &targets, config)?;
+    }
     if let Some(runner) = runner
         && !config.has_target_setting(&tc.rustc, &targets[0].triple, "runner")?
     {
@@ -323,7 +358,9 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
             );
         }
     }
-    linker_in_rustflags(&tc, &targets, config, cmd, &rest, &mut s.env)?;
+    let overrides = linker_in_rustflags(&tc, &targets, config, cmd, &rest, &mut s.env)?;
+    let end = rest.iter().position(|s| s == "--").unwrap_or(rest.len());
+    rest.splice(end..end, overrides);
 
     let isolated = build
         .isolated
@@ -444,7 +481,7 @@ pub(crate) fn target_prefix(triple: &str) -> String {
 
 // Global flags mask target flags. Keep their precedence and argument boundaries
 // by giving rustc one sysroot with a rustlib directory for each requested ABI.
-fn multi_target_sysroot(
+pub(super) fn multi_target_sysroot(
     tc: &Toolchain,
     targets: &[Target],
     env: &[(String, String)],
@@ -532,7 +569,8 @@ fn linker_in_rustflags(
     cmd: &str,
     rest: &[OsString],
     env: &mut Vec<(String, String)>,
-) -> Result<()> {
+) -> Result<Vec<OsString>> {
+    let mut overrides = Vec::new();
     let test = matches!(cmd, "test" | "t");
     let multi = targets.len() > 1;
     let docs = test || cmd == "doc";
@@ -574,7 +612,7 @@ fn linker_in_rustflags(
             env.push((format!("CARGO_ENCODED_{key}"), flags.encode()?));
         }
         if global_rust.is_some() && (root.is_none() || global_doc.is_some() || !docs) {
-            return Ok(());
+            return Ok(overrides);
         }
     }
     for t in targets {
@@ -585,12 +623,46 @@ fn linker_in_rustflags(
             .iter()
             .find(|(k, _)| *k == target_key)
             .map(|(_, v)| v.clone());
-        let Some((name, linker)) = env.iter_mut().find(|(k, _)| *k == key) else {
-            continue;
-        };
         let cfgs = config.matching_cfgs(&tc.rustc, &t.triple, &["rustflags", "rustdocflags"])?;
         let user = config.user_flags(&t.triple, &cfgs, &prefix, "rustflags");
         let runtime = profiler_flag(tc, t, sysroot.as_deref(), forwarded, &user.effective.flags)?;
+        // Cargo splits target environment variables on spaces without quoting.
+        // An array override keeps the sysroot scoped to this triple, even if
+        // the linker itself must stay in CARGO_TARGET_*_LINKER.
+        let sysroot = if multi && let Some(root) = sysroot.as_ref().filter(|s| s.contains(' ')) {
+            env.retain(|(k, _)| *k != target_key);
+            let mut add = |kind: &str| -> Result<()> {
+                overrides.push("--config".into());
+                overrides.push(
+                    format!(
+                        "target.\"{}\".{kind}={}",
+                        t.triple,
+                        serde_json::to_string(&[root])?
+                    )
+                    .into(),
+                );
+                Ok(())
+            };
+            if global_rust.is_none() && !has_sysroot(&user.effective) {
+                add("rustflags")?;
+            }
+            if docs
+                && global_doc.is_none()
+                && !has_sysroot(
+                    &config
+                        .user_flags(&t.triple, &cfgs, &prefix, "rustdocflags")
+                        .effective,
+                )
+            {
+                add("rustdocflags")?;
+            }
+            None
+        } else {
+            sysroot
+        };
+        let Some((name, linker)) = env.iter_mut().find(|(k, _)| *k == key) else {
+            continue;
+        };
         let Some(user) = user.for_linker(multi) else {
             continue;
         };
@@ -646,7 +718,7 @@ fn linker_in_rustflags(
             }
         }
     }
-    Ok(())
+    Ok(overrides)
 }
 
 #[cfg(test)]

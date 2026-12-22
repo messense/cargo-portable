@@ -45,6 +45,34 @@ fn discovery_help_and_invalid_arguments() {
 }
 
 #[test]
+fn doctor_checks_build_deployment_versions_and_reports_invalid_apple_env_as_json() {
+    let mac = "MACOSX_DEPLOYMENT_TARGET";
+    for (target, env, blocker) in [
+        ("x86_64-unknown-openbsd.7.9", None, false),
+        ("x86_64-unknown-openbsd.7.7", None, true),
+        ("aarch64-apple-darwin", Some((mac, "15.300")), true),
+        ("aarch64-apple-darwin", Some((mac, "15")), false),
+        (
+            "aarch64-apple-ios",
+            Some(("IPHONEOS_DEPLOYMENT_TARGET", "bad")),
+            true,
+        ),
+    ] {
+        let out = portable()
+            .args(["doctor", "--json", "--target", target])
+            .envs(env)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let failed = report["checks"].as_array().unwrap().iter().any(|row| {
+            row["level"] == "blocker" && (row["check"] == "baseline" || row["check"] == "target")
+        });
+        assert_eq!(failed, blocker, "{report}");
+        assert_eq!(report["ok"], out.status.success());
+    }
+}
+
+#[test]
 fn rust_only_targets_check_rust_without_exporting_native_tools() {
     for target in [
         "wasm32-unknown-unknown",
@@ -271,6 +299,7 @@ esac
             .env("RUSTC", &rustc)
             .env("CLANG", dir.join("missing-clang"))
             .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"))
+            .env_remove("CARGO_NET_OFFLINE")
             .env_remove("CARGO_PORTABLE_MSVC_SDK")
             .env_remove("SDKROOT")
             .env_remove("MACOSX_DEPLOYMENT_TARGET")
@@ -293,6 +322,24 @@ esac
         true,
     );
     assert!(good.contains("glibc 2.28") && good.contains("[optional]") && good.contains("CLANG"));
+    for target in ["powerpc64-unknown-linux-gnu", "sparc64-unknown-linux-gnu"] {
+        let out = portable()
+            .current_dir(&dir)
+            .args(["build", "--audit", "--target", target])
+            .env("PATH", &dir)
+            .env("RUSTC", &rustc)
+            .env("CARGO", dir.join("missing-cargo"))
+            .env_remove("CLANG")
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("requires mold"),
+            "{out:?}"
+        );
+    }
     let mut paths = portable();
     paths
         .current_dir(&dir)
@@ -476,6 +523,27 @@ esac
         "[pkg.rust-std.target.i586-unknown-linux-musl]\navailable = true\n",
     )
     .unwrap();
+    fs::create_dir_all(dir.join(".cargo")).unwrap();
+    let config = dir.join(".cargo/config.toml");
+    fs::write(&config, "[net]\noffline = true\n").unwrap();
+    assert!(
+        run(&["doctor", "--target=i586-unknown-linux-musl"], false).contains("missing offline")
+    );
+    fs::remove_file(config).unwrap();
+    fs::create_dir_all(rustlib.join("wasm32-unknown-unknown/lib")).unwrap();
+    assert_eq!(
+        run(
+            &[
+                "prepare",
+                "--offline",
+                "--target=wasm32-unknown-unknown",
+                "--offline"
+            ],
+            true
+        )
+        .trim(),
+        "prepared wasm32-unknown-unknown"
+    );
     let mips = &["doctor", "--target=mips-unknown-linux-gnu"];
     assert!(run(mips, false).contains("build-std requires nightly"));
     let nightly = fs::read_to_string(&rustc)

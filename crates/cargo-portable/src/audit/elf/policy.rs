@@ -6,12 +6,13 @@ use cross_sysroot::Bsd;
 impl Audit {
     /// Deployment risks that depend on runtime or application configuration.
     pub fn warnings(&self, target: &Target) -> Vec<String> {
+        if self.check_arch(target).is_err() {
+            return Vec::new();
+        }
         match target.libc {
             Libc::Android(pin) => {
                 let mut warnings = self.android.warnings(pin);
-                if self.check_arch(target).is_ok()
-                    && self.matches_interpreter(cross_sysroot::android::linker(target))
-                {
+                if self.matches_interpreter(cross_sysroot::android::linker(target)) {
                     self.android_loader_warnings(&mut warnings);
                 }
                 warnings
@@ -68,6 +69,9 @@ impl Audit {
         }
         match target.libc {
             Libc::Android(pin) => {
+                if !self.glibc.is_empty() || self.needed.iter().any(|lib| lib == "libc.so.6") {
+                    bail!("ELF depends on glibc, incompatible with Android `{target}`");
+                }
                 self.android.check(pin)?;
                 self.check_android_loader(pin)?;
                 Ok(Vec::new())

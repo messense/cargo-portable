@@ -89,14 +89,17 @@ fn takes_value(a: &str) -> bool {
 
 /// `args` without any `--target`: ours names the target, and cc-rs's can
 /// differ (it passes `arm-unknown-linux-gnueabihf` for armv7).
-pub(super) fn without_target(args: &[String]) -> Vec<String> {
+pub(super) fn clang_args(args: &[String], linking: bool) -> Vec<&str> {
     let mut out = Vec::new();
-    let mut it = args.iter();
+    let mut it = args.iter().map(String::as_str);
     while let Some(a) = it.next() {
         if a == "-target" || a == "--target" {
             it.next();
-        } else if !a.starts_with("--target=") {
-            out.push(a.clone());
+        } else if !a.starts_with("--target=") && (linking || !crate::link::selects_linker(a)) {
+            out.push(a);
+            if takes_value(a) {
+                out.extend(it.next());
+            }
         }
     }
     out
@@ -108,8 +111,7 @@ fn is_link_only(a: &str) -> bool {
         || a.starts_with("-L")
         || a.starts_with("-o")
         || a.starts_with("-Wl,")
-        || a.starts_with("-fuse-ld=")
-        || a.starts_with("--ld-path=")
+        || crate::link::selects_linker(a)
         || a.starts_with("--plugin-opt=")
         || a.starts_with("-plugin-opt=")
         || a.starts_with("--thinlto-")
@@ -248,8 +250,7 @@ pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
                 out.push(a);
                 out.extend(it.next());
             }
-            "-x" | "-I" | "-D" | "-U" | "-include" | "-imacros" | "-isystem" | "-iquote"
-            | "-idirafter" | "-iframework" | "-MF" | "-MT" | "-MQ" | "-Xclang" => {
+            _ if takes_compile_value(&a) && !matches!(a.as_str(), "-F" | "-arch") => {
                 it.next();
             }
             "-MD" | "-MMD" | "-MP" => {}
@@ -258,6 +259,7 @@ pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
                 || a.starts_with("-MQ")
                 || a.starts_with("-MT")
                 || a.starts_with("-idirafter")
+                || a.starts_with("-isysroot")
                 || a.starts_with("-isystem") => {}
             _ => out.push(a),
         }

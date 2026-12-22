@@ -94,19 +94,13 @@ impl Tool {
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "cc" => Some(Self::Cc),
-            "c++" => Some(Self::Cxx),
-            "clang-cl" => Some(Self::ClangCl),
-            "ar" => Some(Self::Ar),
-            "ranlib" => Some(Self::Ranlib),
-            "nm" => Some(Self::Nm),
-            "wasm-ld" => Some(Self::WasmLd),
-            "lld-link" => Some(Self::LldLink),
-            "pkg-config" => Some(Self::PkgConfig),
-            n if n == "dlltool" || n.ends_with("-dlltool") => Some(Self::Dlltool),
-            _ => None,
+        let name = strip_exe(name);
+        if name.rsplit('-').next()?.eq_ignore_ascii_case("dlltool") {
+            return Some(Self::Dlltool);
         }
+        Self::ALL
+            .into_iter()
+            .find(|tool| name.eq_ignore_ascii_case(tool.as_str()))
     }
 
     pub fn exe_name(self) -> String {
@@ -232,6 +226,13 @@ pub fn run_wrapper_cli() -> Result<Option<ExitCode>> {
     dispatch_argv0(true)
 }
 
+fn strip_exe(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if ext.eq_ignore_ascii_case("exe") => stem,
+        _ => name,
+    }
+}
+
 fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
     let mut args = std::env::args_os();
     let Some(argv0) = args.next() else {
@@ -309,7 +310,9 @@ fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
         return run_child(&mut cmd, replace_process).map(Some);
     }
     if let Some((_, suffix)) = name.rsplit_once('-')
-        && let Some(&(_, tool)) = wrapper::PREFIXED_TOOLS.iter().find(|(n, _)| *n == suffix)
+        && let Some(&(_, tool)) = wrapper::PREFIXED_TOOLS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(suffix))
     {
         return dispatch(tool, &cross_dir()?, args.collect(), replace_process).map(Some);
     }
@@ -352,6 +355,9 @@ mod tests {
     fn tool_name_round_trip() {
         for tool in Tool::ALL {
             assert_eq!(Tool::from_name(tool.as_str()), Some(tool));
+            let upper = tool.as_str().to_ascii_uppercase();
+            assert_eq!(Tool::from_name(&upper), Some(tool));
+            assert_eq!(Tool::from_name(&format!("{upper}.EXE")), Some(tool));
             let exe = tool.exe_name();
             if cfg!(windows) {
                 assert_eq!(exe, format!("{}.exe", tool.as_str()));

@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use cargo_portable::{Target, UNIVERSAL2, apple, expand_targets};
+use cargo_portable::{Target, UNIVERSAL2, apple};
 
 use super::usage::*;
 use super::{
@@ -12,6 +12,21 @@ use super::{
     strip_os_prefix,
 };
 use crate::{discovery, runner};
+
+// A wrapper environment can represent only one deployment pin per triple.
+// `prepare` expands each spec separately because it only warms the cache.
+fn expand_targets(specs: &[String]) -> Result<(Vec<Target>, bool)> {
+    let (targets, universal) = cargo_portable::expand_targets(specs)?;
+    if targets.len() < specs.len() || universal {
+        for spec in specs {
+            let t = Target::parse(spec)?;
+            if let Some(other) = targets.iter().find(|o| o.triple == t.triple && **o != t) {
+                bail!("conflicting deployment targets `{other}` and `{t}`; run separately");
+            }
+        }
+    }
+    Ok((targets, universal))
+}
 
 pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
     // `cargo portable ...` passes "portable" as the first argument.
@@ -101,6 +116,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         "fetch-msvc-sdk" => Ok(CliAction::Help(FETCH_MSVC_SDK_USAGE)),
         "cc" | "c++" => Ok(CliAction::Help(CC_USAGE)),
         c if !c.starts_with('-') => Ok(CliAction::CargoPassthrough {
+            help: true,
             subcommand: c.to_string(),
             args: vec![OsString::from("--help")],
         }),
@@ -196,7 +212,17 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
         // Cargo can only build a triple once, but a cache can hold
         // multiple libc versions of the same triple.
         let mut targets = Vec::new();
+        let mut rust_only = Vec::new();
         for spec in specs {
+            if let Some(triple) = discovery::rust_only(&spec)? {
+                if cxx || compiler_rt {
+                    bail!("`{spec}` supports Rust only; omit --cxx and --compiler-rt");
+                }
+                if !rust_only.iter().any(|t| t == triple) {
+                    rust_only.push(triple.to_owned());
+                }
+                continue;
+            }
             for target in expand_targets(&[spec])?.0 {
                 if !targets.contains(&target) {
                     targets.push(target);
@@ -205,6 +231,7 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
         }
         return Ok(CliAction::Prepare {
             targets,
+            rust_only,
             compiler_rt,
             cxx,
         });
@@ -237,6 +264,10 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
     let mut files = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
+        if a == "--" {
+            files.extend(it.map(PathBuf::from));
+            break;
+        }
         let spec = if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(AUDIT_USAGE));
         } else if a == "--diff" {
@@ -275,6 +306,10 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
         };
         target = Some(if apple::Platform::find(&spec).is_some() {
             AuditTarget::Apple(apple::Target::parse(&spec)?)
+        } else if spec == super::FORTANIX_SGX {
+            bail!(
+                "audit --target cannot validate Fortanix SGX enclaves; omit --target to inspect the ELF before conversion to SGXS"
+            );
         } else {
             let t = Target::parse(&spec)?;
             check_audit_target(&t)?;
@@ -596,6 +631,7 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
             normalize_metadata_filters(&mut args);
         }
         return Ok(CliAction::CargoPassthrough {
+            help,
             subcommand: subcommand.to_string(),
             args,
         });
@@ -716,12 +752,6 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
             check_audit_target(target)?;
         }
     }
-    for spec in &specs {
-        let t = Target::parse(spec)?;
-        if let Some(other) = targets.iter().find(|o| o.triple == t.triple && **o != t) {
-            bail!("conflicting deployment targets `{other}` and `{t}`; run separately");
-        }
-    }
     let runner = match runner {
         Some(name) => Some(runner::Runner::new(&name, &targets, runtime)?),
         None if runtime.is_some() => bail!("--runtime requires --runner qemu"),
@@ -769,6 +799,34 @@ mod tests {
     }
 
     #[test]
+    fn audit_separator_makes_all_remaining_arguments_paths() {
+        assert!(
+            matches!(parse_audit(os(&["--", "-app", "--json"])).unwrap(),
+            CliAction::Audit { files, json: false, .. } if files == [PathBuf::from("-app"), PathBuf::from("--json")])
+        );
+        assert_eq!(
+            parse_audit(os(&["--diff", "--", "-old", "--help"])).unwrap(),
+            CliAction::AuditDiff {
+                previous: "-old".into(),
+                current: "--help".into(),
+                json: false
+            }
+        );
+    }
+
+    #[test]
+    fn prepare_rust_only_targets_use_the_underlying_triple() {
+        let wasm = "--target=wasm32-unknown-unknown";
+        assert!(
+            matches!(parse_cli(os(&["prepare", wasm, wasm, "--target=aarch64-apple-ios.15.0", "--target=x86_64-unknown-linux-gnu"])).unwrap(),
+            CliAction::Prepare { rust_only, targets, .. } if rust_only == ["wasm32-unknown-unknown", "aarch64-apple-ios"] && targets.len() == 1)
+        );
+        for option in ["--cxx", "--compiler-rt"] {
+            assert!(parse_cli(os(&["prepare", wasm, option])).is_err());
+        }
+    }
+
+    #[test]
     fn recursive_audit_requires_an_explicit_target_and_root() {
         let target = "--target=aarch64-unknown-linux-gnu.2.17";
         assert!(parse_audit(os(&["--recursive", target, "app"])).is_err());
@@ -784,6 +842,12 @@ mod tests {
             ]))
             .is_err()
         );
+    }
+
+    #[test]
+    fn sgx_audit_distinguishes_inspection_from_target_validation() {
+        let err = parse_audit(os(&["--target", super::super::FORTANIX_SGX, "app"])).unwrap_err();
+        assert!(err.to_string().contains("omit --target"));
     }
 
     #[test]
@@ -849,6 +913,7 @@ mod tests {
         assert_eq!(
             parse_cli(os(&["portable", "update", "-p", "serde"])).unwrap(),
             CliAction::CargoPassthrough {
+                help: false,
                 subcommand: "update".into(),
                 args: os(&["-p", "serde"]),
             }
@@ -879,6 +944,7 @@ mod tests {
         assert_eq!(
             parse_cli(os(&["portable", "nextest", "run"])).unwrap(),
             CliAction::CargoPassthrough {
+                help: false,
                 subcommand: "nextest".into(),
                 args: os(&["run"])
             }
@@ -886,6 +952,7 @@ mod tests {
         assert_eq!(
             parse_cli(os(&["portable", "help", "nextest"])).unwrap(),
             CliAction::CargoPassthrough {
+                help: true,
                 subcommand: "nextest".into(),
                 args: os(&["--help"]),
             }
@@ -1062,7 +1129,7 @@ mod tests {
                 "--target=x86_64-unknown-freebsd.15",
             ),
         ] {
-            for cmd in ["build", "check", "test"] {
+            for cmd in ["build", "check", "test", "cc", "c++", "env"] {
                 let err = parse_cli(os(&[cmd, new, old])).unwrap_err();
                 assert!(err.to_string().contains("conflicting deployment targets"));
                 assert!(parse_cli(os(&[cmd, old, old])).is_ok());
@@ -1086,6 +1153,7 @@ mod tests {
         assert_eq!(
             parse_cli(args).unwrap(),
             CliAction::Prepare {
+                rust_only: vec![],
                 targets: vec![
                     Target::parse("aarch64-apple-darwin").unwrap(),
                     Target::parse("x86_64-apple-darwin").unwrap()
@@ -1247,6 +1315,7 @@ mod tests {
         assert_eq!(
             parse_cli(os(&["build", "--help"])).unwrap(),
             CliAction::CargoPassthrough {
+                help: true,
                 subcommand: "build".into(),
                 args: os(&["--help"]),
             }
@@ -1254,6 +1323,7 @@ mod tests {
         assert_eq!(
             parse_cli(os(&["build", "--release", "-h"])).unwrap(),
             CliAction::CargoPassthrough {
+                help: true,
                 subcommand: "build".into(),
                 args: os(&["--release", "-h"]),
             }
@@ -1263,6 +1333,12 @@ mod tests {
     #[test]
     fn targetless_cargo_preserves_arguments_except_metadata_versions() {
         for (cmd, args, expected) in [
+            (
+                "build",
+                vec!["--message-format=json"],
+                vec!["--message-format=json"],
+            ),
+            ("b", vec!["--", "--help"], vec!["--", "--help"]),
             (
                 "run",
                 vec!["--", "--target=custom"],
@@ -1293,6 +1369,7 @@ mod tests {
             assert_eq!(
                 parse_cargo(cmd, os(&args)).unwrap(),
                 CliAction::CargoPassthrough {
+                    help: false,
                     subcommand: cmd.into(),
                     args: os(&expected)
                 }

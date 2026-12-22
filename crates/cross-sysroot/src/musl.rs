@@ -8,11 +8,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use object::{Object as _, ObjectSymbol as _, SymbolFlags, SymbolKind};
+
+mod source;
 
 use crate::target::Target;
 use crate::toolchain::{Toolchain, run};
@@ -113,19 +114,28 @@ fn build_nonshared(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> 
     ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
 }
 
+const SHA256: &str = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4";
+
+fn read_source(path: &Path) -> Result<Vec<u8>> {
+    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let digest = crate::data::hex_sha256(&bytes);
+    if digest != SHA256 {
+        bail!(
+            "unexpected SHA-256 {digest} for {}, expected {SHA256} for musl-1.2.5.tar.gz",
+            path.display()
+        );
+    }
+    Ok(bytes)
+}
+
 fn source_tarball() -> Result<Vec<u8>> {
-    const SHA256: &str = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4";
     if let Some(path) = std::env::var_os(crate::env_vars::CARGO_PORTABLE_MUSL_SOURCE) {
-        let path = Path::new(&path);
-        let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
-        let digest = crate::data::hex_sha256(&bytes);
-        if digest != SHA256 {
-            bail!(
-                "unexpected SHA-256 {digest} for {}, expected {SHA256} for musl-1.2.5.tar.gz",
-                path.display()
-            );
-        }
-        return Ok(bytes);
+        return read_source(Path::new(&path));
+    }
+    if crate::download::offline() {
+        bail!(
+            "missing musl-1.2.5.tar.gz offline; set CARGO_PORTABLE_MUSL_SOURCE to a local copy or run `cargo portable prepare` online first"
+        );
     }
     let (_, bytes) = crate::download::fetch_any_verified(
         &[
@@ -138,43 +148,39 @@ fn source_tarball() -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn cached_source() -> Result<PathBuf> {
+    let dir = crate::cache::checked_entry(
+        &crate::cache::root()?,
+        "sources/musl-1.2.5",
+        |dir| read_source(&dir.join("musl.tar.gz")).map(drop),
+        |dir| Ok(fs::write(dir.join("musl.tar.gz"), source_tarball()?)?),
+    )?;
+    Ok(dir.join("musl.tar.gz"))
+}
+
+fn runtime_key(target: &Target) -> String {
+    format!("musl-runtime/1.2.5-{}-{}", target.triple, crate::VERSION)
+}
+
+// Check local inputs before building std, but never require the tarball
+// when either of the two derived caches already supplies the native objects.
+pub(crate) fn preflight_source(target: &Target, sysroot_key: &str) -> Result<()> {
+    let root = crate::cache::root()?;
+    if !root.join(sysroot_key).is_dir() && !root.join(runtime_key(target)).is_dir() {
+        cached_source()?;
+    }
+    Ok(())
+}
+
 // build-std supplies Rust libraries but none of rustup's self-contained
 // native objects. Build musl's archive and startup files with the same ABI
 // as native dependencies, then generate the usual libc stub from the archive.
 fn source_runtime(target: &Target, out: &Path) -> Result<()> {
-    let runtime = crate::cache::entry(&format!("musl-runtime/1.2.5-{}", target.triple), |dir| {
-        let source = crate::cache::entry("sources/musl-1.2.5", |dir| {
-            fs::write(dir.join("musl.tar.gz"), source_tarball()?)?;
-            Ok(())
-        })?;
-        let archive = fs::File::open(source.join("musl.tar.gz"))?;
+    let runtime = crate::cache::entry(&runtime_key(target), |dir| {
+        let archive = fs::File::open(cached_source()?)?;
         tar::Archive::new(flate2::read::GzDecoder::new(archive)).unpack(dir)?;
         let src = dir.join("musl-1.2.5");
-        let clang = crate::clang::find(target)?;
-        let cc = format!(
-            "{} --target={} {}",
-            clang.exe.display(),
-            target.clang_triple(),
-            crate::clang::linux_abi_flags(target).join(" ")
-        );
-        run(Command::new("sh")
-            .current_dir(&src)
-            .args(["./configure", "--disable-shared"])
-            .arg(format!("--target={}", target.clang_triple()))
-            .env("CC", cc)
-            .env("AR", "ar")
-            .env("RANLIB", "ranlib"))?;
-        run(Command::new("make").current_dir(&src).args([
-            "-s",
-            "-j4",
-            "lib/libc.a",
-            "lib/crt1.o",
-            "lib/Scrt1.o",
-            "lib/rcrt1.o",
-            "lib/crti.o",
-            "lib/crtn.o",
-        ]))?;
-        fs::rename(src.join("lib"), dir.join("lib"))?;
+        source::build(target, &src, &dir.join("lib"))?;
         fs::remove_dir_all(src)?;
         Ok(())
     })?;

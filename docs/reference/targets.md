@@ -9,7 +9,7 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | Targets | Default baseline | Notes |
 | --- | --- | --- |
 | `x86_64-unknown-linux-gnu[.<glibc>]`, `aarch64-unknown-linux-gnu[.<glibc>]`, `{armv7,arm,thumbv7neon}-unknown-linux-gnueabihf[.<glibc>]`, `{armv7,arm,armv5te}-unknown-linux-gnueabi[.<glibc>]`, `{i686,i586}-unknown-linux-gnu[.<glibc>]`, `powerpc64le-unknown-linux-gnu[.<glibc>]`, `s390x-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.44. Links glibc dynamically. |
-| `x86_64-unknown-linux-gnu{asan,msan,tsan}[.<glibc>]` | glibc 2.34 | Rust instruments the build and links its [sanitizer runtime](#sanitizer-targets). Native dependencies use ordinary x86-64 GNU flags. |
+| `x86_64-unknown-linux-gnu{asan,msan,tsan}[.<glibc>]` | glibc 2.34 | Rust instruments the build and links its [sanitizer runtime](#sanitizer-targets). MemorySanitizer also instruments C and C++ compiled through the wrappers. |
 | `powerpc-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.43. C code uses the secure PLT, as Rust does. |
 | `powerpc64-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Big-endian ELFv1. Supports glibc 2.17 to 2.43. Requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
 | `sparc64-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | SPARC V9. Supports glibc 2.17 to 2.44. Requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
@@ -76,9 +76,11 @@ cargo +nightly portable build --target mips64-openwrt-linux-musl
 
 `doctor` checks prerequisites without building. On first use, cargo-portable runs Cargo's `-Zbuild-std` in a private workspace and caches the Rust libraries by compiler and target. It leaves rustup's installation unchanged. The initial build needs access to Cargo dependencies and a host linker for their build scripts.
 
-For these musl targets, install Clang, a POSIX shell, GNU Make, `ar` and `ranlib` even for pure Rust projects. cargo-portable downloads and verifies musl 1.2.5, builds its startup files and generates link stubs. Deploy with the matching musl loader and `libgcc_s.so.1`. These targets lack rustup's static unwinder, so use dynamic linking. For MIPS Release 6 under QEMU, set `QEMU_CPU=mips32r6-generic` or `QEMU_CPU=I6400` for 32 or 64 bits respectively.
+For these musl targets, install Clang or Zig even for pure Rust projects. cargo-portable downloads and verifies musl 1.2.5, builds its startup files and generates link stubs. Deploy with the matching musl loader and `libgcc_s.so.1`. These targets lack rustup's static unwinder, so use dynamic linking. For MIPS Release 6 under QEMU, set `QEMU_CPU=mips32r6-generic` or `QEMU_CPU=I6400` for 32 or 64 bits respectively.
 
 ## Sanitizer targets
+
+For `gnumsan`, the C and C++ wrappers pass `-fsanitize=memory` so MemorySanitizer can track writes from native code into Rust buffers. Rebuild any external native dependencies with MemorySanitizer too. Uninstrumented libraries can trigger false reports of uninitialized memory. A successful `audit` checks deployment requirements and cannot verify instrumentation coverage.
 
 Rust's prebuilt sanitizer runtimes call `sysconf(_SC_SIGSTKSZ)` to size the alternate signal stack. On glibc older than 2.34 this can abort the program before `main`. The `min glibc` value from `audit` measures symbol versions and cannot detect this dependency. Use the sanitizer triple with `audit --target` to get a warning for an older pin.
 

@@ -67,6 +67,7 @@ pub(crate) enum CliAction {
     Version,
     Prepare {
         targets: Vec<Target>,
+        rust_only: Vec<String>,
         compiler_rt: bool,
         cxx: bool,
     },
@@ -129,6 +130,7 @@ pub(crate) enum CliAction {
         cxx: bool,
     },
     CargoPassthrough {
+        help: bool,
         subcommand: String,
         args: Vec<OsString>,
     },

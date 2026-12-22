@@ -2,8 +2,10 @@
 //! android-changes-for-ndk-developers.md for the two RELR tag families.
 use anyhow::{Result, ensure};
 use goblin::elf::{Elf, dynamic::*, header::ET_EXEC, program_header::PT_LOAD};
+use serde_json::json;
 
 use super::Audit;
+use crate::audit::diff::Changes;
 
 // Tags not yet named by goblin.
 const DT_ANDROID_REL: u64 = 0x6000_000f;
@@ -53,29 +55,77 @@ impl LoaderFacts {
         }
         facts
     }
+
+    fn features(&self) -> [(bool, u32, &'static str); 4] {
+        [
+            (
+                self.gnu_hash && !self.sysv_hash,
+                23,
+                "GNU hash without DT_HASH",
+            ),
+            (self.packed, 23, "Android packed relocations"),
+            (self.android_relr, 28, "DT_ANDROID_RELR"),
+            (self.relr, 30, "DT_RELR"),
+        ]
+    }
+
+    fn minimum(&self) -> Option<u32> {
+        self.features()
+            .into_iter()
+            .filter_map(|(present, since, _)| present.then_some(since))
+            .max()
+    }
 }
 
 impl Audit {
+    fn android_non_pie(&self) -> bool {
+        self.loader.executable && (self.interpreter.is_some() || !self.needed.is_empty())
+    }
+
+    pub(in crate::audit) fn diff_android(&self, new: &Self, changes: &mut Changes) {
+        if !self.is_android() && !new.is_android() {
+            return;
+        }
+        // Both versioned imports and loader features impose a hard API floor.
+        // The declared API is advisory and compared independently.
+        let before = self.loader.minimum();
+        let after = new.loader.minimum();
+        let floor = before.max(self.android.minimum());
+        self.android.diff(&new.android, floor, changes);
+        for (field, before, after) in [
+            (
+                "android_non_pie",
+                self.android_non_pie(),
+                new.android_non_pie(),
+            ),
+            ("android_textrel", self.loader.textrel, new.loader.textrel),
+            (
+                "android_unaligned_16k",
+                self.loader.unaligned,
+                new.loader.unaligned,
+            ),
+        ] {
+            changes.record(field, json!(before), json!(after), after);
+        }
+        changes.record(
+            "android_loader_api",
+            json!(before),
+            json!(after),
+            after > floor,
+        );
+    }
+
     pub(super) fn check_android_loader(&self, api: u32) -> Result<()> {
         let facts = &self.loader;
         ensure!(
-            !facts.executable || (self.interpreter.is_none() && self.needed.is_empty()),
+            !self.android_non_pie(),
             "Android requires PIE for dynamically linked executables"
         );
         ensure!(
             !self.is_64 || !facts.textrel,
             "64-bit Android does not support text relocations"
         );
-        for (present, since, feature) in [
-            (
-                facts.gnu_hash && !facts.sysv_hash,
-                23,
-                "GNU hash without DT_HASH",
-            ),
-            (facts.packed, 23, "Android packed relocations"),
-            (facts.android_relr, 28, "DT_ANDROID_RELR"),
-            (facts.relr, 30, "DT_RELR"),
-        ] {
+        for (present, since, feature) in facts.features() {
             ensure!(
                 !present || api >= since,
                 "{feature} requires Android API {since}, above minSdk {api}"

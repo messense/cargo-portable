@@ -243,9 +243,10 @@ impl Config {
 
 fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
     if fs::read(path).ok().as_deref() != Some(data) {
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        fs::write(&tmp, data)?;
-        fs::rename(&tmp, path)?;
+        use std::io::Write;
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        tmp.write_all(data)?;
+        tmp.persist(path)?;
     }
     Ok(())
 }
@@ -327,8 +328,10 @@ pub(crate) fn link_exe(exe: &Path, link: &Path) -> Result<()> {
     if fs::read_link(link).ok().as_deref() == Some(exe) {
         return Ok(());
     }
-    let tmp = link.with_extension(format!("tmp{}", std::process::id()));
-    let _ = fs::remove_file(&tmp);
+    // Concurrent setups in one process need distinct, initially absent
+    // paths for symlinks and hard links on the destination filesystem.
+    let staging = tempfile::tempdir_in(link.parent().unwrap())?;
+    let tmp = staging.path().join("wrapper");
     #[cfg(unix)]
     match std::os::unix::fs::symlink(exe, &tmp) {
         Ok(()) => return Ok(fs::rename(&tmp, link)?),
@@ -363,4 +366,31 @@ pub(crate) fn link_exe(exe: &Path, link: &Path) -> Result<()> {
     }
     fs::rename(&tmp, link)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_wrapper_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("driver");
+        let link = dir.path().join(Tool::Cc.exe_name());
+        let config = dir.path().join("config");
+        fs::write(&exe, b"driver").unwrap();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    link_exe(&exe, &link).unwrap();
+                    write_if_changed(&config, b"config").unwrap();
+                });
+            }
+        });
+        assert_eq!(fs::read(link).unwrap(), b"driver");
+        assert_eq!(fs::read(config).unwrap(), b"config");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
 }

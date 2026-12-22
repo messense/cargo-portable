@@ -72,6 +72,31 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
                 out.push(format!("-L{}", sr.display()));
             }
             if libs {
+                // rustc supplies the MSan runtime with -nodefaultlibs. Only
+                // standalone native executables need us to link it here.
+                if env.target.triple == "x86_64-unknown-linux-gnumsan"
+                    && !relocatable
+                    && !user.iter().any(|a| {
+                        matches!(a.as_str(), "-shared" | "--shared") || a.ends_with(".msan.a")
+                    })
+                {
+                    let archive = std::fs::read_dir(env.rust_libdir)?
+                        .flatten()
+                        .find(|entry| {
+                            entry.file_name().to_str().is_some_and(|n| {
+                                n.starts_with("librustc") && n.ends_with("_rt.msan.a")
+                            })
+                        })
+                        .with_context(|| {
+                            format!("missing Rust MSan runtime in {}", env.rust_libdir.display())
+                        })?;
+                    tail.push("--whole-archive".into());
+                    tail.push(path(archive.path()));
+                    tail.extend(
+                        ["--no-whole-archive", "-lrt", "-lpthread", "-lm", "-ldl"]
+                            .map(String::from),
+                    );
+                }
                 tail.push("--as-needed".into());
                 if env.cxx {
                     tail.extend([runtime, "-lm".into()]);
@@ -155,7 +180,12 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker) -> Result<Ve
             }
             if libs {
                 if env.cxx {
-                    tail.extend(["-lc++", "-lunwind"].map(String::from));
+                    tail.push("-lc++".into());
+                    // Dynamic source builds use the libgcc_s below. Static
+                    // links still require a caller-supplied static unwinder.
+                    if source.is_none() || !dynamic {
+                        tail.push("-lunwind".into());
+                    }
                 }
                 tail.push("-lc".into());
             }

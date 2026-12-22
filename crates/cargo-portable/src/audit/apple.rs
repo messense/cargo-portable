@@ -66,6 +66,7 @@ impl Archive {
             "expected Mach-O object"
         );
         let mut commands = header.load_commands(endian, bytes, 0)?;
+        let mut deployment = None;
         while let Some(cmd) = commands.next()? {
             let (id, v) = match cmd.variant()? {
                 LoadCommandVariant::BuildVersion(b) => {
@@ -79,24 +80,59 @@ impl Archive {
                         }
                         macho::LC_VERSION_MIN_IPHONEOS => macho::PLATFORM_IOS,
                         macho::LC_VERSION_MIN_TVOS => macho::PLATFORM_TVOS,
+                        macho::LC_VERSION_MIN_WATCHOS => macho::PLATFORM_WATCHOS,
                         _ => bail!("unsupported Apple deployment command {:#x}", cmd.cmd()),
                     };
                     (id, v.version.get(endian))
                 }
                 _ => continue,
             };
-            return Ok(Self {
+            ensure!(deployment.is_none(), "multiple Apple deployment commands");
+            deployment = Some(Self {
                 platform: Platform::from_macho(cpu, id)?,
                 minimum: Version((v >> 16) as u16, (v >> 8) as u8, v as u8),
             });
         }
-        bail!("missing Apple deployment command")
+        deployment.context("missing Apple deployment command")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_watchos_requires_a_single_device_deployment() {
+        let mut words = vec![
+            macho::MH_MAGIC_64,
+            macho::CPU_TYPE_ARM64,
+            0,
+            macho::MH_OBJECT,
+            1,
+            16,
+            0,
+            0,
+            macho::LC_VERSION_MIN_WATCHOS,
+            16,
+            26 << 16,
+            0,
+        ];
+        let parse = |words: &[u32]| {
+            Archive::parse_object(
+                &words
+                    .iter()
+                    .flat_map(|w| w.to_le_bytes())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let object = parse(&words).unwrap();
+        assert_eq!(object.platform.triple, "aarch64-apple-watchos");
+        assert_eq!(object.minimum, Version(26, 0, 0));
+        words[4] = 2;
+        words[5] += 16;
+        words.extend([macho::LC_VERSION_MIN_IPHONEOS, 16, 15 << 16, 0]);
+        assert!(parse(&words).is_err());
+    }
 
     #[test]
     fn build_version_requires_a_supported_cpu_and_platform_pair() {

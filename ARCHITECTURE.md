@@ -19,7 +19,12 @@ The workspace has two crates:
   parses each input once. `audit --diff` passes two same-format reports to
   `audit::diff` instead of applying target or recursive checks. ELF reuses the
   parser's `requires_interpreter` flag to distinguish a missing loader from
-  static linking. Mach-O compares known imports by architecture before filtering
+  static linking. Diffs distinguish executables from shared libraries and
+  compare numeric runtime version floors per provider and version family.
+  Android ELF audits read symbol versions from `DT_VERSYM`
+  even without section headers. Diffs compare mandatory imports and loader
+  features against the previous API floor, separately from the declared API.
+  Mach-O compares known imports by architecture before filtering
   them for deployment warnings. Symbol comparisons require coverage on both
   sides, while framework loads come directly from load commands.
 
@@ -30,7 +35,8 @@ Dots in architectures such as `thumbv8m.main` belong to the triple. Explicit
 unsupported targets fail before wrapper setup. Without `--target`, Cargo
 commands pass through, even if Cargo selects a target from its configuration.
 For freestanding WebAssembly, SGX and Apple static libraries, `doctor` checks
-Rust prerequisites without probing native tools. `env` explains that these
+Rust prerequisites without probing native tools. `prepare` installs only
+the Rust standard library for these targets. `env` explains that these
 Rust-only builds have no wrapper environment to export.
 
 For each target, `Setup::prepare` writes wrappers in `target/cargo-portable/<target>/<key>/`.
@@ -131,6 +137,12 @@ only to target artifacts, so host artifacts stay cached. Cargo also gives
 each set of rustflags its own build script output directory, keeping CMake
 from reusing another compiler's configuration.
 
+For multiple targets, Cargo splits target rustflags on spaces. A source-built
+sysroot path with spaces goes into a per-target `--config` array instead.
+`env` cannot supply command-line overrides, so it uses `CARGO_ENCODED_RUSTFLAGS`
+when necessary. Multiple targets then share one sysroot with a `rustlib`
+directory for each triple and must have the same effective Rust flags.
+
 ### Driver translation (`cc`, `c++`, `ar`, `ranlib`, `nm`)
 
 - **Compile-only invocations** (`-c`, `-E`, `-S`, `-M`, `-MM`, `-fsyntax-only`,
@@ -180,6 +192,10 @@ from reusing another compiler's configuration.
   other emulations, and its `powerpc64le` output crashes). Any other
   `-fuse-ld=` value or target falls back to the target's default linker:
   mold for big-endian PowerPC64 and SPARC64 glibc, `rust-lld` elsewhere.
+  Builds check for mold even with cached stubs unless the caller supplies
+  a linker. `doctor` warns about SPARC64 unaligned relocations before mold 2.41.
+  ELF and WebAssembly LLD links request POSIX response-file quoting even
+  on Windows. Compile-only commands discard linker selectors.
 - **One-step invocations** (`cc x.c -o x`, used by autoconf and CMake
   compiler probes) keep `-fuse-ld=` and `--ld-path=` out of the compile
   step and separate compile and link flags (including two-token
@@ -195,9 +211,9 @@ from reusing another compiler's configuration.
 
 ## Sysroot generation by platform
 
-Everything that needs assembling or compiling during sysroot generation runs
-through `rustc --emit=obj` and `core::arch::global_asm!`, and linking runs
-through `rust-lld`.
+Sysroot generation normally uses `rustc --emit=obj`, `core::arch::global_asm!`
+and `rust-lld`. Source-built musl also needs Clang, and big-endian PowerPC64
+and SPARC64 glibc use mold.
 
 ### Linux glibc
 
@@ -206,7 +222,10 @@ triples so rustc instruments Rust code and links the matching sanitizer
 runtime. They share the ordinary `x86_64-unknown-linux-gnu` sysroot at the
 requested glibc version. Building it needs that target's `core`: instrumenting
 the startup objects would put ASan redzones in the constructor table.
-Clang uses the ordinary GNU triple without automatic sanitizer flags.
+Clang uses the ordinary GNU triple. For `gnumsan` it also passes
+`-fsanitize=memory` so native writes update the shadow memory Rust reads.
+Standalone executables link rustc's MSan archive. Rust links supply their
+own copy, and shared objects rely on the loading executable's runtime.
 The default is glibc 2.34 because the prebuilt runtimes call
 `sysconf(_SC_SIGSTKSZ)`. Older explicit pins trigger a warning in Cargo
 commands, `doctor` and target-aware audits. ELF symbol versions alone cannot
@@ -267,6 +286,12 @@ uses ARMv7 hard float with `-mthumb -mfpu=neon` and ARM EHABI unwind symbols.
 PowerPC SPE adds `-mspe` to the PowerPC triple and uses `ld-musl-powerpc-sf.so.1`
 instead of the ordinary `ld-musl-powerpc.so.1`. On a source cache miss,
 `CARGO_PORTABLE_MUSL_SOURCE` supplies the same SHA-256-pinned tarball locally.
+`crates/cross-sysroot/src/musl/source.rs` implements the archive and startup
+object rules of the pinned Makefile with the selected Clang driver and the
+Rust archive writer. Review these rules and generated headers when updating
+musl. Dynamic C++ links use `libgcc_s` for unwinding on these targets.
+On a cold offline build or with a local archive, setup validates the source
+before compiling Rust std unless a cached runtime or sysroot suffices.
 
 Targets with prebuilt std use rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
 `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`), dropping `-lm`,
@@ -380,13 +405,16 @@ as the illumos sysroot covers only x86.
 
 `crates/cargo-portable/src/commands/apple.rs` builds Rust `staticlib` crates
 for iOS, Mac Catalyst, tvOS, watchOS and visionOS without macOS wrappers or an
-SDK. It sets the platform's deployment variable and separates Cargo build
+SDK. It rejects unambiguous binary and dynamic library requests before
+setup, leaving workspace selection to Cargo. It filters out libraries built for host build scripts before validating
+target outputs. It sets the platform's deployment variable and separates Cargo build
 directories by triple and deployment version. `audit/apple/targets.rs` maps
 Rust triples to Mach-O platforms, deployment floors and Clang spellings.
 `crates/cargo-portable/src/audit/apple.rs` checks every Mach-O member. Modern
 objects identify the platform in `LC_BUILD_VERSION`; for legacy
 `LC_VERSION_MIN_IPHONEOS`, ARM64 means device and x86-64 means simulator.
-Legacy ARM64 `LC_VERSION_MIN_TVOS` identifies a tvOS device. `audit/ios.rs`
+Legacy ARM64 `LC_VERSION_MIN_TVOS` and `LC_VERSION_MIN_WATCHOS` identify
+devices. Each object must have one deployment command. `audit/ios.rs`
 keeps the public iOS API restricted to iOS device and simulator archives.
 All members must resolve to one triple. The highest minimum must equal the
 build target, or be no higher than the requested standalone audit target.
@@ -447,6 +475,10 @@ Because rustup does not offer `rust-mingw` on non-Windows hosts,
 downloads the matching `rust-mingw` tarball from `static.rust-lang.org` and
 verifies its `.sha256` file.
 
+PE audits reject direct imports of only the opposite MinGW runtime:
+`windows-gnu` expects MSVCRT and `windows-gnullvm` expects UCRT. A static,
+mixed or delay-only runtime does not establish the target ABI.
+
 - **`windows-gnu`**: compiles C with `-D__MSVCRT_VERSION__=0x600`, adds
   `__sys_nerr` / `__sys_errlist` compat shims, and synthesizes `__imp_*`
   pointer objects into `libmsvcrt.a` and `libmingwex.a` for symbols newer
@@ -496,9 +528,10 @@ versions builds use; `CARGO_PORTABLE_MSVC_SDK` replaces it.
 - `arm64ec-pc-windows-msvc` shares the `aarch64` SDK cache: Microsoft's
   ARM64 libraries contain both native and EC members. Clang still targets
   ARM64EC, and `/machine:arm64ec` distinguishes EC links from ARM64X.
-  The COFF archive index omits weak anti-dependencies so fallback thunks
-  don't hide CRT imports. Audit identifies ARM64EC images by their AMD64
-  machine field and the load configuration's `CHPEMetadataPointer`.
+  The COFF archive index omits weak anti-dependencies in standard and BigObj
+  members so fallback thunks don't hide CRT imports. Archive rewrites discard
+  the previous EC index. Audit reads `CHPEMetadataPointer` in AMD64 images
+  using the load configuration's own size, even with a legacy directory size.
 - `CC_<t>` and `CXX_<t>` both name the `clang-cl` wrapper. It runs the
   configured clang with `--driver-mode=cl` so cc-rs, CMake and build scripts
   agree on the compiler frontend. The explicit `cargo portable cc` and
@@ -646,6 +679,9 @@ is built in a temporary directory under a file lock and renamed into place.
 [`crates/cross-sysroot/build.rs`](crates/cross-sysroot/build.rs) hashes
 `crates/cross-sysroot/src` into `CROSS_SYSROOT_SRC_HASH` so generator
 changes never reuse stale cached sysroots.
+Cache management includes `rust-std`, `musl-runtime` and `sources` entries
+with matching ownership receipts. MinGW and musl keys include the Rust commit
+date when available. Musl separates rustup and source-built standard libraries.
 
 ## Maintaining data and upstream risks
 

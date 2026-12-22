@@ -77,6 +77,24 @@ pub fn prepare(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
 
 /// Prepare one sysroot with the shared macOS minimum of a multi-target build.
 pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) -> Result<Sysroot> {
+    let rust_version = || match &tc.commit_date {
+        Some(date) => format!("{}-{date}", tc.release),
+        None => tc.release.clone(),
+    };
+    let musl_key = |source: bool| {
+        let provider = if source { "source" } else { "rustup" };
+        format!(
+            "musl/{}-{provider}-{}-{VERSION}",
+            target.triple,
+            rust_version()
+        )
+    };
+    if target.libc == Libc::Musl
+        && (download::offline() || std::env::var_os(env_vars::CARGO_PORTABLE_MUSL_SOURCE).is_some())
+        && tc.needs_build_std(target)?
+    {
+        musl::preflight_source(target, &musl_key(true))?;
+    }
     let rust_sysroot = tc.prepare_std(&target.triple)?;
     let local;
     let tc = if rust_sysroot != tc.sysroot {
@@ -113,15 +131,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
         // The stub libc.so comes from rustup's libc.a, which a toolchain
         // update can change.
         Libc::Musl => {
-            let key = format!(
-                "musl/{}-{}{}-{VERSION}",
-                target.triple,
-                tc.release,
-                tc.commit_date
-                    .as_deref()
-                    .map(|d| format!("-{d}"))
-                    .unwrap_or_default()
-            );
+            let key = musl_key(tc.target_root.is_some());
             Some(cache::entry(&key, |out| {
                 musl::build(tc, target, out)?;
                 personality(out)
@@ -157,7 +167,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
         }
         Libc::Darwin => Some(darwin::darwin_sdk(target, targets)?),
         Libc::Mingw => {
-            let key = format!("mingw/{}-{}-{VERSION}", target.triple, tc.release);
+            let key = format!("mingw/{}-{}-{VERSION}", target.triple, rust_version());
             Some(cache::entry(&key, |out| {
                 mingw::build(tc, target, out, personality)
             })?)

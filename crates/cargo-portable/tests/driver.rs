@@ -73,6 +73,88 @@ fn arm_warns_only_when_overriding_immediate_binding() {
 }
 
 #[test]
+fn compiler_and_linker_flags_stay_in_their_phase() {
+    with_driver("phases", |dir| {
+        fs::write(dir.join("main.c"), "int main(void) { return 0; }").unwrap();
+        cc(
+            dir,
+            &[
+                "-c",
+                "-Werror",
+                "-fuse-ld=mold",
+                "--ld-path=lld",
+                "main.c",
+                "-o",
+                "main.o",
+            ],
+        );
+        cc(dir, &["-isysroot", ".", "main.o", "-o", "app"]);
+        cc(dir, &["-isysroot", ".", "main.c", "-o", "one-step"]);
+    });
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn msan_tracks_c_writes_to_rust_memory() {
+    let triple = "x86_64-unknown-linux-gnumsan";
+    let target = Target::parse(triple).unwrap();
+    let tc = Toolchain::detect().unwrap();
+    if tc.check_target_installed(triple).is_err() || clang::find(&target).is_err() {
+        eprintln!("skipping {triple}: missing target or C compiler");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let setup = cargo_portable::Setup::prepare_with_exe(
+        &tc,
+        &[target],
+        dir,
+        Path::new(env!("CARGO_BIN_EXE_cargo-portable")),
+    )
+    .unwrap();
+    let (_, cc) = setup
+        .env
+        .iter()
+        .find(|(k, _)| k.starts_with("CC_"))
+        .unwrap();
+    let run = |cmd: &mut Command| {
+        let out = cmd.current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "{cmd:?}: {out:?}");
+    };
+    fs::write(
+        dir.join("fill.c"),
+        "void fill(unsigned char *p) { *p = 42; }",
+    )
+    .unwrap();
+    run(Command::new(cc).args(["-c", "fill.c", "-o", "fill.o"]));
+    fs::write(
+        dir.join("main.rs"),
+        r#"unsafe extern "C" { fn fill(p: *mut u8); }
+        fn main() {
+            let mut byte = std::mem::MaybeUninit::uninit();
+            unsafe { fill(byte.as_mut_ptr()); assert_eq!(byte.assume_init(), 42); }
+        }"#,
+    )
+    .unwrap();
+    run(Command::new(&tc.rustc)
+        .args([
+            "--target",
+            triple,
+            "main.rs",
+            "-Clink-arg=fill.o",
+            "-o",
+            "app",
+        ])
+        .arg(format!("-Clinker={cc}")));
+    run(&mut Command::new(dir.join("app")));
+
+    // Native configure probes must link without rustc providing the runtime.
+    fs::write(dir.join("probe.c"), "int main(void) { return 0; }").unwrap();
+    run(Command::new(cc).args(["probe.c", "fill.o", "-o", "probe"]));
+    run(&mut Command::new(dir.join("probe")));
+}
+
+#[test]
 fn language_applies_to_following_inputs_until_reset() {
     with_driver("language", |dir| {
         fs::write(

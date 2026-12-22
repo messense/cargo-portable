@@ -22,7 +22,7 @@ pub use discovery::{
 pub use embedded::EMBEDDED_MAJOR;
 #[cfg(feature = "embedded-clang")]
 pub use embedded::{Embedded, embedded};
-pub(crate) use flags::{add_abi_flags, linux_abi_flags};
+pub(crate) use flags::add_abi_flags;
 pub use flags::{bindgen_args, libc_include_dirs, libcxx_defines};
 pub use vfs::msvc_vfs_overlay;
 

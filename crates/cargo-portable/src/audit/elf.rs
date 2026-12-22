@@ -14,7 +14,7 @@ use goblin::elf::{
     program_header::{PT_DYNAMIC, PT_INTERP, PT_LOAD},
     section_header::{SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM},
     sym::STB_WEAK,
-    symver::{VER_FLG_WEAK, VerdefSection, VerneedSection},
+    symver::{VER_FLG_WEAK, VerdefSection, VerneedSection, VersymSection},
 };
 use serde_json::{Value, json};
 
@@ -37,6 +37,7 @@ pub struct Audit {
     pub is_64: bool,
     pub little_endian: bool,
     pub interpreter: Option<String>,
+    pub(super) kind: &'static str,
     pub(super) requires_interpreter: bool,
     dynamic_mapped: bool,
     loader: android_elf::LoaderFacts,
@@ -84,7 +85,7 @@ impl Audit {
         if !bytes.starts_with(b"\x7fELF") {
             bail!("not an ELF file; audit reads Linux ELF binaries and shared libraries");
         }
-        let elf = Elf::parse(bytes).context("failed to parse ELF")?;
+        let mut elf = Elf::parse(bytes).context("failed to parse ELF")?;
         let mut interpreter = None;
         for ph in elf
             .program_headers
@@ -114,7 +115,7 @@ impl Audit {
         let complete = dynamic_mapped && loader_version_tables_match(&elf);
         let ctx = Ctx::new(elf.header.container()?, elf.header.endianness()?);
         let mut required = BTreeMap::<String, Vec<_>>::new();
-        let needs = version_section(&elf, SHT_GNU_VERNEED, DT_VERNEED, DT_VERNEEDNUM)?;
+        let needs = version_section(&elf, SHT_GNU_VERNEED)?;
         if let Some(section) = needs.as_ref().or_else(|| {
             elf.section_headers
                 .iter()
@@ -190,7 +191,7 @@ impl Audit {
             }
         }
         let mut definitions = BTreeSet::new();
-        if let Some(section) = version_section(&elf, SHT_GNU_VERDEF, DT_VERDEF, DT_VERDEFNUM)? {
+        if let Some(section) = version_section(&elf, SHT_GNU_VERDEF)? {
             let count = section.sh_info;
             let defs = VerdefSection::parse(bytes, &[section], ctx)?
                 .context("missing ELF version definitions")?;
@@ -214,6 +215,11 @@ impl Audit {
                     .context("invalid ELF version definition name")?;
                 definitions.insert((def.vd_hash, name.to_owned()));
             }
+        }
+        if !providers.is_empty()
+            && let Some(section) = version_section(&elf, SHT_GNU_VERSYM)?
+        {
+            elf.versym = VersymSection::parse(bytes, &[section], ctx)?;
         }
         if let Some(versym) = &elf.versym {
             for (i, sym) in elf.dynsyms.iter().enumerate() {
@@ -268,10 +274,16 @@ impl Audit {
             loader,
             is_64: elf.is_64,
             little_endian: elf.little_endian,
+            // ET_DYN covers shared objects and PIEs. Goblin recognizes DF_1_PIE
+            // (including static PIE); older dynamic PIEs may have only PT_INTERP.
+            kind: match elf.header.e_type {
+                header::ET_DYN if elf.is_lib && interpreter.is_none() => "shared library",
+                header::ET_EXEC | header::ET_DYN => "executable",
+                other => header::et_to_str(other),
+            },
             interpreter,
             dynamic_mapped,
             soname: elf.soname.map(str::to_owned),
-            // Goblin distinguishes PIE from shared objects using DF_1_PIE.
             // Static PIE can have a dynamic section without needing a loader.
             requires_interpreter: !elf.is_lib && !elf.libraries.is_empty(),
             needed: elf.libraries.iter().map(|s| s.to_string()).collect(),
@@ -330,6 +342,14 @@ impl Audit {
         });
         self.android.report(&mut report);
         report
+    }
+
+    fn is_android(&self) -> bool {
+        self.android.has_metadata()
+            || self
+                .interpreter
+                .as_deref()
+                .is_some_and(android_api::is_linker)
     }
 
     pub fn search_paths(&self) -> [(&'static str, &[String]); 2] {
@@ -413,18 +433,13 @@ impl fmt::Display for Audit {
                 req.symbols.join(", ")
             )?;
         }
-        let android = self.android.has_metadata()
-            || self
-                .interpreter
-                .as_deref()
-                .is_some_and(android_api::is_linker);
         match self.min_glibc() {
             Some(r) => writeln!(
                 f,
                 "  min glibc:    {} ({} from {})",
                 r.glibc, r.name, r.library
             ),
-            None if android => Ok(()),
+            None if self.is_android() => Ok(()),
             None => writeln!(
                 f,
                 "  min glibc:    none (no mandatory GLIBC_* version requirements)"
@@ -456,16 +471,12 @@ impl fmt::Display for GlibcRequirement {
 
 // Goblin's version iterators take section headers, but the loader follows
 // dynamic pointers even when the section headers have been stripped.
-fn version_section(
-    elf: &Elf<'_>,
-    kind: u32,
-    pointer: u64,
-    number: u64,
-) -> Result<Option<SectionHeader>> {
-    let label = if kind == SHT_GNU_VERNEED {
-        "ELF version need"
-    } else {
-        "ELF version definition"
+fn version_section(elf: &Elf<'_>, kind: u32) -> Result<Option<SectionHeader>> {
+    let (label, pointer, number) = match kind {
+        SHT_GNU_VERNEED => ("ELF version need", DT_VERNEED, Some(DT_VERNEEDNUM)),
+        SHT_GNU_VERDEF => ("ELF version definition", DT_VERDEF, Some(DT_VERDEFNUM)),
+        SHT_GNU_VERSYM => ("ELF symbol version", DT_VERSYM, None),
+        _ => unreachable!(),
     };
     let Some(dynamic) = &elf.dynamic else {
         return Ok(None);
@@ -476,8 +487,9 @@ fn version_section(
         ensure!(entries.next().is_none(), "ambiguous {label} table");
         Ok(value)
     };
-    let (addr, count) = match (tag(pointer)?, tag(number)?) {
+    let (addr, count) = match (tag(pointer)?, number.map(tag).transpose()?.flatten()) {
         (None, None) => return Ok(None),
+        (Some(addr), None) if kind == SHT_GNU_VERSYM => (addr, 0),
         (Some(addr), Some(count @ 1..=0xffff_ffff)) => (addr, count as u32),
         _ => bail!("invalid {label} table"),
     };
@@ -491,7 +503,10 @@ fn version_section(
             (size > 0).then_some((p.p_offset.checked_add(delta)?, size))
         })
         .with_context(|| format!("unmapped {label} table"))?;
-    if let Some(section) = elf.section_headers.iter().find(|s| s.sh_type == kind) {
+    if kind == SHT_GNU_VERSYM {
+        // DT_VERSYM has exactly one halfword per dynamic symbol, no count tag.
+        size = elf.dynsyms.len() as u64 * 2;
+    } else if let Some(section) = elf.section_headers.iter().find(|s| s.sh_type == kind) {
         ensure!(section.sh_info == count, "invalid {label} count");
         if section.sh_offset == offset {
             size = size.min(section.sh_size);

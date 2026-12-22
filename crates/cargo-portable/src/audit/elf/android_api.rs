@@ -1,10 +1,12 @@
 //! Android version labels do not uniquely identify a symbol's first API level.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use anyhow::{Result, ensure};
 use goblin::elf::{Elf, sym::STB_WEAK};
 use serde_json::{Value, json};
+
+use crate::audit::diff::Changes;
 
 const SYMBOLS: &[(&str, &str, [u8; 4])] = include!("android_symbols.rs");
 
@@ -14,7 +16,7 @@ pub(super) struct AndroidApi {
     imports: Vec<Import>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Import {
     symbol: &'static str,
     library: &'static str,
@@ -24,6 +26,11 @@ struct Import {
 }
 
 impl Import {
+    fn json(&self) -> Value {
+        json!({"symbol":self.symbol, "library":self.library, "version":self.version,
+               "api":self.api, "weak":self.weak})
+    }
+
     fn required(&self) -> bool {
         // An unversioned name might resolve to a bundled library instead.
         !self.weak && self.version.is_some()
@@ -171,15 +178,42 @@ impl AndroidApi {
         self.declared.is_some() || !self.imports.is_empty()
     }
 
+    pub(super) fn minimum(&self) -> Option<u32> {
+        self.imports
+            .iter()
+            .filter(|r| r.required())
+            .map(|r| r.api)
+            .max()
+    }
+
+    pub(super) fn diff(&self, new: &Self, floor: Option<u32>, changes: &mut Changes) {
+        changes.record(
+            "android_declared_api",
+            json!(self.declared),
+            json!(new.declared),
+            self.declared.zip(new.declared).is_some_and(|(a, b)| b > a),
+        );
+        let before: BTreeSet<_> = self.imports.iter().collect();
+        let after: BTreeSet<_> = new.imports.iter().collect();
+        for r in before.difference(&after) {
+            changes.record("android_import", r.json(), Value::Null, false);
+        }
+        for r in after.difference(&before) {
+            changes.record(
+                "android_import",
+                Value::Null,
+                r.json(),
+                r.required() && Some(r.api) > floor,
+            );
+        }
+    }
+
     pub(super) fn report(&self, report: &mut Value) {
         if self.has_metadata() {
             report["android"] = json!({
                 "declared_api": self.declared,
-                "min_api": self.imports.iter().filter(|r| r.required()).map(|r| r.api).max(),
-                "imports": self.imports.iter().map(|r| json!({
-                    "symbol": r.symbol, "library": r.library, "version": r.version,
-                    "api": r.api, "weak": r.weak
-                })).collect::<Vec<_>>()
+                "min_api": self.minimum(),
+                "imports": self.imports.iter().map(Import::json).collect::<Vec<_>>()
             });
         }
     }

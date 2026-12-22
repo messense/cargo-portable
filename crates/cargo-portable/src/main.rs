@@ -62,9 +62,13 @@ fn real_main() -> Result<ExitCode> {
     let offline_flag = args
         .iter()
         .take_while(|s| *s != "--")
-        .position(|s| s == "--offline" || (!native && s == "--frozen"));
-    if let Some(i) = offline_flag.filter(|_| native) {
-        args.remove(i);
+        .any(|s| s == "--offline" || (!native && s == "--frozen"));
+    if native && offline_flag {
+        let mut options = true;
+        args.retain(|arg| {
+            options &= arg != "--";
+            !options || arg != "--offline"
+        });
     }
     let action = parse_cli(args)?;
     let config = match &action {
@@ -75,10 +79,14 @@ fn real_main() -> Result<ExitCode> {
         CliAction::AppleBuild { rest, .. } | CliAction::SgxBuild { rest } => {
             CargoConfig::load("build", rest)?
         }
-        _ if native && offline_flag.is_none() => CargoConfig::current()?,
+        CliAction::Doctor { spec, json, .. } => match CargoConfig::current() {
+            Ok(config) => config,
+            Err(e) => return discovery::doctor_error(spec, *json, "config", e),
+        },
+        _ if native && !offline_flag => CargoConfig::current()?,
         _ => CargoConfig::default(),
     };
-    let offline = if offline_flag.is_some() {
+    let offline = if offline_flag {
         Some(true)
     } else {
         config.offline()
@@ -137,13 +145,14 @@ fn real_main() -> Result<ExitCode> {
             spec,
             json,
             project,
-        } => discovery::doctor(&spec, json, project.as_ref()),
+        } => discovery::doctor(&spec, json, project.as_ref(), &config),
         CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets),
         CliAction::Prepare {
             targets,
+            rust_only,
             compiler_rt,
             cxx,
-        } => commands::sysroot::run_prepare(targets, compiler_rt, cxx),
+        } => commands::sysroot::run_prepare(targets, rust_only, compiler_rt, cxx),
         CliAction::Cache(command) => commands::sysroot::run_cache(command),
         CliAction::Audit {
             target,
@@ -198,7 +207,7 @@ fn real_main() -> Result<ExitCode> {
             cxx,
         } => {
             // Leave probing to the driver: compile-only invocations may not need Rust.
-            let rustc = if offline_flag.is_some() {
+            let rustc = if offline_flag {
                 CargoConfig::current()?.rustc()?
             } else {
                 config.rustc()?
@@ -207,8 +216,12 @@ fn real_main() -> Result<ExitCode> {
             unsafe { std::env::set_var(env_vars::RUSTC, rustc) };
             cargo_portable::run_cc_cli(&target, args, cxx, native_prefix.as_deref())
         }
-        CliAction::CargoPassthrough { subcommand, args } => {
-            if matches!(subcommand.as_str(), "build" | "b") {
+        CliAction::CargoPassthrough {
+            subcommand,
+            args,
+            help,
+        } => {
+            if help && matches!(subcommand.as_str(), "build" | "b") {
                 println!(
                     "Portable build options:\n  --audit     Check linked outputs against the deployment target\n  --isolated  Separate Cargo output directories by deployment target\n"
                 );

@@ -69,7 +69,8 @@ Warm sysroots and C headers, optionally building compiler builtins or the C++ ru
 usage:
   cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
 
-Install Rust targets first. For MSVC, run fetch-msvc-sdk separately.
+Rust-only targets prepare just the Rust libraries; omit --compiler-rt and --cxx.
+For MSVC, run fetch-msvc-sdk separately.
 ";
 
 pub(crate) const CACHE_USAGE: &str = "\
@@ -190,6 +191,7 @@ the standard interpreter path; for FreeBSD, warn about symbol versions newer
 than the target's release, which may be backported. Android requires a minSdk
 suffix (e.g. aarch64-linux-android.24). Check known strong Android imports
 against minSdk; warn about weak imports and newer declared API levels.
-For Windows, check format and architecture. PE imports do not establish
-a compiler or minimum Windows version. Files are only read, never executed.
+For Windows, check format, architecture and unambiguous MinGW CRT mismatches.
+PE imports do not establish a compiler or minimum Windows version.
+Files are only read, never executed.
 ";

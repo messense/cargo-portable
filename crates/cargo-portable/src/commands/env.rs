@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use anyhow::{Result, bail};
 use cargo_portable::{Setup, Target, Toolchain, cross_sysroot, env_vars};
 
-use super::cargo::{cargo_dirs, has_sysroot, profiler_flag, target_prefix};
+use super::cargo::{cargo_dirs, has_sysroot, multi_target_sysroot, profiler_flag, target_prefix};
 use crate::cargo_config::{self, CargoConfig};
 use crate::cli::{EnvFormat, Shell};
 
@@ -35,6 +35,7 @@ pub(crate) fn run(
     };
     let (tc, clang) =
         Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc()?)?)?;
+    super::cargo::preflight_linkers(&tc, &targets, config)?;
     let (root, _) = cargo_dirs(
         &tc,
         clang.as_ref(),
@@ -45,7 +46,7 @@ pub(crate) fn run(
     )?;
     let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
     let mut vars = s.env_vars();
-    profiler_env(&tc, &targets, config, &mut vars)?;
+    rustflags_env(&tc, &targets, config, &mut vars)?;
     if env_vars::parse_flag(std::env::var_os(env_vars::CARGO_NET_OFFLINE).as_deref()) {
         vars.push((env_vars::CARGO_NET_OFFLINE.into(), "true".into()));
     }
@@ -78,7 +79,7 @@ pub(crate) fn run(
             continue;
         }
         match shell {
-            Shell::Fish => println!("set -gx {k} {};", sh_quote(&v)),
+            Shell::Fish => println!("set -gx {k} {};", fish_quote(&v)),
             Shell::Powershell => println!(
                 "$env:{k} = \"{}\"",
                 v.replace('`', "``")
@@ -92,53 +93,70 @@ pub(crate) fn run(
     Ok(ExitCode::SUCCESS)
 }
 
-/// Add the profile runtime to the rustflags that instrument a target. Cargo
-/// merges target variables with configured rustflags, but `RUSTFLAGS`
-/// replaces them, so extend whichever applies.
-fn profiler_env(
+/// Cargo splits target variables on spaces. Only encoded global flags can
+/// carry a path with spaces when we can't pass `--config` to Cargo ourselves.
+fn rustflags_env(
     tc: &Toolchain,
     targets: &[Target],
     config: &CargoConfig,
     vars: &mut Vec<(String, String)>,
 ) -> Result<()> {
-    let mut global = cargo_config::global_flags("RUSTFLAGS");
-    let mut extended = false;
+    let mut exports = Vec::new();
+    let mut runtimes = Vec::new();
+    let mut common = None;
+    let mut differ = false;
+    let mut encoded = cargo_config::global_flags("RUSTFLAGS").is_some();
     for t in targets {
         let prefix = target_prefix(&t.triple);
         let key = format!("{prefix}_RUSTFLAGS");
         let cfgs = config.matching_cfgs(&tc.rustc, &t.triple, &["rustflags"])?;
         let flags = config.user_flags(&t.triple, &cfgs, &prefix, "rustflags");
-        let set = vars.iter().position(|(k, _)| *k == key);
-        let sysroot = set.map(|i| vars[i].1.as_str());
-        let Some(runtime) = profiler_flag(tc, t, sysroot, &[], &flags.effective.flags)? else {
+        let sysroot = vars
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.as_str());
+        let runtime = profiler_flag(tc, t, sysroot, &[], &flags.effective.flags)?;
+        differ |=
+            common.get_or_insert_with(|| flags.effective.clone()).flags != flags.effective.flags;
+        if runtime.is_none() && sysroot.is_none() {
             continue;
-        };
-        if let Some(global) = &mut global {
-            global.flags.push(runtime);
-            extended = true;
+        }
+        let needs_root = !has_sysroot(&flags.effective);
+        let mut export = flags.into_target_env();
+        if needs_root && let Some(root) = sysroot {
+            export.flags.push(root.to_owned());
+        }
+        export.flags.extend(runtime.clone());
+        runtimes.extend(runtime);
+        if let Ok(value) = export.encode_space_separated() {
+            exports.push((key, value));
         } else {
-            let mut export = flags.into_target_env();
-            if let Some(i) = set
-                && !has_sysroot(&export)
-            {
-                export.flags.push(vars[i].1.clone());
-            }
-            export.flags.push(runtime);
-            let value = export.encode_space_separated()?;
-            if let Some(i) = set {
-                vars[i].1 = value;
-            } else {
-                vars.push((key, value));
-            }
+            encoded = true;
         }
     }
-    if let Some(global) = global.filter(|_| extended) {
-        if std::env::var_os(env_vars::CARGO_ENCODED_RUSTFLAGS).is_some() {
-            vars.push((env_vars::CARGO_ENCODED_RUSTFLAGS.into(), global.encode()?));
-        } else {
-            vars.push(("RUSTFLAGS".into(), global.encode_space_separated()?));
+    let source =
+        |(k, _): &(String, String)| k.starts_with("CARGO_TARGET_") && k.ends_with("_RUSTFLAGS");
+    if encoded && (vars.iter().any(source) || !runtimes.is_empty()) {
+        if differ {
+            bail!(
+                "cannot export different target rustflags with spaces; run env separately for each target"
+            );
         }
+        let mut flags = common.unwrap();
+        if !has_sysroot(&flags) {
+            if targets.len() == 1 {
+                flags
+                    .flags
+                    .extend(vars.iter().find(|v| source(v)).map(|(_, v)| v.clone()));
+            } else if let Some(root) = multi_target_sysroot(tc, targets, vars)? {
+                flags.flags.push(format!("--sysroot={}", root.display()));
+            }
+        }
+        flags.flags.extend(runtimes);
+        exports = vec![(env_vars::CARGO_ENCODED_RUSTFLAGS.into(), flags.encode()?)];
     }
+    vars.retain(|v| !source(v));
+    vars.extend(exports);
     Ok(())
 }
 
@@ -153,7 +171,7 @@ fn format_path_lines(
     for dir in prepend.iter().rev() {
         let dir = dir.to_string_lossy();
         let line = match shell {
-            Shell::Fish => format!("set -gx PATH {} $PATH;", sh_quote(&dir)),
+            Shell::Fish => format!("set -gx PATH {} $PATH;", fish_quote(&dir)),
             Shell::Powershell => format!("$env:PATH = \"{}{sep}\" + $env:PATH", ps_escape(&dir)),
             Shell::Sh => format!("export PATH={}\"$PATH\"", sh_quote(&format!("{dir}{sep}"))),
         };
@@ -162,7 +180,7 @@ fn format_path_lines(
     for dir in append {
         let dir = dir.to_string_lossy();
         let line = match shell {
-            Shell::Fish => format!("set -gx PATH $PATH {};", sh_quote(&dir)),
+            Shell::Fish => format!("set -gx PATH $PATH {};", fish_quote(&dir)),
             Shell::Powershell => format!("$env:PATH = $env:PATH + \"{sep}{}\"", ps_escape(&dir)),
             Shell::Sh => format!("export PATH=\"$PATH\"{}", sh_quote(&format!("{sep}{dir}"))),
         };
@@ -171,7 +189,16 @@ fn format_path_lines(
     lines
 }
 
+fn fish_quote(s: &str) -> String {
+    // Fish interprets escaped backslashes even inside single quotes.
+    single_quote(&s.replace('\\', "\\\\"), "'\\x1f'")
+}
+
 fn sh_quote(s: &str) -> String {
+    single_quote(s, "'\"$(printf '\\037')\"'")
+}
+
+fn single_quote(s: &str, separator: &str) -> String {
     if s.is_empty() {
         return "''".into();
     }
@@ -179,23 +206,33 @@ fn sh_quote(s: &str) -> String {
         .all(|c| c.is_ascii_alphanumeric() || "-_./=:+,@".contains(c))
     {
         s.to_string()
-    } else if s.contains('\x1f') {
-        // POSIX shells cannot write \x1f literally in a readable way.
-        format!(
-            "\"$(printf '{}')\"",
-            s.replace('\\', "\\\\")
-                .replace('\'', "'\\''")
-                .replace('%', "%%")
-                .replace('\x1f', "\\037")
-        )
     } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
+        format!("'{}'", s.replace('\'', "'\\''").replace('\x1f', separator))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn shell_flags_round_trip() {
+        let flags = "-Cinstrument-coverage\x1f-Lall=it's 100% \\here\\\\";
+        for (shell, quoted) in [("sh", sh_quote(flags)), ("fish", fish_quote(flags))] {
+            let result = std::process::Command::new(shell)
+                .args(["-c", &format!("printf '%s' {quoted}")])
+                .output();
+            if shell == "fish"
+                && matches!(&result, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            {
+                continue;
+            }
+            let out = result.unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(out.stdout, flags.as_bytes(), "{shell}");
+        }
+    }
 
     #[test]
     fn sh_quote_quotes_empty_string() {

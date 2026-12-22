@@ -1,6 +1,6 @@
 //! Read-only discovery. Never prepare sysroots, wrapper directories or packs here.
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result, bail, ensure};
 use cargo_portable::{Libc, Target, UNIVERSAL2, env_vars, expand_targets};
@@ -8,6 +8,7 @@ use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
 use serde_json::json;
 
+use crate::cargo_config::CargoConfig;
 use crate::cli::FORTANIX_SGX;
 use crate::commands::wasm;
 use cargo_portable::apple;
@@ -40,6 +41,17 @@ impl Report {
     fn required(&mut self, check: &str, result: Result<()>) {
         if let Err(e) = result {
             self.add("blocker", check, format!("{e:#}"));
+        }
+    }
+
+    fn finish(self) -> ExitCode {
+        if let Some(checks) = self.checks {
+            println!("{}", json!({"ok": !self.blocked, "checks": checks}));
+        }
+        if self.blocked {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
         }
     }
 }
@@ -144,22 +156,52 @@ pub fn list(json: bool) -> Result<ExitCode> {
 fn check_baseline(t: &Target) -> Result<()> {
     match t.libc {
         Libc::Glibc(_) => glibc::check_version(t)?,
-        Libc::Bsd(..) => {
-            let default = Target::parse(&t.triple)?;
-            ensure!(
-                t.bsd_version() >= default.bsd_version(),
-                "{t} is too old; use {default} or later"
-            );
-        }
+        Libc::Bsd(..) => cross_sysroot::bsd::check_target(t)?,
         Libc::Darwin => {
-            let version = t.macos_deployment_target();
-            let parts: Vec<_> = version.split('.').collect();
-            ensure!(
-                (1..=3).contains(&parts.len()) && parts.iter().all(|p| p.parse::<u16>().is_ok()),
-                "invalid macOS deployment target `{version}`; unset MACOSX_DEPLOYMENT_TARGET or use e.g. 11.0"
-            );
+            let mut version = t.macos_deployment_target();
+            if !version.contains('.') {
+                version.push_str(".0");
+            }
+            version.parse::<cross_sysroot::target::MacosVersion>()
+                .context("invalid macOS deployment target; unset MACOSX_DEPLOYMENT_TARGET or use e.g. 11.0")?;
         }
         _ => {}
+    }
+    Ok(())
+}
+
+pub(crate) fn mold_path(t: &Target) -> Result<PathBuf> {
+    toolchain::which("mold").with_context(|| format!("{t} requires mold; install mold on PATH"))
+}
+
+fn check_mold(t: &Target, report: &mut Report) -> Result<()> {
+    let path = mold_path(t)?;
+    let output = Command::new(&path)
+        .arg("--version")
+        .output()
+        .with_context(|| format!("cannot run {} --version", path.display()))?;
+    ensure!(
+        output.status.success(),
+        "{} --version failed",
+        path.display()
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let version = stdout.split_whitespace().nth(1).unwrap_or("unknown");
+    report.add(
+        "ok",
+        "mold",
+        format!("mold: {} ({version})", path.display()),
+    );
+    // Only some native objects use unaligned pointer relocations. Older
+    // linkers can still work for Rust-only builds and backported fixes.
+    let mut parts = version.split('.').map(|s| s.parse::<u32>().ok());
+    let release = parts.next().flatten().zip(parts.next().flatten());
+    if t.arch() == "sparc64" && release.is_none_or(|v| v < (2, 41)) {
+        report.add(
+            "warning",
+            "mold",
+            "SPARC64 C/C++ objects with R_SPARC_UA64 relocations may fail to link; use mold 2.41.0 or newer",
+        );
     }
     Ok(())
 }
@@ -363,7 +405,23 @@ fn report_std(report: &mut Report, triple: &str, lib: PathBuf, installed: Result
     }
 }
 
-pub fn doctor(spec: &str, json: bool, project: Option<&Project>) -> Result<ExitCode> {
+pub fn doctor_error(spec: &str, json: bool, check: &str, error: anyhow::Error) -> Result<ExitCode> {
+    if !json {
+        return Err(error);
+    }
+    let mut report = Report {
+        target: Some(spec.to_owned()),
+        checks: Some(Vec::new()),
+        ..Report::default()
+    };
+    report.add("blocker", check, format!("{error:#}"));
+    Ok(report.finish())
+}
+
+fn doctor_targets<'a>(
+    spec: &'a str,
+    project: Option<&Project>,
+) -> Result<(Option<&'a str>, Vec<Target>)> {
     let rust_only = rust_only(spec)?;
     let targets = if rust_only.is_some() {
         ensure!(
@@ -373,6 +431,19 @@ pub fn doctor(spec: &str, json: bool, project: Option<&Project>) -> Result<ExitC
         Vec::new()
     } else {
         expand_targets(&[spec])?.0
+    };
+    Ok((rust_only, targets))
+}
+
+pub fn doctor(
+    spec: &str,
+    json: bool,
+    project: Option<&Project>,
+    config: &CargoConfig,
+) -> Result<ExitCode> {
+    let (rust_only, targets) = match doctor_targets(spec, project) {
+        Ok(targets) => targets,
+        Err(e) => return doctor_error(spec, json, "target", e),
     };
     let mut report = Report {
         checks: json.then(Vec::new),
@@ -385,8 +456,8 @@ pub fn doctor(spec: &str, json: bool, project: Option<&Project>) -> Result<ExitC
             "--native-prefix requires a single build target; check each architecture separately",
         );
     }
-    let rust = crate::cargo_config::CargoConfig::current()
-        .and_then(|config| config.rustc())
+    let rust = config
+        .rustc()
         .and_then(toolchain::Toolchain::probe_compiler);
     let tc = rust.as_ref().map(|probe| probe.toolchain());
     match tc {
@@ -462,26 +533,17 @@ pub fn doctor(spec: &str, json: bool, project: Option<&Project>) -> Result<ExitC
                 report.add("warning", "baseline", warning);
             }
         }
+        if t.triple == "x86_64-unknown-linux-gnumsan" {
+            report.add("warning", "msan", "MemorySanitizer needs instrumented native dependencies. Uninstrumented C or C++ libraries can cause false uninitialized-memory reports at runtime; audit cannot check instrumentation.");
+        }
         if glibc::requires_mold(t) {
-            match toolchain::which("mold") {
-                Some(path) => report.add("ok", "mold", format!("mold: {}", path.display())),
-                None => report.add(
-                    "blocker",
-                    "mold",
-                    format!("{t} requires mold; install mold on PATH"),
-                ),
-            }
+            let mold = check_mold(t, &mut report);
+            report.required("mold", mold);
         }
         if let Ok(tc) = &tc {
             let lib = tc.target_libdir(&t.triple);
             let installed = tc.rust_std(&t.triple).and_then(|source| {
                 if matches!(source, RustStd::Build) && t.libc == Libc::Musl {
-                    for tool in ["sh", "make", "ar", "ranlib"] {
-                        ensure!(
-                            toolchain::which(tool).is_some(),
-                            "building musl requires {tool}"
-                        );
-                    }
                     clang::find_read_only_with_probe(t, rust.as_ref().ok(), |_| {})?;
                 } else if matches!(source, RustStd::Installed)
                     && matches!(t.libc, Libc::Musl | Libc::Wasi)
@@ -516,12 +578,5 @@ pub fn doctor(spec: &str, json: bool, project: Option<&Project>) -> Result<ExitC
             project.check(t, native, &mut report);
         }
     }
-    if let Some(checks) = report.checks {
-        println!("{}", json!({"ok": !report.blocked, "checks": checks}));
-    }
-    Ok(if report.blocked {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    })
+    Ok(report.finish())
 }

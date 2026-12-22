@@ -87,6 +87,8 @@ cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unkn
 
 `powerpc64-unknown-linux-gnu` and `sparc64-unknown-linux-gnu` require [mold](https://github.com/rui314/mold) on the build host's `PATH` for both sysroot generation and final linking. `cargo-portable` selects it automatically. No Rust flags or cross-GCC installation are needed. Cross-language LTO is unavailable on these two targets.
 
+For SPARC64 builds with C or C++ dependencies, use **mold 2.41.0 or newer**. Older versions, including Ubuntu 24.04's mold 2.30.0, can reject `R_SPARC_UA64` relocations even in position-independent code. If the linker suggests recompiling with `-fPIC` for this relocation, upgrade mold and check the selected version with `cargo portable doctor --target sparc64-unknown-linux-gnu`.
+
 Other targets use `rust-lld` by default. For Linux targets, pass `-fuse-ld=mold` or `-fuse-ld=wild` to link with mold or [wild](https://github.com/davidlattimore/wild) while keeping the same sysroot and glibc pin:
 
 ```toml
@@ -120,7 +122,7 @@ llvm-profdata merge -o /tmp/pgo.profdata /tmp/pgo
 RUSTFLAGS="-C profile-use=/tmp/pgo.profdata" cargo portable build --release --target armv7-unknown-linux-musleabihf
 ```
 
-Use the `llvm-profdata` of the same toolchain (`rustup component add llvm-tools`). The runtime supports Linux, FreeBSD, NetBSD, illumos and Solaris targets with a Rust toolchain on LLVM 23, as `rustc -vV` reports. For plain Cargo or maturin, set the rustflags before running `cargo portable env`, which then adds the runtime to `RUSTFLAGS` or to the target's `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, whichever carries them.
+Use the `llvm-profdata` of the same toolchain (`rustup component add llvm-tools`). The runtime supports Linux, FreeBSD, NetBSD, illumos and Solaris targets with a Rust toolchain on LLVM 23, as `rustc -vV` reports. For plain Cargo or maturin, set the rustflags before running `cargo portable env`. It adds the runtime to the target's `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` or uses `CARGO_ENCODED_RUSTFLAGS` for global flags or paths containing spaces. Scope those exports to the intended build, since encoded flags take precedence over per-target flags.
 
 ## Running cross-compiled programs and tests
 

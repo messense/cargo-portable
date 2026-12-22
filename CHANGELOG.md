@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Preserve targetless Cargo JSON output, shell-encoded Rust flags and source-built sysroot paths containing spaces. Reject conflicting deployment pins and accept `audit --` and repeated `--offline` flags.
+- Instrument native dependencies for `gnumsan` so MemorySanitizer sees C and C++ writes to Rust buffers.
+- Check for missing mold, invalid local musl sources and unsupported Apple outputs before compilation. Align `doctor` with offline settings, warn about older SPARC64 mold versions, and support `prepare` for Rust-only targets.
+- Build musl without host make or binutils, use `libgcc_s` for source-built musl C++ links, and manage source caches alongside other sysroots.
+- Preserve ARM64EC archive indexes and detect legacy PE load configurations. Ignore host dependencies in Apple archive checks and recognize legacy watchOS deployment commands.
+- Enforce Android imports in section-stripped ELF files, reject glibc dependencies on Android and detect MinGW runtime mismatches. Keep applicable warnings on failed build audits and clarify SGX audit limits.
+- Compare ELF image kinds, runtime versions, Android API and loader requirements, missing interpreters and lost macOS deployment minimums in `audit --diff`.
+- Handle mixed-case wrapper names, concurrent wrapper setup, and long Android and WASI links on Windows. Keep `-isysroot` out of linker arguments.
 - Fix startup recursion on `i686-pc-windows-gnullvm` by preserving LLVM-MinGW's UCRT imports.
 - Keep `-fuse-ld=` and `--ld-path=` out of the compile step so one-step C and C++ links work with `-Werror`.
 - Check Rust-only targets in `doctor`, explain their limits in `env` and on failed SGX builds, and omit the empty glibc minimum from Android audit summaries.

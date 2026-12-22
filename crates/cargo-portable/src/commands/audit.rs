@@ -172,10 +172,10 @@ pub fn check_build(path: &Path, target: &Target) -> Result<()> {
     let bytes = std::fs::read(path)?;
     let binary = Binary::parse(&bytes, Some(target))?;
     let d = binary.check(Some(target), None, false);
+    d.print_warnings(&path.display().to_string());
     if let Some(error) = d.incompatible {
         return Err(error);
     }
-    d.print_warnings(&path.display().to_string());
     if let (Some(last), Some(pin)) = (d.exceeding.last(), target.glibc()) {
         let details = d
             .exceeding

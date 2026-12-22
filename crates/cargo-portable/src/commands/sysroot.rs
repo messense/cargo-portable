@@ -12,8 +12,17 @@ pub(crate) fn configured_toolchain() -> Result<Toolchain> {
     Ok(Toolchain::probe_compiler(CargoConfig::current()?.rustc()?)?.into_toolchain())
 }
 
-pub(crate) fn run_prepare(targets: Vec<Target>, compiler_rt: bool, cxx: bool) -> Result<ExitCode> {
+pub(crate) fn run_prepare(
+    targets: Vec<Target>,
+    rust_only: Vec<String>,
+    compiler_rt: bool,
+    cxx: bool,
+) -> Result<ExitCode> {
     let tc = configured_toolchain()?;
+    for triple in rust_only {
+        tc.prepare_std(&triple)?;
+        println!("prepared {triple}");
+    }
     for target in &targets {
         let sr = cross_sysroot::prepare_for_targets(&tc, target, &targets)?;
         anyhow::ensure!(

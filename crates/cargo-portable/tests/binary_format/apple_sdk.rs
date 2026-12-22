@@ -322,6 +322,78 @@ pub extern "C" fn now() -> f64 { unsafe { CFAbsoluteTimeGetCurrent() } }
 }
 
 #[test]
+fn apple_preflights_final_links_without_rejecting_workspace_members() {
+    let root = staticlib_fixture();
+    let manifest = root.path().join("Cargo.toml");
+    let mixed = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("[\"staticlib\"]", "[\"staticlib\", \"cdylib\"]");
+    fs::write(&manifest, &mixed).unwrap();
+    fs::create_dir(root.path().join("src")).unwrap();
+    fs::write(root.path().join("src/main.rs"), "fn main() {}").unwrap();
+    let triple = "aarch64-apple-ios-sim";
+    let build = |args: &[&str]| {
+        Command::new(cargo_portable_bin())
+            .current_dir(root.path())
+            .args(["build", "--target", triple])
+            .args(args)
+            .env_remove("IPHONEOS_DEPLOYMENT_TARGET")
+            .output()
+            .unwrap()
+    };
+    for (args, diagnostic) in [
+        (&["--lib"][..], "crate-type `cdylib`"),
+        (&[], "src/main.rs"),
+        (&["--bin", "probe"], "binary targets"),
+        (&["--bins"], "binary targets"),
+    ] {
+        let out = build(args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && stderr.contains(diagnostic)
+                && stderr.contains("staticlib")
+                && !stderr.contains("Compiling"),
+            "{out:?}"
+        );
+    }
+    if !target_installed(triple) {
+        return;
+    }
+    fs::write(
+        &manifest,
+        mixed.replace(
+            "[workspace]",
+            "[workspace]\nmembers = ['mobile']\ndefault-members = ['mobile']",
+        ),
+    )
+    .unwrap();
+    fs::create_dir(root.path().join("mobile")).unwrap();
+    fs::write(
+        root.path().join("mobile/Cargo.toml"),
+        r#"
+[package]
+name = "mobile"
+version = "0.1.0"
+edition = "2021"
+[lib]
+path = "../lib.rs"
+crate-type = ["staticlib"]
+"#,
+    )
+    .unwrap();
+    let out = build(&["--lib"]);
+    assert!(out.status.success(), "{out:?}");
+    fs::write(
+        &manifest,
+        mixed.replace("[workspace]", "[workspace]\nmembers = ['mobile']"),
+    )
+    .unwrap();
+    let out = build(&["--lib", "-p", "mobile"]);
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
 fn ios_staticlib_tracks_platform_and_deployment_changes() {
     let dir = staticlib_fixture();
     let mut simulators = Vec::new();

@@ -150,10 +150,7 @@ esac"#,
     )
     .unwrap();
     fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
-    for (key, value) in [
-        ("RUSTFLAGS", "--cfg custom"),
-        ("CARGO_ENCODED_RUSTFLAGS", "--cfg\x1fcustom"),
-    ] {
+    let run = |args: &[&str], key: &str, value: &str| {
         let out = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
             .current_dir(&dir)
             .env("CARGO_PORTABLE_CACHE_DIR", &dir)
@@ -163,11 +160,18 @@ esac"#,
             .env("CLANG", &probe)
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .env(key, value)
-            .args(["check", "--offline", "--target", triple])
+            .args(args)
+            .args(["--offline", "--target", triple])
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        let flags = String::from_utf8(out.stdout).unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for (key, value) in [
+        ("RUSTFLAGS", "--cfg custom"),
+        ("CARGO_ENCODED_RUSTFLAGS", "--cfg\x1fcustom"),
+    ] {
+        let flags = run(&["check"], key, value);
         assert!(
             flags
                 .split('\x1f')
@@ -176,5 +180,16 @@ esac"#,
         );
         assert!(flags.contains("--cfg\x1fcustom"), "{flags:?}");
     }
+    let json = run(&["env", "--json"], "CARGO_BUILD_RUSTFLAGS", "--cfg custom");
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        report["env"]["CARGO_ENCODED_RUSTFLAGS"],
+        format!("--cfg\x1fcustom\x1f--sysroot={}", root.display())
+    );
+    assert!(
+        report["env"]
+            .get("CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_RUSTFLAGS")
+            .is_none()
+    );
     fs::remove_dir_all(dir).unwrap();
 }

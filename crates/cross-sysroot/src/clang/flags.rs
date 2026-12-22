@@ -341,6 +341,11 @@ pub(super) fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) 
         ]);
     }
     add_abi_flags(&mut f, target, opts.codegen);
+    // Rust's MSan target checks shadow memory even for bytes written by C.
+    // Instrument native code (including libc++), not bindgen or the shared CRT.
+    if opts.codegen && target.triple == "x86_64-unknown-linux-gnumsan" {
+        f.push("-fsanitize=memory".into());
+    }
     match target.libc {
         Libc::Glibc(v) => f.push(format!("-D__GLIBC_MINOR__={}", v.minor)),
         // zig's mingw headers default to UCRT, which gnullvm links; Rust's

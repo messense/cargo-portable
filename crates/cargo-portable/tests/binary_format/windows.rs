@@ -42,6 +42,18 @@ fn audit_pe_executables() {
             out.contains(runtime) && out.to_ascii_lowercase().contains("kernel32.dll"),
             "{out}"
         );
+        if triple.starts_with("i686-") {
+            let other = if triple.ends_with("-gnu") {
+                "i686-pc-windows-gnullvm"
+            } else {
+                "i686-pc-windows-gnu"
+            };
+            let (ok, out, err) = audit(other, &exe);
+            assert!(
+                !ok && err.contains("MSVCRT") && err.contains("UCRT"),
+                "{out}{err}"
+            );
+        }
         assert!(!audit("x86_64-unknown-linux-gnu", &exe).0);
         if let Some((old, old_arch)) = previous {
             let report = audit_diff::diff(&old, &exe);

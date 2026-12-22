@@ -146,7 +146,7 @@ cargo portable audit app.exe plugin.dll
 cargo portable audit --json --target x86_64-pc-windows-msvc app.exe plugin.dll
 ```
 
-Passing a Windows target (`gnu`, `gnullvm`, or `msvc`) validates PE format, machine architecture, and bitness. `--deny-absolute-rpath` has no effect on PE files.
+Passing a Windows target (`gnu`, `gnullvm`, or `msvc`) validates PE format, machine architecture, and bitness. MinGW checks also reject a direct import of the wrong C runtime when the expected runtime is absent: `gnu` expects MSVCRT and `gnullvm` expects UCRT. Static, mixed, and delay-only imports do not conclusively identify the runtime. `--deny-absolute-rpath` has no effect on PE files.
 
 Keep these PE inspection limits in mind:
 
@@ -208,7 +208,7 @@ Mac Catalyst, tvOS, watchOS and visionOS archives use `"apple-archive"` for `for
 
 ## Detecting portability regressions between releases
 
-Pass the previous binary first. Both files must be ELF, both Mach-O, or both PE. The comparison reads direct requirements only. Run a separate audit for `--target`, `--deny-absolute-rpath` or recursive checks.
+Pass the previous binary first. Both files must be ELF, both Mach-O, or both PE. The comparison reads direct requirements only. Raising a build pin without changing the binary's recorded requirements produces no change. Run a separate audit for `--target`, `--deny-absolute-rpath` or recursive checks.
 
 ```console
 $ cargo portable audit --diff previous/app current/app
@@ -219,11 +219,14 @@ previous/app -> current/app (elf):
 
 | Format | Regression | Informational change |
 | --- | --- | --- |
-| ELF | New or higher mandatory glibc minimum, new or changed interpreter, removal of a required interpreter, changed architecture (including bitness or byte order) | Lower or removed minimum, removal of an interpreter no longer needed, `DT_NEEDED`, ordered RPATH or RUNPATH |
-| Mach-O | Removed slice, higher declared macOS minimum, new strong system import above the previous slice's known floor | Added slice, lower or unknown minimum, other known imports including weak imports, dylibs and ordered rpaths |
+| ELF | Changed architecture or image kind, new or higher mandatory glibc or runtime requirement, new or changed interpreter, missing required interpreter | Lower or removed minimum, removal of an interpreter no longer needed, `DT_NEEDED`, ordered RPATH or RUNPATH |
+| Android ELF | Higher declared API, mandatory imports or loader features raising the API floor, new non-PIE, text relocation or 16 KiB alignment problems | Weak or unversioned imports, removed requirements and loader improvements |
+| Mach-O | Removed slice, higher or lost macOS minimum, new strong system import above the previous slice's known floor | Added slice, lower or newly known minimum, other known imports including weak imports, dylibs and ordered rpaths |
 | PE | Changed machine or bitness | Direct and delay-loaded DLLs, compared separately and case-insensitively |
 
-Mach-O matches slices by architecture. A higher declared minimum counts as a regression even if a previous strong import already required that version. For new strong imports, the previous floor includes both the declared minimum and known strong imports.
+ELF comparisons group runtime versions by provider and family, so `GLIBCXX_3.4.10` is newer than `GLIBCXX_3.4.9`. An executable and a shared library are different image kinds, even when both use `ET_DYN`. Android-specific comparisons need Android metadata or a recognized Android interpreter on at least one side.
+
+Mach-O matches slices by architecture. A higher declared minimum counts as a regression even if a previous strong import already required that version. For new strong imports, the previous floor includes both the declared minimum and known strong imports. Without a previous macOS minimum there is no known baseline to exceed.
 
 The [Mach-O audit](#auditing-mach-o-binaries) must be able to inspect symbols in both slices to compare symbol imports. If coverage changes, `symbol_imports_examined` reports the change as informational (`true` or `false` for each slice). Known framework loads remain comparable without symbol tables when both slices declare macOS minimums.
 

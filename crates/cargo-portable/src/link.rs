@@ -193,6 +193,10 @@ pub fn response_file(args: &[String], windows: bool) -> String {
     out
 }
 
+pub(crate) fn selects_linker(a: &str) -> bool {
+    a.starts_with("-fuse-ld=") || a.starts_with("--ld-path=")
+}
+
 /// Flags a compiler driver accepts that mean nothing to the linker.
 fn is_driver_only(a: &str) -> bool {
     matches!(
@@ -208,8 +212,7 @@ fn is_driver_only(a: &str) -> bool {
             | "-static-libgcc"
             | "-static-libstdc++"
             | "-fno-use-linker-plugin"
-    ) || a.starts_with("-fuse-ld=")
-        || a.starts_with("--ld-path=")
+    ) || selects_linker(a)
         || a.starts_with("--unwindlib=")
         || a.starts_with("--rtlib=")
         || a.starts_with("-B")
@@ -287,10 +290,9 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
     else {
         return (default, None);
     };
-    let name = Path::new(requested)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(requested);
+    let basename = requested.rsplit(['/', '\\']).next().unwrap_or(requested);
+    let lowercase = crate::strip_exe(basename).to_ascii_lowercase();
+    let name = lowercase.as_str();
     let name = name.strip_prefix("ld.").unwrap_or(name);
     // rustc adds -fuse-ld=lld by default, even for targets lld cannot link.
     if matches!(name, "lld" | "rust-lld" | "lld-link") {
@@ -552,6 +554,11 @@ mod tests {
         let lld = ("RustLld".to_string(), false);
         let x86 = "x86_64-unknown-linux-gnu.2.17";
         assert_eq!(pick(x86, &["x.o"]), lld);
+        assert_eq!(pick(x86, &[r"--ld-path=C:\Bin\Rust-LLD.EXE"]), lld);
+        assert_eq!(
+            pick(x86, &["--ld-path=/Bin/LD.Mold.exe"]),
+            (r#"Mold("/Bin/LD.Mold.exe")"#.into(), false)
+        );
         for spec in ["powerpc64-unknown-linux-gnu", "sparc64-unknown-linux-gnu"] {
             let mold = (r#"Mold("mold")"#.to_string(), false);
             assert_eq!(pick(spec, &[]), mold);

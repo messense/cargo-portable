@@ -67,6 +67,21 @@ fn android_api_checks_provider_binding_and_abi() {
             let (ok, _, err) = audit(&format!("{target}.29"), &file);
             assert_eq!(ok, lib != "libc.so", "{err}");
             assert!(audit(&format!("{target}.30"), &file).0);
+            // Strip e_shoff, e_shnum and e_shstrndx. Only DT_VERSYM can now
+            // associate the symbol with its version and provider.
+            let mut bytes = fs::read(&file).unwrap();
+            if arch == "aarch64" {
+                bytes[40..48].fill(0);
+                bytes[60..64].fill(0);
+            } else {
+                bytes[32..36].fill(0);
+                bytes[48..52].fill(0);
+            }
+            fs::write(&file, bytes).unwrap();
+            let (ok, _, err) = audit(&format!("{target}.29"), &file);
+            assert_eq!(ok, lib != "libc.so", "{err}");
+            assert_eq!(err.contains("memfd_create@LIBC_R"), !ok, "{err}");
+            assert!(audit(&format!("{target}.30"), &file).0);
         }
         build(
             arch,
@@ -82,6 +97,36 @@ fn android_api_checks_provider_binding_and_abi() {
         );
         let (ok, _, err) = audit(&format!("{target}.23"), &file);
         assert_eq!(ok, arch == "aarch64", "{err}");
+    }
+}
+
+#[test]
+fn glibc_shared_library_is_not_android() {
+    let dir = TempDir::new("glibc-android");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    fs::write(dir.path().join("versions"), "GLIBC_2.17 { global: f; };").unwrap();
+    for (lib, flags) in [
+        ("libc.so.6", &["-shared"][..]),
+        ("provider.so", &["-shared", "--version-script=versions"][..]),
+    ] {
+        build("aarch64", lib, "void f(void) {}", flags);
+        build(
+            "aarch64",
+            "app.so",
+            "extern void f(void); void call(void) { f(); }",
+            &["-shared", lib],
+        );
+        let file = dir.path().join("app.so");
+        assert!(audit("aarch64-unknown-linux-gnu.2.17", &file).0);
+        let (ok, _, err) = audit("aarch64-linux-android.24", &file);
+        assert!(!ok && err.contains("glibc"), "{err}");
+        let (ok, text, err) = audit("x86_64-unknown-linux-gnuasan.2.17", &file);
+        assert!(
+            !ok && err.contains("aarch64") && !text.contains("warning:"),
+            "{text}{err}"
+        );
     }
 }
 

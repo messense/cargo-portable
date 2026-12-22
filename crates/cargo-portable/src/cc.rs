@@ -20,8 +20,8 @@ use cross_sysroot::toolchain::Probe;
 use cross_sysroot::{Libc, Target, Toolchain, cache, compiler_rt};
 
 use args::{
-    OneStep, defer_host_headers, is_compile_only, link_args, no_object, one_step, raw_assembly,
-    requests_libcxx, take_stdlib, takes_link_value, without_target,
+    OneStep, clang_args, defer_host_headers, is_compile_only, link_args, no_object, one_step,
+    raw_assembly, requests_libcxx, take_stdlib, takes_link_value,
 };
 use diagnostics::{MACOS_SDK_HINT, exec_compile, exec_lld};
 use msvc::msvc_runtime;
@@ -227,7 +227,7 @@ fn compile(
         prepare_runtime(settings, clang)?;
     }
     cmd.args(msvc_runtime(settings.target, args));
-    cmd.args(without_target(args));
+    cmd.args(clang_args(args, false));
     exec_compile(cmd, settings, replace_process)
 }
 
@@ -250,7 +250,7 @@ fn drive_link(
     if matches!(config.target.libc, Libc::Android(_)) && !config.portable_android {
         // Keep the NDK driver in charge of CRT objects, unwind and page alignment.
         let mut cmd = compile_command(&settings, compiler()?, cxx, false)?;
-        cmd.args(without_target(&args));
+        cmd.args(clang_args(&args, true));
         // rustc's -nodefaultlibs omits NDK helpers needed by native objects.
         // Keep Rust's builtins first and let the archive fill only missing symbols.
         if args.iter().any(|a| a == "-nodefaultlibs")
@@ -539,12 +539,12 @@ fn link<'a>(
     }
     // Windows limits a command line to 32K characters, which a link line
     // easily exceeds, so pass long ones in a response file.
-    // lld reads response files with Windows quoting on Windows hosts; ELF
-    // can be told otherwise, and Mach-O always uses GNU quoting. mold and
-    // wild always use GNU quoting.
-    // lld-link always reads them with Windows quoting.
+    // ELF (including Android) and wasm accept an explicit tokenizer. MinGW
+    // uses the host default, lld-link uses Windows, and Mach-O uses GNU.
     let windows_quoting = msvc || (cfg!(windows) && mingw);
-    if config.target.is_elf() && linker == link::Linker::RustLld {
+    if linker == link::Linker::RustLld
+        && (elf || matches!(config.target.libc, Libc::Android(_) | Libc::Wasi))
+    {
         cmd.arg("--rsp-quoting=posix");
     }
     let rsp = std::env::temp_dir().join(format!(
@@ -754,10 +754,20 @@ mod tests {
     }
 
     #[test]
+    fn only_linking_clang_needs_linker_selection() {
+        let args = s(&["-fuse-ld=mold", "--ld-path=lld", "-MT", "--ld-path=value"]);
+        assert_eq!(clang_args(&args, false), ["-MT", "--ld-path=value"]);
+        assert_eq!(clang_args(&args, true), args);
+    }
+
+    #[test]
     fn cmake_object_link_drops_include_paths_but_keeps_linker_values() {
         let args = s(&[
             "-Xclang",
             "-fno-pch-timestamp",
+            "-isysroot",
+            "SDK dir",
+            "-isysroot/other",
             "-idirafter",
             "khronos",
             "src.c.o",

@@ -3,6 +3,112 @@ use object::read::elf::{FileHeader, ProgramHeader as _};
 use object::{Endianness, Object as _, elf};
 
 #[test]
+fn source_cache_commands_require_matching_receipts() {
+    let dir = TempDir::new("source-cache");
+    let cache = |op: &str| {
+        Command::new(cargo_portable_bin())
+            .env("CARGO_PORTABLE_CACHE_DIR", dir.path())
+            .args(["cache", op])
+            .output()
+            .unwrap()
+    };
+    let empty_digest = cross_sysroot::data::hex_sha256(&[]);
+    let keys = ["musl-runtime/test", "rust-std/test", "sources/test"];
+    for key in keys {
+        let entry = dir.path().join(key);
+        fs::create_dir_all(&entry).unwrap();
+        fs::write(entry.with_extension("lock"), []).unwrap();
+        let receipt = format!("{key}\n{empty_digest}");
+        fs::write(entry.join(".cargo-portable-v1"), &receipt).unwrap();
+        let foreign = entry.with_extension("other");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join(".cargo-portable-v1"), receipt).unwrap();
+    }
+    let list = cache("list");
+    assert!(list.status.success(), "{list:?}");
+    assert_eq!(
+        String::from_utf8(list.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        keys
+    );
+    assert!(cache("verify").status.success());
+    fs::write(dir.path().join("sources/test/extra"), []).unwrap();
+    let invalid = cache("verify");
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid sources/test"));
+    assert!(cache("clean").status.success());
+    for key in keys {
+        assert!(!dir.path().join(key).exists());
+        assert!(dir.path().join(key).with_extension("other").is_dir());
+    }
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src"]
+fn source_musl_rejects_missing_or_invalid_inputs_before_building_std() {
+    let dir = TempDir::new("musl-preflight");
+    let cache = dir.path().join("cache");
+    let bad = dir.path().join("bad.tar.gz");
+    fs::write(&bad, b"not musl").unwrap();
+    let check = |local: bool, expected: &str| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.current_dir(dir.path())
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .env_remove("CARGO_PORTABLE_MUSL_SOURCE")
+            .args(["prepare", "--target", "powerpc-unknown-linux-musl"]);
+        if local {
+            cmd.env("CARGO_PORTABLE_MUSL_SOURCE", &bad);
+        } else {
+            cmd.arg("--offline");
+        }
+        let out = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(expected),
+            "{out:?}"
+        );
+        assert!(!stderr.contains("downloading") && !stderr.contains("building std"));
+        assert!(!cache.join("rust-std").exists());
+    };
+    check(false, "missing musl-1.2.5.tar.gz offline");
+    check(true, "unexpected SHA-256");
+    let source = cache.join("sources/musl-1.2.5");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("musl.tar.gz"), b"unowned").unwrap();
+    check(false, "cannot repair unowned cache entry");
+    assert_eq!(fs::read(source.join("musl.tar.gz")).unwrap(), b"unowned");
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src, PowerPC clang, musl source and the C++ pack"]
+fn source_musl_cxx_uses_shared_unwinder() {
+    let dir = TempDir::new("musl-cxx");
+    fs::write(
+        dir.path().join("throw.cpp"),
+        "int main() { try { throw 1; } catch (int) { return 0; } }",
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(dir.path())
+        .args([
+            "c++",
+            "--target",
+            "powerpc-unknown-linux-musl",
+            "throw.cpp",
+            "-o",
+            "throw",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let bytes = fs::read(dir.path().join("throw")).unwrap();
+    let audit = cargo_portable::audit::Audit::parse(&bytes).unwrap();
+    assert!(audit.needed.iter().any(|lib| lib == "libgcc_s.so.1"));
+}
+
+#[test]
 #[ignore = "requires nightly with rust-src"]
 fn source_std_multi_target_global_flags() {
     let dir = TempDir::new("source-multi");
@@ -17,15 +123,20 @@ fn source_std_multi_target_global_flags() {
         "[workspace]\n[package]\nname='multi'\nversion='0.1.0'\nedition='2021'\n[lib]\npath='lib.rs'\n",
     ).unwrap();
     for (key, flags, expected) in [
-        ("RUSTFLAGS", "--cfg plain", "plain"),
+        (
+            "CARGO_BUILD_RUSTFLAGS",
+            "--cfg plain",
+            "any(all(target_arch=\"aarch64\",masked,not(plain)),all(target_arch=\"mips64r6\",plain,not(masked)))",
+        ),
+        ("RUSTFLAGS", "--cfg plain", "all(plain,not(masked))"),
         (
             "CARGO_ENCODED_RUSTFLAGS",
             "--cfg\x1fmode=\"two words\"",
-            "mode=\"two words\"",
+            "all(mode=\"two words\",not(masked))",
         ),
     ] {
         fs::write(dir.path().join("lib.rs"), format!(
-            "#[cfg(any(masked,not({expected})))] compile_error!(\"wrong flags\");\npub fn name() -> String {{ String::new() }}"
+            "#[cfg(not({expected}))] compile_error!(\"wrong flags\");\npub fn name() -> String {{ String::new() }}"
         )).unwrap();
         let out = Command::new(cargo_portable_bin())
             .current_dir(dir.path())
@@ -36,8 +147,12 @@ fn source_std_multi_target_global_flags() {
                 "--target",
                 "mipsisa64r6el-unknown-linux-gnuabi64",
             ])
+            .env(
+                "CARGO_PORTABLE_CACHE_DIR",
+                dir.path().join("cache with spaces"),
+            )
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
-            .env("RUSTFLAGS", "--cfg masked")
+            .env_remove("RUSTFLAGS")
             .env(key, flags)
             .output()
             .unwrap();
@@ -75,7 +190,7 @@ fn source_std_doc_preserves_rustdocflags() {
 }
 
 #[test]
-#[ignore = "requires nightly with rust-src, clang, make and network access for musl"]
+#[ignore = "requires nightly with rust-src, clang and musl source"]
 fn linux_source_std_abis() {
     use cargo_portable::{Target, audit::Audit};
     let dir = TempDir::new("source-std");
@@ -110,7 +225,7 @@ fn linux_source_std_abis() {
 }
 
 #[test]
-#[ignore = "requires nightly with rust-src, clang, make and network access for musl"]
+#[ignore = "requires nightly with rust-src, clang and musl source"]
 fn musl_32bit_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};
     let dir = TempDir::new("musl32");
