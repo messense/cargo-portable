@@ -31,6 +31,9 @@ fn audit_recursive_input_soname_cycle() {
     };
     let root = host.join("root");
     fs::create_dir_all(root.join("lib")).unwrap();
+    build("x86_64", "standalone", "void _start(void) {}", &["-static"]);
+    let standalone = recursive_versions(&root, Path::new("standalone"), true);
+    assert_eq!(standalone["dependencies"], json!([]));
     let provider = |output: &str, version: &str, deps: &[&str]| {
         fs::write(
             host.join("versions"),
@@ -760,8 +763,18 @@ fn audit_recursive_elf() {
     assert!(!out.status.success());
     let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
     let missing = &reports[0]["dependencies"][1];
-    assert_eq!(missing["chain"], json!([app, "libbridge.so", "libleaf.so"]));
-    assert!(missing["path"].is_null());
+    assert_eq!(
+        missing,
+        &json!({"chain":[app, "libbridge.so", "libleaf.so"],
+        "path":null, "ok":false, "errors":["not found in sysroot"]})
+    );
+    assert_eq!(
+        reports[0]["errors"],
+        json!([format!(
+            "{} -> libbridge.so -> libleaf.so: not found in sysroot",
+            app.display()
+        )])
+    );
     assert!(
         String::from_utf8_lossy(&run(newer, false).stderr)
             .contains("app -> libbridge.so -> libleaf.so: not found")

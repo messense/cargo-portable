@@ -398,7 +398,13 @@ fn check_error(dir: &Path, old: &str, new: &str, expected: &str) {
         .unwrap();
     assert!(!out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["ok"], false);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        report,
+        json!({"previous":old, "current":new, "ok":false,
+        "errors":[report["errors"][0]]})
+    );
     assert!(
         report["errors"][0].as_str().unwrap().contains(expected),
         "{report}"
@@ -443,6 +449,11 @@ fn compares_deployment_by_slice() {
             {"field":"min_macos", "arch":"aarch64", "from":"11.0", "to":"11.0.1", "regression":true},
             {"field":"slice", "arch":"x86_64", "from":"x86_64", "to":null, "regression":true}
         ])
+    );
+    assert_eq!(
+        diff(&new, &new),
+        json!({"previous":new, "current":new,
+        "ok":true, "errors":[], "format":"macho", "has_regressions":false, "changes":[]})
     );
     assert_eq!(diff(&new, &old)["has_regressions"], false);
     let ios = dir.path().join("ios");

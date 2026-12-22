@@ -486,19 +486,34 @@ fn macos_universal_deployment_pin_overrides_environment() {
     assert_eq!(reports[1]["slices"].as_array().unwrap().len(), 2);
     assert_eq!(reports[1]["slices"][0]["min_macos"], "12.0");
 
-    let failed = Command::new(cargo_portable_bin())
-        .args(["build", "--target", spec, "--manifest-path"])
-        .arg(hello_manifest())
-        .env("CARGO_TARGET_DIR", dir.path())
-        .env_remove("SDKROOT")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env("RUSTFLAGS", "-Clink-arg=-Wl,-u,_mkfifoat")
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&failed.stderr);
-    assert!(!failed.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("--target universal2-apple-darwin.13.0"),
-        "{stderr}"
-    );
+    for triple in ["universal2-apple-darwin", "aarch64-apple-darwin"] {
+        let mut cmd = Command::new(cargo_portable_bin());
+        // An inherited marker must not leak into a thin build.
+        let marker = cargo_portable::cross_sysroot::env_vars::CARGO_PORTABLE_UNIVERSAL2;
+        if triple == "universal2-apple-darwin" {
+            cmd.env_remove(marker);
+        } else {
+            cmd.env(marker, "1");
+        }
+        let failed = cmd
+            .args([
+                "build",
+                "--target",
+                &format!("{triple}.12.0"),
+                "--manifest-path",
+            ])
+            .arg(hello_manifest())
+            .env("CARGO_TARGET_DIR", dir.path())
+            .env_remove("SDKROOT")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env("RUSTFLAGS", "-Clink-arg=-Wl,-u,_mkfifoat")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(!failed.status.success(), "{stderr}");
+        assert!(
+            stderr.contains(&format!("--target {triple}.13.0")),
+            "{stderr}"
+        );
+    }
 }

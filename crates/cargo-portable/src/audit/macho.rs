@@ -614,6 +614,13 @@ mod tests {
         let intel = Target::parse("x86_64-apple-darwin.10.15").unwrap();
         assert!(audit.errors(Some(&intel), false).is_empty());
         assert_eq!(
+            audit.json(),
+            json!({"format":"macho", "slices":[
+                {"arch":"x86_64", "min_macos":"10.15", "dylibs":[], "rpaths":[]},
+                {"arch":"aarch64", "min_macos":"13.0.1", "dylibs":["/lib"], "rpaths":["/a"]}
+            ]})
+        );
+        assert_eq!(
             DeploymentAudit::parse(&bytes)
                 .unwrap()
                 .json_for_target(Some(&intel)),

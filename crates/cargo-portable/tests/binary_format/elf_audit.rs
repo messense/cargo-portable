@@ -752,8 +752,15 @@ fn audit_elf_runtime_versions_and_search_paths() {
         reports[0]["errors"],
         json!(["absolute RPATH entry: /build/lib"])
     );
-    assert_eq!(reports[1]["file"], json!(src));
-    assert_eq!(reports[1]["ok"], false);
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(reports[0].get("target"), Some(&Value::Null));
+    assert!(reports[0].get("dependencies").is_none());
+    assert_eq!(
+        reports[1],
+        json!({"file":src,"ok":false,"errors":[format!(
+            "failed to audit {}: expected ELF, Mach-O, PE or an Apple static archive", src.display()
+        )]})
+    );
     assert_eq!(reports[2]["runpath"], json!(["relative", "", "/opt/lib"]));
     assert_eq!(
         reports[2]["errors"],

@@ -8,6 +8,17 @@ fn portable() -> Command {
 
 #[test]
 fn discovery_help_and_invalid_arguments() {
+    let out = portable()
+        .args(["doctor", "--json", "--target=invalid"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!({"ok":false,"checks":[{"target":"invalid","level":"blocker",
+            "check":"target","message":"unsupported target `invalid`; see `cargo portable targets`"}]})
+    );
     for cmd in ["doctor", "targets"] {
         let help = portable().args([cmd, "--help"]).output().unwrap();
         assert!(help.status.success());
@@ -250,6 +261,7 @@ fn catalog_survives_missing_compiler() {
     let out = portable()
         .args(["targets", "--json"])
         .env("RUSTC", "missing/rustc")
+        .env_remove("MACOSX_DEPLOYMENT_TARGET")
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -265,9 +277,11 @@ fn catalog_survives_missing_compiler() {
         "wasm32v1-none",
         "x86_64-fortanix-unknown-sgx",
     ] {
-        let mapping = &row(triple)["mappings"][0];
-        assert_eq!(mapping["rust"], triple);
-        assert!(mapping.get("clang").unwrap().is_null());
+        assert_eq!(
+            row(triple),
+            &serde_json::json!({"target":triple,"installed":null,
+            "mappings":[{"rust":triple,"clang":null,"baseline":null}]})
+        );
     }
     for (triple, clang, baseline) in [
         (
@@ -313,11 +327,11 @@ fn catalog_survives_missing_compiler() {
         "glibc 2.36"
     );
     assert_eq!(
-        row("universal2-apple-darwin")["mappings"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        row("universal2-apple-darwin")["mappings"],
+        serde_json::json!([
+            {"rust":"aarch64-apple-darwin","clang":"arm64-apple-macosx11.0","baseline":"macOS 11.0"},
+            {"rust":"x86_64-apple-darwin","clang":"x86_64-apple-macosx10.12","baseline":"macOS 10.12"}
+        ])
     );
     for (rust, clang) in [
         ("riscv64gc", "riscv64"),
