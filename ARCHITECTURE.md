@@ -138,8 +138,10 @@ Cargo applies `target.<host>.linker` to build scripts and proc macros as
 well (`target-applies-to-host` is unstable), which would rebuild every host
 artifact whenever you alternate between the host triple and another target.
 [`commands/rustflags.rs`](crates/cargo-portable/src/commands/rustflags.rs)
-resolves the user's effective flags, source-built sysroot and profiler path
-per target for both Cargo and `env`, without changing the library's `Setup`.
+combines the user's effective flags with the linker and optional Rust sysroot
+in `Setup::rust_targets` for both Cargo and `env`. Profiler and multi-target
+sysroot preparation use these paths directly. `Setup::env` remains the
+rendered environment for library users.
 When `cargo portable <cmd>` builds a single target, `linker_in_rustflags` in
 [`rustflags/cargo.rs`](crates/cargo-portable/src/commands/rustflags/cargo.rs)
 passes `-Clinker=<wrapper>` ahead of the user's flags in

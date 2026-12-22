@@ -61,13 +61,6 @@ fn wrapper_root(target: &Path) -> Result<PathBuf> {
 /// combination gets its own directory: a later run with another SDK or
 /// compiler would otherwise rewrite the config an earlier shell still uses.
 fn cache_wrapper_root(tc: &Toolchain, clang: Option<&Clang>) -> Result<PathBuf> {
-    let clang = clang.map(|c| {
-        (
-            c.exe.as_path(),
-            c.zig_builtins.as_deref(),
-            c.version().unwrap_or_default(),
-        )
-    });
     let sdkroot = std::env::var_os(env_vars::SDKROOT);
     let key = wrapper_cache_key(&tc.sysroot, sdkroot.as_deref(), clang);
     cross_sysroot::cache::entry(&format!("wrappers/{key}"), |_| Ok(()))
@@ -79,7 +72,7 @@ fn cache_wrapper_root(tc: &Toolchain, clang: Option<&Clang>) -> Result<PathBuf> 
 fn wrapper_cache_key(
     rust_sysroot: &Path,
     sdkroot: Option<&OsStr>,
-    clang: Option<(&Path, Option<&Path>, String)>,
+    clang: Option<&Clang>,
 ) -> String {
     let mut id = Vec::new();
     let mut part = |tag: &str, value: Option<&[u8]>| {
@@ -97,15 +90,14 @@ fn wrapper_cache_key(
     );
     part("version", Some(env!("CARGO_PKG_VERSION").as_bytes()));
     part("sdkroot", sdkroot.map(OsStr::as_encoded_bytes));
-    let (exe, zig, version) = match &clang {
-        Some((exe, zig, version)) => (Some(*exe), *zig, Some(version.as_str())),
-        None => (None, None, None),
-    };
-    part("clang", exe.map(|p| p.as_os_str().as_encoded_bytes()));
-    part("clang_version", version.map(str::as_bytes));
+    part("clang", clang.map(|c| c.exe.as_os_str().as_encoded_bytes()));
+    let version = clang.map(|c| c.version().unwrap_or_default());
+    part("clang_version", version.as_deref().map(str::as_bytes));
     part(
         "clang_zig_builtins",
-        zig.map(|p| p.as_os_str().as_encoded_bytes()),
+        clang
+            .and_then(|c| c.zig_builtins.as_deref())
+            .map(|p| p.as_os_str().as_encoded_bytes()),
     );
     cross_sysroot::cache::hash(&id)
 }
@@ -369,7 +361,7 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
             );
         }
     }
-    let overrides = linker_in_rustflags(&tc, &targets, config, cmd, &rest, &mut s.env)?;
+    let overrides = linker_in_rustflags(&tc, &s.rust_targets, config, cmd, &rest, &mut s.env)?;
     let end = rest.iter().position(|s| s == "--").unwrap_or(rest.len());
     rest.splice(end..end, overrides);
 
@@ -548,10 +540,12 @@ mod tests {
     #[test]
     fn wrapper_cache_key_separates_sdks_and_compilers() {
         let rust = Path::new("/rust");
-        let clang = |exe: &'static str, version: &str| {
-            Some((Path::new(exe), None::<&Path>, version.to_string()))
+        let clang = |exe: &str, version: &str| {
+            Some(Clang::from_parts(exe.into(), None, Some(version.into())))
         };
-        let key = |sdk: Option<&str>, c| wrapper_cache_key(rust, sdk.map(OsStr::new), c);
+        let key = |sdk: Option<&str>, c: Option<Clang>| {
+            wrapper_cache_key(rust, sdk.map(OsStr::new), c.as_ref())
+        };
         let base = key(
             Some("/sdk/A"),
             clang("/usr/bin/clang", "clang version 20.1.0"),
@@ -582,7 +576,7 @@ mod tests {
             wrapper_cache_key(
                 Path::new("/other-rust"),
                 Some(OsStr::new("/sdk/A")),
-                clang("/usr/bin/clang", "clang version 20.1.0"),
+                clang("/usr/bin/clang", "clang version 20.1.0").as_ref(),
             ),
         ];
         for (i, other) in others.iter().enumerate() {
@@ -593,7 +587,11 @@ mod tests {
             wrapper_cache_key(
                 rust,
                 None,
-                Some((Path::new("zig"), Some(Path::new(headers)), "20".into())),
+                Some(&Clang::from_parts(
+                    "zig".into(),
+                    Some(headers.into()),
+                    Some("20".into()),
+                )),
             )
         };
         assert_ne!(zig("headers"), zig("other"));

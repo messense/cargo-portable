@@ -48,7 +48,7 @@ pub(crate) fn run(
     let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
     let mut vars = s.env_vars();
     vars.retain(|(k, _)| k != "PATH");
-    rustflags_env(&tc, &targets, config, &mut vars)?;
+    rustflags_env(&tc, &s.rust_targets, config, &mut vars)?;
     if env_vars::parse_flag(std::env::var_os(env_vars::CARGO_NET_OFFLINE).as_deref()) {
         vars.push((env_vars::CARGO_NET_OFFLINE.into(), "true".into()));
     }

@@ -69,10 +69,42 @@ struct BindgenTarget {
     cxx_includes: Vec<PathBuf>,
 }
 
+/// Rust tool paths selected during setup, before Cargo flag encoding.
+#[derive(Clone, Debug)]
+pub struct RustTarget {
+    pub target: Target,
+    pub linker: PathBuf,
+    /// Only set when the target uses a different sysroot than the host.
+    pub sysroot: Option<PathBuf>,
+}
+
+impl RustTarget {
+    fn new(target: &Target, dir: &Path, sysroot: Option<PathBuf>) -> Self {
+        let linker = match target.libc {
+            Libc::Wasi => Tool::WasmLd,
+            Libc::Msvc => Tool::LldLink,
+            _ => Tool::Cc,
+        };
+        Self {
+            target: target.clone(),
+            linker: dir.join(linker.exe_name()),
+            sysroot,
+        }
+    }
+
+    pub fn sysroot_flag(&self) -> Option<String> {
+        self.sysroot
+            .as_ref()
+            .map(|root| format!("--sysroot={}", root.display()))
+    }
+}
+
 /// Everything plain cargo needs to build for a set of targets: environment
 /// variables scoped to each target, and `SDKROOT` off macOS.
 #[derive(Clone, Debug)]
 pub struct Setup {
+    /// Original inputs for callers that need to customize Cargo's flags.
+    pub rust_targets: Vec<RustTarget>,
     /// UTF-8 variables. Use [`Setup::apply`] to include a non-UTF-8 `PATH`.
     pub env: Vec<(String, String)>,
     /// `CMAKE_TOOLCHAIN_FILE_<triple>` for each target, naming a CMake
@@ -84,7 +116,7 @@ pub struct Setup {
     pub path_append: Vec<PathBuf>,
     non_utf8_path: Option<OsString>,
     bindgen_targets: Vec<BindgenTarget>,
-    clang: Option<(PathBuf, Option<PathBuf>, Option<String>)>,
+    clang: Option<Clang>,
 }
 
 impl Setup {
@@ -167,6 +199,7 @@ impl Setup {
         );
         let native_prefix = prefix.map(resolve_native_prefix).transpose()?;
         let wrapper_root = wrapper::make_root(wrapper_root)?;
+        let mut rust_targets = Vec::with_capacity(targets.len());
         let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
         check_macos_versions(targets)?;
         // Both universal2 slices share one minimum; ARM64 requires macOS 11.
@@ -181,34 +214,11 @@ impl Setup {
             ));
         }
         let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
-        // Development builds can share a package version. Identify the driver
-        // without reading the entire executable on every Cargo invocation.
-        let meta = exe.metadata()?;
-        let mut driver = format!(
-            "{}:{exe:?}:{}:{:?}",
-            env!("CARGO_PKG_VERSION"),
-            meta.len(),
-            meta.modified().ok()
-        );
-        if let Some(prefix) = &native_prefix {
-            driver.push_str("\nnative-prefix:");
-            driver.push_str(&native_prefix::fingerprint(prefix)?);
-        }
+        let driver = driver_identity(exe, native_prefix.as_deref())?;
         for t in targets {
             let sysroot = cross_sysroot::prepare_for_targets(tc, t, targets)?;
             let android = matches!(t.libc, Libc::Android(_));
-            let ndk = if android && !sysroot.portable_android {
-                let root = sysroot.dir.as_deref().context("missing NDK sysroot")?;
-                let compiler =
-                    cross_sysroot::clang::Clang::new(cross_sysroot::android::tool(root, "clang"))?;
-                compiler.version().context("cannot run Android NDK Clang")?;
-                Some(compiler)
-            } else {
-                None
-            };
-            let mut config = wrapper::Config::new(tc, &sysroot, ndk.as_ref().or(clang.as_ref()));
-            config.libstdcxx = Libstdcxx::from_env(t)?;
-            config.native_prefix = native_prefix.clone();
+            let config = wrapper_config(tc, &sysroot, clang.as_ref(), native_prefix.clone())?;
             let overridden = |key| {
                 target_env_keys(key, t, t.triple == tc.host)
                     .iter()
@@ -259,11 +269,13 @@ impl Setup {
             }
             let tool_path = |tool: Tool| dir.join(tool.exe_name()).display().to_string();
             let prefix = env_vars::cargo_target_prefix(&t.triple);
-            if sysroot.rust_sysroot != tc.sysroot {
-                env.push((
-                    format!("{prefix}_RUSTFLAGS"),
-                    format!("--sysroot={}", sysroot.rust_sysroot.display()),
-                ));
+            let rust = RustTarget::new(
+                t,
+                &dir,
+                (sysroot.rust_sysroot != tc.sysroot).then_some(sysroot.rust_sysroot),
+            );
+            if let Some(flag) = rust.sysroot_flag() {
+                env.push((format!("{prefix}_RUSTFLAGS"), flag));
             }
             let lower = env_vars::tool_target_suffix(&t.triple);
             // luajit-src looks next to CC before trying the host's strip.
@@ -318,12 +330,11 @@ impl Setup {
                         .unwrap_or_default(),
                 });
             }
-            let linker = match t.libc {
-                Libc::Wasi => Tool::WasmLd,
-                Libc::Msvc => Tool::LldLink,
-                _ => Tool::Cc,
-            };
-            env.push((format!("{prefix}_LINKER"), tool_path(linker)));
+            env.push((
+                format!("{prefix}_LINKER"),
+                rust.linker.display().to_string(),
+            ));
+            rust_targets.push(rust);
             let (cc, cxx) = Tool::compilers(t);
             env.push((format!("CC_{lower}"), tool_path(cc)));
             env.push((format!("CXX_{lower}"), tool_path(cxx)));
@@ -351,24 +362,7 @@ impl Setup {
             {
                 env.push((generator, "Ninja".into()));
             }
-            // Leave a full xcrun on PATH ahead of our fallback.
-            #[cfg(target_os = "linux")]
-            if t.libc == Libc::Darwin && !path_append.contains(&wrapper_root.join("darwin-bin")) {
-                let bin = wrapper_root.join("darwin-bin");
-                std::fs::create_dir_all(&bin)?;
-                wrapper::link_exe(exe, &bin.join("xcrun"))?;
-                path_append.push(bin);
-            }
-            // windows-sys 0.60+ imports through raw-dylib, for which rustc runs
-            // `<arch>-w64-mingw32-dlltool` from PATH on `*-windows-gnu`. Append
-            // ours, so a binutils dlltool the user installed still wins.
-            if t.libc == Libc::Mingw && !t.is_gnullvm() {
-                let bin = wrapper_root.join("bin");
-                wrapper::create_dlltool(&bin, t, exe)?;
-                if !path_append.contains(&bin) {
-                    path_append.push(bin);
-                }
-            }
+            append_fallback_tools(t, &wrapper_root, exe, &mut path_append)?;
             // The link driver uses the generated SDK unless the user set
             // SDKROOT. Off macOS, exporting it also
             // stops rustc from asking xcrun to locate the SDK, and
@@ -397,11 +391,8 @@ impl Setup {
                 Err(path) => non_utf8_path = Some(path),
             }
         }
-        let clang = clang.map(|c| {
-            let version = c.version().ok();
-            (c.exe, c.zig_builtins, version)
-        });
         Ok(Self {
+            rust_targets,
             env,
             cmake_env,
             path_prepend,
@@ -420,14 +411,11 @@ impl Setup {
     /// `BINDGEN_EXTRA_CLANG_ARGS_<triple>` for each target, computed lazily so
     /// pure Rust builds do not download header pack parts.
     pub fn bindgen_env(&self) -> Result<Vec<(String, String)>> {
-        let clang = self.clang.as_ref().map(|(exe, zig, version)| {
-            cross_sysroot::clang::Clang::from_parts(exe.clone(), zig.clone(), version.clone())
-        });
         let mut out = Vec::with_capacity(self.bindgen_targets.len());
         for bt in &self.bindgen_targets {
             let mut args = cross_sysroot::clang::bindgen_args(
                 &bt.target,
-                clang.as_ref(),
+                self.clang.as_ref(),
                 bt.sdkroot.as_deref(),
             )?;
             for dir in &bt.cxx_includes {
@@ -450,6 +438,66 @@ impl Setup {
         }
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
     }
+}
+
+// Development builds can share a version. Identify the driver without reading it all.
+fn driver_identity(exe: &Path, prefix: Option<&Path>) -> Result<String> {
+    let meta = exe.metadata()?;
+    let mut driver = format!(
+        "{}:{exe:?}:{}:{:?}",
+        env!("CARGO_PKG_VERSION"),
+        meta.len(),
+        meta.modified().ok()
+    );
+    if let Some(prefix) = prefix {
+        driver.push_str("\nnative-prefix:");
+        driver.push_str(&native_prefix::fingerprint(prefix)?);
+    }
+    Ok(driver)
+}
+
+fn wrapper_config(
+    tc: &Toolchain,
+    sysroot: &crate::Sysroot,
+    clang: Option<&Clang>,
+    prefix: Option<PathBuf>,
+) -> Result<wrapper::Config> {
+    let ndk = if matches!(sysroot.target.libc, Libc::Android(_)) && !sysroot.portable_android {
+        let root = sysroot.dir.as_deref().context("missing NDK sysroot")?;
+        let compiler = Clang::new(cross_sysroot::android::tool(root, "clang"))?;
+        compiler.version().context("cannot run Android NDK Clang")?;
+        Some(compiler)
+    } else {
+        None
+    };
+    let mut config = wrapper::Config::new(tc, sysroot, ndk.as_ref().or(clang));
+    config.libstdcxx = Libstdcxx::from_env(&sysroot.target)?;
+    config.native_prefix = prefix;
+    Ok(config)
+}
+
+// Installed xcrun and binutils dlltool take precedence over our fallbacks.
+fn append_fallback_tools(
+    t: &Target,
+    root: &Path,
+    exe: &Path,
+    append: &mut Vec<PathBuf>,
+) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if t.libc == Libc::Darwin && !append.contains(&root.join("darwin-bin")) {
+        let bin = root.join("darwin-bin");
+        std::fs::create_dir_all(&bin)?;
+        wrapper::link_exe(exe, &bin.join("xcrun"))?;
+        append.push(bin);
+    }
+    if t.libc == Libc::Mingw && !t.is_gnullvm() {
+        let bin = root.join("bin");
+        wrapper::create_dlltool(&bin, t, exe)?;
+        if !append.contains(&bin) {
+            append.push(bin);
+        }
+    }
+    Ok(())
 }
 
 fn join_path_env(
@@ -712,6 +760,7 @@ mod tests {
 
         let target = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();
         let setup_no_clang = Setup {
+            rust_targets: vec![],
             env: vec![],
             cmake_env: vec![],
             path_prepend: vec![],
@@ -742,7 +791,7 @@ mod tests {
         );
 
         let setup_with_clang = Setup {
-            clang: Some((
+            clang: Some(Clang::from_parts(
                 PathBuf::from("clang"),
                 None,
                 Some("clang version 20.1.0".into()),

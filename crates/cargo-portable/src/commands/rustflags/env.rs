@@ -1,5 +1,5 @@
 use anyhow::{Result, bail};
-use cargo_portable::{Target, Toolchain, env_vars};
+use cargo_portable::{RustTarget, Toolchain, env_vars};
 
 use super::{has_sysroot, resolve, shared_sysroot};
 use crate::cargo_config::{self, CargoConfig};
@@ -8,26 +8,26 @@ use crate::cargo_config::{self, CargoConfig};
 /// carry a path with spaces when we can't pass `--config` to Cargo ourselves.
 pub(in crate::commands) fn rustflags_env(
     tc: &Toolchain,
-    targets: &[Target],
+    targets: &[RustTarget],
     config: &CargoConfig,
     vars: &mut Vec<(String, String)>,
 ) -> Result<()> {
-    let resolved = resolve(tc, targets, config, vars, &["rustflags"], &[])?;
+    let resolved = resolve(tc, targets, config, &["rustflags"], &[])?;
     if !resolved
         .iter()
-        .any(|t| t.runtime.is_some() || t.sysroot.is_some())
+        .any(|t| t.runtime.is_some() || t.tools.sysroot.is_some())
     {
         return Ok(());
     }
     let mut exports = Vec::new();
     let mut encoded = cargo_config::global_flags("RUSTFLAGS").is_some();
     for t in &resolved {
-        if t.runtime.is_none() && t.sysroot.is_none() {
+        if t.runtime.is_none() && t.tools.sysroot.is_none() {
             continue;
         }
         let mut export = t.rust.target_env().clone();
         if !has_sysroot(&t.rust.effective) {
-            export.flags.extend(t.sysroot.clone());
+            export.flags.extend(t.tools.sysroot_flag());
         }
         export.flags.extend(t.runtime.clone());
         if let Ok(value) = export.encode_space_separated() {

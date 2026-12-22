@@ -2,7 +2,7 @@ use std::ffi::OsString;
 
 use anyhow::Result;
 use cargo_config2::Flags;
-use cargo_portable::{Target, Toolchain, env_vars};
+use cargo_portable::{RustTarget, Toolchain, env_vars};
 
 use super::{TargetFlags, has_sysroot, resolve, shared_sysroot};
 use crate::cargo_config::{self, CargoConfig, UserFlags};
@@ -39,7 +39,7 @@ fn add_override(
 /// its cross settings. Global flags mask per-target flags in multi builds.
 pub(in crate::commands) fn linker_in_rustflags(
     tc: &Toolchain,
-    targets: &[Target],
+    targets: &[RustTarget],
     config: &CargoConfig,
     cmd: &str,
     rest: &[OsString],
@@ -59,14 +59,14 @@ pub(in crate::commands) fn linker_in_rustflags(
     // Global flags mask target settings, including fallible rustc cfg probes.
     let target_docs = docs
         && global_doc.is_none()
-        && (global_rust.is_none() || env.iter().any(|(k, _)| k.ends_with("_RUSTFLAGS")));
+        && (global_rust.is_none() || targets.iter().any(|t| t.sysroot.is_some()));
     let fields: &[&str] = match (global_rust.is_none(), target_docs) {
         (true, true) => &["rustflags", "rustdocflags"],
         (true, false) => &["rustflags"],
         (false, true) => &["rustdocflags"],
         (false, false) => &[],
     };
-    let resolved = resolve(tc, targets, config, env, fields, forwarded)?;
+    let resolved = resolve(tc, targets, config, fields, forwarded)?;
     if global_rust.is_some() || global_doc.is_some() {
         let root = shared_sysroot(tc, &resolved)?;
         let runtimes: Vec<_> = resolved.iter().filter_map(|t| t.runtime.clone()).collect();
@@ -93,14 +93,15 @@ pub(in crate::commands) fn linker_in_rustflags(
         }
     }
     for TargetFlags {
-        triple,
+        tools,
         prefix,
-        mut sysroot,
         mut runtime,
         rust: mut user,
         mut doc,
     } in resolved
     {
+        let triple = &tools.target.triple;
+        let mut sysroot = tools.sysroot_flag();
         let key = format!("{prefix}_LINKER");
         let target_key = format!("{prefix}_RUSTFLAGS");
         // Cargo splits target environment variables on spaces without quoting.
@@ -131,9 +132,7 @@ pub(in crate::commands) fn linker_in_rustflags(
             }
             sysroot = None;
         }
-        let Some((_, linker)) = env.iter().find(|(k, _)| *k == key) else {
-            continue;
-        };
+        let linker = tools.linker.display();
         let keep_linker = multi && user.has_target_linker();
         let mut flags = Flags::from(vec![format!("-Clinker={linker}")]);
         // A custom doctest linker doesn't replace rustc's linker or rustdoc's sysroot.

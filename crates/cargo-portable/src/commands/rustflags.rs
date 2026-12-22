@@ -1,12 +1,11 @@
 //! Resolve Setup's target-scoped inputs before either exporter rewrites them.
 
 use std::ffi::OsString;
-use std::path::Path;
 
 use anyhow::Result;
 use cargo_config2::Flags;
 use cargo_portable::env_vars::cargo_target_prefix;
-use cargo_portable::{Target, Toolchain, cross_sysroot};
+use cargo_portable::{RustTarget, Toolchain, cross_sysroot};
 
 use crate::cargo_config::{CargoConfig, UserFlags};
 
@@ -19,9 +18,8 @@ pub(super) use cargo::linker_in_rustflags;
 pub(super) use env::rustflags_env;
 
 struct TargetFlags<'a> {
-    triple: &'a str,
+    tools: &'a RustTarget,
     prefix: String,
-    sysroot: Option<String>,
     runtime: Option<String>,
     rust: UserFlags,
     doc: Option<UserFlags>,
@@ -29,34 +27,24 @@ struct TargetFlags<'a> {
 
 fn resolve<'a>(
     tc: &Toolchain,
-    targets: &'a [Target],
+    targets: &'a [RustTarget],
     config: &CargoConfig,
-    env: &[(String, String)],
     fields: &[&str],
     forwarded: &[OsString],
 ) -> Result<Vec<TargetFlags<'a>>> {
     let mut resolved = Vec::with_capacity(targets.len());
-    for target in targets {
-        let triple = &target.triple;
+    for tools in targets {
+        let triple = &tools.target.triple;
         let prefix = cargo_target_prefix(triple);
-        let key = format!("{prefix}_RUSTFLAGS");
-        let sysroot = env.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
         let cfgs = config.matching_cfgs(&tc.rustc, triple, fields)?;
         let rust = config.user_flags(triple, &cfgs, &prefix, "rustflags");
         let doc = fields
             .contains(&"rustdocflags")
             .then(|| config.user_flags(triple, &cfgs, &prefix, "rustdocflags"));
-        let runtime = profiler_flag(
-            tc,
-            target,
-            sysroot.as_deref(),
-            forwarded,
-            &rust.effective.flags,
-        )?;
+        let runtime = profiler_flag(tc, tools, forwarded, &rust.effective.flags)?;
         resolved.push(TargetFlags {
-            triple,
+            tools,
             prefix,
-            sysroot,
             runtime,
             rust,
             doc,
@@ -70,20 +58,15 @@ fn resolve<'a>(
 fn shared_sysroot(tc: &Toolchain, targets: &[TargetFlags<'_>]) -> Result<Option<String>> {
     use cross_sysroot::cache;
     if let [target] = targets {
-        return Ok(target.sysroot.clone());
+        return Ok(target.tools.sysroot_flag());
     }
-    if !targets.iter().any(|t| t.sysroot.is_some()) {
+    if !targets.iter().any(|t| t.tools.sysroot.is_some()) {
         return Ok(None);
     }
     let mut dirs = Vec::new();
     for t in targets {
-        let root = t
-            .sysroot
-            .as_deref()
-            .and_then(|v| v.strip_prefix("--sysroot="))
-            .map(Path::new)
-            .unwrap_or(&tc.sysroot);
-        dirs.push(root.join("lib/rustlib").join(t.triple));
+        let root = t.tools.sysroot.as_ref().unwrap_or(&tc.sysroot);
+        dirs.push(root.join("lib/rustlib").join(&t.tools.target.triple));
     }
     dirs.sort();
     dirs.dedup();
@@ -105,11 +88,10 @@ fn shared_sysroot(tc: &Toolchain, targets: &[TargetFlags<'_>]) -> Result<Option<
 
 /// `-Lall=` for the profile runtime when `flags` instrument a target whose
 /// standard library lacks one and don't already search it, as after
-/// `cargo portable env`. `sysroot` is the target's `--sysroot=` flag, if any.
+/// `cargo portable env`.
 fn profiler_flag(
     tc: &Toolchain,
-    t: &Target,
-    sysroot: Option<&str>,
+    tools: &RustTarget,
     forwarded: &[OsString],
     flags: &[String],
 ) -> Result<Option<String>> {
@@ -121,10 +103,8 @@ fn profiler_flag(
     if !cross_sysroot::profiler::requested(args) {
         return Ok(None);
     }
-    let root = sysroot
-        .and_then(|s| s.strip_prefix("--sysroot="))
-        .map_or(tc.sysroot.as_path(), Path::new);
-    Ok(cross_sysroot::profiler::prepare(tc, root, t)?
+    let root = tools.sysroot.as_ref().unwrap_or(&tc.sysroot);
+    Ok(cross_sysroot::profiler::prepare(tc, root, &tools.target)?
         // rustc looks the runtime up as a direct dependency of each
         // instrumented crate and, through every instrumented dependency it
         // loads, as a transitive one; `crate=` covers only the first.

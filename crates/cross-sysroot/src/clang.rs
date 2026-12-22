@@ -27,6 +27,7 @@ pub use flags::{bindgen_args, libc_include_dirs, libcxx_defines};
 pub use vfs::msvc_vfs_overlay;
 
 /// A clang driver: a stock clang, or zig's bundled one run as `zig clang`.
+#[derive(Clone, Debug)]
 pub struct Clang {
     pub exe: PathBuf,
     /// Only present for wrapper setup. Resolve before running the driver.
