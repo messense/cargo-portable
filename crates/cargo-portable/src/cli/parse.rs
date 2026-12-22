@@ -202,11 +202,8 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
             if options.manifest.replace(path.into()).is_some() {
                 bail!("pass --manifest-path only once");
             }
-        } else if a == "--target" {
-            let v = it.next().context("--target needs a value")?;
+        } else if let Some(v) = raw_option_value(&a, "--target", &mut it)? {
             specs.push(os_to_utf8(&v, "--target")?);
-        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
-            specs.push(os_to_utf8(v, "--target")?);
         } else {
             bail!(
                 "unexpected argument `{}` for `{cmd}`\n\n{usage}",
@@ -372,32 +369,10 @@ fn parse_fetch_macos_sdk(args: Vec<OsString>) -> Result<CliAction> {
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE));
-        } else if a == "--version" {
-            let v = it.next().context("--version needs a value")?;
-            let s = os_to_utf8(&v, "--version")?;
-            if s.is_empty() {
-                bail!("--version needs a value");
-            }
-            version = Some(s);
-        } else if let Some(v) = strip_os_prefix(&a, "--version=") {
-            let s = os_to_utf8(v, "--version")?;
-            if s.is_empty() {
-                bail!("--version needs a value");
-            }
-            version = Some(s);
-        } else if a == "--catalog-url" {
-            let v = it.next().context("--catalog-url needs a value")?;
-            let s = os_to_utf8(&v, "--catalog-url")?;
-            if s.is_empty() {
-                bail!("--catalog-url needs a value");
-            }
-            catalog_url = Some(s);
-        } else if let Some(v) = strip_os_prefix(&a, "--catalog-url=") {
-            let s = os_to_utf8(v, "--catalog-url")?;
-            if s.is_empty() {
-                bail!("--catalog-url needs a value");
-            }
-            catalog_url = Some(s);
+        } else if let Some(v) = sdk_option(&a, "--version", &mut it)? {
+            version = Some(v);
+        } else if let Some(v) = sdk_option(&a, "--catalog-url", &mut it)? {
+            catalog_url = Some(v);
         } else if a == "--list" {
             list = true;
         } else {
@@ -419,31 +394,17 @@ fn parse_fetch_msvc_sdk(args: Vec<OsString>) -> Result<CliAction> {
     let (mut accept_license, mut list) = (false, false);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
-        let mut value = |flag: &str| -> Result<Option<String>> {
-            let v = if a == flag {
-                it.next().with_context(|| format!("{flag} needs a value"))?
-            } else if let Some(v) = strip_os_prefix(&a, &format!("{flag}=")) {
-                v.to_os_string()
-            } else {
-                return Ok(None);
-            };
-            let s = os_to_utf8(&v, flag)?;
-            if s.is_empty() {
-                bail!("{flag} needs a value");
-            }
-            Ok(Some(s))
-        };
         if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(FETCH_MSVC_SDK_USAGE));
         } else if a == "--accept-license" {
             accept_license = true;
         } else if a == "--list" {
             list = true;
-        } else if let Some(v) = value("--arch")? {
+        } else if let Some(v) = sdk_option(&a, "--arch", &mut it)? {
             arches.extend(v.split(',').filter(|a| !a.is_empty()).map(String::from));
-        } else if let Some(v) = value("--crt-version")? {
+        } else if let Some(v) = sdk_option(&a, "--crt-version", &mut it)? {
             crt_version = Some(v);
-        } else if let Some(v) = value("--sdk-version")? {
+        } else if let Some(v) = sdk_option(&a, "--sdk-version", &mut it)? {
             sdk_version = Some(v);
         } else {
             bail!(
@@ -504,26 +465,17 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
             return Ok(CliAction::Help(ENV_USAGE));
         } else if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
             continue;
-        } else if a == "--target" {
-            let v = it.next().context("--target needs a value")?;
+        } else if let Some(v) = raw_option_value(&a, "--target", &mut it)? {
             specs.push(os_to_utf8(&v, "--target")?);
-        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
-            specs.push(os_to_utf8(v, "--target")?);
         } else if a == "--json" {
             json = true;
-        } else if a == "--shell" {
-            let v = it.next().context("--shell needs a value")?;
+        } else if let Some(v) = raw_option_value(&a, "--shell", &mut it)? {
             shell = Some(Shell::parse(&os_to_utf8(&v, "--shell")?)?);
-        } else if let Some(v) = strip_os_prefix(&a, "--shell=") {
-            shell = Some(Shell::parse(&os_to_utf8(v, "--shell")?)?);
         } else if a == "--cmake" {
             cmake = true;
         } else if a == "--bindgen" {
             bindgen = true;
-        } else if a == "--manifest-path" {
-            let v = it.next().context("--manifest-path needs a value")?;
-            manifest_path = Some(PathBuf::from(v));
-        } else if let Some(v) = strip_os_prefix(&a, "--manifest-path=") {
+        } else if let Some(v) = raw_option_value(&a, "--manifest-path", &mut it)? {
             manifest_path = Some(PathBuf::from(v));
         } else {
             bail!(
@@ -565,11 +517,8 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
     while let Some(a) = it.next() {
         if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
             continue;
-        } else if a == "--target" {
-            let v = it.next().context("--target needs a value")?;
+        } else if let Some(v) = raw_option_value(&a, "--target", &mut it)? {
             specs.push(os_to_utf8(&v, "--target")?);
-        } else if let Some(v) = strip_os_prefix(&a, "--target=") {
-            specs.push(os_to_utf8(v, "--target")?);
         } else {
             rest.push(a);
         }
@@ -773,22 +722,49 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
     }))
 }
 
+// Extract either spelling without imposing a command's validation rules.
+fn raw_option_value(
+    arg: &OsStr,
+    flag: &str,
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<Option<OsString>> {
+    if arg == flag {
+        return args
+            .next()
+            .map(Some)
+            .with_context(|| format!("{flag} needs a value"));
+    }
+    Ok(strip_os_prefix(arg, flag)
+        .and_then(|v| strip_os_prefix(v, "="))
+        .map(OsStr::to_owned))
+}
+
 fn option_value(
     arg: &OsStr,
     flag: &str,
     args: &mut impl Iterator<Item = OsString>,
 ) -> Result<Option<OsString>> {
-    let value = if arg == flag {
-        args.next().filter(|v| v != "--")
-    } else if let Some(v) = strip_os_prefix(arg, flag).and_then(|v| strip_os_prefix(v, "=")) {
-        Some(v.to_owned())
-    } else {
+    let value = raw_option_value(arg, flag, args)?;
+    if let Some(v) = &value
+        && (v.is_empty() || (arg == flag && v == "--"))
+    {
+        bail!("{flag} needs a value");
+    }
+    Ok(value)
+}
+
+fn sdk_option(
+    arg: &OsStr,
+    flag: &str,
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<Option<String>> {
+    let Some(value) = raw_option_value(arg, flag, args)? else {
         return Ok(None);
     };
-    value
-        .filter(|v| !v.is_empty())
-        .map(Some)
-        .with_context(|| format!("{flag} needs a value"))
+    if value.is_empty() {
+        bail!("{flag} needs a value");
+    }
+    Ok(Some(os_to_utf8(&value, flag)?))
 }
 
 #[cfg(test)]
