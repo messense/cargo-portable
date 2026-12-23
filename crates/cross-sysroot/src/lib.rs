@@ -5,7 +5,6 @@
 
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
-mod abilists;
 pub mod android;
 pub mod ar;
 pub mod bsd;
@@ -186,7 +185,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
                     data::id(&pack, target.pack_part())
                 )
             } else {
-                cache::hash(bsd::abilists(os))
+                cache::hash(bsd::database(os))
             };
             let key = format!(
                 "{}/{}-{VERSION}-{inputs}",
