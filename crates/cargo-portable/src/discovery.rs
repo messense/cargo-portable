@@ -403,6 +403,14 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         report.add(Level::Optional, "clang", format!("C: {description}"));
         return Ok(());
     }
+    if t.bsd() == Some(cross_sysroot::Bsd::DragonFly) {
+        report.add(
+            Level::Ok,
+            "clang",
+            format!("CRT, unwinder and C: {description}; no C++"),
+        );
+        return Ok(());
+    }
     report.add(Level::Optional, "clang", format!("C/C++: {description}"));
     if t.triple == "wasm32-wasip3" {
         report.add(
@@ -684,7 +692,11 @@ pub fn doctor(
             report.required("clang", clang);
         } else if let Err(e) = clang {
             report.add(
-                Level::Optional,
+                if t.bsd() == Some(cross_sysroot::Bsd::DragonFly) {
+                    Level::Blocker
+                } else {
+                    Level::Optional
+                },
                 "clang",
                 format!("{e:#}; for native dependencies set CLANG to a working clang or zig"),
             );

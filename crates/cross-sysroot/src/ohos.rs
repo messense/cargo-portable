@@ -51,7 +51,13 @@ pub(super) fn prepare(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
         startup(&cc, target, &sources.join("musl"), out)?;
         elf::crtbegin(tc, target, &work, out, target.is_64_bit())?;
         musl::build_nonshared(tc, target, &work, out)?;
-        unwind::build(&cc, target, &sources.join("libunwind"), &work, out)?;
+        unwind::build_from_source(
+            &cc,
+            target,
+            &sources.join("libunwind"),
+            &work,
+            &out.join("libunwind.a"),
+        )?;
         fs::remove_dir_all(work)?;
         crate::runtime_archive(
             tc,

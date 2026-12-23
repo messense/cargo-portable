@@ -68,6 +68,8 @@ $ cargo portable audit --target x86_64-unknown-freebsd.14.1 target/x86_64-unknow
 
 Check that the oldest release you support exports the listed symbols, or test on it.
 
+For DragonFly BSD, `audit` checks the x86-64 architecture and `/usr/libexec/ld-elf.so.2` interpreter. It does not infer minimum releases from `DF` symbol versions.
+
 musl, NetBSD, and OpenBSD do not version their C library symbols, so `audit` has no minimum C library version to check for them. illumos and Solaris binaries link against unversioned stubs, so they carry no C library versions either.
 
 ### Rejecting absolute RPATH entries

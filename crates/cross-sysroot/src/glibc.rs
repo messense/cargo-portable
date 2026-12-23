@@ -303,11 +303,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 
     if target.triple.contains("-vega-") {
         jobs.push(Box::new(|| {
-            let root = tc
-                .sysroot
-                .join("lib/rustlib/src/rust/src/llvm-project/libunwind");
-            anyhow::ensure!(root.is_dir(), "Vega requires rust-src with LLVM libunwind");
-            crate::unwind::build(&crate::clang::find(target)?, target, &root, work, out)
+            crate::unwind::build(tc, target, work, &out.join("libunwind.a"))
         }));
     } else {
         jobs.push(Box::new(|| build_gcc_s(stubs, arch)));

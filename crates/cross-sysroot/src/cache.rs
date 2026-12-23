@@ -178,6 +178,7 @@ const NAMESPACES: &[&str] = &[
     "freebsd",
     "netbsd",
     "openbsd",
+    "dragonfly",
     "illumos",
     "darwin",
     "mingw",

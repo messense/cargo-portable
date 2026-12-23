@@ -15,6 +15,7 @@ use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
     target_os = "freebsd",
     target_os = "netbsd",
     target_os = "openbsd",
+    target_os = "dragonfly",
     target_os = "illumos",
     target_os = "solaris",
 ))]

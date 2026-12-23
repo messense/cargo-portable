@@ -1106,6 +1106,15 @@ mod tests {
         assert!(out.contains(&"/sr/Scrt1.o".into()) && out.contains(&"-lc".into()));
         assert!(out.contains(&"-lkvm".into()));
 
+        let dfly = Target::parse("x86_64-unknown-dragonfly").unwrap();
+        let out = lld_args(&env_for(&dfly), &s(&["x.o", "-pthread"])).unwrap();
+        assert!(out.contains(&"--dynamic-linker=/usr/libexec/ld-elf.so.2".into()));
+        assert!(out.contains(&"-lpthread".into()));
+        assert!(out.contains(&"-lgcc_pic".into()));
+        assert!(!out.contains(&"-lgcc_s".into()));
+        let pos = |arg| out.iter().position(|s| s == arg).unwrap();
+        assert!(pos("/sr/crti.o") < pos("x.o") && pos("x.o") < pos("/sr/crtn.o"));
+
         let nbsd = Target::parse("x86_64-unknown-netbsd.10.1").unwrap();
         let temp = tempfile::tempdir().unwrap();
         let sr = temp.path();

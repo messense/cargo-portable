@@ -13,7 +13,7 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 
 ## Highlights
 
-- Cross-compile to Linux (glibc and musl), [macOS](docs/guides/macos.md) (including `universal2`), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md)), FreeBSD, NetBSD, OpenBSD, illumos, Solaris, WASI, [iOS, and Android](docs/guides/mobile.md).
+- Cross-compile to Linux (glibc and musl), [macOS](docs/guides/macos.md) (including `universal2`), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md)), FreeBSD, NetBSD, OpenBSD, DragonFly BSD, illumos, Solaris, WASI, [iOS, and Android](docs/guides/mobile.md).
 - Pin minimum OS versions per build, such as `aarch64-unknown-linux-gnu.2.17`, `aarch64-apple-darwin.13.0`, or `x86_64-unknown-freebsd.15`.
 - Build [C and C++ dependencies](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled Clang, system Clang, or Zig.
 - [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, runtime dependencies, and RPATH policies.
@@ -90,6 +90,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | [macOS](docs/guides/macos.md) | `x86_64`, `aarch64`, and `universal2` with built-in framework stubs or a full SDK |
 | Windows | `gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md) |
 | FreeBSD and NetBSD | FreeBSD 14+ and NetBSD 10.1+ with optional release pinning |
+| DragonFly BSD | Rust and C on `x86_64` (6.4.2), with nightly, `rust-src` and Clang |
 | OpenBSD | OpenBSD 8.0+ on `x86_64`, `i686`, `aarch64`, `powerpc`, `powerpc64`, and `riscv64gc`, with std built from source on nightly |
 | illumos and Solaris | Rust and C on `x86_64`, `aarch64` illumos with nightly and `rust-src`, and `sparcv9` Solaris with mold (no C++) |
 | Fortanix SGX | `x86_64-fortanix-unknown-sgx` (Rust `build` only, produces an enclave ELF) |

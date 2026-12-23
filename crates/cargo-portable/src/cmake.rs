@@ -53,6 +53,7 @@ pub(crate) fn write_cmake_toolchain(
                 cross_sysroot::Bsd::FreeBsd => "FreeBSD",
                 cross_sysroot::Bsd::NetBsd => "NetBSD",
                 cross_sysroot::Bsd::OpenBsd => "OpenBSD",
+                cross_sysroot::Bsd::DragonFly => "DragonFly",
             },
             elf_processor,
         ),

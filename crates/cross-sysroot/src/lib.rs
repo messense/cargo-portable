@@ -158,11 +158,20 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
         // Microsoft's libraries, which cargo-portable never ships.
         Libc::Msvc => Some(msvc_sdk::locate(target)?),
         Libc::Bsd(os, ..) => {
-            let key = format!(
-                "{}/{}-{VERSION}-{}",
-                target.pack_part(),
-                target.spec(),
+            let inputs = if os == Bsd::DragonFly {
+                let pack = data::part_for(target, target.pack_part())?;
+                format!(
+                    "{}-{}",
+                    rust_version(tc),
+                    data::id(&pack, target.pack_part())
+                )
+            } else {
                 cache::hash(bsd::abilists(os))
+            };
+            let key = format!(
+                "{}/{}-{VERSION}-{inputs}",
+                target.pack_part(),
+                target.spec()
             );
             Some(cache::entry(&key, |out| {
                 bsd::build(tc, target, out)?;

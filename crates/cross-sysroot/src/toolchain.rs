@@ -224,6 +224,7 @@ impl Toolchain {
                     | "loongarch64-unknown-linux-ohos"
             )
             || triple.ends_with("bsd")
+            || triple.ends_with("-dragonfly")
             || triple.ends_with("-netbsd-eabihf"))
             || !crate::Target::supported_triples().any(|t| t == triple)
         {

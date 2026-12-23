@@ -338,6 +338,54 @@ fn musl_32bit_source_std_elf() {
 }
 
 #[test]
+#[ignore = "requires nightly with rust-src, clang and the DragonFly pack"]
+fn dragonfly_source_std_and_c_elf() {
+    use cargo_portable::{Target, audit::Audit};
+    use object::{ObjectSection as _, ObjectSymbol as _, SymbolKind};
+
+    let dir = TempDir::new("dragonfly");
+    let triple = "x86_64-unknown-dragonfly";
+    let out = Command::new(cargo_portable_bin())
+        .args(["build", "--locked", "--target", triple, "--manifest-path"])
+        .arg(workspace_root().join("tests/fixtures/dragonfly/Cargo.toml"))
+        .arg("--target-dir")
+        .arg(dir.path())
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = fs::read(dir.path().join(triple).join("debug/dragonfly")).unwrap();
+    let audit = Audit::parse(&bytes).unwrap();
+    audit.check(&Target::parse(triple).unwrap()).unwrap();
+    assert_eq!(
+        audit.interpreter.as_deref(),
+        Some("/usr/libexec/ld-elf.so.2")
+    );
+    assert_eq!(audit.needed, ["libpthread.so.0", "libc.so.8"]);
+    let file = object::File::parse(&*bytes).unwrap();
+    let notes = file.section_by_name(".note.tag").unwrap().data().unwrap();
+    assert_eq!(
+        notes.windows(10).filter(|s| *s == b"DragonFly\0").count(),
+        2
+    );
+    for name in ["environ", "__progname"] {
+        assert!(
+            file.dynamic_symbols()
+                .any(|s| s.name() == Ok(name) && s.is_definition())
+        );
+    }
+    assert!(
+        file.dynamic_symbols()
+            .any(|s| s.name() == Ok("errno") && s.kind() == SymbolKind::Tls)
+    );
+}
+
+#[test]
 #[ignore = "requires nightly with rust-src"]
 fn openbsd_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};

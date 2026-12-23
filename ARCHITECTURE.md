@@ -489,6 +489,34 @@ pads (omitted for SPARC64 `mold` links), and lose the host's `/usr/lib` that
 `compiler_builtins` adds. Clang before 21 crashes on OpenBSD's stack guard on
 AArch64, so it compiles there with `-fno-stack-protector`.
 
+### DragonFly BSD
+
+[`scripts/dragonfly-pack.py`](scripts/dragonfly-pack.py) reads a pinned
+DragonFly 6.4.2 source checkout. The `dragonfly` part carries public headers,
+the x86-64 `lib/csu` sources, upstream notices, and assembly and version scripts
+generated from the libc and libm symbol maps and other libraries' declarations.
+The maps omit ELF types, so the generator records data sizes and marks `errno`
+and `_ThreadRuneLocale` as TLS. The unversioned `libpthread.so.0` stub uses
+`libthread_xu` aliases in preference to libc's fallback thread functions.
+
+[`bsd/dragonfly.rs`](crates/cross-sysroot/src/bsd/dragonfly.rs) builds the
+stubs and compiles the startup files with Clang. `Scrt1.o` supplies both
+DragonFly notes, initializes TLS, then asks `/usr/libexec/ld-elf.so.2` to run
+constructors. The libc stub references `environ` and `__progname` to export
+them from the executable. Rust requests `libgcc_pic.a` for unwinding. As on
+Vega, [`unwind.rs`](crates/cross-sysroot/src/unwind.rs) builds it from
+`rust-src`. The sysroot cache key includes the Rust and pack versions.
+
+To reproduce the pack separately, run `python3 -I scripts/build-header-pack.py
+--dragonfly-only YYYYMMDD DIR` with the date from `data.rs`. Use a dedicated
+directory because this also writes `SHA256SUMS`. `--dragonfly-source PATH`
+selects a local checkout of the pinned commit. Set `CARGO_PORTABLE_DATA` to
+`DIR` and build `tests/fixtures/{dragonfly,hello,ctest}` with nightly for
+`x86_64-unknown-dragonfly` using one `--target-dir`. On Linux, run
+`scripts/test-dragonfly.sh dfly-x86_64-6.4.2_REL.iso TARGET_DIR/x86_64-unknown-dragonfly/debug`
+with xorriso and QEMU. Only this runtime test uses the release ISO. The build
+never reads libraries or headers from the guest.
+
 ### illumos and Solaris
 
 Zig has no illumos or Solaris libc data, and Solaris 11.4's own headers and

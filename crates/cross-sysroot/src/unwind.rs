@@ -2,16 +2,27 @@
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 
-use crate::{Target, ar, clang::Clang, toolchain::run};
+use crate::{Target, Toolchain, ar, clang, toolchain::run};
 
-pub(super) fn build(
-    clang: &Clang,
+pub(crate) fn build(tc: &Toolchain, target: &Target, work: &Path, archive: &Path) -> Result<()> {
+    let root = tc
+        .sysroot
+        .join("lib/rustlib/src/rust/src/llvm-project/libunwind");
+    ensure!(
+        root.is_dir(),
+        "{target} requires rust-src with LLVM libunwind"
+    );
+    build_from_source(&clang::find(target)?, target, &root, work, archive)
+}
+
+pub(super) fn build_from_source(
+    clang: &clang::Clang,
     target: &Target,
     root: &Path,
     work: &Path,
-    out: &Path,
+    archive: &Path,
 ) -> Result<()> {
     let flags = clang.target_flags(target, None)?;
     let mut members = Vec::new();
@@ -50,5 +61,5 @@ pub(super) fn build(
             .arg(&obj))?;
         members.push((name, std::fs::read(obj)?));
     }
-    ar::write(&out.join("libunwind.a"), &members, ar::Kind::Gnu)
+    ar::write(archive, &members, ar::Kind::Gnu)
 }

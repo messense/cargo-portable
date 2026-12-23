@@ -367,6 +367,10 @@ impl<'a> Link<'a> {
                 }
             }
             if self.start {
+                if os == Bsd::DragonFly {
+                    out.push(path(sr.join("crti.o")));
+                    tail.push(path(sr.join("crtn.o")));
+                }
                 out.push(path(sr.join("crtbeginS.o")));
             }
             out.push(format!("-L{}", sr.display()));
@@ -381,7 +385,9 @@ impl<'a> Link<'a> {
             if env.cxx || self.args.iter().any(|a| a == "-pthread") {
                 tail.push("-lpthread".into());
             }
-            if os != Bsd::OpenBsd {
+            if os == Bsd::DragonFly {
+                tail.push("-lgcc_pic".into());
+            } else if os != Bsd::OpenBsd {
                 tail.push("-lgcc_s".into());
             } else if env.cxx
                 || requested_libraries(self.args).any(|lib| matches!(lib, "c++" | "stdc++"))

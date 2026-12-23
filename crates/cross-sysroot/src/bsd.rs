@@ -1,3 +1,4 @@
+//! DragonFly uses upstream CRT sources and maps (see `dragonfly`).
 //! FreeBSD, NetBSD and OpenBSD sysroots: stub shared libraries generated
 //! from zig's `abilists` for each OS, plus `Scrt1.o` and `crtbeginS.o`.
 //! The stubs follow zig's `src/libs/{freebsd,netbsd,openbsd}.zig`. Like the
@@ -14,6 +15,7 @@ use crate::elf::{self, Stubs};
 use crate::target::{Bsd, Target};
 use crate::toolchain::Toolchain;
 
+mod dragonfly;
 mod freebsd;
 mod openbsd;
 mod start;
@@ -23,12 +25,13 @@ static FREEBSD_ABILISTS: &[u8] = include_bytes!("../data/freebsd.abilists");
 static NETBSD_ABILISTS: &[u8] = include_bytes!("../data/netbsd.abilists");
 static OPENBSD_ABILISTS: &[u8] = include_bytes!("../data/openbsd.abilists");
 
-/// The `abilists` file of `os`.
+/// The Zig `abilists` file of `os`, empty for DragonFly which has none.
 pub fn abilists(os: Bsd) -> &'static [u8] {
     match os {
         Bsd::FreeBsd => FREEBSD_ABILISTS,
         Bsd::NetBsd => NETBSD_ABILISTS,
         Bsd::OpenBsd => OPENBSD_ABILISTS,
+        Bsd::DragonFly => &[],
     }
 }
 
@@ -38,6 +41,7 @@ pub fn ldso(os: Bsd) -> &'static str {
         Bsd::FreeBsd => "/libexec/ld-elf.so.1",
         Bsd::NetBsd => "/usr/libexec/ld.elf_so",
         Bsd::OpenBsd => "/usr/libexec/ld.so",
+        Bsd::DragonFly => "/usr/libexec/ld-elf.so.2",
     }
 }
 
@@ -98,6 +102,7 @@ fn libs(os: Bsd) -> &'static [Lib] {
         Bsd::FreeBsd => FREEBSD,
         Bsd::NetBsd => NETBSD,
         Bsd::OpenBsd => OPENBSD,
+        Bsd::DragonFly => &[],
     }
 }
 
@@ -308,6 +313,7 @@ fn abilists_target(target: &Target, os: Bsd) -> String {
         Bsd::FreeBsd => "freebsd",
         Bsd::NetBsd => "netbsd",
         Bsd::OpenBsd => "openbsd",
+        Bsd::DragonFly => "dragonfly",
     };
     let abi = match arch {
         "arm" | "powerpc" => "eabihf",
@@ -363,12 +369,29 @@ fn target_indices(abi: &Abilists, target: &Target, os: Bsd) -> Result<(usize, us
 /// Validate the architecture and release without building linker stubs.
 pub fn check_target(target: &Target) -> Result<()> {
     let os = target.bsd().context("not a BSD target")?;
+    if os == Bsd::DragonFly {
+        // Target::parse admits only the single release and architecture.
+        return Ok(());
+    }
     target_indices(&Abilists::parse(os, abilists(os))?, target, os).map(|_| ())
+}
+
+fn write_link_script(out: &Path, name: &str, soname: &str) -> Result<()> {
+    let script = if name == "c" {
+        format!("GROUP ( {soname} libc_nonshared.a )\n")
+    } else {
+        format!("INPUT ( {soname} )\n")
+    };
+    fs::write(out.join(format!("lib{name}.so")), script)?;
+    Ok(())
 }
 
 /// Build a complete sysroot for a BSD `target` into `out`.
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let os = target.bsd().context("not a BSD target")?;
+    if os == Bsd::DragonFly {
+        return dragonfly::build(tc, target, out);
+    }
     let abi = Abilists::parse(os, abilists(os))?;
     let (ti, tv) = target_indices(&abi, target, os)?;
     elf::check_linker(target)?;
@@ -428,12 +451,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             (_, n) => format!("lib{n}.so.{sover}"),
         };
         if soname != format!("lib{}.so", l.name) && l.name != "ld" {
-            let script = if l.name == "c" {
-                format!("GROUP ( {soname} libc_nonshared.a )\n")
-            } else {
-                format!("INPUT ( {soname} )\n")
-            };
-            fs::write(out.join(format!("lib{}.so", l.name)), script)?;
+            write_link_script(out, l.name, &soname)?;
         }
         let name = l.name;
         jobs.push(Box::new(move || {
@@ -457,42 +475,51 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         Bsd::NetBsd => {
             crate::ar::write(&out.join("libdl.a"), &[], crate::ar::Kind::Gnu)?;
         }
+        Bsd::DragonFly => unreachable!(),
     }
-    jobs.push(Box::new(|| {
-        let mut members = vec![("atomic", crate::ATOMIC_RT)];
-        if os == Bsd::FreeBsd && target.arch() == "aarch64" {
-            members.push(("clear_cache", include_str!("rt/clear_cache.rs")));
-        }
-        // OpenBSD's cc links these from libcompiler_rt.a, as does rustc's
-        // compiler_builtins, and its libc.so has no linker script to group
-        // a libc_nonshared.a.
-        let name = if os == Bsd::OpenBsd {
-            members.push(("emutls", crate::EMUTLS_RT));
-            "libcompiler_rt.a"
-        } else {
-            "libc_nonshared.a"
-        };
-        let mut members = members
-            .into_iter()
-            .map(|(m, src)| {
-                let obj = tc.compile_obj(&target.triple, src, work, m)?;
-                Ok((format!("{m}.o"), fs::read(obj)?))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        // FreeBSD ARM uses the same TPIDRURO helper as Linux ARMv6+.
-        if os == Bsd::FreeBsd && matches!(target.arch(), "armv6" | "armv7") {
-            for (m, asm) in crate::gnu_arch::ARM_NONSHARED {
-                let obj = tc.assemble(&target.triple, asm, work, m)?;
-                members.push((format!("{m}.o"), fs::read(obj)?));
-            }
-        }
-        crate::ar::write(&out.join(name), &members, crate::ar::Kind::Gnu)
-    }));
+    jobs.push(Box::new(|| build_nonshared(tc, target, os, work, out)));
     jobs.push(Box::new(|| build_unwinder(stubs, os)));
     jobs.push(Box::new(|| build_crt(tc, target, os, ptr64, work, out)));
     elf::run_jobs(jobs)?;
     fs::remove_dir_all(work)?;
     Ok(())
+}
+
+fn build_nonshared(
+    tc: &Toolchain,
+    target: &Target,
+    os: Bsd,
+    work: &Path,
+    out: &Path,
+) -> Result<()> {
+    let mut members = vec![("atomic", crate::ATOMIC_RT)];
+    if os == Bsd::FreeBsd && target.arch() == "aarch64" {
+        members.push(("clear_cache", include_str!("rt/clear_cache.rs")));
+    }
+    // OpenBSD's cc links these from libcompiler_rt.a, as does rustc's
+    // compiler_builtins, and its libc.so has no linker script to group
+    // a libc_nonshared.a.
+    let name = if os == Bsd::OpenBsd {
+        members.push(("emutls", crate::EMUTLS_RT));
+        "libcompiler_rt.a"
+    } else {
+        "libc_nonshared.a"
+    };
+    let mut members = members
+        .into_iter()
+        .map(|(m, src)| {
+            let obj = tc.compile_obj(&target.triple, src, work, m)?;
+            Ok((format!("{m}.o"), fs::read(obj)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // FreeBSD ARM uses the same TPIDRURO helper as Linux ARMv6+.
+    if os == Bsd::FreeBsd && matches!(target.arch(), "armv6" | "armv7") {
+        for (m, asm) in crate::gnu_arch::ARM_NONSHARED {
+            let obj = tc.assemble(&target.triple, asm, work, m)?;
+            members.push((format!("{m}.o"), fs::read(obj)?));
+        }
+    }
+    crate::ar::write(&out.join(name), &members, crate::ar::Kind::Gnu)
 }
 
 /// The unwinder library rustc links: `libgcc_s.so.1` on FreeBSD and NetBSD,
@@ -554,6 +581,7 @@ fn build_crt(
              .section .note.netbsd.pax,\"a\",%note\n.p2align 2\n.long 4, 4, 3\n.asciz \"PaX\"\n.long 0\n",
             u32::from(major) * 100_000_000 + u32::from(minor) * 1_000_000
         ),
+        Bsd::DragonFly => unreachable!(),
         // OpenBSD's crt0: the ident note.
         Bsd::OpenBsd => ".section .note.openbsd.ident,\"a\",%note\n.p2align 2\n.long 8, 4, 1\n.asciz \"OpenBSD\"\n.long 0\n"
             .to_string(),
@@ -580,6 +608,7 @@ fn build_crt(
             format!("{FREEBSD_REGISTER_START}{asm}")
         }
         (Bsd::FreeBsd, _) => format!("#![no_std]\n{asm}"),
+        (Bsd::DragonFly, _) => unreachable!(),
     };
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
     fs::copy(obj, out.join("Scrt1.o"))?;

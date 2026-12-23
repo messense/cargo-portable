@@ -88,12 +88,13 @@ pub enum Solarish {
     Solaris,
 }
 
-/// The BSDs zig ships libc data for.
+/// BSD operating systems with generated ELF sysroots.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bsd {
     FreeBsd,
     NetBsd,
     OpenBsd,
+    DragonFly,
 }
 
 impl Bsd {
@@ -105,6 +106,8 @@ impl Bsd {
             Some(Self::NetBsd)
         } else if triple.ends_with("-unknown-openbsd") {
             Some(Self::OpenBsd)
+        } else if triple == "x86_64-unknown-dragonfly" {
+            Some(Self::DragonFly)
         } else {
             None
         }
@@ -117,6 +120,7 @@ impl Bsd {
             Self::FreeBsd => (14, 0),
             Self::NetBsd => (10, 1),
             Self::OpenBsd => (8, 0),
+            Self::DragonFly => (6, 4),
         })
     }
 
@@ -263,6 +267,7 @@ impl Target {
                 "powerpc64-unknown-openbsd",
                 "riscv64gc-unknown-openbsd",
                 "sparc64-unknown-openbsd",
+                "x86_64-unknown-dragonfly",
                 "x86_64-unknown-illumos",
                 "aarch64-unknown-illumos",
                 "x86_64-pc-solaris",
@@ -293,6 +298,9 @@ impl Target {
                 }
                 None => os.default_version(arch),
             };
+            if os == Bsd::DragonFly && (major, minor) != os.default_version(arch) {
+                bail!("`{spec}`: only DragonFly 6.4 is supported");
+            }
             if let Some((a, b)) = os.first_release(arch)
                 && (major, minor) < (a, b)
             {
@@ -528,6 +536,7 @@ impl Target {
             Libc::Bsd(Bsd::FreeBsd, ..) => "freebsd",
             Libc::Bsd(Bsd::NetBsd, ..) => "netbsd",
             Libc::Bsd(Bsd::OpenBsd, ..) => "openbsd",
+            Libc::Bsd(Bsd::DragonFly, ..) => "dragonfly",
             Libc::Solarish(_) if self.arch() == "aarch64" => "illumos-arm64",
             Libc::Solarish(_) => "illumos",
         }
@@ -727,6 +736,13 @@ mod tests {
         let t = Target::parse("x86_64-unknown-freebsd").unwrap();
         assert_eq!(t.bsd_version(), Some((14, 0)));
         assert_eq!(t.clang_triple(), "x86_64-unknown-freebsd14.0");
+        let t = Target::parse("x86_64-unknown-dragonfly").unwrap();
+        assert_eq!(t.bsd(), Some(Bsd::DragonFly));
+        assert_eq!(t.spec(), "x86_64-unknown-dragonfly.6.4");
+        assert_eq!(t.clang_triple(), "x86_64-unknown-dragonfly6.4");
+        assert_eq!(t.pack_part(), "dragonfly");
+        assert!(Target::parse("aarch64-unknown-dragonfly").is_err());
+        assert!(Target::parse("x86_64-unknown-dragonfly.6.2").is_err());
         let t = Target::parse("x86_64-unknown-netbsd.11").unwrap();
         assert_eq!(
             (t.bsd(), t.spec().as_str()),

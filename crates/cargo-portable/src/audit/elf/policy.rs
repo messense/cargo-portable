@@ -58,6 +58,7 @@ impl Audit {
                 "libc.so.6" if !matches!(target.libc, Libc::Glibc(_)) => "glibc",
                 "libc.so.7" if !matches!(target.libc, Libc::Bsd(Bsd::FreeBsd, ..)) => "FreeBSD",
                 "libc.so.12" if !matches!(target.libc, Libc::Bsd(Bsd::NetBsd, ..)) => "NetBSD",
+                "libc.so.8" if !matches!(target.libc, Libc::Bsd(Bsd::DragonFly, ..)) => "DragonFly",
                 "libc.so.1" if !matches!(target.libc, Libc::Solarish(_)) => "illumos/Solaris",
                 name if name.starts_with("libc.musl-")
                     && name.ends_with(".so.1")

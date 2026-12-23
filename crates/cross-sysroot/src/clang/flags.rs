@@ -176,13 +176,10 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
         Libc::Mingw => vec!["any-windows-any".into()],
         Libc::Msvc => crate::msvc_sdk::INCLUDE_DIRS.map(String::from).into(),
         Libc::Wasi => vec!["wasm-wasi-musl".into(), "generic-musl".into()],
+        Libc::Bsd(Bsd::DragonFly, ..) => vec!["dragonfly".into()],
         Libc::Bsd(os, ..) => {
             let (machine, abi) = bsd_headers(os, arch);
-            let os = match os {
-                crate::Bsd::FreeBsd => "freebsd",
-                crate::Bsd::NetBsd => "netbsd",
-                crate::Bsd::OpenBsd => "openbsd",
-            };
+            let os = target.pack_part();
             vec![format!("{machine}-{os}-{abi}"), format!("generic-{os}")]
         }
         // The headers of the illumos sysroot, for both illumos and Solaris.
