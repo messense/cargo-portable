@@ -76,6 +76,19 @@ fn hurd_preserves_htl_and_mig_aliases() -> Result<()> {
                 .iter()
                 .any(|e| e.name == "pthread_create" && e.default && e.version == Some(version))
         );
+        let atfork = libs["pthread"].iter().find(|e| e.name == "pthread_atfork");
+        if target == "i686-hurd-gnu" {
+            let compat = atfork.unwrap();
+            assert_eq!(compat.version, Some("GLIBC_2.12"));
+            assert!(!compat.default);
+        } else {
+            assert!(atfork.is_none());
+        }
+        assert!(
+            libs["c"]
+                .iter()
+                .any(|e| e.name == "__register_atfork" && e.default)
+        );
         assert!(!libs["rt"].is_empty());
         assert!(!libs["hurduser"].is_empty());
         let mach = |name| libs["machuser"].iter().find(|e| e.name == name).unwrap();

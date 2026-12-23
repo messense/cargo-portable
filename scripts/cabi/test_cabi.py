@@ -46,14 +46,14 @@ class Contract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 symbols(text, (2, 17, 0))
 
-    def test_linux_pthread_compatibility_aliases(self):
+    def test_gnu_pthread_compatibility_aliases(self):
         text = ('GLIBC_2.2 open64 F\nGLIBC_2.1 open64 F\nGLIBC_2.2 pread F\n'
                 'GLIBC_2.0 pthread_atfork F\n')
         release = (2, 34, 0)
         self.assertEqual([e.default for e in symbols(text, release, linux_target='x86-linux-gnu')],
                          [False, True, True, False])
         self.assertEqual([e.default for e in symbols(text, release)],
-                         [True, False, True, True])
+                         [True, False, True, False])
 
     def test_fixture(self):
         cells = snapshots()

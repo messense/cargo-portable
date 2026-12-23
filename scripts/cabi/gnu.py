@@ -109,9 +109,9 @@ def symbols(text, release, *, linux_target=None, lib=None):
     # .abilist lacks binding and default bits. Assume strong, with the
     # newest numeric label as default except for known compatibility aliases.
     defaults = {name: max(labels) for name, labels in versions.items()}
+    # Both Linux and Hurd need libc_nonshared's DSO-aware wrapper for new links.
+    defaults.pop('pthread_atfork', None)
     if linux_target:
-        # Unversioned calls must use libc_nonshared's DSO-aware wrapper.
-        defaults.pop('pthread_atfork', None)
         # 32-bit libc acquired libpthread's 2.2 aliases in 2.34. The original
         # 2.1 definitions remain default. Other ports may have only one label.
         for name in ('open64', 'lseek64', 'pread', 'pwrite', 'pread64', 'pwrite64',

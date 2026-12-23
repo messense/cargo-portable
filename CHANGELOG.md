@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Link `pthread_atfork` on i686 GNU/Hurd through the wrapper that associates handlers with their shared library.
 - Restore the original s390x symbol versions for new links to `setjmp`, `longjmp`, `getcontext` and related functions on glibc 2.20 and later.
 - Breaking change for `cross-sysroot` library users: remove `glibc::Abilists`, `bsd::Abilists`, `glibc::ABILISTS` and `bsd::abilists`. Use `glibc::check_version` or `bsd::check_target` to validate a target.
 - Generate glibc, Hurd, FreeBSD, NetBSD and OpenBSD stubs from upstream release snapshots, including glibc 2.44 on big-endian PowerPC and PowerPC64.

@@ -1011,8 +1011,8 @@ inferred by filtering those lists to the requested symbol version.
 GNU `.abilist` files give names, versions, types and object sizes. They do
 not identify weak bindings or defaults. The generator assumes strong
 definitions and marks the newest numeric label per library and name as
-default. On Linux, `pthread_atfork` stays compatibility-only so new links
-use the DSO-aware nonshared wrapper. The 32-bit file I/O names such as
+default. On Linux and Hurd, `pthread_atfork` stays compatibility-only so new
+links use the DSO-aware nonshared wrapper. On Linux, 32-bit file I/O names such as
 `open64` keep their `GLIBC_2.1` defaults when libpthread's `GLIBC_2.2`
 aliases join libc. On s390x, glibc 2.20 reverted the 2.19 jump buffer
 change, so libc again defaults to `GLIBC_2.2` for the affected jump and
