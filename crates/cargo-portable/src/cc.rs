@@ -174,7 +174,10 @@ fn normalize(
             !a.starts_with("-mmacosx-version-min=") && !a.starts_with("-mmacos-version-min=")
         });
     }
-    if matches!(target.libc, Libc::Glibc(_) | Libc::Musl) {
+    if target.libc == Libc::Ohos {
+        anyhow::ensure!(!cxx, "OpenHarmony support is limited to Rust and C");
+    }
+    if matches!(target.libc, Libc::Glibc(_) | Libc::Musl | Libc::Ohos) {
         defer_host_headers(args);
     }
     if matches!(target.libc, Libc::Solarish(_)) {

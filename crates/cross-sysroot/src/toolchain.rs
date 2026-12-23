@@ -217,7 +217,12 @@ impl Toolchain {
         }
         if !(triple.contains("-linux-gnu")
             || triple.contains("-linux-musl")
-            || matches!(triple, "riscv64-linux-android" | "aarch64-unknown-illumos")
+            || matches!(
+                triple,
+                "riscv64-linux-android"
+                    | "aarch64-unknown-illumos"
+                    | "loongarch64-unknown-linux-ohos"
+            )
             || triple.ends_with("bsd")
             || triple.ends_with("-netbsd-eabihf"))
             || !crate::Target::supported_triples().any(|t| t == triple)

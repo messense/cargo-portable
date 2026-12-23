@@ -10,6 +10,7 @@ mod elf_output;
 mod macho;
 mod nm;
 mod offline;
+mod ohos;
 mod source_std;
 mod wasm;
 mod windows;

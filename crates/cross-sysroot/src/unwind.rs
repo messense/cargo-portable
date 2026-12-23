@@ -1,18 +1,18 @@
-//! Vega has no shared libgcc_s. Build the static LLVM unwinder requested
-//! by Rust's `unwind` crate from the same rust-src used for build-std.
+//! Static LLVM unwinder for targets without a shared libgcc_s.
 
 use std::path::Path;
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
 
-use crate::{Target, Toolchain, ar, clang, toolchain::run};
+use crate::{Target, ar, clang::Clang, toolchain::run};
 
-pub(super) fn build_unwind(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Result<()> {
-    let root = tc
-        .sysroot
-        .join("lib/rustlib/src/rust/src/llvm-project/libunwind");
-    ensure!(root.is_dir(), "Vega requires rust-src with LLVM libunwind");
-    let clang = clang::find(target)?;
+pub(super) fn build(
+    clang: &Clang,
+    target: &Target,
+    root: &Path,
+    work: &Path,
+    out: &Path,
+) -> Result<()> {
     let flags = clang.target_flags(target, None)?;
     let mut members = Vec::new();
     for src in [
@@ -35,6 +35,9 @@ pub(super) fn build_unwind(tc: &Toolchain, target: &Target, work: &Path, out: &P
             "-ffunction-sections",
             "-fdata-sections",
         ]);
+        if target.libc == crate::Libc::Ohos {
+            cmd.args(["-D_GNU_SOURCE", "-fvisibility=hidden"]);
+        }
         if src.ends_with(".cpp") {
             cmd.args(["-std=c++17", "-fno-exceptions", "-fno-rtti", "-nostdinc++"]);
         } else if src.ends_with(".c") {

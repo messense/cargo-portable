@@ -31,6 +31,7 @@ impl Linker<'_> {
         let (prefix, quoting, body) = match env.target.libc {
             Libc::Glibc(_) => return Ok(self.elf_plan(elf().glibc(self)?)),
             Libc::Musl => return Ok(self.elf_plan(elf().musl()?)),
+            Libc::Ohos => return Ok(self.elf_plan(elf().ohos()?)),
             Libc::Bsd(os, ..) => return Ok(self.elf_plan(elf().bsd(os, self))),
             Libc::Solarish(_) => return Ok(self.elf_plan(elf().solarish())),
             Libc::Android(api) => (

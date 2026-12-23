@@ -187,6 +187,57 @@ impl<'a> Link<'a> {
         Ok(self.finish())
     }
 
+    pub(super) fn ohos(mut self) -> Result<Vec<String>> {
+        let env = self.env;
+        let sr = env.sysroot.context("missing OpenHarmony sysroot")?;
+        anyhow::ensure!(
+            !self.is_static,
+            "OpenHarmony has no static libc; link dynamically"
+        );
+        self.out.push(format!("-L{}", sr.display()));
+        if self.relocatable {
+            return Ok(self.finish());
+        }
+        if !self.shared {
+            anyhow::ensure!(
+                !self
+                    .user
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "-no-pie" | "--no-pie")),
+                "OpenHarmony requires PIE executables; remove -no-pie"
+            );
+            if !self.user.iter().any(|a| a == "-pie" || a == "--pie") {
+                self.out.push("-pie".into());
+            }
+            if !has_dynamic_linker(&self.user) {
+                let loader = cross_sysroot::musl::ldso(env.target)?;
+                self.out.push(format!("--dynamic-linker={loader}"));
+            }
+            if self.start {
+                self.out.push(path(sr.join("Scrt1.o")));
+            }
+        }
+        if env.target.arch() == "loongarch64" && !self.user.iter().any(|a| a == "--no-rosegment") {
+            self.out.push("--no-rosegment".into());
+        }
+        self.out.push("--exclude-libs=libunwind.a".into());
+        if self.start {
+            self.out
+                .extend([path(sr.join("crti.o")), path(sr.join("crtbeginS.o"))]);
+        }
+        if self.libs {
+            self.tail.extend(compiler_builtins(env));
+            self.tail.extend(["-lunwind", "-lc"].map(String::from));
+        }
+        if self.libs || self.start {
+            self.tail.push(path(sr.join("libc_nonshared.a")));
+        }
+        if self.start {
+            self.tail.push(path(sr.join("crtn.o")));
+        }
+        Ok(self.finish())
+    }
+
     pub(super) fn musl(mut self) -> Result<Vec<String>> {
         let env = self.env;
         let (out, user, tail) = (&mut self.out, &mut self.user, &mut self.tail);
@@ -406,7 +457,7 @@ impl<'a> Link<'a> {
             is_static,
             ..
         } = self;
-        if matches!(env.target.libc, Libc::Glibc(_) | Libc::Musl)
+        if matches!(env.target.libc, Libc::Glibc(_) | Libc::Musl | Libc::Ohos)
             && !relocatable
             && !user
                 .iter()

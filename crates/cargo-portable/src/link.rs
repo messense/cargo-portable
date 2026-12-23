@@ -745,6 +745,42 @@ mod tests {
     }
 
     #[test]
+    fn ohos_links_dynamic_executables_and_shared_libraries() {
+        for (arch, loader) in [
+            ("armv7", "arm"),
+            ("aarch64", "aarch64"),
+            ("x86_64", "x86_64"),
+            ("loongarch64", "loongarch64"),
+        ] {
+            let target = Target::parse(&format!("{arch}-unknown-linux-ohos")).unwrap();
+            let env = env_for(&target);
+            let exe = lld_args(&env, &s(&["main.o"])).unwrap();
+            assert!(exe.contains(&format!("--dynamic-linker=/lib/ld-musl-{loader}.so.1")));
+            assert!(exe.contains(&"-pie".into()));
+            assert!(exe.contains(&"-lunwind".into()) && exe.contains(&"-lc".into()));
+            assert_eq!(
+                exe.contains(&"--no-rosegment".into()),
+                arch == "loongarch64"
+            );
+            assert!(exe.iter().any(|arg| arg.ends_with("Scrt1.o")));
+            let so = lld_args(&env, &s(&["-shared", "-nodefaultlibs", "lib.o"])).unwrap();
+            assert!(
+                !so.iter()
+                    .any(|a| a.contains("dynamic-linker") || a.ends_with("Scrt1.o") || a == "-lc")
+            );
+            let partial = lld_args(&env, &s(&["-r", "lib.o"])).unwrap();
+            assert!(
+                !partial
+                    .iter()
+                    .any(|a| a.contains("crt") || a == "-lc" || a == "-pie")
+            );
+            for flag in ["-static", "-static-pie", "-no-pie", "-Wl,--no-pie"] {
+                assert!(lld_args(&env, &s(&[flag, "main.o"])).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn linker_startup_options_stay_outside_response_files() {
         let linux = "x86_64-unknown-linux-gnu";
         for (triple, selector, prefix, posix, windows) in [

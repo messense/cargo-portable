@@ -16,7 +16,7 @@ impl Config {
         let empty = |names: &[&'static str]| names.iter().map(|name| (*name, None)).collect();
         let mut libs: Vec<(&str, Option<&Path>)> = match self.target.libc {
             // musl folds these into libc.a. Rustup ships no empty archives for them.
-            Libc::Musl => empty(&[
+            Libc::Musl | Libc::Ohos => empty(&[
                 "m", "pthread", "dl", "rt", "util", "crypt", "resolv", "xnet",
             ]),
             Libc::Wasi => empty(&["m", "pthread"]),
@@ -41,7 +41,7 @@ impl Config {
         }
         // Compiler-rt and compiler_builtins satisfy these calls. Search last so
         // a library the caller supplies still wins.
-        if matches!(self.target.libc, Libc::Glibc(_) | Libc::Musl) {
+        if matches!(self.target.libc, Libc::Glibc(_) | Libc::Musl | Libc::Ohos) {
             late.push(stub_libs(&[("atomic", None), ("gcc", None)])?);
         } else if self.target.is_elf() || matches!(self.target.libc, Libc::Android(_) | Libc::Mingw)
         {

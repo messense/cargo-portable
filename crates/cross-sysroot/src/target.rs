@@ -63,6 +63,8 @@ pub enum Libc {
     Glibc(GlibcVersion),
     /// Bionic at an explicit minimum Android API level.
     Android(u32),
+    /// OpenHarmony's dynamic musl ABI, with a static LLVM unwinder.
+    Ohos,
     Musl,
     Darwin,
     Mingw,
@@ -197,6 +199,7 @@ impl Target {
             .flat_map(|a| a.rust.iter().copied())
             .chain(crate::gnu_arch::VENDOR_TARGETS.iter().map(|t| t.0))
             .chain(crate::android::TRIPLES)
+            .chain(crate::ohos::TRIPLES)
             .chain([
                 "x86_64-unknown-linux-musl",
                 "aarch64-unknown-linux-musl",
@@ -323,6 +326,8 @@ impl Target {
             bail!(
                 "`{spec}`: only *-linux-gnu, *-apple-darwin, Android and BSD targets take a version suffix"
             );
+        } else if crate::ohos::TRIPLES.contains(&triple) {
+            Libc::Ohos
         } else if triple.contains("-linux-musl") {
             Libc::Musl
         } else if triple.ends_with("-pc-windows-gnu") || triple.ends_with("-pc-windows-gnullvm") {
@@ -514,6 +519,7 @@ impl Target {
     pub fn pack_part(&self) -> &'static str {
         match self.libc {
             Libc::Android(_) => "android",
+            Libc::Ohos => "ohos",
             Libc::Msvc => "msvc",
             Libc::Glibc(_) | Libc::Musl => "linux",
             Libc::Darwin => "darwin",
@@ -531,7 +537,7 @@ impl Target {
     pub fn is_elf(&self) -> bool {
         matches!(
             self.libc,
-            Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Solarish(_)
+            Libc::Glibc(_) | Libc::Musl | Libc::Ohos | Libc::Bsd(..) | Libc::Solarish(_)
         )
     }
 

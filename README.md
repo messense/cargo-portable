@@ -86,6 +86,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | --- | --- |
 | Linux (glibc) | Pin glibc from 2.17 to 2.44 across x86, ARM, RISC-V, PowerPC, s390x, LoongArch, and MIPS |
 | Linux (musl) | Static and dynamic linking, including `cdylib` |
+| [OpenHarmony](docs/reference/targets.md#openharmony) | Rust and C executables and shared libraries without an SDK. LoongArch is experimental. |
 | [macOS](docs/guides/macos.md) | `x86_64`, `aarch64`, and `universal2` with built-in framework stubs or a full SDK |
 | Windows | `gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md) |
 | FreeBSD and NetBSD | FreeBSD 14+ and NetBSD 10.1+ with optional release pinning |

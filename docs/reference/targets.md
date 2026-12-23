@@ -29,6 +29,8 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | `{aarch64_be,mips,mipsel,riscv32gc,s390x}-unknown-linux-musl`, `{mips64,mips64el}-unknown-linux-muslabi64`, `mips64-openwrt-linux-musl` | Dynamic musl | [Source-built std](#targets-without-prebuilt-std). MIPS32 and OpenWrt use soft float. The other MIPS64 targets use hard float. |
 | `thumbv7neon-unknown-linux-musleabihf`, `powerpc-unknown-linux-musl`, `powerpc-unknown-linux-muslspe` | Dynamic musl | [Source-built std](#targets-without-prebuilt-std). Thumb needs ARMv7 hard float and NEON. PowerPC SPE needs an SPE runtime with `ld-musl-powerpc-sf.so.1`. |
 | `{riscv64gc,loongarch64,powerpc64}-unknown-linux-musl` | Dynamic musl | Rust executables and `cdylib` link dynamically by default. Use `-C target-feature=+crt-static` for static executables. |
+| `{aarch64,armv7,x86_64}-unknown-linux-ohos` | [OpenHarmony](#openharmony) | Dynamic Rust and C executables and shared libraries. Requires Clang. |
+| `loongarch64-unknown-linux-ohos` | OpenHarmony | Experimental, link-only verified. Requires Clang and [source-built std](#targets-without-prebuilt-std). |
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `{aarch64,x86_64,i686}-linux-android.<minSdk>`, `{arm,armv7,thumbv7neon}-linux-androideabi.<minSdk>` | Explicit API required | [Rust and C JNI libraries and executables](#android-jni-libraries) with NDK r28+ or the experimental portable backend. |
@@ -93,6 +95,20 @@ For `gnumsan`, the C and C++ wrappers pass `-fsanitize=memory` so MemorySanitize
 Rust's prebuilt sanitizer runtimes call `sysconf(_SC_SIGSTKSZ)` to size the alternate signal stack. On glibc older than 2.34 this can abort the program before `main`. The `min glibc` value from `audit` measures symbol versions and cannot detect this dependency. Use the sanitizer triple with `audit --target` to get a warning for an older pin.
 
 If you must test an older system, explicitly pin its glibc version and set `ASAN_OPTIONS=use_sigaltstack=0`, `MSAN_OPTIONS=use_sigaltstack=0` or `TSAN_OPTIONS=use_sigaltstack=0` when running the binary. This disables the alternate signal stack and can impair stack overflow diagnostics.
+
+## OpenHarmony
+
+Install Clang with the target backend even for pure Rust. The `ohos` header pack supplies OpenHarmony's public C headers, libc symbol lists and the sources for startup code and LLVM libunwind. Builds need no OpenHarmony SDK, external sysroot or device image.
+
+```sh
+rustup target add aarch64-unknown-linux-ohos
+cargo portable build --target aarch64-unknown-linux-ohos
+cargo portable cc --target aarch64-unknown-linux-ohos hello.c -o hello
+```
+
+Use the bare triple without an API suffix. The linker supports position-independent executables and shared libraries, including `cdylib`. It targets the platform libc, without a minimum API guarantee. Static executables, C++ and other OpenHarmony framework libraries are outside this scope.
+
+Run on a matching device or supply a real OpenHarmony loader with `--runner qemu --runtime <root>`. Never deploy the generated `libc.so` stub. Rust and C probes ran with API 26 loaders on AArch64, x86-64 and ARMv7, and with an API 20 loader on ARMv7. ARMv7 needed a guest kernel because QEMU user mode hung during startup. LoongArch64 has only been linked and audited.
 
 ## Dynamic musl targets
 

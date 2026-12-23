@@ -4,6 +4,7 @@
 
 - Build and audit experimental `riscv64-linux-android` Rust and C binaries at API 35–37 with nightly Rust and a locally generated portable Android pack.
 - Cross-compile and audit Rust and C executables for `aarch64-unknown-illumos` on OmniOS Braich with nightly and `rust-src`.
+- Build Rust and C executables and shared libraries for OpenHarmony without an SDK on AArch64, ARMv7, x86-64 and experimental LoongArch64.
 - Cross-compile and audit Rust and C binaries for `sparcv9-sun-solaris` with mold and SPARC-specific illumos headers.
 
 ## 0.10.3

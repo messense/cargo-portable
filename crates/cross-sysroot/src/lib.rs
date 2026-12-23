@@ -24,12 +24,14 @@ pub mod macos_sdk;
 pub mod mingw;
 pub mod msvc_sdk;
 pub mod musl;
+mod ohos;
 pub mod profiler;
 pub mod reporter;
 pub mod solarish;
 mod stub_libs;
 pub mod target;
 pub mod toolchain;
+mod unwind;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -149,6 +151,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
                 personality(out)
             })?)
         }
+        Libc::Ohos => Some(ohos::prepare(tc, target)?),
         Libc::Wasi => None,
         Libc::Android(api) if portable_android => Some(android::portable_root(target, api)?),
         Libc::Android(api) => Some(android::locate(api)?),

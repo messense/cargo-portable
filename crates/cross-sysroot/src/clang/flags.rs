@@ -141,6 +141,7 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
     let inc = match target.libc {
         Libc::Android(_) => libc.join("usr/include"),
         Libc::Msvc => libc.to_path_buf(),
+        Libc::Ohos => libc.join("include/ohos"),
         _ => libc.join("include"),
     };
     let arch = target.arch();
@@ -158,6 +159,13 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
                 "any-linux-any".into(),
             ]
         }
+        Libc::Ohos => vec![
+            target.arch_family().into(),
+            "generic".into(),
+            "public".into(),
+            format!("{}-linux-any", glibc_arch(arch)),
+            "any-linux-any".into(),
+        ],
         Libc::Musl => vec![
             format!("{}-linux-musl", target.arch_family()),
             "generic-musl".into(),
@@ -400,6 +408,19 @@ pub(crate) fn add_abi_flags(f: &mut Vec<String>, target: &Target, codegen: bool)
         }
     }
     match target.libc {
+        // OHOS Clang defaults to compiler-rt emulated TLS. The platform loader
+        // supports ELF TLS, and LLVM's LoongArch backend requires it.
+        Libc::Ohos => {
+            f.push("-fno-emulated-tls".into());
+            if target.arch() == "aarch64" {
+                f.push("-mno-outline-atomics".into());
+            } else if target.arch() == "loongarch64" {
+                // Clang 20 uses its generic Linux predefines on LoongArch.
+                f.extend(
+                    ["-D__OHOS__=1", "-D__OHOS_FAMILY__=1", "-U__gnu_linux__"].map(String::from),
+                );
+            }
+        }
         // GNU-driver equivalent of /Brepro: zero COFF timestamps.
         Libc::Mingw | Libc::Msvc if codegen => f.push("-mno-incremental-linker-compatible".into()),
         Libc::Wasi if target.is_wasi_threads() => {

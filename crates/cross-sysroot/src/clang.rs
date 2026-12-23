@@ -180,6 +180,9 @@ impl Clang {
 
     /// Select a compatible libc++ without downloading it.
     pub fn libcxx_pack(&self, target: &Target) -> Result<Pack> {
+        if target.libc == Libc::Ohos {
+            bail!("OpenHarmony support is limited to Rust and C");
+        }
         if let Libc::Solarish(_) = target.libc {
             bail!("C++ is not supported for {target}: libc++ supports neither illumos nor Solaris");
         }

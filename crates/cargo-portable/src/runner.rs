@@ -24,7 +24,7 @@ impl Runner {
         let program = match (name, target.libc) {
             ("wine", Libc::Mingw | Libc::Msvc) => "wine",
             ("wasmtime", Libc::Wasi) => "wasmtime",
-            ("qemu", Libc::Glibc(_) | Libc::Musl) => match target.arch() {
+            ("qemu", Libc::Glibc(_) | Libc::Musl | Libc::Ohos) => match target.arch() {
                 "x86_64" if !target.triple.ends_with("gnux32") => "qemu-x86_64",
                 "i586" | "i686" => "qemu-i386",
                 "aarch64" => "qemu-aarch64",
@@ -60,7 +60,7 @@ impl Runner {
             let root = std::path::absolute(root)?;
             let interpreter = match target.libc {
                 Libc::Glibc(_) => glibc::ldso(target)?.to_owned(),
-                Libc::Musl => musl::ldso(target)?,
+                Libc::Musl | Libc::Ohos => musl::ldso(target)?,
                 _ => unreachable!(),
             };
             let loader = root.join(interpreter.trim_start_matches('/'));
@@ -72,6 +72,10 @@ impl Runner {
             }
             // Equivalent to qemu -L, without Cargo splitting a path at spaces.
             cargo.env("QEMU_LD_PREFIX", root);
+        } else if target.libc == Libc::Ohos {
+            bail!(
+                "--runner qemu for `{triple}` requires --runtime <root> with the OpenHarmony loader"
+            );
         } else if target.glibc().is_some() {
             bail!(
                 "--runner qemu for `{triple}` requires --runtime <root> with a real Linux loader and libraries; generated link stubs cannot run programs"

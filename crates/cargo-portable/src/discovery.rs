@@ -93,6 +93,7 @@ impl Report {
 fn baseline(t: &Target) -> Option<String> {
     match t.libc {
         Libc::Android(api) => Some(format!("Android API {api}")),
+        Libc::Ohos if t.arch() == "loongarch64" => Some("experimental".into()),
         Libc::Glibc(v) => Some(format!("glibc {v}")),
         Libc::Bsd(_, major, minor) => Some(format!("{} {major}.{minor}", t.pack_part())),
         Libc::Darwin => Some(format!("macOS {}", t.macos_deployment_target())),
@@ -390,6 +391,14 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
             clang::EMBEDDED_MAJOR
         ),
     };
+    if t.libc == Libc::Ohos {
+        report.add(
+            Level::Ok,
+            "clang",
+            format!("OpenHarmony startup, libunwind and C: {description}"),
+        );
+        return Ok(());
+    }
     if matches!(t.libc, Libc::Android(_)) {
         report.add(Level::Optional, "clang", format!("C: {description}"));
         return Ok(());
@@ -670,7 +679,10 @@ pub fn doctor(
         }
         let sdk = check_sdk(t, tc.ok(), &mut report);
         report.required("sdk", sdk);
-        if let Err(e) = check_clang(t, rust.as_ref().ok(), &mut report) {
+        let clang = check_clang(t, rust.as_ref().ok(), &mut report);
+        if t.libc == Libc::Ohos {
+            report.required("clang", clang);
+        } else if let Err(e) = clang {
             report.add(
                 Level::Optional,
                 "clang",

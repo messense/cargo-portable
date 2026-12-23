@@ -3,8 +3,6 @@
 //! The stub generation is a port of zig's `src/libs/glibc.zig`
 //! (`buildSharedObjects`). Only Vega needs Clang, for static libunwind.
 
-mod vega;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -304,7 +302,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     )?;
 
     if target.triple.contains("-vega-") {
-        jobs.push(Box::new(|| vega::build_unwind(tc, target, work, out)));
+        jobs.push(Box::new(|| {
+            let root = tc
+                .sysroot
+                .join("lib/rustlib/src/rust/src/llvm-project/libunwind");
+            anyhow::ensure!(root.is_dir(), "Vega requires rust-src with LLVM libunwind");
+            crate::unwind::build(&crate::clang::find(target)?, target, &root, work, out)
+        }));
     } else {
         jobs.push(Box::new(|| build_gcc_s(stubs, arch)));
     }

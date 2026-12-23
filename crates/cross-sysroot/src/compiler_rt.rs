@@ -16,6 +16,12 @@ fn sources(target: &Target) -> Option<&'static str> {
     // Both ELFv2 variants need the same sources, compiled for their own endianness.
     let abi = match crate::gnu_arch::linux_abi(target.native_triple()) {
         "powerpc64-unknown-linux-gnuelfv2" => "powerpc64le-unknown-linux-gnu",
+        // OHOS needs the same supplemental libcalls as Linux musl. Compile
+        // the sources for the actual OHOS triple, including soft-float ARM.
+        "aarch64-unknown-linux-ohos" => "aarch64-unknown-linux-musl",
+        "armv7-unknown-linux-ohos" => "armv7-unknown-linux-musleabi",
+        "loongarch64-unknown-linux-ohos" => "loongarch64-unknown-linux-musl",
+        "x86_64-unknown-linux-ohos" => "x86_64-unknown-linux-musl",
         triple => triple,
     };
     TARGETS.lines().find_map(|line| {

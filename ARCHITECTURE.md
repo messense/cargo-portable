@@ -256,7 +256,7 @@ directory for each triple and must have the same effective Rust flags.
 ## Sysroot generation by platform
 
 Sysroot generation normally uses `rustc --emit=obj`, `core::arch::global_asm!`
-and `rust-lld`. Source-built musl and Vega also need Clang. ELFv1 PowerPC64 glibc
+and `rust-lld`. Source-built musl, Vega and OpenHarmony also need Clang. ELFv1 PowerPC64 glibc
 and SPARC64 targets (Linux glibc, NetBSD, OpenBSD and Solaris) use mold, and 32-bit
 SPARC Linux glibc uses GNU `ld` (`elf32_sparc`).
 
@@ -276,7 +276,7 @@ small objects so C-only links can pull in individual helpers.
 OpenEmbedded and Vega keep their vendor triples for rustc and build-std.
 `gnu_arch::VENDOR_TARGETS` maps them to the corresponding GNU targets for
 glibc symbols, Clang and supplemental compiler-rt sources. Vega starts at
-glibc 2.35 and has no shared `libgcc_s`. `glibc/vega.rs` builds static
+glibc 2.35 and has no shared `libgcc_s`. `unwind.rs` builds static
 `libunwind.a` from rust-src with Clang for Rust and native links.
 
 Big-endian PowerPC64 ELFv2 shares the ELFv2 startup code, symbol versions
@@ -367,7 +367,7 @@ known option operands, including symbol names passed through `-Wl` or
 `-Xlinker`. MinGW uses a separate best-effort scan to find missing imports.
 Neither scan edits the command.
 
-For glibc, musl, BSD and Solaris/illumos, [`elf::Link`](crates/cargo-portable/src/link/elf.rs)
+For glibc, musl, OpenHarmony, BSD and Solaris/illumos, [`elf::Link`](crates/cargo-portable/src/link/elf.rs)
 translates driver arguments once, applies the selected libc's rules, then
 combines startup objects, user inputs and trailing libraries in that order.
 For example:
@@ -379,6 +379,21 @@ For example:
   `openssl-sys`) finds an empty archive because `libc.so` groups
   `libc_nonshared.a`, which supplies the `__atomic_*` helpers. Its directory
   comes last, so a libatomic the caller supplies wins.
+
+### OpenHarmony
+
+`scripts/ohos-pack.py` combines OpenHarmony's public musl headers and libc
+export map with its musl fork's architecture headers and startup sources,
+Linux UAPI headers and LLVM libunwind sources. The `ohos` part has separate
+ARM and LP64 symbol lists because ARM has EABI helpers and time64 redirects.
+`ohos.rs` builds a link-only `libc.so` with sized data symbols, startup
+objects, nonshared helpers and static `libunwind.a`. ARM EHABI needs unwind
+tables in the unwinder itself for Rust to catch a panic.
+
+`elf::Link::ohos` links dynamic PIEs and shared objects. Executables use
+`/lib/ld-musl-<arch>.so.1` (`arm` for ARMv7). Clang uses native ELF TLS
+instead of depending on emulated TLS helpers. Only execution needs the
+platform loader. An ELF audit cannot establish API-level availability.
 
 ### Linux musl
 
