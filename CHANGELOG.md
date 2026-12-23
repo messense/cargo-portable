@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Cross-compile and audit Rust and C binaries for `sparcv9-sun-solaris` with mold and SPARC-specific illumos headers.
+
 ## 0.10.3
 
 - Warm linker aliases during `prepare` so builds can use a read-only cache.

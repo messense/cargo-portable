@@ -367,7 +367,7 @@ impl<'a> Link<'a> {
                 if !self.is_static && !has_dynamic_linker(user) {
                     out.push(format!(
                         "--dynamic-linker={}",
-                        cross_sysroot::solarish::LDSO
+                        cross_sysroot::solarish::ldso(env.target)
                     ));
                 }
             }

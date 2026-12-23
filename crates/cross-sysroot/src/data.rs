@@ -27,51 +27,51 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
 /// The zig release the pack is built from.
 pub const ZIG_VERSION: &str = "0.17.1";
 /// UTC release date of the header pack, independent of the Zig version.
-pub const PACK_VERSION: &str = "20261219";
+pub const PACK_VERSION: &str = "20261223";
 /// Where `cross-sysroot-data-<PACK_VERSION>-<part>.tar.xz` are published.
 pub const BASE_URL: &str =
-    "https://github.com/messense/cargo-portable/releases/download/data-20261219";
+    "https://github.com/messense/cargo-portable/releases/download/data-20261223";
 /// Each part and the sha256 of its tarball.
 pub const PARTS: &[(&str, &str)] = &[
     (
         "linux",
-        "5b40e546901f57c9b42805149e5c5e8555ea916853a3b537f3bf25b3ee45c5cf",
+        "cdf289db459544ae1efb06ab46c2e68b4305c21c4e42936d14145690d399565f",
     ),
     (
         "darwin",
-        "df464b8abc943b9b53b2a1d91ecb9ca75eb45c2b9a2e998e6787d26f0fd177a0",
+        "429c4f7757d8ad5987b5c0303ebb73e8ab81ec90100ebac55585a87f73ca158b",
     ),
     (
         "windows",
-        "eb6af309c276b165fa650b8da6b1321cc4af2cc37ae2720933e4ff3d30ce9c1e",
+        "56997463ce3a391e91eac7cd9da1469c96cd04a5ae76118051539e837d57f077",
     ),
     (
         "wasi",
-        "f78a5f6c7cf75aa6b5a9006734b71ad716c387bd5d0ddc5129b07ac47854360d",
+        "c3bd047dd713d3d4e3603a0c133e58f5e3362f2ce465ff030b68f86c3754aae7",
     ),
     (
         "freebsd",
-        "aa786534c77ba2653e1e2363fa700e1bb19db9fad3aa65754d9cd7220d05b1a8",
+        "197054371c7d0793920c87aa17f410243dadf7e1bac8bcde8ae5d479caf2e927",
     ),
     (
         "netbsd",
-        "0c88bd72c2c507873b663154fc6bad0d6c8744ad1628371a3b7444d776e24fdb",
+        "150c31c80ab84cc8d42103b50c477b44bd86d0327597d4d9932f0e663cd1ca9a",
     ),
     (
         "openbsd",
-        "efafaa60b71b3cc99d610167ccfce0f3c63262dd8f207f970f0886b11c2e8619",
+        "9abc1c732b711f85e430e75d7e7ab4c450a256af747aecf3b6d002b97009a5d7",
     ),
     (
         "libcxx",
-        "78b11777156f49f94aee75a958763ea5fe1c5c2696d6bf04bdde1efda02b5da6",
+        "683e02124caf385e3955a9665970dfa9dfa618936d476fbb7ce6f0e3afeff44f",
     ),
     (
         "libcxx18",
-        "b9732f9ad7c7c4f026306c0a5f7f0ce77997030eb5ac0aeb587503cdd566e92c",
+        "1e19d1add8190f8005b32732c219e79ceba7034a83b1933cd9e779887fd76954",
     ),
     (
         "illumos",
-        "b676a7426faa0c87d116b43ffe4e2facabe46d769670ef391eb367390c8fe576",
+        "16942cdfda997f9f7424ffa222409dbb82f443475a9d58ff4ba1fb1d488f6586",
     ),
 ];
 

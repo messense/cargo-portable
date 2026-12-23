@@ -55,7 +55,7 @@ The offline table covers `libc.so`, `libdl.so`, `libm.so` and `liblog.so` in the
 
 ### Auditing musl, BSD, illumos, and Solaris binaries
 
-A musl, FreeBSD, NetBSD, OpenBSD, illumos, or Solaris `--target` checks the architecture and the target's standard loader path: `/lib/ld-musl-<arch>.so.1` for musl (for example `/lib/ld-musl-x86_64.so.1`), `/libexec/ld-elf.so.1` for FreeBSD, `/usr/libexec/ld.elf_so` for NetBSD, `/usr/libexec/ld.so` for OpenBSD, and `/usr/lib/amd64/ld.so.1` for illumos and Solaris. Static binaries and shared libraries can omit the loader.
+A musl, FreeBSD, NetBSD, OpenBSD, illumos, or Solaris `--target` checks the architecture and the target's standard loader path: `/lib/ld-musl-<arch>.so.1` for musl (for example `/lib/ld-musl-x86_64.so.1`), `/libexec/ld-elf.so.1` for FreeBSD, `/usr/libexec/ld.elf_so` for NetBSD, `/usr/libexec/ld.so` for OpenBSD, `/usr/lib/amd64/ld.so.1` for x86-64 illumos and Solaris, and `/usr/lib/sparcv9/ld.so.1` for SPARC Solaris. Static binaries and shared libraries can omit the loader.
 
 For FreeBSD, `audit` also lists imported `FBSD_1.x` symbol versions. Each `FBSD_1.x` first appeared in FreeBSD x+7.0, but FreeBSD backports symbols into older releases under the newer version. For example, FreeBSD 14.1 exports `execvpe` at `FBSD_1.8`. The vendored FreeBSD symbol lists do not record which point release added a symbol, so a version newer than the target release produces a warning, not a failure. Without a release suffix, the check uses the release that builds default to (14.0):
 

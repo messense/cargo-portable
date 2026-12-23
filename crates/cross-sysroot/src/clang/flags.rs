@@ -48,6 +48,14 @@ pub(super) fn target_flags_for(
     } else {
         std::path::absolute(&libc)?
     };
+    // An old local pack would silently supply x86 register and context layouts.
+    if target.arch() == "sparcv9" {
+        anyhow::ensure!(
+            libc.join("include/sparcv9-illumos/sys/mcontext.h")
+                .is_file(),
+            "missing SPARC headers for {target}; update the illumos header pack"
+        );
+    }
     let shims = match target.libc {
         Libc::Darwin => Some(darwin_shims()?),
         _ => None,
@@ -170,6 +178,7 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
             vec![format!("{machine}-{os}-{abi}"), format!("generic-{os}")]
         }
         // The headers of the illumos sysroot, for both illumos and Solaris.
+        Libc::Solarish(_) if arch == "sparcv9" => vec!["sparcv9-illumos".into(), "illumos".into()],
         Libc::Solarish(_) => vec!["illumos".into()],
     };
     names

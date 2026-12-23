@@ -409,6 +409,7 @@ esac
         ("sparc64-unknown-linux-gnu", "requires mold"),
         ("sparc64-unknown-netbsd", "requires mold"),
         ("sparc64-unknown-openbsd", "requires mold"),
+        ("sparcv9-sun-solaris", "requires mold"),
         ("sparc-unknown-linux-gnu", "requires GNU ld"),
     ] {
         let out = portable()

@@ -2,7 +2,7 @@
 //! dynamic symbols of the illumos sysroot's libraries, plus `crt1.o` and
 //! `crtbegin.o`. Solaris 11.4 runs binaries linked against them, as it does
 //! older Solaris builds: both descend from OpenSolaris. As for the other
-//! ELF targets, everything is assembled by `rustc` and linked by `rust-lld`.
+//! ELF targets, `rustc` assembles the stubs. SPARC uses mold, x86 uses rust-lld.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -31,20 +31,34 @@ const SOLARIS_LIBC: &[&str] = &[
 /// and libm read them to choose between historical and C99 behavior.
 const CRT_OBJECTS: &[&str] = &["_lib_version", "__xpg4", "__xpg6"];
 
-/// The dynamic linker path executables request.
+/// The amd64 dynamic linker path.
 pub const LDSO: &str = "/usr/lib/amd64/ld.so.1";
+
+/// The interpreter requested by a dynamically linked executable.
+pub fn ldso(target: &Target) -> &'static str {
+    if target.arch() == "sparcv9" {
+        "/usr/lib/sparcv9/ld.so.1"
+    } else {
+        LDSO
+    }
+}
 
 /// A library's `(name, object size)` pairs, with no size for functions.
 type Symbols = Vec<(&'static str, Option<u64>)>;
 
 /// The libraries in [`SYMBOLS`], by soname.
-fn libraries() -> Result<Vec<(&'static str, Symbols)>> {
+fn libraries(isa: &str) -> Result<Vec<(&'static str, Symbols)>> {
     let mut libs: Vec<(&str, Symbols)> = Vec::new();
     for line in SYMBOLS.lines().filter(|l| !l.starts_with('#')) {
         if let Some(soname) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             libs.push((soname, Vec::new()));
             continue;
         }
+        let line = match line.split_once(':') {
+            Some((arch, symbol)) if arch == isa => symbol,
+            Some(_) => continue,
+            None => line,
+        };
         let (_, syms) = libs.last_mut().context("illumos.symbols: no library")?;
         syms.push(match line.split_once(' ') {
             Some((name, size)) => (name, Some(size.parse()?)),
@@ -103,7 +117,12 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         out,
     };
     let mut jobs: Vec<elf::Job<'_>> = vec![];
-    for (soname, syms) in libraries()? {
+    let isa = if target.arch() == "sparcv9" {
+        "sparcv9"
+    } else {
+        "amd64"
+    };
+    for (soname, syms) in libraries(isa)? {
         let name = soname
             .split_once(".so")
             .context("illumos.symbols: bad soname")?
@@ -147,6 +166,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 /// `.init` section. It also defines the objects of `values-Xa.o` and
 /// `values-xpg6.o`, which GCC and Clang link by default.
 const CRT1: &str = r#"#![no_std]
+#[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
     ".text",
     ".globl _start",
@@ -166,11 +186,33 @@ core::arch::global_asm!(
     ".section .note.GNU-stack,\"\",%progbits",
     options(att_syntax, raw)
 );
+// illumos lib/crt/sparc/mach-crt1.S: argc follows the 128-byte register
+// window at the V9 stack bias (2047). Reserve six outgoing argument slots.
+#[cfg(target_arch = "sparc64")]
+core::arch::global_asm!(
+    ".text",
+    ".align 4",
+    ".globl _start",
+    ".type _start, %function",
+    "_start:",
+    "clr %fp",
+    "add %sp, 2175, %l0",
+    "sub %sp, 48, %sp",
+    "ldx [%l0], %o0",
+    "add %l0, 8, %o1",
+    "call _start_crt",
+    "mov %g1, %o2", // ld.so.1's exit handler, in the delay slot.
+    ".size _start, . - _start",
+    ".hidden _start_crt",
+    ".section .note.GNU-stack,\"\",%progbits",
+    options(raw)
+);
 type F = unsafe extern "C" fn();
 unsafe extern "C" {
     fn main(argc: i32, argv: *mut *mut u8, envp: *mut *mut u8) -> i32;
     fn exit(code: i32) -> !;
     fn atexit(f: F) -> i32;
+    #[cfg(target_arch = "x86_64")]
     fn __fpstart();
     static mut _environ: *mut *mut u8;
     static mut ___Argv: *mut *mut u8;
@@ -191,6 +233,7 @@ pub unsafe extern "C" fn _start_crt(argc: i32, argv: *mut *mut u8, exit_handler:
         }
         _environ = argv.add(argc as usize + 1);
         ___Argv = argv;
+        #[cfg(target_arch = "x86_64")]
         __fpstart();
         exit(main(argc, argv, _environ))
     }
@@ -203,7 +246,7 @@ mod tests {
 
     #[test]
     fn symbol_lists() {
-        let libs = libraries().unwrap();
+        let libs = libraries("amd64").unwrap();
         let find = |soname: &str, name: &str| {
             libs.iter()
                 .find(|l| l.0 == soname)
@@ -215,13 +258,22 @@ mod tests {
         assert_eq!(find("libsocket.so.1", "accept4"), Some(None));
         // SUNWprivate, but <assert.h> calls it.
         assert_eq!(find("libc.so.1", "__assert_c99"), Some(None));
+        assert_eq!(find("libc.so.1", "__flt_rounds"), Some(Some(4)));
+        assert_eq!(find("libc.so.1", "_Qp_mul"), None);
+
+        let libs = libraries("sparcv9").unwrap();
+        let libc = &libs.iter().find(|l| l.0 == "libc.so.1").unwrap().1;
+        assert!(libc.contains(&("_sys_fpelist", Some(64))));
+        assert!(libc.contains(&("__flt_rounds", None)));
+        assert!(libc.contains(&("_Qp_mul", None)));
+        assert!(!libc.contains(&("__fpstart", None)));
     }
 
     #[test]
     fn libc_stub_leaves_crt_objects_to_the_executable() {
         let zero = stub_asm(&[("empty", Some(0))], false, false);
         assert!(zero.contains(".size empty, 0\nempty: .fill 1, 1, 0"));
-        let libs = libraries().unwrap();
+        let libs = libraries("amd64").unwrap();
         let libc = &libs.iter().find(|l| l.0 == "libc.so.1").unwrap().1;
         let asm = stub_asm(libc, true, false);
         assert!(asm.contains(".globl __xpg4\n.quad __xpg4\n"));

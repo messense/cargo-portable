@@ -216,8 +216,8 @@ directory for each triple and must have the same effective Rust flags.
   only on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64` (it rejects
   other emulations, and its `powerpc64le` output crashes). Any other
   `-fuse-ld=` value or target falls back to the target's default linker:
-  mold for ELFv1 PowerPC64 glibc and SPARC64 targets (Linux glibc, NetBSD
-  and OpenBSD), GNU `ld` (`-m elf32_sparc -nostdlib`) for 32-bit SPARC Linux
+  mold for ELFv1 PowerPC64 glibc and SPARC64 targets (Linux glibc, NetBSD,
+  OpenBSD and Solaris), GNU `ld` (`-m elf32_sparc -nostdlib`) for 32-bit SPARC Linux
   glibc, and `rust-lld` elsewhere. Builds check for mold or GNU `ld` even with
   cached stubs unless the caller supplies a linker. `doctor` warns about
   SPARC64 unaligned relocations before mold 2.41.
@@ -240,7 +240,7 @@ directory for each triple and must have the same effective Rust flags.
 
 Sysroot generation normally uses `rustc --emit=obj`, `core::arch::global_asm!`
 and `rust-lld`. Source-built musl and Vega also need Clang. ELFv1 PowerPC64 glibc
-and SPARC64 targets (Linux glibc, NetBSD and OpenBSD) use mold, and 32-bit
+and SPARC64 targets (Linux glibc, NetBSD, OpenBSD and Solaris) use mold, and 32-bit
 SPARC Linux glibc uses GNU `ld` (`elf32_sparc`).
 
 Within `cross-sysroot`, `abilists.rs` reads Zig's byte encodings. glibc
@@ -315,7 +315,7 @@ version (big-endian PowerPC and PowerPC64 use the parts of Zig
 `Target::default_linker` supplies the same choice to ELF stub generation,
 linker preflight, `doctor`, and final links before user overrides. It selects mold on
 `powerpc64-unknown-linux-gnu`, `sparc64-unknown-linux-gnu`,
-`sparc64-unknown-netbsd`, and `sparc64-unknown-openbsd`. `rust-lld` rejects
+`sparc64-unknown-netbsd`, `sparc64-unknown-openbsd` and `sparcv9-sun-solaris`. `rust-lld` rejects
 ELFv1 objects, SPARC64 thread-local storage relocations, and SPARC64
 `R_SPARC_64` relocations in PIC/PIE objects. ELFv1 enters through a descriptor
 in `.opd` that supplies the TOC. It selects GNU `ld` with
@@ -460,7 +460,7 @@ AArch64, so it compiles there with `-fno-stack-protector`.
 ### illumos and Solaris
 
 Zig has no illumos or Solaris libc data, and Solaris 11.4's own headers and
-libraries are not open source. Both targets therefore use the illumos
+libraries are not open source. All three targets therefore use the illumos
 project's sysroot archive `20210501-e0b4275f34-v0`, the one Rust's CI builds
 the illumos standard library against.
 [`scripts/update-illumos-stubs.py`](scripts/update-illumos-stubs.py) reads
@@ -468,8 +468,13 @@ the functions and objects its amd64 libraries export (`libc`, `libm`,
 `libsocket`, `libnsl` and the others rustc and common build scripts link)
 from their dynamic symbol tables into `data/illumos.symbols`, including
 `SUNWprivate` symbols, which the headers use: `assert` calls
-`__assert_c99`. The `illumos` header pack part holds the archive's
-`usr/include`.
+`__assert_c99`. The generator uses the matching illumos `libc/port/mapfile-vers`
+to distinguish amd64 and SPARC V9 exports, including the `_Qp_*` quad-precision
+helpers and the object versus function definitions of `__flt_rounds`.
+The `illumos` header pack part holds the archive's `usr/include`. For SPARC,
+Clang and bindgen search `include/sparcv9-illumos` first. The pack builder
+reads the `install_h` lists in `uts/sparc` at the sysroot's source revision
+so register sets, contexts and stack layouts match V9 rather than x86.
 
 [`crates/cross-sysroot/src/solarish.rs`](crates/cross-sysroot/src/solarish.rs)
 generates unversioned stub libraries from that list, so binaries need no
@@ -477,9 +482,10 @@ illumos-only symbol versions and also load on Solaris, plus the shared
 `libgcc_s.so.1` stub and `libc_nonshared.a` with the `__atomic_*` helpers.
 `crt1.o` follows illumos' `usr/src/lib/crt`: `_start` hands argc, argv and
 `ld.so.1`'s exit handler to `_start_crt`, which sets `_environ` and
-`___Argv`, calls `__fpstart` and runs `main`; `ld.so.1` runs the init and
-fini arrays. It
-also defines `_lib_version`, `__xpg4` and `__xpg6`, as the `values-Xa.o`
+`___Argv`, calls `__fpstart` on x86 only and runs `main`; `ld.so.1` runs the init and
+fini arrays. On SPARC, argc follows the register window at `%sp + 2047 + 128`
+and `%g1` holds the exit handler. `crt1.o` also defines `_lib_version`,
+`__xpg4` and `__xpg6`, as the `values-Xa.o`
 and `values-xpg6.o` objects that GCC and Clang link do, and the libc stub
 refers to them so they land in the executable's dynamic symbol table, where
 libc and libm look them up. `crtbegin.o` defines `__dso_handle`.
@@ -492,15 +498,15 @@ Solaris lacks it.
 
 The link driver translates rustc's Solaris ld flags `-z ignore` and
 `-z record` to `--as-needed` and `--no-as-needed`, uses
-`/usr/lib/amd64/ld.so.1` as the interpreter, and passes `--hash-style=sysv`,
+`/usr/lib/amd64/ld.so.1` or `/usr/lib/sparcv9/ld.so.1` as the interpreter,
+and passes `--hash-style=sysv`,
 since `ld.so.1` does not read `DT_GNU_HASH`. Executables are not PIE, as with
 rustc's own illumos and Solaris links. C compiles target
-`x86_64-pc-solaris2.11`, and illumos adds `-D__illumos__` as its GCC does.
+`x86_64-pc-solaris2.11` or `sparcv9-sun-solaris2.11`, and illumos adds `-D__illumos__` as its GCC does.
 Compiler-rt supplies x87 long double complex multiplication, division and
 integer powers. The driver adds `-lm` under `--as-needed` because `__divxc3`
 uses libm's `fmaxl`, `logbl` and `scalbnl`.
-C++ is rejected: libc++ supports neither OS. SPARC Solaris is not supported,
-as the illumos sysroot covers only x86.
+C++ is rejected: libc++ supports neither OS.
 
 ### Apple static libraries
 

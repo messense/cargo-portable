@@ -369,6 +369,7 @@ impl Audit {
             "s390x"
                 | "sparc"
                 | "sparc64"
+                | "sparcv9"
                 | "powerpc"
                 | "powerpc64"
                 | "aarch64_be"

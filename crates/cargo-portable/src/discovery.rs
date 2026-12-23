@@ -247,7 +247,7 @@ fn check_mold(t: &Target, report: &mut Report) -> Result<()> {
     // linkers can still work for Rust-only builds and backported fixes.
     let mut parts = version.split('.').map(|s| s.parse::<u32>().ok());
     let release = parts.next().flatten().zip(parts.next().flatten());
-    if t.arch() == "sparc64" && release.is_none_or(|v| v < (2, 41)) {
+    if t.arch_family() == "sparc64" && release.is_none_or(|v| v < (2, 41)) {
         report.add(
             Level::Warning,
             "mold",

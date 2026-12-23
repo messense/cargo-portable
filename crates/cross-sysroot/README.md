@@ -17,7 +17,7 @@ For each target it prepares, and caches:
   `libgcc_s.so.1` stub;
 - FreeBSD and NetBSD targets at any release: stub libraries from zig's BSD
   symbol lists, plus `Scrt1.o` and `crtbeginS.o` (and `crtendS.o` on NetBSD);
-- illumos and Solaris (`x86_64`): stub libraries from the public symbols of
+- illumos and Solaris (`x86_64`, plus `sparcv9` on Solaris with mold): stub libraries from the public symbols of
   the illumos sysroot's libraries, plus `crt1.o` and `crtbegin.o`;
 - macOS targets: a minimal SDK with `libSystem.tbd` and link stubs for
   34 frameworks and the `/usr/lib` libraries (such as `libz`, `libsqlite3`,
@@ -53,7 +53,8 @@ cache directory plus `cargo-portable`.
 ## Maintaining data and header packs
 
 - **Refreshing illumos stubs:** run `scripts/update-illumos-stubs.py` to
-  regenerate `data/illumos.symbols` from the pinned illumos sysroot archive.
+  regenerate `data/illumos.symbols` from the pinned illumos sysroot archive
+  and the matching libc mapfile for SPARC V9.
 - **Refreshing macOS stubs:** run `scripts/update-macos-stubs.py` to copy the
   framework and `/usr/lib` stubs from the pinned osxcross Open SDK release,
   use Bash and a pinned upstream commit to generate seven new frameworks
@@ -153,7 +154,7 @@ cache directory plus `cargo-portable`.
   reads `ZIG_VERSION` separately from `src/data.rs`. For a new pack, use a
   fresh UTC date. Rebuilds must reuse the original date. The script verifies the
   upstream Zig tarballs and `libcxx.zig` files against `UPSTREAM_SHA256` and
-  checks separate pins for the illumos sysroot and CDDL license. Because `liblzma` output can vary
+  checks separate pins for the illumos sysroot, SPARC source headers and CDDL license. Because `liblzma` output can vary
   across OS versions, the pinned hashes in `src/data.rs` are generated and
   checked by CI on `ubuntu-24.04` via `scripts/check-header-pack.sh`.
 - **Embedding headers:** GitHub releases enable `embedded-headers`. Set

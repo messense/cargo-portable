@@ -71,6 +71,8 @@ illumos.symbols lists the names of the public functions and objects, and the
 sizes of the objects, that the amd64 libraries of the illumos sysroot
 20210501-e0b4275f34-v0 (https://github.com/illumos/sysroot/releases) export.
 scripts/update-illumos-stubs.py reads them from the libraries' dynamic symbol
-tables. illumos is distributed under the Common Development and Distribution
+tables and derives the SPARC V9 libc differences from usr/src/lib/libc/port/mapfile-vers
+at illumos-gate commit e0b4275f346eda86b39157cd7dd3cc889a1f6988.
+illumos is distributed under the Common Development and Distribution
 License 1.0:
 https://github.com/illumos/illumos-gate/blob/master/usr/src/OPENSOLARIS.LICENSE

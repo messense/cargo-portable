@@ -297,7 +297,7 @@ pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Optio
 /// use. As with gcc and clang, the last `-fuse-ld=` wins, so a user's
 /// `-Clink-arg=-fuse-ld=mold` overrides the `-fuse-ld=lld` rustc passes.
 /// As with clang, the last `--ld-path=` takes precedence over any
-/// `-fuse-ld=`. mold and wild run only for Linux targets (plus BSD targets
+/// `-fuse-ld=`. mold and wild run only for Linux targets (plus BSD and Solaris targets
 /// that require mold), and wild only on the architectures it links correctly
 /// (on powerpc64le it writes binaries that crash). PowerPC64 ELFv1 and SPARC64
 /// targets require mold; 32-bit SPARC Linux requires GNU ld.
@@ -540,6 +540,7 @@ mod tests {
             "sparc64-unknown-linux-gnu",
             "sparc64-unknown-netbsd",
             "sparc64-unknown-openbsd",
+            "sparcv9-sun-solaris",
         ] {
             let mold = (r#"Mold("mold")"#.to_string(), false);
             assert_eq!(pick(spec, &[]), mold);

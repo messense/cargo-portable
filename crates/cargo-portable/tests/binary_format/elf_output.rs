@@ -219,10 +219,15 @@ fn illumos_and_solaris_link_against_illumos_stubs() {
     use goblin::elf::dynamic::{DT_GNU_HASH, DT_HASH};
 
     let dir = TempDir::new("solarish");
-    for (triple, sysconf) in [
-        ("x86_64-unknown-illumos", "sysconf"),
-        ("x86_64-pc-solaris", "__sysconf_xpg7"),
+    for (triple, sysconf, isa) in [
+        ("x86_64-unknown-illumos", "sysconf", "amd64"),
+        ("x86_64-pc-solaris", "__sysconf_xpg7", "amd64"),
+        ("sparcv9-sun-solaris", "__sysconf_xpg7", "sparcv9"),
     ] {
+        if isa == "sparcv9" && Command::new("mold").arg("--version").output().is_err() {
+            eprintln!("skipping {triple}: mold is not on PATH");
+            continue;
+        }
         if !target_installed(triple) {
             eprintln!("skipping {triple}: rustup target is not installed");
             continue;
@@ -240,7 +245,12 @@ fn illumos_and_solaris_link_against_illumos_stubs() {
         assert!(out.status.success(), "{triple}: {out:?}");
         let bytes = fs::read(dir.path().join(triple).join("debug/hello")).unwrap();
         let elf = goblin::elf::Elf::parse(&bytes).unwrap();
-        assert_eq!(elf.interpreter, Some("/usr/lib/amd64/ld.so.1"), "{triple}");
+        let loader = format!("/usr/lib/{isa}/ld.so.1");
+        assert_eq!(elf.interpreter, Some(loader.as_str()), "{triple}");
+        if isa == "sparcv9" {
+            assert!(elf.is_64 && !elf.little_endian);
+            assert_eq!(elf.header.e_machine, elf::EM_SPARCV9);
+        }
         assert!(
             elf.libraries.contains(&"libc.so.1"),
             "{triple}: {:?}",
@@ -256,6 +266,7 @@ fn illumos_and_solaris_link_against_illumos_stubs() {
                 .iter()
                 .find(|s| elf.dynstrtab.get_at(s.st_name) == Some(name))
         };
+        assert_eq!(dynsym("__fpstart").is_some(), isa == "amd64");
         // crt1.o's values-Xa.o and values-xpg6.o objects interpose libc's.
         for name in ["_lib_version", "__xpg4", "__xpg6"] {
             assert!(

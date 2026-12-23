@@ -85,7 +85,7 @@ impl Audit {
                 Libc::Glibc(_) => cross_sysroot::glibc::ldso(target)?.to_owned(),
                 Libc::Android(_) => cross_sysroot::android::linker(target).to_owned(),
                 Libc::Bsd(os, ..) => cross_sysroot::bsd::ldso(os).to_owned(),
-                Libc::Solarish(_) => cross_sysroot::solarish::LDSO.to_owned(),
+                Libc::Solarish(_) => cross_sysroot::solarish::ldso(target).to_owned(),
                 _ => cross_sysroot::musl::ldso(target)?,
             };
             if !self.matches_interpreter(&expected) {

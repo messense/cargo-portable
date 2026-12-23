@@ -64,6 +64,31 @@ fn check_c(label: &str, targets: &[&str], source: &str, flags: &[&str]) {
 }
 
 #[test]
+fn solaris_sparcv9_context_and_quad_arithmetic() {
+    if Command::new("mold").arg("--version").output().is_err() {
+        eprintln!("skipping sparcv9-sun-solaris: mold is not on PATH");
+        return;
+    }
+    check_c(
+        "solarish-sparc",
+        &["sparcv9-sun-solaris"],
+        r#"
+#include <ucontext.h>
+#include <sys/regset.h>
+#include <sys/stack.h>
+_Static_assert(REG_PC == 1 && REG_nPC == 2 && REG_SP == 17, "V9 registers");
+_Static_assert(sizeof(((ucontext_t *)0)->uc_mcontext.gregs) == 21 * 8, "V9 gregs");
+_Static_assert(STACK_BIAS == 2047 && MINFRAME == 176, "V9 stack");
+int main(void) {
+    volatile long double x = 3.0L, y = 7.0L;
+    return x * y != 21.0L;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
 fn jit_clear_cache() {
     check_c(
         "clear-cache",

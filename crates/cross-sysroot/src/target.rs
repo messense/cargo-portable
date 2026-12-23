@@ -262,6 +262,7 @@ impl Target {
                 "sparc64-unknown-openbsd",
                 "x86_64-unknown-illumos",
                 "x86_64-pc-solaris",
+                "sparcv9-sun-solaris",
                 "wasm32-wasip1",
                 "wasm32-wasip2",
                 "wasm32-wasip3",
@@ -335,12 +336,8 @@ impl Target {
             Libc::Wasi
         } else if triple == "x86_64-unknown-illumos" {
             Libc::Solarish(Solarish::Illumos)
-        } else if triple == "x86_64-pc-solaris" {
+        } else if matches!(triple, "x86_64-pc-solaris" | "sparcv9-sun-solaris") {
             Libc::Solarish(Solarish::Solaris)
-        } else if triple == "sparcv9-sun-solaris" {
-            bail!(
-                "`{spec}` is not supported: illumos, whose libraries Solaris targets link against, has no SPARC sysroot"
-            );
         } else {
             bail!("unsupported target `{spec}`; see `cargo portable targets`");
         };
@@ -360,6 +357,7 @@ impl Target {
     pub fn arch_family(&self) -> &str {
         match self.arch() {
             "i586" | "i686" => "x86",
+            "sparcv9" => "sparc64",
             "arm64ec" | "aarch64_be" => "aarch64",
             a if arm_or_thumb(a) => "arm",
             "powerpc64le" => "powerpc64",
@@ -429,6 +427,7 @@ impl Target {
                 self.triple.replacen("riscv64gc-", "riscv64-", 1)
             ),
             // LLVM knows illumos as Solaris; Solaris 11 is SunOS 5.11.
+            Libc::Solarish(_) if self.arch() == "sparcv9" => "sparcv9-sun-solaris2.11".into(),
             Libc::Solarish(_) => format!("{}-pc-solaris2.11", self.arch()),
             // Clang selects the RISC-V profile with -march.
             _ if self.arch() == "riscv32gc" => self.triple.replacen("riscv32gc-", "riscv32-", 1),
@@ -541,7 +540,8 @@ impl Target {
             "powerpc64-unknown-linux-gnu"
             | "sparc64-unknown-linux-gnu"
             | "sparc64-unknown-netbsd"
-            | "sparc64-unknown-openbsd" => DefaultLinker::Mold,
+            | "sparc64-unknown-openbsd"
+            | "sparcv9-sun-solaris" => DefaultLinker::Mold,
             "sparc-unknown-linux-gnu" => DefaultLinker::Bfd("elf32_sparc"),
             _ => DefaultLinker::RustLld,
         }
@@ -727,7 +727,11 @@ mod tests {
         assert_eq!(solaris.libc, Libc::Solarish(Solarish::Solaris));
         assert_eq!(solaris.clang_triple(), "x86_64-pc-solaris2.11");
         assert!(Target::parse("x86_64-pc-solaris.11").is_err());
-        assert!(Target::parse("sparcv9-sun-solaris").is_err());
+        let sparc = Target::parse("sparcv9-sun-solaris").unwrap();
+        assert_eq!(sparc.libc, solaris.libc);
+        assert_eq!(sparc.arch_family(), "sparc64");
+        assert_eq!(sparc.clang_triple(), "sparcv9-sun-solaris2.11");
+        assert_eq!(sparc.pack_part(), "illumos");
 
         let wasip1 = Target::parse("wasm32-wasip1").unwrap();
         assert_eq!(wasip1.libc, Libc::Wasi);
@@ -759,6 +763,7 @@ mod tests {
             "sparc64-unknown-linux-gnu",
             "sparc64-unknown-netbsd",
             "sparc64-unknown-openbsd",
+            "sparcv9-sun-solaris",
         ] {
             assert!(Target::supported_triples().any(|t| t == triple), "{triple}");
         }
@@ -772,6 +777,7 @@ mod tests {
             "sparc64-unknown-linux-gnu",
             "sparc64-unknown-netbsd",
             "sparc64-unknown-openbsd",
+            "sparcv9-sun-solaris",
         ] {
             let t = Target::parse(triple).unwrap();
             assert!(t.requires_mold(), "{triple}");
