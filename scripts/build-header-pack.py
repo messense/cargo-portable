@@ -9,7 +9,7 @@ Every part unpacks into the same layout and carries its upstream licenses
 and a `parts/<part>` file naming the pack version. The zig binary is never
 run: only files from its lib/ directory, and libcxx.zig from its
 source, are read. Zig has no illumos headers: that part comes from the
-illumos project's sysroot archive.
+illumos project's sysroot archive and the matching SPARC source headers.
 
 usage: scripts/build-header-pack.py [--allow-unpinned] [--zig-version VERSION] YYYYMMDD <output dir>
 The pack date is independent of the Zig version pinned in data.rs.
@@ -46,6 +46,9 @@ ILLUMOS_SYSROOT_URL = (
     f"illumos-sysroot-i386-{ILLUMOS_SYSROOT}.tar.gz"
 )
 ILLUMOS_SYSROOT_SHA256 = "28d8f4f6d84331ff1e99ac3d68b917cf8174897a5c00171c5e493253eb1587f6"
+ILLUMOS_GATE = "e0b4275f346eda86b39157cd7dd3cc889a1f6988"
+ILLUMOS_GATE_URL = f"https://codeload.github.com/illumos/illumos-gate/tar.gz/{ILLUMOS_GATE}"
+ILLUMOS_GATE_SHA256 = "6b63e415d3efcfc7b93e947dbf8ea56d4688ee6cfc81d0cf5dbcd31c1dd11b7f"
 ILLUMOS_LICENSE_URL = (
     "https://raw.githubusercontent.com/illumos/illumos-gate/"
     "2ed5ea5a06df7f669d20d88729c625981a0de7bc/usr/src/OPENSOLARIS.LICENSE"
@@ -365,6 +368,27 @@ def libcxx18_part(pack_version):
     return part
 
 
+def sparc_headers():
+    """Follow uts/sparc's install_h lists, excluding private kernel headers."""
+    data = fetch(ILLUMOS_GATE_URL, ILLUMOS_GATE_SHA256)
+    root = f"illumos-gate-{ILLUMOS_GATE}/usr/src/uts/sparc/"
+    headers = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+        for directory in ("asm", "sys", "v7/sys", "v9/sys"):
+            makefile = t.extractfile(root + directory + "/Makefile").read().decode()
+            lists = {"HDRS": directory}
+            if directory == "sys":
+                lists.update(FPUHDRS="sys/fpu", FMCPUHDRS="sys/fm/cpu")
+            for var, dest in lists.items():
+                line = re.search(rf"^{var}\s*=(.*)$", makefile.replace("\\\n", " "), re.M)
+                if not line:
+                    raise ValueError(f"missing {var} in {directory}/Makefile")
+                for name in line[1].split():
+                    path = f"{dest}/{name}"
+                    headers["include/sparcv9-illumos/" + path] = t.extractfile(root + path).read()
+    return headers
+
+
 def illumos_part(pack_version):
     """The headers of the illumos sysroot, for illumos and Solaris targets."""
     data = fetch(ILLUMOS_SYSROOT_URL, ILLUMOS_SYSROOT_SHA256)
@@ -374,16 +398,19 @@ def illumos_part(pack_version):
             if m.name.startswith("usr/include/") and (m.isfile() or m.issym()):
                 # extractfile follows the few symlinks (iso/*_iso.h).
                 part["include/illumos/" + m.name[len("usr/include/"):]] = t.extractfile(m).read()
+    part.update(sparc_headers())
     part["parts/illumos"] = f"""\
 data-{pack_version}
 This part of the cargo-portable header pack holds the C headers of the
 illumos sysroot {ILLUMOS_SYSROOT}
-({ILLUMOS_SYSROOT_URL}),
+({ILLUMOS_SYSROOT_URL}) and SPARC headers from
+{ILLUMOS_GATE_URL},
 written by scripts/build-header-pack.py in
 https://github.com/messense/cargo-portable. Each file keeps its upstream
 license, in the licenses/ directory:
 
   include/illumos                                   illumos (CDDL-1.0 and others; see illumos.txt and the headers)
+  include/sparcv9-illumos                           illumos (CDDL-1.0 and others; see illumos.txt and the headers)
 """.encode()
     return part
 
