@@ -490,6 +490,8 @@ def main():
     parts["illumos"] = illumos_part(pack_version)
     arm = runpy.run_path(str(Path(__file__).with_name("illumos-arm64.py")))
     parts[arm["PART"]] = arm["headers"](pack_version)
+    ohos = runpy.run_path(str(Path(__file__).with_name("ohos-pack.py")))
+    parts["ohos"] = ohos["ohos_part"](pack_version, parts["linux"])
     write_parts(pack_version, out_dir, parts)
 
 
