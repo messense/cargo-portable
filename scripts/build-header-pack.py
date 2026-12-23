@@ -419,6 +419,8 @@ license, in the licenses/ directory:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--allow-unpinned", action="store_true")
+    parser.add_argument("--dragonfly-only", action="store_true", help="build just the DragonFly source pack")
+    parser.add_argument("--dragonfly-source", help="local pinned DragonFly source checkout")
     parser.add_argument("--zig-version", help="override data.rs when updating Zig")
     parser.add_argument("pack_version", metavar="YYYYMMDD")
     parser.add_argument("out_dir")
@@ -430,6 +432,16 @@ def main():
         datetime.strptime(pack_version, "%Y%m%d")
     except ValueError:
         parser.error("expected a pack date in YYYYMMDD format")
+    dragonfly = runpy.run_path(str(Path(__file__).with_name("dragonfly-pack.py")))
+    part = dragonfly["dragonfly_part"](pack_version, args.dragonfly_source)
+    if args.dragonfly_only:
+        return write_parts(pack_version, out_dir, {"dragonfly": part})
+    parts = upstream_parts(args, pack_version)
+    parts["dragonfly"] = part
+    write_parts(pack_version, out_dir, parts)
+
+
+def upstream_parts(args, pack_version):
     allow_unpinned = args.allow_unpinned
     version = args.zig_version
     if not version:
@@ -492,7 +504,7 @@ def main():
     parts[arm["PART"]] = arm["headers"](pack_version)
     ohos = runpy.run_path(str(Path(__file__).with_name("ohos-pack.py")))
     parts["ohos"] = ohos["ohos_part"](pack_version, parts["linux"])
-    write_parts(pack_version, out_dir, parts)
+    return parts
 
 
 def write_parts(pack_version, out_dir, parts):
