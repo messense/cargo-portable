@@ -122,7 +122,8 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             include_str!("rt/personality.rs"),
         )
     };
-    let portable_android = matches!(target.libc, Libc::Android(_)) && android::portable()?;
+    let portable_android =
+        matches!(target.libc, Libc::Android(_)) && android::portable_for(target)?;
     let dir = match target.libc {
         Libc::Glibc(v) => {
             let mut key = format!(

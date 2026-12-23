@@ -135,14 +135,12 @@ impl Setup {
 
     fn compiler(rust: &Probe<'_>, targets: &[Target]) -> Result<Option<Clang>> {
         // NDK targets have their own compiler even in a mixed invocation.
-        let portable = targets.iter().any(|t| matches!(t.libc, Libc::Android(_)))
-            && cross_sysroot::android::portable()?;
-        targets
-            .iter()
-            .find(|t| portable || !matches!(t.libc, Libc::Android(_)))
-            .map_or(Ok(None), |t| {
-                cross_sysroot::clang::for_toolchain(t, rust, warn_fallback)
-            })
+        for t in targets {
+            if !matches!(t.libc, Libc::Android(_)) || cross_sysroot::android::portable_for(t)? {
+                return cross_sysroot::clang::for_toolchain(t, rust, warn_fallback);
+            }
+        }
+        Ok(None)
     }
 
     /// Prepare sysroots and wrappers under `wrapper_root`, linking to the

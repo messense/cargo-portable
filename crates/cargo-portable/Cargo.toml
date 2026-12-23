@@ -39,7 +39,7 @@ goblin.workspace = true
 lddtree = "0.6.1"
 implib = { version = "0.7", default-features = false }
 ar_archive_writer.workspace = true
-object = { workspace = true, features = ["read_core", "archive", "macho", "pe", "std"] }
+object = { workspace = true, features = ["read_core", "archive", "elf", "macho", "pe", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 lzma-rust2 = { workspace = true, optional = true }

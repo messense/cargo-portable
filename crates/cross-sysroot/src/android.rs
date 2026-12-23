@@ -11,18 +11,35 @@ const BASE_URL: &str =
     "https://github.com/messense/cargo-portable/releases/download/android-20261219";
 const SHA256: &str = "d8a572a70b74785e93045aad95b52551d2def822f744c3e6c938b2176d20509a";
 
-pub const TRIPLES: [&str; 6] = [
+pub const TRIPLES: [&str; 7] = [
     "aarch64-linux-android",
     "arm-linux-androideabi",
     "armv7-linux-androideabi",
     "thumbv7neon-linux-androideabi",
     "x86_64-linux-android",
     "i686-linux-android",
+    "riscv64-linux-android",
 ];
 
+pub fn minimum_api(arch: &str) -> u32 {
+    if arch == "riscv64" { 35 } else { 21 }
+}
+
 pub fn portable() -> Result<bool> {
+    select_backend(false)
+}
+
+/// RISC-V is experimental and only supported by the source-derived backend.
+pub fn portable_for(target: &crate::Target) -> Result<bool> {
+    select_backend(target.arch() == "riscv64")
+}
+
+fn select_backend(portable_only: bool) -> Result<bool> {
     match env::var_os(crate::env_vars::CARGO_PORTABLE_ANDROID_BACKEND).as_deref() {
-        None => Ok(false),
+        None => Ok(portable_only),
+        Some(name) if name == "ndk" && portable_only => {
+            bail!("riscv64-linux-android requires CARGO_PORTABLE_ANDROID_BACKEND=portable")
+        }
         Some(name) if name == "ndk" => Ok(false),
         Some(name) if name == "portable" => Ok(true),
         Some(name) => {
@@ -47,7 +64,7 @@ pub fn lib_dir(root: &Path, target: &crate::Target) -> PathBuf {
 /// Bionic's dynamic linker, the executable interpreter.
 pub fn linker(target: &crate::Target) -> &'static str {
     match target.arch() {
-        "aarch64" | "x86_64" => "/system/bin/linker64",
+        "aarch64" | "x86_64" | "riscv64" => "/system/bin/linker64",
         _ => "/system/bin/linker",
     }
 }
@@ -63,17 +80,22 @@ pub fn ndk_builtins(clang: &crate::clang::Clang, target: &crate::Target) -> Resu
     Ok(PathBuf::from(path.trim_end()))
 }
 
-fn local_root(api: u32) -> Result<Option<PathBuf>> {
+fn local_root(target: &crate::Target, api: u32) -> Result<Option<PathBuf>> {
+    let floor = minimum_api(target.arch());
     ensure!(
-        (21..=37).contains(&api),
-        "Android minSdk {api} outside portable range 21..=37"
+        (floor..=37).contains(&api),
+        "Android minSdk {api} outside portable range {floor}..=37"
     );
-    env::var_os(crate::env_vars::CARGO_PORTABLE_ANDROID_SYSROOT)
-        .map(|dir| {
-            ensure!(!dir.is_empty(), "CARGO_PORTABLE_ANDROID_SYSROOT is empty");
-            Ok(std::path::absolute(dir)?)
-        })
-        .transpose()
+    let root = env::var_os(crate::env_vars::CARGO_PORTABLE_ANDROID_SYSROOT);
+    ensure!(
+        target.arch() != "riscv64" || root.is_some(),
+        "{ASSET} lacks RISC-V; build scripts/build-android-sysroot.sh and set CARGO_PORTABLE_ANDROID_SYSROOT to its output directory"
+    );
+    root.map(|dir| {
+        ensure!(!dir.is_empty(), "CARGO_PORTABLE_ANDROID_SYSROOT is empty");
+        Ok(std::path::absolute(dir)?)
+    })
+    .transpose()
 }
 
 fn pack_key() -> String {
@@ -101,7 +123,7 @@ fn local_pack(target: &crate::Target) -> Result<Option<Vec<u8>>> {
 
 /// Report availability without downloading, unpacking or writing cache files.
 pub fn portable_status(target: &crate::Target, api: u32) -> Result<String> {
-    let root = if let Some(root) = local_root(api)? {
+    let root = if let Some(root) = local_root(target, api)? {
         root
     } else {
         let root = cache::root()?.join(pack_key());
@@ -119,7 +141,7 @@ pub fn portable_status(target: &crate::Target, api: u32) -> Result<String> {
 }
 
 pub fn portable_root(target: &crate::Target, api: u32) -> Result<PathBuf> {
-    if let Some(root) = local_root(api)? {
+    if let Some(root) = local_root(target, api)? {
         check_portable(&root, target, api)?;
         return Ok(root);
     }
@@ -202,6 +224,10 @@ pub(crate) fn add_abi_flags(flags: &mut Vec<String>, target: &crate::Target) -> 
             "x86"
         }
         "x86_64" => "x86",
+        "riscv64" => {
+            flags.extend(["-march=rv64gcv_zba_zbb_zbs", "-mabi=lp64d"].map(String::from));
+            "riscv"
+        }
         _ => unreachable!(),
     }
 }

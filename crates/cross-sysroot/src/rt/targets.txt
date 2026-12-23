@@ -34,6 +34,7 @@ powerpc64le-unknown-linux-gnu clear_cache
 powerpc64le-unknown-linux-musl clear_cache
 riscv32gc-unknown-linux-gnu truncdfbf2 truncsfbf2
 riscv32gc-unknown-linux-musl divtc3 multc3 truncdfbf2 truncsfbf2
+riscv64-linux-android atomic divtc3 multc3 truncdfbf2 truncsfbf2
 riscv64a23-unknown-linux-gnu truncdfbf2 truncsfbf2
 riscv64gc-unknown-linux-gnu truncdfbf2 truncsfbf2
 riscv64gc-unknown-linux-musl divtc3 multc3 truncdfbf2 truncsfbf2

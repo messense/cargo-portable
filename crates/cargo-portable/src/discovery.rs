@@ -136,7 +136,8 @@ pub fn list(json: bool) -> Result<ExitCode> {
         // Show a usable example for targets without a default API.
         let android_spec;
         let spec = if cross_sysroot::android::TRIPLES.contains(&spec) {
-            android_spec = format!("{spec}.21");
+            let floor = cross_sysroot::android::minimum_api(spec.split('-').next().unwrap());
+            android_spec = format!("{spec}.{floor}");
             &android_spec
         } else {
             spec
@@ -284,7 +285,7 @@ fn check_bfd(t: &Target, emulation: &str, report: &mut Report) -> Result<()> {
 
 fn check_sdk(t: &Target, tc: Option<&toolchain::Toolchain>, report: &mut Report) -> Result<()> {
     match t.libc {
-        Libc::Android(api) if cross_sysroot::android::portable()? => {
+        Libc::Android(api) if cross_sysroot::android::portable_for(t)? => {
             let status = cross_sysroot::android::portable_status(t, api)?;
             report.add(Level::Ok, "sdk", format!("Portable Android API {api}: {status}"));
         }
@@ -361,7 +362,7 @@ fn check_cache(report: &mut Report) -> Result<()> {
 }
 
 fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Report) -> Result<()> {
-    if matches!(t.libc, Libc::Android(_)) && !cross_sysroot::android::portable()? {
+    if matches!(t.libc, Libc::Android(_)) && !cross_sysroot::android::portable_for(t)? {
         return Ok(());
     }
     let libstdcxx = cargo_portable::Libstdcxx::from_env(t)?;

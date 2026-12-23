@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::audit::diff::Changes;
 
-const SYMBOLS: &[(&str, &str, [u8; 4])] = include!("android_symbols.rs");
+const SYMBOLS: &[(&str, &str, [u8; 5])] = include!("android_symbols.rs");
 
 #[derive(Debug, Default)]
 pub(super) struct AndroidApi {
@@ -59,24 +59,26 @@ pub(super) fn is_linker(path: &str) -> bool {
 
 // A foreign interpreter rules out Android. Absence of PT_INTERP does not:
 // a stripped shared object can also lack .note.android.ident.
-pub(super) fn candidate(arch: &str, interpreter: Option<&str>) -> Option<usize> {
+pub(super) fn candidate(arch: &str, interpreter: Option<&str>) -> Option<(usize, u32)> {
     if interpreter.is_some_and(|path| !is_linker(path)) {
         return None;
     }
-    match arch {
-        "aarch64" => Some(0),
-        "arm" => Some(1),
-        "x86" => Some(2),
-        "x86_64" => Some(3),
-        _ => None,
-    }
+    let column = match arch {
+        "aarch64" => 0,
+        "arm" => 1,
+        "x86" => 2,
+        "x86_64" => 3,
+        "riscv64" => 4,
+        _ => return None,
+    };
+    Some((column, cross_sysroot::android::minimum_api(arch)))
 }
 
 impl AndroidApi {
     pub(super) fn parse(
         elf: &Elf<'_>,
         bytes: &[u8],
-        abi: usize,
+        (abi, baseline): (usize, u32),
         providers: &BTreeMap<u16, (&str, &str)>,
     ) -> Self {
         let declared = elf
@@ -121,7 +123,7 @@ impl AndroidApi {
             };
             let (symbol, library, levels) = SYMBOLS[index];
             let api = u32::from(levels[abi]);
-            if api <= 21 || !elf.libraries.contains(&library) {
+            if api <= baseline || !elf.libraries.contains(&library) {
                 continue;
             }
             let version = match elf.versym.as_ref().and_then(|v| v.get_at(i)) {

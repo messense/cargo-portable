@@ -70,7 +70,7 @@ fn discover(
     _warn: impl FnOnce(&anyhow::Error, &Path),
 ) -> Result<Option<Clang>> {
     if let Libc::Android(api) = target.libc
-        && !crate::android::portable()?
+        && !crate::android::portable_for(target)?
     {
         return Clang::new(crate::android::tool(&crate::android::locate(api)?, "clang")).map(Some);
     }

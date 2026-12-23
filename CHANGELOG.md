@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build and audit experimental `riscv64-linux-android` Rust and C binaries at API 35–37 with nightly Rust and a locally generated portable Android pack.
 - Cross-compile and audit Rust and C binaries for `sparcv9-sun-solaris` with mold and SPARC-specific illumos headers.
 
 ## 0.10.3

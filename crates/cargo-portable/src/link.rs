@@ -1385,6 +1385,7 @@ mod tests {
     fn android_links_executables_and_shared_libraries() {
         for (spec, linker) in [
             ("aarch64-linux-android.21", "/system/bin/linker64"),
+            ("riscv64-linux-android.35", "/system/bin/linker64"),
             ("armv7-linux-androideabi.29", "/system/bin/linker"),
         ] {
             let t = Target::parse(spec).unwrap();

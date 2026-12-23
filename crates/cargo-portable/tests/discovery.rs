@@ -142,6 +142,16 @@ fn android_backend_selection_never_falls_back() {
         (None, "aarch64-linux-android.21", "ANDROID_NDK_HOME"),
         (Some("ndk"), "i686-linux-android.24", "ANDROID_NDK_HOME"),
         (
+            None,
+            "riscv64-linux-android.38",
+            "outside portable range 35..=37",
+        ),
+        (
+            Some("ndk"),
+            "riscv64-linux-android.35",
+            "requires CARGO_PORTABLE_ANDROID_BACKEND=portable",
+        ),
+        (
             Some("portable"),
             "x86_64-linux-android.38",
             "outside portable range",
@@ -297,6 +307,11 @@ fn catalog_survives_missing_compiler() {
             "mipsisa64r6-unknown-linux-gnuabi64",
             "mips64-unknown-linux-gnuabi64",
             "glibc 2.23",
+        ),
+        (
+            "riscv64-linux-android.35",
+            "riscv64-linux-android35",
+            "Android API 35",
         ),
     ] {
         let mapping = &row(triple)["mappings"][0];

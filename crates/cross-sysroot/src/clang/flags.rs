@@ -29,7 +29,7 @@ pub(super) fn target_flags_for(
     codegen: bool,
 ) -> Result<Vec<String>> {
     let libc = match target.libc {
-        Libc::Android(api) if crate::android::portable()? => {
+        Libc::Android(api) if crate::android::portable_for(target)? => {
             let root = crate::android::portable_root(target, api)?;
             return Ok(crate::android::portable_flags(target, &root));
         }

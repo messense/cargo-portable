@@ -32,6 +32,7 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; set `SDKROOT` for a full SDK. See [macOS](../guides/macos.md). |
 | `{aarch64,x86_64,i686}-linux-android.<minSdk>`, `{arm,armv7,thumbv7neon}-linux-androideabi.<minSdk>` | Explicit API required | [Rust and C JNI libraries and executables](#android-jni-libraries) with NDK r28+ or the experimental portable backend. |
+| `riscv64-linux-android.<minSdk>` | API 35–37 | [Experimental Rust and C builds](#risc-v-android) with nightly Rust and a local source-derived pack. |
 | `universal2-apple-darwin[.<version>]` | macOS 11.0 | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. |
 | `aarch64-apple-ios[.<version>]` | iOS 10.0 | ARM64 device, [Rust static libraries only](#ios-static-libraries). |
 | `aarch64-apple-ios-sim[.<version>]` | iOS 14.0 | ARM64 simulator, [Rust static libraries only](#ios-static-libraries). |
@@ -152,6 +153,27 @@ The default backend (`ndk`) still uses `ANDROID_NDK_HOME`. Neither backend falls
 For [offline builds](../guides/offline-and-cache.md), put [cross-sysroot-android-20261219.tar.xz](https://github.com/messense/cargo-portable/releases/download/android-20261219/cross-sysroot-android-20261219.tar.xz) in `CARGO_PORTABLE_DATA` and run `prepare --offline`. To use your own unpacked sysroot instead, set `CARGO_PORTABLE_ANDROID_SYSROOT` to its absolute path. From the repository root you can build one with `rustup component add llvm-tools` and `CLANG=clang-20 bash scripts/build-android-sysroot.sh /path/to/new-directory`. Use a new directory when rebuilding so Cargo notices the change.
 
 The portable backend links Rust and C JNI shared libraries and executables for all four ABIs at each API from 21 through 37. This range describes symbol map coverage, not device testing. It includes Bionic headers, JNI, Android logging, startup objects, static LLVM libunwind and link stubs for `libc`, `libm`, `libdl` and `liblog`. **Never package the stubs.** Android supplies those libraries at runtime. Package only your own output and any required third-party dependencies. C++, static executables, CMake and other Android platform libraries are outside this first version.
+
+### RISC-V Android
+
+`riscv64-linux-android` uses the portable backend automatically and rejects `CARGO_PORTABLE_ANDROID_BACKEND=ndk`. The published four-ABI pack lacks RISC-V. Generate a new pack from pinned AOSP and LLVM sources on Linux. No Android sysroot, SDK or NDK download is needed. Use a Clang with RISC-V support, such as Clang 20.
+
+From the repository root, with the updated `cargo-portable` on `PATH`:
+
+```sh
+rustup component add llvm-tools
+rustup toolchain install nightly --component rust-src
+export CLANG=clang-20
+export CARGO_PORTABLE_ANDROID_SYSROOT="$PWD/target/android-local"
+mkdir -p target
+bash scripts/build-android-sysroot.sh "$CARGO_PORTABLE_ANDROID_SYSROOT"
+cargo +nightly portable build --audit --target riscv64-linux-android.35 \
+  --manifest-path tests/fixtures/android/Cargo.toml
+```
+
+Rust does not distribute `rust-std` for this target. The first build compiles and caches it from `rust-src`. Use the same nightly for `cargo +nightly portable cc` when linking standalone C programs.
+
+The provisional ABI requires LP64D and `rv64gcv_zba_zbb_zbs`. API 35 C and threaded Rust executables have run with Bionic under Linux user-mode QEMU. This checks native execution only. Android device behavior, ART and JNI calls remain unverified.
 
 ## iOS static libraries
 

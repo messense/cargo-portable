@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Build JNI shared libraries and executables with the selected backend and inspect them on Linux.
+# Run `RUSTUP_TOOLCHAIN=nightly bash scripts/ci-android.sh riscv64` with rust-src and a local pack.
 set -euo pipefail
 shopt -s globstar
 portable=${CARGO_PORTABLE_BIN:-target/debug/cargo-portable}
@@ -15,7 +16,7 @@ check() {
     "$portable" portable audit --target "$1.$api" "$so" "$exe"
     nm -D --defined-only "$so" | grep ' T Java_org_example_Probe_length$'
     readelf -d "$so" | grep -F 'Shared library: [liblog.so]'
-    if [[ $1 == aarch64-* || $1 == x86_64-* ]]; then
+    if [[ $1 == aarch64-* || $1 == x86_64-* || $1 == riscv64-* ]]; then
         linker+=64
     fi
     readelf -l "$exe" | grep -F "[Requesting program interpreter: $linker]"
@@ -23,10 +24,13 @@ check() {
     readelf -d "$exe" | grep -F 'Shared library: [libc.so]'
     for elf in "$so" "$exe"; do
         readelf -h "$elf" | grep -F "$2"
-        if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
+        if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable || $1 == riscv64-* ]]; then
             readelf -x .note.android.ident "$elf" | grep -F "$(printf '%02x000000' "$api")"
         fi
-        if [[ $1 == aarch64-* || $1 == x86_64-* ]]; then
+        if [[ $1 == riscv64-* ]]; then
+            readelf -h "$elf" | grep -F 'double-float ABI'
+            readelf -Wl "$elf" | grep -F GNU_EH_FRAME
+        elif [[ $1 == aarch64-* || $1 == x86_64-* ]]; then
             readelf -Wl "$elf" | awk '$1 == "LOAD" {print $NF}' | (
                 count=0
                 while read -r alignment; do
@@ -39,6 +43,30 @@ check() {
         fi
     done
 }
+if [[ ${1:-} == riscv64 ]]; then
+    unset ANDROID_NDK_HOME CARGO_PORTABLE_ANDROID_BACKEND
+    triple=riscv64-linux-android
+    for api in 35 36 37; do
+        TARGET_CFLAGS=-DEXPECTED_API=$api build --features configure-probe --target "$triple.$api"
+        check "$triple" RISC-V
+    done
+    # A direct C import must fail at link time and in a retrospective audit.
+    app=$CARGO_TARGET_DIR/$triple/lchmod
+    echo 'extern int lchmod(const char*, unsigned); int main(void) { return lchmod(".", 0); }' > "$app.c"
+    "$portable" portable cc --target "$triple.36" "$app.c" -o "$app"
+    "$portable" portable audit --target "$triple.36" "$app"
+    if "$portable" portable audit --json --target "$triple.35" "$app" > "$app.json"; then
+        echo 'API 35 unexpectedly accepted lchmod' >&2
+        exit 1
+    fi
+    grep -F 'lchmod@LIBC_36 (libc.so) introduced in Android API 36' "$app.json"
+    if "$portable" portable cc --target "$triple.35" "$app.c" -o "$app" > "$app.log" 2>&1; then
+        echo 'API 35 unexpectedly linked lchmod' >&2
+        exit 1
+    fi
+    grep -F 'undefined symbol: lchmod' "$app.log"
+    exit 0
+fi
 apis=(24)
 if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
     apis=({21..37})

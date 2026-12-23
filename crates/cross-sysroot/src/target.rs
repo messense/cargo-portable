@@ -311,11 +311,12 @@ impl Target {
             }
             Libc::Darwin
         } else if crate::android::TRIPLES.contains(&triple) {
+            let floor = crate::android::minimum_api(arch);
             let api = version
                 .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|s| s.parse().ok())
-                .filter(|&api| api >= 21)
-                .with_context(|| format!("`{spec}` requires an explicit Android minSdk of at least 21, e.g. `{triple}.21`"))?;
+                .filter(|&api| api >= floor)
+                .with_context(|| format!("`{spec}` requires an explicit Android minSdk of at least {floor}, e.g. `{triple}.{floor}`"))?;
             Libc::Android(api)
         } else if version.is_some() {
             bail!(
@@ -655,12 +656,17 @@ mod tests {
             for suffix in ["", ".", ".20", ".21.0", ".+21", ".Q"] {
                 assert!(Target::parse(&format!("{triple}{suffix}")).is_err());
             }
-            let t = Target::parse(&format!("{triple}.29")).unwrap();
+            let api = if triple == "riscv64-linux-android" {
+                35
+            } else {
+                29
+            };
+            let t = Target::parse(&format!("{triple}.{api}")).unwrap();
             assert_eq!(t.triple, triple);
-            assert_eq!(t.libc, Libc::Android(29));
+            assert_eq!(t.libc, Libc::Android(api));
             assert_eq!(Target::parse(&t.spec()).unwrap(), t);
         }
-        assert!(Target::parse("riscv64-linux-android.35").is_err());
+        assert!(Target::parse("riscv64-linux-android.34").is_err());
         // Like the NDK, every 32-bit ARM target uses its armeabi-v7a toolchain.
         for triple in [
             "arm-linux-androideabi",

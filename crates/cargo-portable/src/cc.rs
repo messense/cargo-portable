@@ -98,7 +98,7 @@ pub fn standalone(
         }
         let sdkroot = crate::wrapper::sdkroot(target);
         let android_root = match target.libc {
-            Libc::Android(api) if cross_sysroot::android::portable()? => {
+            Libc::Android(api) if cross_sysroot::android::portable_for(target)? => {
                 Some(cross_sysroot::android::portable_root(target, api)?)
             }
             _ => None,

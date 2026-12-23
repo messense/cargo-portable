@@ -1,7 +1,13 @@
 //! Loader capabilities by minSdk, not the app's targetSdk. See Bionic's
 //! android-changes-for-ndk-developers.md for the two RELR tag families.
 use anyhow::{Result, ensure};
-use goblin::elf::{Elf, dynamic::*, header::ET_EXEC, program_header::PT_LOAD};
+use goblin::elf::{
+    Elf,
+    dynamic::*,
+    header::{EM_RISCV, ET_EXEC},
+    program_header::PT_LOAD,
+};
+use object::elf::{EF_RISCV_FLOAT_ABI, EF_RISCV_FLOAT_ABI_DOUBLE};
 use serde_json::json;
 
 use super::Audit;
@@ -25,6 +31,7 @@ pub(super) struct LoaderFacts {
     android_relr: bool,
     relr: bool,
     unaligned: bool,
+    wrong_float_abi: bool,
 }
 
 impl LoaderFacts {
@@ -32,7 +39,11 @@ impl LoaderFacts {
         const PAGE: u64 = 16 * 1024;
         let mut facts = Self {
             executable: elf.header.e_type == ET_EXEC,
+            wrong_float_abi: elf.header.e_machine == EM_RISCV
+                && elf.header.e_flags & EF_RISCV_FLOAT_ABI != EF_RISCV_FLOAT_ABI_DOUBLE,
+            // AOSP's RISC-V ABI uses 4 KiB pages.
             unaligned: elf.is_64
+                && elf.header.e_machine != EM_RISCV
                 && elf.program_headers.iter().any(|p| {
                     p.p_type == PT_LOAD
                         && (p.p_align < PAGE || p.p_offset % PAGE != p.p_vaddr % PAGE)
@@ -117,6 +128,10 @@ impl Audit {
 
     pub(super) fn check_android_loader(&self, api: u32) -> Result<()> {
         let facts = &self.loader;
+        ensure!(
+            !facts.wrong_float_abi,
+            "RISC-V Android requires the LP64D double-float ABI"
+        );
         ensure!(
             !self.android_non_pie(),
             "Android requires PIE for dynamically linked executables"

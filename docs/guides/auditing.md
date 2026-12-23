@@ -45,13 +45,13 @@ If `audit` can read a requirement but cannot confirm that it is optional, it cou
 
 Both `audit --target` and `build --audit` check [Android loader requirements](https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md). Dynamically linked executables must be PIE. GNU-only hashes and Android packed relocations need API 23, Android-specific RELR tags need API 28, and standard RELR tags need API 30.
 
-On 64-bit Android, text relocations fail the audit. Load segments incompatible with 16 KiB pages produce a warning because the device's page size is unknown. On 32-bit Android, text relocations produce a warning because enforcement depends on the app's `targetSdk`, which the `minSdk` suffix does not specify.
+On 64-bit Android, text relocations fail the audit. On ARM64 and x86-64, load segments incompatible with 16 KiB pages produce a warning because the device's page size is unknown. RISC-V uses 4 KiB pages and must declare the LP64D double-float ABI. On 32-bit Android, text relocations produce a warning because enforcement depends on the app's `targetSdk`, which the `minSdk` suffix does not specify.
 
 Use the same explicit minSdk suffix as the build, for example `cargo portable audit --target aarch64-linux-android.24 libapp.so`. The check verifies the ELF architecture and expects `/system/bin/linker64` for 64-bit executables or `/system/bin/linker` for 32-bit executables. Shared libraries can omit the interpreter. The check does not establish whether every imported API exists at the requested minSdk.
 
 `audit` and `build --audit` reject strong imports that bind to a known Android system library above the requested minSdk. For example, `memfd_create@LIBC_R` from `libc.so` requires API 30. A newer Android identification note, a weak import, or an unversioned name with an uncertain provider produces a warning instead. Check that your code handles missing symbols.
 
-The offline table covers `libc.so`, `libdl.so`, `libm.so` and `liblog.so` in the portable Android stubs for APIs 21–37. It does not cover unknown symbols, runtime lookups or transitive dependencies. When updating the pack, regenerate it with `python3 scripts/android-api.py <unpacked-sysroot> > crates/cargo-portable/src/audit/elf/android_symbols.rs`.
+The offline table covers `libc.so`, `libdl.so`, `libm.so` and `liblog.so` in the portable Android stubs for APIs 21–37 (35–37 for RISC-V). It does not cover unknown symbols, runtime lookups or transitive dependencies. When updating the pack, regenerate it with `python3 scripts/android-api.py <unpacked-sysroot> > crates/cargo-portable/src/audit/elf/android_symbols.rs`.
 
 ### Auditing musl, BSD, illumos, and Solaris binaries
 
@@ -176,7 +176,7 @@ Every entry includes `file`, `ok` (boolean), and `errors` (array of strings, emp
 | `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and checked target; each is a string or `null` |
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent |
 | `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.39","symbols":["pidfd_spawnp"],"optional":true}`; glibc entries include `optional`. Imported symbols are sorted and may be empty. |
-| `android` | When detected, `declared_api` from the Android note, `min_api` from strong versioned imports above API 21 (each `null` if unknown), and `imports` with `symbol`, `library`, `version`, `api` and `weak`. A `null` version means the provider is uncertain. |
+| `android` | When detected, `declared_api` from the Android note, `min_api` from strong versioned imports above the ABI baseline (35 for RISC-V, 21 otherwise; each field is `null` if unknown), and `imports` with `symbol`, `library`, `version`, `api` and `weak`. A `null` version means the provider is uncertain. |
 | `warnings` | Optional glibc versions, Android API warnings or FreeBSD symbol versions newer than the release, as diagnostic strings. Empty without `--target`. |
 | `dependencies` | Added with `--recursive`; each entry has a `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above on first parse. Later edges with missing versions get their own error entries. |
 

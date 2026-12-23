@@ -98,7 +98,7 @@ fn remember(target: &Target, id: &str) {
 /// Warm both generated wrappers and standalone links for prebuilt native inputs.
 pub fn warm(tc: &crate::Toolchain, target: &Target) -> Result<()> {
     if sources(target).is_none()
-        || (matches!(target.libc, Libc::Android(_)) && !android::portable()?)
+        || (matches!(target.libc, Libc::Android(_)) && !android::portable_for(target)?)
     {
         return Ok(());
     }

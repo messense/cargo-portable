@@ -229,6 +229,21 @@ fn android_loader_api_boundaries() {
         assert!(ok && !text.contains("16 KiB"), "{text}{err}");
         let (ok, text, err) = audit("x86_64-linux-android.21", &file);
         assert!(!ok && !text.contains("16 KiB"), "{text}{err}");
+
+        // Only the ELF header and segment layout matter here. Reuse the image
+        // so this check also runs on hosts without a RISC-V Clang backend.
+        let mut bytes = fs::read(&file).unwrap();
+        let machine = std::mem::offset_of!(elf::FileHeader64<LittleEndian>, e_machine);
+        let flags = std::mem::offset_of!(elf::FileHeader64<LittleEndian>, e_flags);
+        bytes[machine..machine + 2].copy_from_slice(&elf::EM_RISCV.to_le_bytes());
+        for abi in [elf::EF_RISCV_FLOAT_ABI_DOUBLE, elf::EF_RISCV_FLOAT_ABI_SOFT] {
+            bytes[flags..flags + 4].copy_from_slice(&abi.to_le_bytes());
+            fs::write(&file, &bytes).unwrap();
+            let (ok, text, err) = audit("riscv64-linux-android.35", &file);
+            assert_eq!(ok, abi == elf::EF_RISCV_FLOAT_ABI_DOUBLE, "{err}");
+            assert_eq!(err.contains("LP64D"), !ok, "{err}");
+            assert!(!text.contains("16 KiB"), "{text}");
+        }
     }
 }
 

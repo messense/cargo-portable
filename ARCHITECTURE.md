@@ -35,6 +35,23 @@ The workspace has two crates:
   them for deployment warnings. Symbol comparisons require coverage on both
   sides, while framework loads come directly from load commands.
 
+## Portable Android
+
+`scripts/build-android-sysroot.sh` builds one link-only pack from pinned
+AOSP and LLVM sources. For each ABI it builds static libunwind at the
+minimum API, then generates versioned stubs and Bionic startup objects per
+API. `scripts/android-api.py` derives the audit table from those stubs.
+The audit ignores imports available at the ABI's baseline.
+
+RISC-V starts at API 35 and uses only the portable backend. Clang and the
+pack generator target `rv64gcv_zba_zbb_zbs` with LP64D and Bionic's
+`asm-riscv` headers. The linker uses `/system/bin/linker64` and 4 KiB
+pages, matching [AOSP's RISC-V configuration](https://android.googlesource.com/platform/build/soong/+/refs/heads/main/cc/config/riscv64_device.go).
+Rust's tier-three target uses the existing nightly `rust-src` build-std
+cache. Run `RUSTUP_TOOLCHAIN=nightly bash scripts/ci-android.sh riscv64`
+with `CARGO_PORTABLE_ANDROID_SYSROOT` pointing at the generated pack to
+check C and Rust links, the JNI export and API boundaries without a device.
+
 ## Wrapper model and environment scoping
 
 `Target::parse` looks for a version suffix after the architecture component.

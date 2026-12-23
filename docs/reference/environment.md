@@ -6,7 +6,7 @@
 
 | Variable | Effect |
 | --- | --- |
-| `CARGO_PORTABLE_ANDROID_BACKEND` | `ndk` (default) or [`portable`](targets.md#experimental-android-builds-without-an-ndk) for NDK-free JNI builds. |
+| `CARGO_PORTABLE_ANDROID_BACKEND` | `ndk` (default) or [`portable`](targets.md#experimental-android-builds-without-an-ndk) for NDK-free JNI builds. [RISC-V Android](targets.md#risc-v-android) always uses `portable` and rejects `ndk`. |
 | `CARGO_PORTABLE_ANDROID_SYSROOT` | Trusted unpacked portable Android sysroot. Overrides the managed cache, archive and mirrors. |
 | `CARGO_PORTABLE_BINDGEN` | Override automatic header selection for `bindgen` in build commands: `1` always exports `BINDGEN_EXTRA_CLANG_ARGS_<target>` (including host targets), `0` never exports it. |
 | `CARGO_PORTABLE_CACHE_DIR` | Override the cache directory (defaults to the platform cache directory). |

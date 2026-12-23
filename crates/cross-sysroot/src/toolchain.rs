@@ -217,6 +217,7 @@ impl Toolchain {
         }
         if !(triple.contains("-linux-gnu")
             || triple.contains("-linux-musl")
+            || triple == "riscv64-linux-android"
             || triple.ends_with("bsd")
             || triple.ends_with("-netbsd-eabihf"))
             || !crate::Target::supported_triples().any(|t| t == triple)
