@@ -12,7 +12,7 @@ KERNEL = "sys net netinet netinet6 vm netproto/802_11 bus/cam"
 LIBS = "csu libc libm libutil libkvm libexecinfo librt libthread_xu"
 
 
-def symbols(paths):
+def symbols(paths, private=()):
     # The maps describe visibility, not ELF types. Do not expose the private
     # implementation namespace except for the hooks needed by crt1 and headers.
     result = {}
@@ -20,9 +20,7 @@ def symbols(paths):
         text = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
         for version, body in re.findall(r"(DF[\w.]+)\s*\{([^}]*)\}", text):
             for name in re.findall(r"^\s*(\w+)\s*;", body, re.M):
-                if version.startswith("DFprivate") and name not in {
-                    "_init_tls", "_rtld_call_init", "__flt_rounds", "__infinity", "__nan",
-                }:
+                if version.startswith("DFprivate") and name not in private:
                     continue
                 if name in result and result[name] != version:
                     raise ValueError(f"ambiguous DragonFly symbol {name}")
@@ -33,12 +31,13 @@ def symbols(paths):
 # Data declarations from the public headers and libc/{gen,secure,stdio}.
 OBJECTS = {
     4: "errno h_errno signgam daylight opterr optind optopt optreset sys_nerr sys_nsig __mb_cur_max __mb_sb_limit __isthreaded __nan",
-    8: "__stdinp __stdoutp __stderrp optarg suboptarg timezone __infinity _CurrentRuneLocale __cleanup",
+    8: "__stdinp __stdoutp __stderrp optarg suboptarg timezone __infinity _CurrentRuneLocale _ThreadRuneLocale __cleanup",
     16: "tzname",
     32: "__fe_dfl_env",
     64: "__stack_chk_guard",
-    800: "sys_errlist",
     512: "sys_siglist sys_signame",
+    768: "sys_errlist",
+    4224: "_DefaultRuneLocale",
 }
 
 
@@ -51,8 +50,9 @@ def stub(part, lib, exports):
     for name in sorted(exports):
         if name in sizes:
             size = sizes[name]
-            section = '.section .tdata,"awT",%progbits' if name == "errno" else ".data"
-            kind = "tls_object" if name == "errno" else "object"
+            tls = name in ("errno", "_ThreadRuneLocale")
+            section = '.section .tdata,"awT",%progbits' if tls else ".data"
+            kind = "tls_object" if tls else "object"
             asm.append(f"{section}\n.balign 8\n.size {name}, {size}")
         else:
             size, kind = 1, "function"
@@ -68,7 +68,10 @@ def stub(part, lib, exports):
 
 
 def add_stubs(root, part):
-    libc = symbols((root / "lib/libc").glob("*/Symbol.map"))
+    # math.h's classification macros call private libc functions such as __isnan.
+    private = {"_init_tls", "_rtld_call_init", "__flt_rounds"}
+    private.update(re.findall(r"\b__\w+", part["include/dragonfly/math.h"].decode()))
+    libc = symbols((root / "lib/libc").glob("*/Symbol.map"), private)
     math = symbols((root / "lib/libm").glob("Symbol.map*"))
     # libpthread.so.0 resolves to thread/libthread_xu.so. Its pthread.map is
     # disabled. Use the implementation's strong aliases, not libc's weak stubs.
@@ -79,7 +82,8 @@ def add_stubs(root, part):
     for name in threads:
         libc.pop(name, None)
     if libc.get("errno") != "DF404.0" or libc.get("_init_tls") != "DFprivate_1.0" \
-            or not {"pthread_create", "pthread_join"} <= threads or "sin" not in math:
+            or not {"pthread_create", "pthread_join"} <= threads or "sin" not in math \
+            or "__isnan" not in libc or "_ThreadRuneLocale" not in libc:
         raise ValueError("incomplete DragonFly source maps")
     stub(part, "c", libc)
     stub(part, "m", math)
@@ -96,6 +100,11 @@ def add_stubs(root, part):
         for header in headers:
             text = re.sub(r"/\*.*?\*/", "", (root / header).read_text(), flags=re.S)
             names.update(re.findall(r"^(?:\w+[ \t*]+)+(?:\n[ \t]+)?(?:\(\*)?([a-z]\w*)\s*\(", text, re.M))
+        sources = (root / "lib" / f"lib{lib}").glob("*.c")
+        implementation = "\n".join(p.read_text(encoding="latin1") for p in sources)
+        definitions = set(re.findall(r"^(\w+)\s*\(", implementation, re.M))
+        definitions.update(re.findall(r"__weak_reference\(\w+,\s*(\w+)\)", implementation))
+        names.intersection_update(definitions)
         if not names:
             raise ValueError(f"missing {lib} declarations")
         stub(part, lib, names)
@@ -115,9 +124,13 @@ See licenses/dragonfly.txt and the notices retained in the individual files.
 """.encode()
     # Mirror include/Makefile's copies, including the platform overlay on cpu.
     inc = "include/dragonfly/"
+
     def copy_headers(src, dest):
+        if not (root / src).is_dir():
+            raise ValueError(f"missing DragonFly source directory {src}")
         for path in (root / src).glob("*.h"):
             part[inc + dest + path.name] = path.read_bytes()
+
     for sub in ["", "arpa/", "protocols/", "rpc/", "rpcsvc/", "xlocale/"]:
         copy_headers("include/" + sub, sub)
     for d in KERNEL.split():
