@@ -418,10 +418,45 @@ license, in the licenses/ directory:
     return part
 
 
+HAIKU_REV = "199723283a7198a6e7a810b17c3706051011a80a"
+HAIKU_URL = f"https://codeload.github.com/haiku/haiku/tar.gz/{HAIKU_REV}"
+HAIKU_SHA256 = "acd110972f8ac7e92f1927b2ef522645a1a41833b897b75cc52d111042e9ebf4"
+
+
+def haiku_source():
+    return tarfile.open(fileobj=io.BytesIO(fetch(HAIKU_URL, HAIKU_SHA256)), mode="r:gz")
+
+
+def haiku_part(pack_version):
+    """Keep public headers in Haiku's source layout, including config/types.h."""
+    part = {}
+    with haiku_source() as src:
+        for m in src:
+            if not m.isfile():
+                continue
+            path = m.name.removeprefix(f"haiku-{HAIKU_REV}/")
+            if path.startswith(("headers/config/", "headers/posix/", "headers/os/",
+                                "headers/compatibility/bsd/", "headers/compatibility/gnu/")):
+                dest = "include/haiku/" + path.removeprefix("headers/")
+            elif path == "License.md" or path.startswith("data/system/data/licenses/"):
+                dest = "licenses/haiku/" + Path(path).name
+            else:
+                continue
+            part[dest] = src.extractfile(m).read()
+    part["parts/haiku"] = f"""cross-sysroot header pack {pack_version}
+Haiku R1/beta6, https://github.com/haiku/haiku/tree/{HAIKU_REV}
+  include/haiku   Haiku public headers (MIT, BSD and others; see the individual
+                  notices, licenses/haiku/License.md and licenses/haiku/)
+""".encode()
+    return part
+
+
 def main():
     parser = argparse.ArgumentParser()
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--haiku-only", action="store_true", help="build only the Haiku part")
     parser.add_argument("--allow-unpinned", action="store_true")
-    parser.add_argument("--dragonfly-only", action="store_true", help="build just the DragonFly source pack")
+    only.add_argument("--dragonfly-only", action="store_true", help="build just the DragonFly source pack")
     parser.add_argument("--dragonfly-source", help="local pinned DragonFly source checkout")
     parser.add_argument("--zig-version", help="override data.rs when updating Zig")
     parser.add_argument("pack_version", metavar="YYYYMMDD")
@@ -434,6 +469,8 @@ def main():
         datetime.strptime(pack_version, "%Y%m%d")
     except ValueError:
         parser.error("expected a pack date in YYYYMMDD format")
+    if args.haiku_only:
+        return write_parts(pack_version, out_dir, {"haiku": haiku_part(pack_version)})
     dragonfly = runpy.run_path(str(Path(__file__).with_name("dragonfly-pack.py")))
     part = dragonfly["dragonfly_part"](pack_version, args.dragonfly_source)
     if args.dragonfly_only:
@@ -502,6 +539,7 @@ def upstream_parts(args, pack_version):
         ).encode()
     parts["libcxx18"] = libcxx18_part(pack_version)
     parts["illumos"] = illumos_part(pack_version)
+    parts["haiku"] = haiku_part(pack_version)
     arm = runpy.run_path(str(Path(__file__).with_name("illumos-arm64.py")))
     parts[arm["PART"]] = arm["headers"](pack_version)
     ohos = runpy.run_path(str(Path(__file__).with_name("ohos-pack.py")))
