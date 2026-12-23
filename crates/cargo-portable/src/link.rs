@@ -1048,6 +1048,36 @@ mod tests {
     }
 
     #[test]
+    fn haiku_distinguishes_apps_libraries_and_partial_links() {
+        let t = Target::parse("x86_64-unknown-haiku").unwrap();
+        let env = env_for(&t);
+        let link = |args: &[&str]| lld_args(&env, &s(args)).unwrap();
+        let app = link(&["-pie", "main.o", "-nodefaultlibs", "-lroot"]);
+        let pos = |name: &str| app.iter().position(|a| a.ends_with(name)).unwrap();
+        assert!(pos("crtbeginS.o") < pos("start_dyn.o"));
+        assert!(pos("init_term_dyn.o") < pos("main.o"));
+        assert!(pos("main.o") < pos("crtendS.o"));
+        assert!(app.contains(&"_start".into()) && app.contains(&"-shared".into()));
+        assert!(pos("-pie") < pos("--no-pie"));
+        assert!(!app.iter().any(|a| a.starts_with("--dynamic-linker")));
+        assert_eq!(app.iter().filter(|a| *a == "-lroot").count(), 1);
+        let lib = link(&["-shared", "lib.o"]);
+        assert!(
+            !lib.iter()
+                .any(|a| a.ends_with("start_dyn.o") || a == "_start")
+        );
+        assert!(lib.iter().any(|a| a.ends_with("init_term_dyn.o")));
+        assert!(lib.contains(&"-lroot".into()));
+        let partial = link(&["-r", "a.o"]);
+        assert!(
+            !partial
+                .iter()
+                .any(|a| a.ends_with("dyn.o") || a == "-shared" || a == "-lroot")
+        );
+        assert!(lld_args(&env, &s(&["-static", "a.o"])).is_err());
+    }
+
+    #[test]
     fn illumos_link_lines() {
         let t = Target::parse("x86_64-unknown-illumos").unwrap();
         let sr = Path::new("/sr");

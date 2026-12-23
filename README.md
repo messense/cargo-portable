@@ -13,7 +13,7 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 
 ## Highlights
 
-- Cross-compile to Linux (glibc and musl), [macOS](docs/guides/macos.md) (including `universal2`), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md)), FreeBSD, NetBSD, OpenBSD, DragonFly BSD, illumos, Solaris, WASI, [iOS, and Android](docs/guides/mobile.md).
+- Cross-compile to Linux (glibc and musl), [macOS](docs/guides/macos.md) (including `universal2`), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md)), FreeBSD, NetBSD, OpenBSD, DragonFly BSD, GNU/Hurd, Haiku, OpenHarmony, illumos, Solaris, WASI, [iOS, and Android](docs/guides/mobile.md).
 - Pin minimum OS versions per build, such as `aarch64-unknown-linux-gnu.2.17`, `aarch64-apple-darwin.13.0`, or `x86_64-unknown-freebsd.15`.
 - Build [C and C++ dependencies](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled Clang, system Clang, or Zig.
 - [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, runtime dependencies, and RPATH policies.
@@ -94,6 +94,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | OpenBSD | OpenBSD 8.0+ on `x86_64`, `i686`, `aarch64`, `powerpc`, `powerpc64`, and `riscv64gc`, with std built from source on nightly |
 | GNU/Hurd | Rust and C on `x86_64` and `i686` with glibc 2.41 (nightly and `rust-src` for Rust, no C++) |
 | illumos and Solaris | Rust and C on `x86_64`, `aarch64` illumos with nightly and `rust-src`, and `sparcv9` Solaris with mold (no C++) |
+| Haiku | Rust and C on R1/beta6 `x86_64` and modern `i686`, with std built from source on nightly |
 | Fortanix SGX | `x86_64-fortanix-unknown-sgx` (Rust `build` only, produces an enclave ELF) |
 | [Freestanding WebAssembly](docs/reference/targets.md#freestanding-webassembly) | `wasm32-unknown-unknown` and `wasm32v1-none` (Rust only) |
 | WASI | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, and `wasm32-wasip1-threads` |
@@ -110,7 +111,7 @@ See [Supported targets](docs/reference/targets.md) for the exact triples, per-ar
 | Linker | `rust-lld` (`mold` or `wild` on Linux) | zig's `lld` | `lld-link` | Each target's `gcc` |
 | glibc version | Any from 2.17, per build | Any from 2.17, per build | Not applicable | The image's glibc |
 | C and C++ | `clang` and header packs; `libc++`, optional `libstdc++`, or MSVC STL | `zig cc`; `libc++` | `clang-cl` and MSVC SDK; MSVC STL | `gcc`; `libstdc++` |
-| Targets | Linux, macOS, Windows (`gnu`, `gnullvm`, `msvc`), BSD, illumos, Solaris, WASI, iOS, Android | Linux, macOS, Windows (`gnu`) | Windows (`msvc`) | Most Rust targets, with `cross test` under QEMU |
+| Targets | Linux, macOS, Windows (`gnu`, `gnullvm`, `msvc`), BSD, Haiku, illumos, Solaris, WASI, iOS, Android | Linux, macOS, Windows (`gnu`) | Windows (`msvc`) | Most Rust targets, with `cross test` under QEMU |
 
 ## How it works
 

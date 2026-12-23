@@ -53,6 +53,10 @@ Use the same explicit minSdk suffix as the build, for example `cargo portable au
 
 The offline table covers `libc.so`, `libdl.so`, `libm.so` and `liblog.so` in the portable Android stubs for APIs 21–37 (35–37 for RISC-V). It does not cover unknown symbols, runtime lookups or transitive dependencies. When updating the pack, regenerate it with `python3 scripts/android-api.py <unpacked-sysroot> > crates/cargo-portable/src/audit/elf/android_symbols.rs`.
 
+### Auditing Haiku binaries
+
+Haiku's kernel starts `runtime_loader` itself. `audit --target x86_64-unknown-haiku` and `--target i686-unknown-haiku` check architecture and reject an ELF interpreter or evidence of a foreign C runtime. A `libroot.so` dependency also fails an audit against other ELF targets. The audit does not verify Haiku API availability or distinguish GCC 2 from the modern x86 ABI.
+
 ### Auditing musl, BSD, illumos, and Solaris binaries
 
 A musl, FreeBSD, NetBSD, OpenBSD, illumos, or Solaris `--target` checks the architecture and the target's standard loader path: `/lib/ld-musl-<arch>.so.1` for musl (for example `/lib/ld-musl-x86_64.so.1`), `/libexec/ld-elf.so.1` for FreeBSD, `/usr/libexec/ld.elf_so` for NetBSD, `/usr/libexec/ld.so` for OpenBSD, `/usr/lib/amd64/ld.so.1` for x86-64 illumos and Solaris, `/usr/lib/ld.so.1` for ARM64 illumos, and `/usr/lib/sparcv9/ld.so.1` for SPARC Solaris. Static binaries and shared libraries can omit the loader.

@@ -65,6 +65,7 @@ impl Audit {
                 "libc.so.12" if !matches!(target.libc, Libc::Bsd(Bsd::NetBsd, ..)) => "NetBSD",
                 "libc.so.8" if !matches!(target.libc, Libc::Bsd(Bsd::DragonFly, ..)) => "DragonFly",
                 "libc.so.1" if !matches!(target.libc, Libc::Solarish(_)) => "illumos/Solaris",
+                "libroot.so" if target.libc != Libc::Haiku => "Haiku",
                 name if name.starts_with("libc.musl-")
                     && name.ends_with(".so.1")
                     && target.libc != Libc::Musl =>
@@ -82,11 +83,15 @@ impl Audit {
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
         if !supports_target(target) {
             bail!(
-                "ELF audit requires a Linux, GNU/Hurd, Android, BSD, illumos or Solaris target, not `{target}`"
+                "ELF audit requires a Linux, GNU/Hurd, Android, OpenHarmony, BSD, Haiku, illumos or Solaris target, not `{target}`"
             );
         }
         self.check_arch(target)?;
-        if self.requires_interpreter || self.interpreter.is_some() {
+        if target.libc == Libc::Haiku {
+            if let Some(path) = &self.interpreter {
+                bail!("ELF interpreter is {path}, expected no PT_INTERP for `{target}`");
+            }
+        } else if self.requires_interpreter || self.interpreter.is_some() {
             let expected = match target.libc {
                 Libc::Glibc(_) => cross_sysroot::glibc::ldso(target)?.to_owned(),
                 Libc::Android(_) => cross_sysroot::android::linker(target).to_owned(),

@@ -53,6 +53,7 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | `x86_64-unknown-dragonfly` | DragonFly BSD 6.4.2 | Rust and C, dynamically linked. Requires [source-built std](#targets-without-prebuilt-std), Clang and the `dragonfly` pack even for Rust-only builds. No C++. |
 | `{x86_64,i686,aarch64,powerpc,powerpc64,riscv64gc,sparc64}-unknown-openbsd[.<release>]` | OpenBSD 8.0 | [Source-built std](#targets-without-prebuilt-std). Supports OpenBSD 7.8 or later, but the current standard library needs 8.0. `sparc64` requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
 | `x86_64-unknown-hurd-gnu`, `i686-unknown-hurd-gnu` | GNU/Hurd glibc 2.41 | Rust requires nightly with `rust-src`. C includes Mach and Hurd RPC headers. Dynamic linking only, no C++. Run in a Hurd guest, not Linux user-mode QEMU. |
+| `{x86_64,i686}-unknown-haiku` | Haiku R1/beta6 | [Source-built std](#targets-without-prebuilt-std). Dynamic Rust and C links only. `i686` uses the modern `x86` libraries on `x86_gcc2h`, not the legacy GCC 2 ABI. No SDK required. C++ is unsupported. |
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the libraries of the illumos sysroot Rust's own illumos builds use. C only: libc++ does not support illumos. |
 | `aarch64-unknown-illumos` | OmniOS Braich 151059 | [Source-built std](#targets-without-prebuilt-std). Dynamic Rust and C executables use source-derived stubs and ARM64 headers. No external SDK or sysroot required. No C++. The experimental ARM64 ABI may change. |
 | `x86_64-pc-solaris` | Solaris 11.4 | Uses illumos libraries and headers. C functions illumos added after the fork may be missing at run time. No C++. |
@@ -78,7 +79,7 @@ Build these targets separately from other platforms. `--isolated` works, but `--
 
 ## Targets without prebuilt std
 
-If rustup distributes the target for your toolchain, cargo-portable uses the installed library or runs `rustup target add` for that toolchain. A failed installation never triggers a source build. For ARM64 illumos and supported Linux or BSD targets that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
+If rustup distributes the target for your toolchain, cargo-portable uses the installed library or runs `rustup target add` for that toolchain. A failed installation never triggers a source build. For a supported target that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
 
 ```sh
 rustup toolchain install nightly --component rust-src
@@ -89,6 +90,12 @@ cargo +nightly portable build --target mips64-openwrt-linux-musl
 `doctor` checks prerequisites without building. On first use, cargo-portable runs Cargo's `-Zbuild-std` in a private workspace and caches the Rust libraries by compiler and target. It leaves rustup's installation unchanged. The initial build needs access to Cargo dependencies and a host linker for their build scripts.
 
 For these musl targets, install Clang or Zig even for pure Rust projects. cargo-portable downloads and verifies musl 1.2.5, builds its startup files and generates link stubs. Deploy with the matching musl loader and `libgcc_s.so.1`. These targets lack rustup's static unwinder, so use dynamic linking. For MIPS Release 6 under QEMU, set `QEMU_CPU=mips32r6-generic` or `QEMU_CPU=I6400` for 32 or 64 bits respectively.
+
+## Haiku
+
+Use `cargo +nightly portable build --target x86_64-unknown-haiku` or `--target i686-unknown-haiku`. Pure Rust needs no Haiku downloads. For C, the wrapper uses Clang and the `haiku` header pack. It links `libroot` by default, including pthreads and math. Add `-lnetwork` for sockets, `-lbsd` for BSD extensions or `-lgnu` for GNU extensions. These supplemental stubs cover a subset of Haiku's APIs. C++ and static executables are unsupported.
+
+Run the result on Haiku itself or boot the matching R1/beta6 anyboot image in full-system QEMU. Linux user-mode QEMU cannot run Haiku executables.
 
 ## Sanitizer targets
 

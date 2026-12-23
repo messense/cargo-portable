@@ -132,3 +132,69 @@ pub(crate) fn crtbegin(
     fs::copy(obj, out.join("crtbeginS.o"))?;
     Ok(())
 }
+
+/// NetBSD and Haiku's libgcc_s need explicit frame registration. Keep every
+/// object's .eh_frame between crtbegin's marker and crtend's terminator.
+pub(crate) fn frame_crt(
+    tc: &Toolchain,
+    target: &Target,
+    work: &Path,
+    out: &Path,
+    ptr64: bool,
+    dso: &str,
+) -> Result<()> {
+    let word = if ptr64 { ".quad" } else { ".long" };
+    let src = format!(
+        "{}core::arch::global_asm!({dso:?}, options(raw));\n",
+        FRAME_CRTBEGIN.replace(".quad", word)
+    );
+    let obj = tc.compile_obj(&target.triple, &src, work, "crtbeginS")?;
+    fs::copy(obj, out.join("crtbeginS.o"))?;
+    let end = ".section .eh_frame,\"a\",%progbits\n.balign 4\n.long 0\n.section .note.GNU-stack,\"\",%progbits\n";
+    let obj = tc.assemble(&target.triple, end, work, "crtendS")?;
+    fs::copy(obj, out.join("crtendS.o"))?;
+    Ok(())
+}
+
+const FRAME_CRTBEGIN: &str = r#"#![no_std]
+// The weak references (null when libgcc_s is not linked) go through
+// pointers in .data, since `#[linkage]` is unstable.
+core::arch::global_asm!(
+    ".section .eh_frame,\"a\",%progbits\n.globl __EH_FRAME_LIST__\n.hidden __EH_FRAME_LIST__\n__EH_FRAME_LIST__:\n\
+     .weak __register_frame_info\n.weak __deregister_frame_info\n\
+     .section .data.rel,\"aw\",%progbits\n.balign 8\n\
+     .globl REGISTER, DEREGISTER\n.hidden REGISTER, DEREGISTER\n\
+     REGISTER: .quad __register_frame_info\nDEREGISTER: .quad __deregister_frame_info\n.text",
+    options(raw)
+);
+unsafe extern "C" {
+    static __EH_FRAME_LIST__: u8;
+    #[link_name = "REGISTER"] static __register_frame_info: Option<unsafe extern "C" fn(*const u8, *mut u8)>;
+    #[link_name = "DEREGISTER"] static __deregister_frame_info: Option<unsafe extern "C" fn(*const u8) -> *mut u8>;
+    #[cfg(not(target_os = "haiku"))] fn atexit(f: unsafe extern "C" fn()) -> i32;
+    #[cfg(target_os = "haiku")] fn __cxa_finalize(handle: *const u8);
+    #[cfg(target_os = "haiku")] static __dso_handle: u8;
+}
+static mut OBJECT: [usize; 8] = [0; 8];
+unsafe extern "C" fn deregister() {
+    #[cfg(target_os = "haiku")]
+    unsafe { __cxa_finalize(&raw const __dso_handle); }
+    unsafe { if let Some(f) = __deregister_frame_info { f(&raw const __EH_FRAME_LIST__); } }
+}
+unsafe extern "C" fn register() {
+    unsafe {
+        if let Some(f) = __register_frame_info {
+            f(&raw const __EH_FRAME_LIST__, &raw mut OBJECT as *mut u8);
+            #[cfg(not(target_os = "haiku"))]
+            atexit(deregister);
+        }
+    }
+}
+#[unsafe(link_section = ".init_array.00000")]
+#[used]
+static INIT: unsafe extern "C" fn() = register;
+#[cfg(target_os = "haiku")]
+#[unsafe(link_section = ".fini_array.00000")]
+#[used]
+static FINI: unsafe extern "C" fn() = deregister;
+"#;

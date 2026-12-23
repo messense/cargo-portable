@@ -224,6 +224,7 @@ impl Toolchain {
                     | "aarch64-unknown-illumos"
                     | "loongarch64-unknown-linux-ohos"
             )
+            || triple.ends_with("-haiku")
             || triple.ends_with("bsd")
             || triple.ends_with("-dragonfly")
             || triple.ends_with("-netbsd-eabihf"))

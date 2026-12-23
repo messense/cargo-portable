@@ -77,6 +77,8 @@ pub enum Libc {
     /// A BSD at a release (`major`, `minor`): the oldest one its binaries
     /// run on.
     Bsd(Bsd, u8, u8),
+    /// Haiku R1/beta6, modern GCC ABI.
+    Haiku,
     /// illumos, or Solaris 11.4, which links against illumos' libraries.
     Solarish(Solarish),
 }
@@ -268,6 +270,8 @@ impl Target {
                 "riscv64gc-unknown-openbsd",
                 "sparc64-unknown-openbsd",
                 "x86_64-unknown-dragonfly",
+                "x86_64-unknown-haiku",
+                "i686-unknown-haiku",
                 "x86_64-unknown-illumos",
                 "aarch64-unknown-illumos",
                 "x86_64-pc-solaris",
@@ -349,6 +353,8 @@ impl Target {
             Libc::Msvc
         } else if triple.starts_with("wasm32-wasip") {
             Libc::Wasi
+        } else if matches!(triple, "x86_64-unknown-haiku" | "i686-unknown-haiku") {
+            Libc::Haiku
         } else if matches!(triple, "x86_64-unknown-illumos" | "aarch64-unknown-illumos") {
             Libc::Solarish(Solarish::Illumos)
         } else if matches!(triple, "x86_64-pc-solaris" | "sparcv9-sun-solaris") {
@@ -544,6 +550,7 @@ impl Target {
             Libc::Bsd(Bsd::OpenBsd, ..) => "openbsd",
             Libc::Bsd(Bsd::DragonFly, ..) => "dragonfly",
             Libc::Solarish(_) if self.arch() == "aarch64" => "illumos-arm64",
+            Libc::Haiku => "haiku",
             Libc::Solarish(_) => "illumos",
         }
     }
@@ -552,7 +559,12 @@ impl Target {
     pub fn is_elf(&self) -> bool {
         matches!(
             self.libc,
-            Libc::Glibc(_) | Libc::Musl | Libc::Ohos | Libc::Bsd(..) | Libc::Solarish(_)
+            Libc::Glibc(_)
+                | Libc::Musl
+                | Libc::Ohos
+                | Libc::Bsd(..)
+                | Libc::Haiku
+                | Libc::Solarish(_)
         )
     }
 

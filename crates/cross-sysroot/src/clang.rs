@@ -189,6 +189,9 @@ impl Clang {
         if target.is_hurd() {
             bail!("GNU/Hurd support is limited to Rust and C");
         }
+        if target.libc == Libc::Haiku {
+            bail!("C++ is not supported for {target}");
+        }
         if let Libc::Solarish(_) = target.libc {
             bail!("C++ is not supported for {target}: libc++ supports neither illumos nor Solaris");
         }

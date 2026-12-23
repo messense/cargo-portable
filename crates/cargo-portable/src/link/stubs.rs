@@ -20,6 +20,8 @@ impl Config {
                 "m", "pthread", "dl", "rt", "util", "crypt", "resolv", "xnet",
             ]),
             Libc::Wasi => empty(&["m", "pthread"]),
+            // libroot includes libc, libm, pthreads and dlopen.
+            Libc::Haiku => empty(&["c", "m", "pthread", "dl", "rt", "gcc"]),
             // compiler_builtins stands in for the libgcc.a that rustc names on
             // powerpc64le FreeBSD.
             Libc::Bsd(..) => empty(&["gcc"]),

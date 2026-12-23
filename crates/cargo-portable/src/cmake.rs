@@ -59,6 +59,7 @@ pub(crate) fn write_cmake_toolchain(
         ),
         Libc::Glibc(_) if target.is_hurd() => ("GNU", elf_processor),
         Libc::Glibc(_) | Libc::Musl | Libc::Ohos => ("Linux", elf_processor),
+        Libc::Haiku => ("Haiku", elf_processor),
         Libc::Solarish(_) => ("SunOS", elf_processor),
     };
     let cmake_path = |p: &Path| p.display().to_string().replace('\\', "/");

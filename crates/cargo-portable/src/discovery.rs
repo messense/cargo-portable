@@ -100,6 +100,7 @@ fn baseline(t: &Target) -> Option<String> {
         Libc::Solarish(cross_sysroot::Solarish::Illumos) if t.arch() == "aarch64" => {
             Some("Braich 151059".into())
         }
+        Libc::Haiku => Some("Haiku R1/beta6".into()),
         Libc::Solarish(cross_sysroot::Solarish::Solaris) => Some("Solaris 11.4".into()),
         _ => None,
     }
@@ -399,7 +400,7 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         );
         return Ok(());
     }
-    if matches!(t.libc, Libc::Android(_)) {
+    if matches!(t.libc, Libc::Android(_) | Libc::Haiku) {
         report.add(Level::Optional, "clang", format!("C: {description}"));
         return Ok(());
     }

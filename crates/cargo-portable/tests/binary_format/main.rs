@@ -7,6 +7,7 @@ mod cargo;
 mod compiler;
 mod elf_audit;
 mod elf_output;
+mod haiku;
 mod macho;
 mod nm;
 mod offline;

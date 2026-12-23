@@ -550,7 +550,7 @@ fn check_audit_target(t: &Target) -> Result<()> {
         && !matches!(t.libc, Libc::Darwin | Libc::Mingw | Libc::Msvc)
     {
         bail!(
-            "audit --target takes a Linux (GNU or musl), Android, BSD, illumos, Solaris, macOS or Windows target, not `{t}`"
+            "audit --target takes a Linux (GNU or musl), Android, BSD, Haiku, illumos, Solaris, macOS or Windows target, not `{t}`"
         );
     }
     Ok(())

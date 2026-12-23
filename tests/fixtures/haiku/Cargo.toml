@@ -1,0 +1,12 @@
+[package]
+name = "haiku-probe"
+edition = "2024"
+version = "0.1.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[build-dependencies]
+cc = "1"
+
+[workspace]

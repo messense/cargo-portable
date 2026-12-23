@@ -19,6 +19,8 @@ For each target it prepares, and caches:
   symbol lists, plus `Scrt1.o` and `crtbeginS.o` (and `crtendS.o` on NetBSD);
 - illumos and Solaris (`x86_64`, plus `sparcv9` on Solaris with mold and `aarch64` on illumos with nightly and `rust-src`):
   stubs from illumos library exports or ARM64 source mapfiles, plus `crt1.o` and `crtbegin.o`;
+- Haiku R1/beta6 (`x86_64` and modern `i686`): link stubs, entry point,
+  API and ABI markers and unwind table registration from Rust alone;
 - macOS targets: a minimal SDK with `libSystem.tbd` and link stubs for
   34 frameworks and the `/usr/lib` libraries (such as `libz`, `libsqlite3`,
   `libxml2`, `libcurl` and `libobjc`) from the osxcross Open SDK (no
@@ -52,6 +54,9 @@ cache directory plus `cargo-portable`.
 
 ## Maintaining data and header packs
 
+- **Refreshing Haiku stubs:** run `python3 -I scripts/update-haiku-stubs.py` to
+  regenerate `data/haiku.symbols` and `data/haiku.LICENSE` from the same source
+  pin used by `scripts/build-header-pack.py --haiku-only YYYYMMDD out`.
 - **Refreshing illumos stubs:** run `scripts/update-illumos-stubs.py` to
   regenerate `data/illumos.symbols` from the pinned illumos sysroot archive
   and the matching libc mapfile for SPARC V9. For Braich, run

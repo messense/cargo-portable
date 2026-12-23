@@ -277,6 +277,9 @@ impl Audit {
             // ET_DYN covers shared objects and PIEs. Goblin recognizes DF_1_PIE
             // (including static PIE); older dynamic PIEs may have only PT_INTERP.
             kind: match elf.header.e_type {
+                header::ET_DYN if elf.entry != 0 && elf.libraries.contains(&"libroot.so") => {
+                    "executable"
+                }
                 header::ET_DYN if elf.is_lib && interpreter.is_none() => "shared library",
                 header::ET_EXEC | header::ET_DYN => "executable",
                 other => header::et_to_str(other),

@@ -179,6 +179,7 @@ const NAMESPACES: &[&str] = &[
     "netbsd",
     "openbsd",
     "dragonfly",
+    "haiku",
     "illumos",
     "darwin",
     "mingw",

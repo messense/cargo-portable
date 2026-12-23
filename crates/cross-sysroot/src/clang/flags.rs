@@ -183,6 +183,21 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
             let os = target.pack_part();
             vec![format!("{machine}-{os}-{abi}"), format!("generic-{os}")]
         }
+        // The compatibility headers use #include_next to reach POSIX.
+        Libc::Haiku => [
+            "compatibility/gnu",
+            "compatibility/bsd",
+            "posix",
+            "os",
+            "os/support",
+            "os/kernel",
+            "os/storage",
+            "os/net",
+            "config",
+            "",
+        ]
+        .map(|dir| format!("haiku/{dir}"))
+        .into(),
         // The headers of the illumos sysroot, for both illumos and Solaris.
         Libc::Solarish(_) if arch == "sparcv9" => vec!["sparcv9-illumos".into(), "illumos".into()],
         Libc::Solarish(_) => vec![target.pack_part().into()],
@@ -377,6 +392,8 @@ pub(super) fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) 
                 f.push("-fno-stack-protector".into());
             }
         }
+        // Haiku applications are shared ELF images, not PIEs.
+        Libc::Haiku => f.push("-fPIC".into()),
         // GCC on illumos defines it; Clang knows illumos only as Solaris.
         Libc::Solarish(crate::Solarish::Illumos) => {
             f.push("-D__illumos__".into());

@@ -543,7 +543,7 @@ fn build_unwinder(stubs: Stubs<'_>, os: Bsd) -> Result<()> {
     if os == Bsd::NetBsd && target.requires_mold() {
         // mold resolves weak references absent from the stub to zero instead
         // of leaving them for ld.elf_so. NetBSD's libgcc-std.ver.in puts
-        // both hooks used by NETBSD_CRTBEGIN in GCC_3.0.
+        // both hooks used by crtbegin in GCC_3.0.
         symbols.extend([
             ("__register_frame_info", "GCC_3.0"),
             ("__deregister_frame_info", "GCC_3.0"),
@@ -623,19 +623,7 @@ fn build_crt(
         );
     }
     if os == Bsd::NetBsd {
-        // NetBSD's libgcc_s finds unwind tables only through
-        // __register_frame_info, which crtbegin calls from a constructor,
-        // with every object's .eh_frame between it and crtend's terminator
-        // (lib/csu/common/crtbegin.c).
-        let src = format!(
-            "{}core::arch::global_asm!({dso:?}, options(raw));\n",
-            NETBSD_CRTBEGIN.replace(".quad", word)
-        );
-        let obj = tc.compile_obj(&target.triple, &src, work, "crtbeginS")?;
-        fs::copy(obj, out.join("crtbeginS.o"))?;
-        let end = ".section .eh_frame,\"a\",%progbits\n.balign 4\n.long 0\n.section .note.GNU-stack,\"\",%progbits\n";
-        let obj = tc.assemble(&target.triple, end, work, "crtendS")?;
-        fs::copy(obj, out.join("crtendS.o"))?;
+        elf::frame_crt(tc, target, work, out, ptr64, &dso)?;
     } else {
         let obj = tc.assemble(&target.triple, &dso, work, "crtbeginS")?;
         fs::copy(obj, out.join("crtbeginS.o"))?;
@@ -663,43 +651,6 @@ pub unsafe extern "C" fn _start(argc: i32, argv: *mut *mut u8, env: *mut *mut u8
         __libc_start1(argc, argv, env, cleanup, main)
     }
 }
-"#;
-
-/// NetBSD's crtbegin.c: register the executable's or library's unwind tables
-/// with libgcc_s from an init_array constructor, and deregister them at
-/// exit. `__EH_FRAME_LIST__` starts its .eh_frame; crtendS.o ends it.
-const NETBSD_CRTBEGIN: &str = r#"#![no_std]
-// The weak references (null when libgcc_s is not linked) go through
-// pointers in .data, since `#[linkage]` is unstable.
-core::arch::global_asm!(
-    ".section .eh_frame,\"a\",%progbits\n.globl __EH_FRAME_LIST__\n.hidden __EH_FRAME_LIST__\n__EH_FRAME_LIST__:\n\
-     .weak __register_frame_info\n.weak __deregister_frame_info\n\
-     .section .data.rel,\"aw\",%progbits\n.balign 8\n\
-     .globl REGISTER, DEREGISTER\n.hidden REGISTER, DEREGISTER\n\
-     REGISTER: .quad __register_frame_info\nDEREGISTER: .quad __deregister_frame_info\n.text",
-    options(raw)
-);
-unsafe extern "C" {
-    static __EH_FRAME_LIST__: u8;
-    #[link_name = "REGISTER"] static __register_frame_info: Option<unsafe extern "C" fn(*const u8, *mut u8)>;
-    #[link_name = "DEREGISTER"] static __deregister_frame_info: Option<unsafe extern "C" fn(*const u8) -> *mut u8>;
-    fn atexit(f: unsafe extern "C" fn()) -> i32;
-}
-static mut OBJECT: [usize; 8] = [0; 8];
-unsafe extern "C" fn deregister() {
-    unsafe { if let Some(f) = __deregister_frame_info { f(&raw const __EH_FRAME_LIST__); } }
-}
-unsafe extern "C" fn register() {
-    unsafe {
-        if let Some(f) = __register_frame_info {
-            f(&raw const __EH_FRAME_LIST__, &raw mut OBJECT as *mut u8);
-            atexit(deregister);
-        }
-    }
-}
-#[unsafe(link_section = ".init_array.00000")]
-#[used]
-static INIT: unsafe extern "C" fn() = register;
 "#;
 
 /// `_start` for PIE executables, ported from each OS's csu.

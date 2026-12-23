@@ -437,6 +437,22 @@ a wheel repaired on a glibc host would bundle glibc's.
 On musl and OpenBSD, `cc` links that explicitly name `-lc++` or `-lstdc++`
 get the same default unwinder as `c++` links.
 
+### Haiku
+
+Both x86 targets build std from source. `cross-sysroot/src/haiku.rs` builds
+link-only DSOs from `data/haiku.symbols` (regenerate with
+`scripts/update-haiku-stubs.py`) and the shared unwinder list. C builds use
+the `haiku` header pack part derived from R1/beta6 sources. Neither path
+needs a Haiku installation. C++ and static executables are unsupported.
+
+Haiku's runtime_loader calls `_start(argc, argv, env)` in an `ET_DYN`
+image without `PT_INTERP`. `start_dyn.o` sets libroot's argument and thread
+state before calling `main`. Executables and shared libraries export version
+and ABI markers from `init_term_dyn.o`, including through rustc's cdylib
+export filter. On hybrid x86 this selects the modern `/boot/system/lib/x86`
+libraries instead of GCC 2. Haiku and NetBSD share `elf::frame_crt` to
+register `.eh_frame` with libgcc_s for unwinding.
+
 ### FreeBSD, NetBSD, and OpenBSD
 
 [`crates/cross-sysroot/src/bsd.rs`](crates/cross-sysroot/src/bsd.rs) parses

@@ -412,6 +412,54 @@ impl<'a> Link<'a> {
         self.finish()
     }
 
+    pub(super) fn haiku(mut self) -> Result<Vec<String>> {
+        let env = self.env;
+        if !self.relocatable {
+            anyhow::ensure!(
+                !self.is_static,
+                "Haiku requires dynamic linking against libroot"
+            );
+            // runtime_loader calls the entry of an ET_DYN image, with no PT_INTERP.
+            // rustc adds -pie on x86_64, which conflicts with -shared.
+            self.tail.push("--no-pie".into());
+            if !self.shared {
+                self.out
+                    .extend(["-shared", "--no-undefined"].map(String::from));
+                if self.start {
+                    self.out.extend(["-e", "_start"].map(String::from));
+                }
+            }
+        }
+        if let Some(sr) = env.sysroot {
+            if self.start {
+                self.out.push(path(sr.join("crtbeginS.o")));
+                if !self.shared {
+                    self.out.push(path(sr.join("start_dyn.o")));
+                } else {
+                    // rustc's cdylib script hides all but Rust exports. The
+                    // loader still needs the two Haiku ABI marker symbols.
+                    self.tail.push(format!(
+                        "--version-script={}",
+                        sr.join("haiku.map").display()
+                    ));
+                }
+                self.out.push(path(sr.join("init_term_dyn.o")));
+            }
+            self.out.push(format!("-L{}", sr.display()));
+        }
+        if self.libs {
+            self.tail.extend(compiler_builtins(env));
+            self.tail
+                .extend(["--as-needed", "-lgcc_s", "--no-as-needed", "-lroot"].map(String::from));
+        }
+        if self.start
+            && let Some(sr) = env.sysroot
+        {
+            self.tail.push(path(sr.join("crtendS.o")));
+        }
+        Ok(self.finish())
+    }
+
     pub(super) fn solarish(mut self) -> Vec<String> {
         let env = self.env;
         let (out, user, tail) = (&mut self.out, &mut self.user, &mut self.tail);

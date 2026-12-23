@@ -33,6 +33,7 @@ impl Linker<'_> {
             Libc::Musl => return Ok(self.elf_plan(elf().musl()?)),
             Libc::Ohos => return Ok(self.elf_plan(elf().ohos()?)),
             Libc::Bsd(os, ..) => return Ok(self.elf_plan(elf().bsd(os, self))),
+            Libc::Haiku => return Ok(self.elf_plan(elf().haiku()?)),
             Libc::Solarish(_) => return Ok(self.elf_plan(elf().solarish())),
             Libc::Android(api) => (
                 vec!["-flavor", "gnu"],

@@ -19,6 +19,7 @@ mod elf;
 pub mod env_vars;
 pub mod glibc;
 mod gnu_arch;
+mod haiku;
 pub mod libcxx;
 pub mod macos_sdk;
 pub mod mingw;
@@ -47,6 +48,8 @@ pub use toolchain::Toolchain;
 /// Third-party notices for the ABI data and compiler-rt ports embedded in the CLI.
 pub const VENDORED_LICENSES: &str = concat!(
     include_str!("../data/LICENSES"),
+    "\n",
+    include_str!("../data/haiku.LICENSE"),
     "\n",
     include_str!("rt/LICENSE.TXT"),
 );
@@ -175,6 +178,17 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             );
             Some(cache::entry(&key, |out| {
                 bsd::build(tc, target, out)?;
+                personality(out)
+            })?)
+        }
+        Libc::Haiku => {
+            let key = format!(
+                "haiku/{}-{VERSION}-{}",
+                target.triple,
+                cache::hash(haiku::SYMBOLS.as_bytes())
+            );
+            Some(cache::entry(&key, |out| {
+                haiku::build(tc, target, out)?;
                 personality(out)
             })?)
         }

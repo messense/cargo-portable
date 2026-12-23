@@ -166,7 +166,7 @@ cargo portable audit [--json] --diff <previous-binary> <current-binary>
 
 | Option | Description |
 | --- | --- |
-| `--target <spec>` | Validate architecture, interpreter and glibc version (ELF), architecture slices and deployment minimum (Mach-O), or format and architecture (PE). Takes Linux GNU, musl, BSD, illumos, Solaris, macOS, and Windows targets. |
+| `--target <spec>` | Validate architecture, interpreter and glibc version (ELF), architecture slices and deployment minimum (Mach-O), or format and architecture (PE). Takes Linux GNU, musl, BSD, Haiku, illumos, Solaris, macOS, and Windows targets. |
 | `--deny-absolute-rpath` | Fail if any ELF `DT_RPATH`/`DT_RUNPATH` or Mach-O `LC_RPATH` entry starts with `/`. No effect on PE. |
 | `--recursive` | Check the ELF interpreter and traverse `DT_NEEDED` libraries breadth-first inside `--sysroot`. Requires `--sysroot` and a Linux GNU `--target`. |
 | `--sysroot <root>` | Staged target root filesystem containing real runtime libraries for `--recursive`. |
