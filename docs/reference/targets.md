@@ -52,6 +52,7 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | `riscv64gc-unknown-netbsd[.<release>]` | NetBSD 11.0 | Source-built std. Supports NetBSD 11.0 or later. |
 | `x86_64-unknown-dragonfly` | DragonFly BSD 6.4.2 | Rust and C, dynamically linked. Requires [source-built std](#targets-without-prebuilt-std), Clang and the `dragonfly` pack even for Rust-only builds. No C++. |
 | `{x86_64,i686,aarch64,powerpc,powerpc64,riscv64gc,sparc64}-unknown-openbsd[.<release>]` | OpenBSD 8.0 | [Source-built std](#targets-without-prebuilt-std). Supports OpenBSD 7.8 or later, but the current standard library needs 8.0. `sparc64` requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
+| `x86_64-unknown-hurd-gnu`, `i686-unknown-hurd-gnu` | GNU/Hurd glibc 2.41 | Rust requires nightly with `rust-src`. C includes Mach and Hurd RPC headers. Dynamic linking only, no C++. Run in a Hurd guest, not Linux user-mode QEMU. |
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the libraries of the illumos sysroot Rust's own illumos builds use. C only: libc++ does not support illumos. |
 | `aarch64-unknown-illumos` | OmniOS Braich 151059 | [Source-built std](#targets-without-prebuilt-std). Dynamic Rust and C executables use source-derived stubs and ARM64 headers. No external SDK or sysroot required. No C++. The experimental ARM64 ABI may change. |
 | `x86_64-pc-solaris` | Solaris 11.4 | Uses illumos libraries and headers. C functions illumos added after the fork may be missing at run time. No C++. |

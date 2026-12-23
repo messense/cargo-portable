@@ -61,7 +61,7 @@ pub(super) fn target_flags_for(
         _ => None,
     };
     let vfs_overlay = match target.libc {
-        Libc::Glibc(v) => glibc_vfs_overlay(&libc, v, target.arch())?,
+        Libc::Glibc(v) if !target.is_hurd() => glibc_vfs_overlay(&libc, v, target.arch())?,
         _ if cfg!(windows) => None,
         Libc::Mingw => windows_vfs_overlay(&libc)?,
         Libc::Msvc => {
@@ -150,6 +150,7 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
             crate::android::ndk_triple(target).replacen("armv7a-", "arm-", 1),
             String::new(),
         ],
+        Libc::Glibc(_) if target.is_hurd() => vec![format!("{arch}-hurd-gnu")],
         Libc::Glibc(_) => {
             let a = glibc_arch(arch);
             vec![
@@ -363,6 +364,7 @@ pub(super) fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) 
         f.push("-fsanitize=memory".into());
     }
     match target.libc {
+        Libc::Glibc(_) if target.is_hurd() => f.push("-fPIE".into()),
         Libc::Glibc(v) => f.push(format!("-D__GLIBC_MINOR__={}", v.minor)),
         // zig's mingw headers default to UCRT, which gnullvm links; Rust's
         // windows-gnu links the system msvcrt.dll, which these headers call

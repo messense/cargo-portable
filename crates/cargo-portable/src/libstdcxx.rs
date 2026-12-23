@@ -74,7 +74,7 @@ impl Libstdcxx {
 
     fn discover(target: &Target, gxx: &OsStr) -> Result<Self> {
         ensure!(
-            matches!(target.libc, Libc::Glibc(_)),
+            matches!(target.libc, Libc::Glibc(_)) && !target.is_hurd(),
             "libstdc++ requires a GNU/Linux target, got {target}"
         );
         let query = |args: &[&str]| {

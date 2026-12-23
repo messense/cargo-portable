@@ -1,6 +1,6 @@
 use super::*;
 use object::read::elf::{FileHeader, ProgramHeader as _};
-use object::{Endianness, Object as _, elf};
+use object::{Endianness, Object as _, ObjectSection as _, elf};
 
 #[test]
 #[ignore = "requires i686 musl and x86_64 GNU std, clang and the header pack"]
@@ -434,6 +434,49 @@ fn openbsd_source_std_elf() {
         } else {
             check_headers::<elf::FileHeader32<Endianness>>(&bytes);
         }
+    }
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src, clang and the hurd header part"]
+fn hurd_source_std_elf() {
+    use cargo_portable::{Target, audit::Audit};
+    let dir = TempDir::new("hurd");
+    for (triple, loader) in [
+        ("x86_64-unknown-hurd-gnu", "/lib/ld-x86-64.so.1"),
+        ("i686-unknown-hurd-gnu", "/lib/ld.so"),
+    ] {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(workspace_root().join("tests/fixtures/hurd"))
+            .args(["build", "--locked", "--target", triple])
+            .env("CARGO_TARGET_DIR", dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let bytes = fs::read(dir.path().join(triple).join("debug/hurd-probe")).unwrap();
+        let audit = Audit::parse(&bytes).unwrap();
+        let target = Target::parse(triple).unwrap();
+        assert!(audit.check(&target).unwrap().is_empty());
+        assert_eq!(audit.interpreter.as_deref(), Some(loader));
+        for lib in [
+            "libc.so.0.3",
+            "libpthread.so.0.3",
+            "libmachuser.so.1",
+            "libhurduser.so.0.3",
+            "libgcc_s.so.1",
+        ] {
+            assert!(audit.needed.iter().any(|n| n == lib), "{triple}: {lib}");
+        }
+        let file = object::File::parse(&*bytes).unwrap();
+        let tag = file
+            .section_by_name(".note.ABI-tag")
+            .unwrap()
+            .data()
+            .unwrap();
+        assert_eq!(
+            &tag[16..],
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
     }
 }
 

@@ -186,6 +186,9 @@ impl Clang {
         if target.bsd() == Some(crate::Bsd::DragonFly) {
             bail!("C++ is not supported for {target}");
         }
+        if target.is_hurd() {
+            bail!("GNU/Hurd support is limited to Rust and C");
+        }
         if let Libc::Solarish(_) = target.libc {
             bail!("C++ is not supported for {target}: libc++ supports neither illumos nor Solaris");
         }

@@ -517,6 +517,30 @@ selects a local checkout of the pinned commit. Set `CARGO_PORTABLE_DATA` to
 with xorriso and QEMU. Only this runtime test uses the release ISO. The build
 never reads libraries or headers from the guest.
 
+### GNU/Hurd
+
+The `i686` and `x86_64` ports share the glibc ABI reader, x86 startup
+assembly and `libgcc_s` generator with Linux. Both use glibc 2.41 and a
+GNU ABI note with OS 1. The interpreters are `/lib/ld.so` on i686 and
+`/lib/ld-x86-64.so.1` on x86-64. HTL's `libpthread.so.0.3` and `librt`
+remain separate. The `libc.so` linker script groups `libc.so.0.3` with
+`libmachuser.so.1` and `libhurduser.so.0.3` under `AS_NEEDED` for RPCs.
+
+[`build-hurd-pack.py`](scripts/build-hurd-pack.py) reads glibc's Hurd
+ABI lists. The two RPC lists are empty upstream, so the generator runs
+MiG with each target's Mach headers and glibc's Machrules. It records
+public and internal calls, server dispatchers and routine table sizes for
+[`glibc/hurd.rs`](crates/cross-sysroot/src/glibc/hurd.rs). The `hurd` pack
+contains the installed headers and licenses, never target binaries.
+On x86-64 Linux with gcc-multilib, flex, bison and gawk, run
+`python3 -I scripts/build-hurd-pack.py YYYYMMDD OUT_DIR` in a separate
+output directory to verify the tables and build just this part. Add
+`--update-abi` to regenerate tables after changing source pins.
+
+Build `tests/fixtures/hurd` with nightly and `rust-src` and run `hurd-probe`
+in the corresponding Debian GNU/Hurd VM. It checks Mach port rights, compares
+Hurd `io_stat` with C and Rust metadata in a thread, then catches a panic.
+
 ### illumos and Solaris
 
 Zig has no illumos or Solaris libc data, and Solaris 11.4's own headers and

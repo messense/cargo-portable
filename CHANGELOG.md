@@ -6,6 +6,7 @@
 - Cross-compile and audit Rust and C executables for `aarch64-unknown-illumos` on OmniOS Braich with nightly and `rust-src`.
 - Build Rust and C executables and shared libraries for OpenHarmony without an SDK on AArch64, ARMv7, x86-64 and experimental LoongArch64.
 - Cross-compile and audit Rust and C binaries for `x86_64-unknown-dragonfly` using DragonFly BSD 6.4.2 sources, nightly `rust-src` and Clang.
+- Cross-compile and audit Rust and C for `x86_64-unknown-hurd-gnu` and `i686-unknown-hurd-gnu`, including Mach and Hurd RPCs.
 - Cross-compile and audit Rust and C binaries for `sparcv9-sun-solaris` with mold and SPARC-specific illumos headers.
 
 ## 0.10.3

@@ -131,7 +131,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             let mut key = format!(
                 "glibc/{}-{v}-{VERSION}-{}",
                 target.native_triple(),
-                cache::hash(glibc::abilists(target)?)
+                glibc::abi_hash(target)?
             );
             // Vega's static unwinder comes from this toolchain's rust-src.
             if target.triple.contains("-vega-") {

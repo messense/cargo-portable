@@ -150,6 +150,7 @@ fn shared_library_libc_sonames_distinguish_runtimes() {
         ("libc.so.12", "x86_64-unknown-netbsd"),
         ("libc.so.1", "x86_64-unknown-illumos"),
         ("libc.so.6", "x86_64-unknown-linux-gnu"),
+        ("libc.so.0.3", "x86_64-unknown-hurd-gnu"),
     ];
     for lib in cases.iter().map(|c| c.0).chain(["libc.so"]) {
         build("x86_64", lib, "void f(void) {}", &["-shared"]);

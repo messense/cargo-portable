@@ -92,6 +92,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | FreeBSD and NetBSD | FreeBSD 14+ and NetBSD 10.1+ with optional release pinning |
 | DragonFly BSD | Rust and C on `x86_64` (6.4.2), with nightly, `rust-src` and Clang |
 | OpenBSD | OpenBSD 8.0+ on `x86_64`, `i686`, `aarch64`, `powerpc`, `powerpc64`, and `riscv64gc`, with std built from source on nightly |
+| GNU/Hurd | Rust and C on `x86_64` and `i686` with glibc 2.41 (nightly and `rust-src` for Rust, no C++) |
 | illumos and Solaris | Rust and C on `x86_64`, `aarch64` illumos with nightly and `rust-src`, and `sparcv9` Solaris with mold (no C++) |
 | Fortanix SGX | `x86_64-fortanix-unknown-sgx` (Rust `build` only, produces an enclave ELF) |
 | [Freestanding WebAssembly](docs/reference/targets.md#freestanding-webassembly) | `wasm32-unknown-unknown` and `wasm32v1-none` (Rust only) |

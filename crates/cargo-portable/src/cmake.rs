@@ -57,6 +57,7 @@ pub(crate) fn write_cmake_toolchain(
             },
             elf_processor,
         ),
+        Libc::Glibc(_) if target.is_hurd() => ("GNU", elf_processor),
         Libc::Glibc(_) | Libc::Musl | Libc::Ohos => ("Linux", elf_processor),
         Libc::Solarish(_) => ("SunOS", elf_processor),
     };
@@ -204,6 +205,7 @@ mod tests {
         let dir = temp.path();
         let cases = [
             ("x86_64-unknown-freebsd.14", "FreeBSD", "x86_64"),
+            ("i686-unknown-hurd-gnu", "GNU", "i686"),
             ("aarch64-unknown-freebsd", "FreeBSD", "aarch64"),
             ("x86_64-unknown-netbsd.10.1", "NetBSD", "x86_64"),
             ("riscv64gc-unknown-linux-gnu.2.29", "Linux", "riscv64"),

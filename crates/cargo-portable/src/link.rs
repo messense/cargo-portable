@@ -355,7 +355,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
             )),
         );
     }
-    let linux = matches!(target.libc, Libc::Glibc(_) | Libc::Musl);
+    let linux = matches!(target.libc, Libc::Glibc(_) | Libc::Musl) && !target.is_hurd();
     let fallback = |why: String| {
         (
             Linker::RustLld,

@@ -3,6 +3,8 @@
 //! The stub generation is a port of zig's `src/libs/glibc.zig`
 //! (`buildSharedObjects`). Only Vega needs Clang, for static libunwind.
 
+mod hurd;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -26,10 +28,19 @@ static POWERPC64_ABILISTS: &[u8] = include_bytes!("../data/powerpc64.abilists");
 /// The ABI data that lists `target`'s glibc symbols.
 pub(crate) fn abilists(target: &Target) -> Result<&'static [u8]> {
     Ok(match target.gnu_arch()?.abilists {
+        "i686-hurd-gnu" | "x86_64-hurd-gnu" => hurd::ABI,
         "powerpc-linux-gnueabihf" => POWERPC_ABILISTS,
         "powerpc64-linux-gnu" => POWERPC64_ABILISTS,
         _ => ABILISTS,
     })
+}
+
+pub(crate) fn abi_hash(target: &Target) -> Result<String> {
+    if target.is_hurd() {
+        Ok(hurd::hash(target.is_64_bit()))
+    } else {
+        Ok(crate::cache::hash(abilists(target)?))
+    }
 }
 
 /// Whether `rust-lld` cannot link `target` and `mold` is required.
@@ -258,7 +269,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         .map(|v| format!("{} {{ }};\n", ver_name(*v)))
         .collect();
     fs::write(work.join("all.map"), map)?;
-    let ldso_name = Path::new(arch.ldso).file_name().unwrap().to_str().unwrap();
+    // i386 Hurd binaries request /lib/ld.so, a symlink to ld.so.1.
+    let ldso_name = if arch.ldso == "/lib/ld.so" {
+        "ld.so.1"
+    } else {
+        Path::new(arch.ldso).file_name().unwrap().to_str().unwrap()
+    };
+    let hurd = target.is_hurd();
 
     // Everything below is independent; run the compiler and linker jobs in parallel.
     let mut libc_symbols = BTreeSet::new();
@@ -270,7 +287,8 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     };
     let mut jobs: Vec<elf::Job<'_>> = vec![];
     for (li, &(name, sover, removed)) in LIBS.iter().enumerate() {
-        if removed.is_some_and(|r| want >= r) {
+        // Hurd's HTL pthread and realtime libraries remain separate DSOs.
+        if removed.is_some_and(|r| want >= r) && !(hurd && matches!(name, "pthread" | "rt")) {
             // Merged into libc since 2.34, but rustc still passes -lpthread etc.
             ar::write(&out.join(format!("lib{name}.a")), &[], ar::Kind::Gnu)?;
             continue;
@@ -280,10 +298,10 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             libc_symbols.extend(syms.functions.iter().map(|f| f.0.clone()));
         }
         let asm = stub_asm(&abi, &syms, arch.ptr64);
-        let soname = if name == "ld" {
-            ldso_name.to_string()
-        } else {
-            format!("lib{name}.so.{sover}")
+        let soname = match name {
+            "ld" => ldso_name.to_string(),
+            "c" | "pthread" if hurd => format!("lib{name}.so.0.3"),
+            _ => format!("lib{name}.so.{sover}"),
         };
         if name != "c" && name != "ld" {
             // `-l<name>` looks for lib<name>.so.
@@ -296,9 +314,15 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             stubs.link(&format!("stub_{name}"), &asm, &soname, Some("all.map"))
         }));
     }
+    let group = if hurd {
+        jobs.push(Box::new(move || hurd::rpc_stubs(stubs)));
+        "libc.so.0.3 AS_NEEDED ( libmachuser.so.1 libhurduser.so.0.3 )"
+    } else {
+        "libc.so.6"
+    };
     fs::write(
         out.join("libc.so"),
-        format!("GROUP ( libc.so.6 libc_nonshared.a AS_NEEDED ( {ldso_name} ) )\n"),
+        format!("GROUP ( {group} libc_nonshared.a AS_NEEDED ( {ldso_name} ) )\n"),
     )?;
 
     if target.triple.contains("-vega-") {
@@ -336,7 +360,11 @@ fn build_gcc_s(stubs: Stubs<'_>, arch: &GnuArch) -> Result<()> {
     // Long double uses the x87 extended ABI on x86 and TFmode on these
     // other targets. s390x introduced its TFmode helpers one release later.
     match arch.abilists {
-        "x86_64-linux-gnu" | "x86_64-linux-gnux32" | "x86-linux-gnu" => symbols.extend([
+        "x86_64-linux-gnu"
+        | "x86_64-linux-gnux32"
+        | "x86-linux-gnu"
+        | "i686-hurd-gnu"
+        | "x86_64-hurd-gnu" => symbols.extend([
             ("__mulxc3", "GCC_4.0.0"),
             ("__divxc3", "GCC_4.0.0"),
             ("__powixf2", "GCC_4.0.0"),
@@ -390,7 +418,7 @@ fn build_gcc_s(stubs: Stubs<'_>, arch: &GnuArch) -> Result<()> {
     }
     let frame_version = match arch.abilists {
         "arm-linux-gnueabi" | "armeb-linux-gnueabi" | "arm-linux-gnueabihf" => None,
-        "x86_64-linux-gnu" => Some("GCC_3.0"),
+        "x86_64-linux-gnu" | "x86_64-hurd-gnu" | "i686-hurd-gnu" => Some("GCC_3.0"),
         "s390x-linux-gnu" | "sparc64-linux-gnu" => Some("GLIBC_2.2"),
         _ => Some("GLIBC_2.0"),
     };
@@ -427,7 +455,13 @@ fn build_crt(
         .start
         .replace("INIT_LOAD", pick(arch.init_load))
         .replace("INIT_LIT", pick(arch.init_lit));
-    let extra = "
+    let abi_tag = if target.is_hurd() {
+        "1, 0, 0, 0"
+    } else {
+        "0, 3, 2, 0"
+    };
+    let extra = format!(
+        "
 .section .rodata.cst4,\"aM\",%progbits,4
 .balign 4
 .globl _IO_stdin_used
@@ -438,9 +472,10 @@ _IO_stdin_used: .long 0x20001
 .balign 4
 .long 4, 16, 1
 .asciz \"GNU\"
-.long 0, 3, 2, 0
+.long {abi_tag}
 .section .note.GNU-stack,\"\",%progbits
-";
+"
+    );
     let mut src = format!(
         "#![no_std]\ncore::arch::global_asm!({:?}, options(raw));\n",
         format!("{start}{extra}")
@@ -732,6 +767,37 @@ mod tests {
         let version = GlibcVersion::new(2, 17, 0);
         assert!(libc_asm("x86-linux-gnu", version).contains(".globl _IO_stdin_used"));
         assert!(!libc_asm("x86_64-linux-gnu", version).contains(".globl _IO_stdin_used"));
+    }
+
+    #[test]
+    fn hurd_uses_its_own_thread_abi_and_headers() {
+        for (triple, version) in [
+            ("x86_64-unknown-hurd-gnu", "2.38"),
+            ("i686-unknown-hurd-gnu", "2.12"),
+        ] {
+            let target = Target::parse(triple).unwrap();
+            assert_eq!(target.pack_part(), "hurd");
+            assert_eq!(target.clang_triple(), triple);
+            assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 41, 0)));
+            let abi = Abilists::parse(abilists(&target).unwrap()).unwrap();
+            let ti = abi
+                .targets
+                .iter()
+                .position(|t| *t == target.gnu_arch().unwrap().abilists)
+                .unwrap();
+            let tv = version_index(&abi, &target).unwrap();
+            let pthread = abi.symbols(4, ti, tv).unwrap();
+            assert!(
+                stub_asm(&abi, &pthread, target.is_64_bit())
+                    .contains(&format!("pthread_create@@GLIBC_{version},"))
+            );
+            for pin in ["2.40", "2.42"] {
+                assert!(
+                    check_version(&Target::parse(&format!("{triple}.{pin}")).unwrap()).is_err()
+                );
+            }
+        }
+        assert!(Target::parse("aarch64-unknown-hurd-gnu").is_err());
     }
 
     #[test]

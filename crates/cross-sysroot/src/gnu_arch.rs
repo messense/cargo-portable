@@ -559,8 +559,40 @@ const ARM_EABI: GnuArch = GnuArch {
     min_glibc: GlibcVersion::new(2, 17, 0),
 };
 
+const I686: GnuArch = GnuArch {
+    rust: &["i686-unknown-linux-gnu", "i586-unknown-linux-gnu"],
+    abilists: "x86-linux-gnu",
+    ldso: "/lib/ld-linux.so.2",
+    ptr64: false,
+    stat_ver: 3,
+    mknod_ver: 1,
+    start: I686_START,
+    init_load: (
+        "leal __libc_csu_init@GOTOFF(%ebx), %eax\n    pushl %eax",
+        "pushl $0",
+    ),
+    init_lit: ("", ""),
+    gcc_s: GCC_S,
+    nonshared_asm: &[],
+    min_glibc: GlibcVersion::new(2, 17, 0),
+};
+
 pub(crate) const GNU_ARCHES: &[GnuArch] = &[
     X86_64,
+    GnuArch {
+        rust: &["x86_64-unknown-hurd-gnu"],
+        abilists: "x86_64-hurd-gnu",
+        ldso: "/lib/ld-x86-64.so.1",
+        min_glibc: GlibcVersion::new(2, 41, 0),
+        ..X86_64
+    },
+    GnuArch {
+        rust: &["i686-unknown-hurd-gnu"],
+        abilists: "i686-hurd-gnu",
+        ldso: "/lib/ld.so",
+        min_glibc: GlibcVersion::new(2, 41, 0),
+        ..I686
+    },
     GnuArch {
         rust: &["x86_64-unknown-linux-gnux32"],
         abilists: "x86_64-linux-gnux32",
@@ -668,23 +700,7 @@ _start:
         nonshared_asm: ARM_LEGACY_NONSHARED,
         ..ARM_EABI
     },
-    GnuArch {
-        rust: &["i686-unknown-linux-gnu", "i586-unknown-linux-gnu"],
-        abilists: "x86-linux-gnu",
-        ldso: "/lib/ld-linux.so.2",
-        ptr64: false,
-        stat_ver: 3,
-        mknod_ver: 1,
-        start: I686_START,
-        init_load: (
-            "leal __libc_csu_init@GOTOFF(%ebx), %eax\n    pushl %eax",
-            "pushl $0",
-        ),
-        init_lit: ("", ""),
-        gcc_s: GCC_S,
-        nonshared_asm: &[],
-        min_glibc: GlibcVersion::new(2, 17, 0),
-    },
+    I686,
     GnuArch {
         rust: &["powerpc-unknown-linux-gnu"],
         abilists: "powerpc-linux-gnueabihf",

@@ -55,7 +55,12 @@ impl Audit {
         }
         for lib in &self.needed {
             let foreign = match lib.as_str() {
-                "libc.so.6" if !matches!(target.libc, Libc::Glibc(_)) => "glibc",
+                "libc.so.6" if target.is_hurd() || target.glibc().is_none() => "glibc",
+                "libc.so.0.3" | "libpthread.so.0.3" | "libmachuser.so.1" | "libhurduser.so.0.3"
+                    if !target.is_hurd() =>
+                {
+                    "GNU/Hurd"
+                }
                 "libc.so.7" if !matches!(target.libc, Libc::Bsd(Bsd::FreeBsd, ..)) => "FreeBSD",
                 "libc.so.12" if !matches!(target.libc, Libc::Bsd(Bsd::NetBsd, ..)) => "NetBSD",
                 "libc.so.8" if !matches!(target.libc, Libc::Bsd(Bsd::DragonFly, ..)) => "DragonFly",
@@ -77,7 +82,7 @@ impl Audit {
     pub fn check(&self, target: &Target) -> Result<Vec<&GlibcRequirement>> {
         if !supports_target(target) {
             bail!(
-                "ELF audit requires a Linux, Android, BSD, illumos or Solaris target, not `{target}`"
+                "ELF audit requires a Linux, GNU/Hurd, Android, BSD, illumos or Solaris target, not `{target}`"
             );
         }
         self.check_arch(target)?;

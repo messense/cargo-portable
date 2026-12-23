@@ -24,28 +24,30 @@ impl Runner {
         let program = match (name, target.libc) {
             ("wine", Libc::Mingw | Libc::Msvc) => "wine",
             ("wasmtime", Libc::Wasi) => "wasmtime",
-            ("qemu", Libc::Glibc(_) | Libc::Musl | Libc::Ohos) => match target.arch() {
-                "x86_64" if !target.triple.ends_with("gnux32") => "qemu-x86_64",
-                "i586" | "i686" => "qemu-i386",
-                "aarch64" => "qemu-aarch64",
-                "aarch64_be" => "qemu-aarch64_be",
-                "mips" | "mipsisa32r6" => "qemu-mips",
-                "mipsel" | "mipsisa32r6el" => "qemu-mipsel",
-                "mips64" | "mipsisa64r6" => "qemu-mips64",
-                "mips64el" | "mipsisa64r6el" => "qemu-mips64el",
-                "riscv32gc" => "qemu-riscv32",
-                "arm" | "armv4t" | "armv5te" | "armv7" | "thumbv7neon" => "qemu-arm",
-                "armeb" => "qemu-armeb",
-                "powerpc" => "qemu-ppc",
-                "powerpc64le" => "qemu-ppc64le",
-                "powerpc64" => "qemu-ppc64",
-                "sparc" => "qemu-sparc32plus",
-                "sparc64" => "qemu-sparc64",
-                "s390x" => "qemu-s390x",
-                "riscv64" | "riscv64gc" | "riscv64a23" => "qemu-riscv64",
-                "loongarch64" => "qemu-loongarch64",
-                _ => bail!("no QEMU runner for `{}`", target.triple),
-            },
+            ("qemu", Libc::Glibc(_) | Libc::Musl | Libc::Ohos) if !target.is_hurd() => {
+                match target.arch() {
+                    "x86_64" if !target.triple.ends_with("gnux32") => "qemu-x86_64",
+                    "i586" | "i686" => "qemu-i386",
+                    "aarch64" => "qemu-aarch64",
+                    "aarch64_be" => "qemu-aarch64_be",
+                    "mips" | "mipsisa32r6" => "qemu-mips",
+                    "mipsel" | "mipsisa32r6el" => "qemu-mipsel",
+                    "mips64" | "mipsisa64r6" => "qemu-mips64",
+                    "mips64el" | "mipsisa64r6el" => "qemu-mips64el",
+                    "riscv32gc" => "qemu-riscv32",
+                    "arm" | "armv4t" | "armv5te" | "armv7" | "thumbv7neon" => "qemu-arm",
+                    "armeb" => "qemu-armeb",
+                    "powerpc" => "qemu-ppc",
+                    "powerpc64le" => "qemu-ppc64le",
+                    "powerpc64" => "qemu-ppc64",
+                    "sparc" => "qemu-sparc32plus",
+                    "sparc64" => "qemu-sparc64",
+                    "s390x" => "qemu-s390x",
+                    "riscv64" | "riscv64gc" | "riscv64a23" => "qemu-riscv64",
+                    "loongarch64" => "qemu-loongarch64",
+                    _ => bail!("no QEMU runner for `{}`", target.triple),
+                }
+            }
             ("wine" | "wasmtime" | "qemu", _) => {
                 bail!("--runner {name} does not support `{}`", target.triple)
             }
@@ -93,6 +95,8 @@ mod tests {
 
     #[test]
     fn selects_runner_by_target() {
+        let hurd = Target::parse("x86_64-unknown-hurd-gnu").unwrap();
+        assert!(Runner::new("qemu", &[hurd], None).is_err());
         for (spec, name, program) in [
             ("armv4t-unknown-linux-gnueabi", "qemu", "qemu-arm"),
             ("armeb-unknown-linux-gnueabi", "qemu", "qemu-armeb"),

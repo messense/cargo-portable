@@ -343,7 +343,9 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
     if recursive && (sysroot.is_none() || target.is_none()) {
         bail!("audit --recursive requires --sysroot and --target");
     }
-    if recursive && !matches!(&target, Some(AuditTarget::Image(t)) if t.glibc().is_some()) {
+    if recursive
+        && !matches!(&target, Some(AuditTarget::Image(t)) if t.glibc().is_some() && !t.is_hurd())
+    {
         bail!("audit --recursive requires a Linux GNU target");
     }
     if !recursive && sysroot.is_some() {

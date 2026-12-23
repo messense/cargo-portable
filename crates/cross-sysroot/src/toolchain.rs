@@ -216,6 +216,7 @@ impl Toolchain {
             }
         }
         if !(triple.contains("-linux-gnu")
+            || triple.ends_with("-hurd-gnu")
             || triple.contains("-linux-musl")
             || matches!(
                 triple,

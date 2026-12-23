@@ -307,7 +307,7 @@ impl Target {
                 bail!("`{spec}`: {triple} requires release {a}.{b} or newer");
             }
             Libc::Bsd(os, major, minor)
-        } else if triple.contains("-linux-gnu") {
+        } else if triple.contains("-linux-gnu") || triple.ends_with("-hurd-gnu") {
             let arch = gnu_arch(triple)?;
             let v = match version {
                 Some(v) => v.parse()?,
@@ -332,7 +332,7 @@ impl Target {
             Libc::Android(api)
         } else if version.is_some() {
             bail!(
-                "`{spec}`: only *-linux-gnu, *-apple-darwin, Android and BSD targets take a version suffix"
+                "`{spec}`: only glibc, *-apple-darwin, Android and BSD targets take a version suffix"
             );
         } else if crate::ohos::TRIPLES.contains(&triple) {
             Libc::Ohos
@@ -392,6 +392,11 @@ impl Target {
                 self.arch_family(),
                 "arm" | "x86" | "riscv32" | "mips" | "powerpc" | "sparc" | "wasm32"
             )
+    }
+
+    /// GNU/Hurd uses glibc but has different headers, RPC libraries and loaders.
+    pub fn is_hurd(&self) -> bool {
+        self.triple.ends_with("-hurd-gnu")
     }
 
     pub fn glibc(&self) -> Option<GlibcVersion> {
@@ -529,6 +534,7 @@ impl Target {
             Libc::Android(_) => "android",
             Libc::Ohos => "ohos",
             Libc::Msvc => "msvc",
+            Libc::Glibc(_) if self.is_hurd() => "hurd",
             Libc::Glibc(_) | Libc::Musl => "linux",
             Libc::Darwin => "darwin",
             Libc::Mingw => "windows",
