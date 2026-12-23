@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Generate the GNU/Hurd part and the link-time ABI facts from source.
+
+Run with YYYYMMDD OUT_DIR [--update-abi] on x86-64 Linux. Without
+--update-abi, verify the checked-in tables instead of replacing them.
+"""
+
+import argparse
+import io
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tarfile
+import tempfile
+
+SCRIPTS = Path(__file__).resolve().parent
+DATA = SCRIPTS.parent / 'crates/cross-sysroot/data'
+DEBIAN = 'https://deb.debian.org/debian/pool/main/'
+SOURCES = {
+    'glibc': ('https://ftp.gnu.org/gnu/glibc/glibc-2.41.tar.xz',
+              'a5a26b22f545d6b7d7b3dd828e11e428f24f4fac43c934fb071b6a7d0828e901'),
+    'gnumach': (DEBIAN + 'g/gnumach/gnumach_1.8+git20250702.orig.tar.xz',
+                'aee0e4861a88adfee9f2d2cbf035a535a563125b5fb8247afed1967731662cef'),
+    'hurd': (DEBIAN + 'h/hurd/hurd_0.9.git20261028.orig.tar.bz2',
+             '2a17feadadf1d1cd632c446bac259acedd1c1e1bcea786c0d2118bf9d008bd27'),
+    'mig': (DEBIAN + 'm/mig/mig_1.8+git20231217.orig.tar.xz',
+            '684c897b62fdeaa84608738f76facb11d41335312c3488d27c339a51393376e9'),
+}
+ARCHES = {'x86_64': 'x86_64', 'i686': 'i386'}
+
+
+def abilists(glibc):
+    """Encode glibc's .abilist files for the existing Zig ABI reader."""
+    leb = runpy.run_path(str(SCRIPTS / 'update-powerpc-abilists.py'))['leb']
+    libs = ['m', 'c', 'ld', 'resolv', 'pthread', 'dl', 'rt', 'util']
+    symbols = {'F': [], 'D': []}
+    versions = set()
+    for ti, cpu in enumerate(ARCHES.values()):
+        for li, lib in enumerate(libs):
+            if lib in ('dl', 'util'):  # Only compatibility placeholders remain.
+                continue
+            name = 'ld' if lib == 'ld' else 'lib' + lib
+            path = glibc / 'sysdeps/mach/hurd' / cpu / (name + '.abilist')
+            for line in path.read_text().splitlines():
+                version, sym, kind, *size = line.split()
+                if version == 'HURD_CTHREADS_0.3':  # Legacy libthreads compatibility.
+                    continue
+                v = bytes(int(n) for n in version.removeprefix('GLIBC_').split('.')).ljust(3, b'\0')
+                versions.add(v)
+                symbols[kind].append((sym, ti, li, v, leb(int(size[0], 0)) if size else b''))
+    versions = sorted(versions)
+    out = bytearray([len(libs)])
+    for name in libs:
+        out += name.encode() + b'\0'
+    out.append(len(versions))
+    out += b''.join(versions)
+    out.append(len(ARCHES))
+    for arch in ARCHES:
+        out += arch.encode() + b'-hurd-gnu\0'
+    for entries in symbols.values():
+        entries.sort()
+        out += len(entries).to_bytes(2, 'little')
+        for i, (sym, ti, li, version, size) in enumerate(entries):
+            if not i or entries[i - 1][0] != sym:
+                out += sym.encode() + b'\0'
+            last = i + 1 == len(entries) or entries[i + 1][0] != sym
+            out.append(1 << ti)
+            out += size
+            out.extend([li | (0x80 if last else 0), 0x80 | versions.index(version)])
+    return bytes(out + b'\0\0')
+
+
+def rpc_symbols(directory, ptr_size):
+    # The upstream lib{mach,hurd}user.abilist files are empty. Machrules
+    # records each MiG user call in .ir and emits a weak public alias for it.
+    exports = set()
+    for path in directory.rglob('*.ir'):
+        for call in re.findall(r'-calls \+= (\w+)', path.read_text()):
+            exports.update([call, '__' + call])
+    for path in directory.rglob('*_server.c'):
+        text = path.read_text()
+        name, body = re.search(r'mig_routine_t (\w+)_routines\[\] = \{(.*?)\};', text, re.S).groups()
+        exports.add(name)
+        exports.add(f'{name}_routines {body.count(",") * ptr_size}')
+    if not exports:
+        raise ValueError(f'no RPCs generated in {directory}')
+    return '\n'.join(sorted(exports)) + '\n'
+
+
+def headers(inc, arch):
+    # Materialize mach/machine as regular files, including on Windows.
+    for directory in [inc, inc / 'mach/machine']:
+        for path in directory.rglob('*'):
+            if not path.is_file():
+                continue
+            data = path.read_bytes()
+            name = path.relative_to(inc).as_posix()
+            if name == 'bits/floatn.h':
+                # Clang supports __float128 on Linux x86 but not all Hurd targets.
+                old = b'\n    || __glibc_clang_prereq (3, 4)'
+                if data.count(old) != 1:
+                    raise ValueError('unexpected float128 feature test')
+                data = data.replace(old, b'\n    || (__glibc_clang_prereq (3, 4) && defined __SIZEOF_FLOAT128__)')
+            yield f'include/{arch}-hurd-gnu/{name}', data
+    # install-headers doesn't build libc's ENOSYS stub inventory.
+    yield f'include/{arch}-hurd-gnu/gnu/stubs.h', b'/* Header-only bootstrap. */\n'
+
+
+def hurd_part(version, fetch, update=False):
+    members = {}
+    notice = f'''data-{version}
+GNU/Hurd headers generated by scripts/build-hurd-pack.py in cargo-portable.
+glibc (LGPL-2.1+ and others; see licenses/glibc-LICENSES), GNU Mach, Hurd
+and MiG (GPL-2.0+ and others; see individual notices and licenses/*-COPYING).
+bits/floatn.h checks Clang's target support; gnu/stubs.h is a bootstrap header.
+Pinned sources (URL and SHA256):
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for project, (url, sha) in SOURCES.items():
+            notice += f'{url}  {sha}\n'
+            with tarfile.open(fileobj=io.BytesIO(fetch(url, sha))) as archive:
+                archive.extractall(root, filter='data')
+            src = next(root.glob(project + '-*'))
+            for name in ['COPYING', 'COPYING.LIB', 'LICENSES']:
+                if (src / name).is_file():
+                    members[f'licenses/{project}-{name}'] = (src / name).read_bytes()
+        tables = {'hurd.abilists': abilists(next(root.glob('glibc-*')))}
+        for arch in ARCHES:
+            subprocess.run(['bash', SCRIPTS / 'build-hurd-headers.sh', arch], cwd=root, check=True)
+            build = root / ('build-' + arch)
+            members.update(headers(build / 'usr/include', arch))
+            for lib in ('mach', 'hurd'):
+                symbols = rpc_symbols(build / 'libc' / lib, 8 if arch == 'x86_64' else 4)
+                tables[f'{arch}-{lib}user.txt'] = symbols.encode()
+        for name, contents in tables.items():
+            if update:
+                (DATA / name).write_bytes(contents)
+            elif (DATA / name).read_bytes() != contents:
+                raise ValueError(f'{name} changed; review and regenerate with --update-abi')
+    members['parts/hurd'] = notice.encode()
+    return members
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('version')
+    parser.add_argument('out_dir')
+    parser.add_argument('--update-abi', action='store_true')
+    args = parser.parse_args()
+    pack = runpy.run_path(str(SCRIPTS / 'build-header-pack.py'))
+    part = hurd_part(args.version, pack['fetch'], args.update_abi)
+    pack['write_parts'](args.version, args.out_dir, {'hurd': part})

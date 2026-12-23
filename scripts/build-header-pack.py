@@ -504,6 +504,8 @@ def upstream_parts(args, pack_version):
     parts[arm["PART"]] = arm["headers"](pack_version)
     ohos = runpy.run_path(str(Path(__file__).with_name("ohos-pack.py")))
     parts["ohos"] = ohos["ohos_part"](pack_version, parts["linux"])
+    hurd = runpy.run_path(str(Path(__file__).with_name("build-hurd-pack.py")))
+    parts["hurd"] = hurd["hurd_part"](pack_version, fetch)
     return parts
 
 
