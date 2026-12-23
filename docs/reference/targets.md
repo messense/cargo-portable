@@ -10,8 +10,8 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | --- | --- | --- |
 | `x86_64-unknown-linux-gnu[.<glibc>]`, `aarch64-unknown-linux-gnu[.<glibc>]`, `{armv7,arm,thumbv7neon}-unknown-linux-gnueabihf[.<glibc>]`, `{armv7,arm,armv5te}-unknown-linux-gnueabi[.<glibc>]`, `{i686,i586}-unknown-linux-gnu[.<glibc>]`, `powerpc64le-unknown-linux-gnu[.<glibc>]`, `s390x-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.44. Links glibc dynamically. |
 | `x86_64-unknown-linux-gnu{asan,msan,tsan}[.<glibc>]` | glibc 2.34 | Rust instruments the build and links its [sanitizer runtime](#sanitizer-targets). MemorySanitizer also instruments C and C++ compiled through the wrappers. |
-| `powerpc-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.43. C code uses the secure PLT, as Rust does. |
-| `powerpc64-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Big-endian ELFv1. Supports glibc 2.17 to 2.43. Requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
+| `powerpc-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Supports glibc 2.17 to 2.44. C code uses the secure PLT, as Rust does. |
+| `powerpc64-unknown-linux-gnu[.<glibc>]` | glibc 2.17 | Big-endian ELFv1. Supports glibc 2.17 to 2.44. Requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
 | `powerpc64-unknown-linux-gnuelfv2` | glibc 2.17 | Big-endian ELFv2. [Source-built std](#targets-without-prebuilt-std). Requires an ELFv2 runtime such as ArchPOWER with `/lib64/ld64.so.2`. |
 | `{armv4t,armeb}-unknown-linux-gnueabi` | glibc 2.17 | Source-built std. ARMv4T uses Linux kernel helpers. Big-endian ARM requires a BE8 soft-float runtime. |
 | `{aarch64,i686,powerpc64,powerpc64le,x86_64}-oe-linux-gnu`, `armv7-oe-linux-gnueabihf`, `riscv64-oe-linux-gnu` | glibc 2.17 (RISC-V: 2.29) | OpenEmbedded/Yocto. Source-built std. Big-endian `powerpc64` uses ELFv1 and requires mold. |

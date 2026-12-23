@@ -569,12 +569,8 @@ class CheckZigUpdateTests(unittest.TestCase):
     def test_update_data_sh_mirror_fallback_and_sha256_verification(self):
         version = "0.99.0"
         members = {
-            f"zig-x86_64-linux-{version}/lib/libc/glibc/abilists": b"glibc-abilists\n",
             f"zig-x86_64-linux-{version}/lib/libc/darwin/libSystem.tbd": b"darwin-tbd\n",
             f"zig-x86_64-linux-{version}/lib/libc/darwin/SDKSettings.json": b'{"Version":"15.0"}\n',
-            f"zig-x86_64-linux-{version}/lib/libc/freebsd/abilists": b"freebsd-abilists\n",
-            f"zig-x86_64-linux-{version}/lib/libc/netbsd/abilists": b"netbsd-abilists\n",
-            f"zig-x86_64-linux-{version}/lib/libc/openbsd/abilists": b"openbsd-abilists\n",
         }
         raw = io.BytesIO()
         with tarfile.open(fileobj=raw, mode="w") as tf:
@@ -644,14 +640,10 @@ class CheckZigUpdateTests(unittest.TestCase):
                     check=True,
                 )
                 data_dir = tmp_root / "crates/cross-sysroot/data"
-                self.assertEqual((data_dir / "abilists").read_bytes(), b"glibc-abilists\n")
                 self.assertEqual((data_dir / "libSystem.tbd").read_bytes(), b"darwin-tbd\n")
                 self.assertEqual(
                     (data_dir / "SDKSettings.json").read_bytes(), b'{"Version":"15.0"}\n'
                 )
-                self.assertEqual((data_dir / "freebsd.abilists").read_bytes(), b"freebsd-abilists\n")
-                self.assertEqual((data_dir / "netbsd.abilists").read_bytes(), b"netbsd-abilists\n")
-                self.assertEqual((data_dir / "openbsd.abilists").read_bytes(), b"openbsd-abilists\n")
                 expected_qs = f"zig-x86_64-linux-{version}.tar.xz?source=github-messense-cargo-portable"
                 self.assertEqual(
                     seen_paths,

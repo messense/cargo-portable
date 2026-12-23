@@ -30,47 +30,6 @@ SOURCES = {
 ARCHES = {'x86_64': 'x86_64', 'i686': 'i386'}
 
 
-def abilists(glibc):
-    """Encode glibc's .abilist files for the existing Zig ABI reader."""
-    leb = runpy.run_path(str(SCRIPTS / 'update-powerpc-abilists.py'))['leb']
-    libs = ['m', 'c', 'ld', 'resolv', 'pthread', 'dl', 'rt', 'util']
-    symbols = {'F': [], 'D': []}
-    versions = set()
-    for ti, cpu in enumerate(ARCHES.values()):
-        for li, lib in enumerate(libs):
-            if lib in ('dl', 'util'):  # Only compatibility placeholders remain.
-                continue
-            name = 'ld' if lib == 'ld' else 'lib' + lib
-            path = glibc / 'sysdeps/mach/hurd' / cpu / (name + '.abilist')
-            for line in path.read_text().splitlines():
-                version, sym, kind, *size = line.split()
-                if version == 'HURD_CTHREADS_0.3':  # Legacy libthreads compatibility.
-                    continue
-                v = bytes(int(n) for n in version.removeprefix('GLIBC_').split('.')).ljust(3, b'\0')
-                versions.add(v)
-                symbols[kind].append((sym, ti, li, v, leb(int(size[0], 0)) if size else b''))
-    versions = sorted(versions)
-    out = bytearray([len(libs)])
-    for name in libs:
-        out += name.encode() + b'\0'
-    out.append(len(versions))
-    out += b''.join(versions)
-    out.append(len(ARCHES))
-    for arch in ARCHES:
-        out += arch.encode() + b'-hurd-gnu\0'
-    for entries in symbols.values():
-        entries.sort()
-        out += len(entries).to_bytes(2, 'little')
-        for i, (sym, ti, li, version, size) in enumerate(entries):
-            if not i or entries[i - 1][0] != sym:
-                out += sym.encode() + b'\0'
-            last = i + 1 == len(entries) or entries[i + 1][0] != sym
-            out.append(1 << ti)
-            out += size
-            out.extend([li | (0x80 if last else 0), 0x80 | versions.index(version)])
-    return bytes(out + b'\0\0')
-
-
 def rpc_symbols(directory, ptr_size):
     # The upstream lib{mach,hurd}user.abilist files are empty. Machrules
     # records each MiG user call in .ir and emits a weak public alias for it.
@@ -126,7 +85,7 @@ Pinned sources (URL and SHA256):
             for name in ['COPYING', 'COPYING.LIB', 'LICENSES']:
                 if (src / name).is_file():
                     members[f'licenses/{project}-{name}'] = (src / name).read_bytes()
-        tables = {'hurd.abilists': abilists(next(root.glob('glibc-*')))}
+        tables = {}
         for arch in ARCHES:
             subprocess.run(['bash', SCRIPTS / 'build-hurd-headers.sh', arch], cwd=root, check=True)
             build = root / ('build-' + arch)
