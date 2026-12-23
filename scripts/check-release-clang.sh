@@ -5,9 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tar -xf "$1" -C "$work" --strip-components=1
 bin=$work/cargo-portable
-cmp crates/cross-sysroot/data/LICENSES "$work/LICENSES"
-cmp crates/cross-sysroot/src/rt/LICENSE.TXT "$work/LICENSE.TXT"
-"$bin" --licenses | cmp - <(cat "$work/LICENSES"; echo; cat "$work/LICENSE.TXT"; xz -dc "$CARGO_PORTABLE_RUST_NOTICES")
+python3 -I scripts/check-release-licenses.py "$bin" "$CARGO_PORTABLE_RUST_NOTICES"
 unset CLANG RUSTC CARGO_PORTABLE_CLANG_ARCHIVE
 export CARGO_PORTABLE_CACHE_DIR="$work/cache"
 triple=x86_64-unknown-linux-gnu

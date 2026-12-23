@@ -6,8 +6,12 @@ members = ["cargo:."]
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
 cargo-dist-version = "0.34.0"
 features = ["embedded-clang", "embedded-headers", "embedded-notices", "self-update"]
-# Notices for the vendored ABI data and compiler-rt ports.
-include = ["crates/cross-sysroot/data/LICENSES", "crates/cross-sysroot/src/rt/LICENSE.TXT"]
+# Vendored notices in the order printed by --licenses.
+include = [
+    "crates/cross-sysroot/data/LICENSES",
+    "crates/cross-sysroot/data/haiku.LICENSE",
+    "crates/cross-sysroot/src/rt/LICENSE.TXT",
+]
 # CI backends to support
 ci = "github"
 # The installers to generate for each app
