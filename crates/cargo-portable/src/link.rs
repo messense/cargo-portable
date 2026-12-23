@@ -26,6 +26,7 @@ pub use msvc::{msvc_libpaths, msvc_static_crt};
 /// What the link driver knows beyond the command line.
 pub struct LinkEnv<'a> {
     pub target: &'a Target,
+    pub android_runtime: Option<&'a Path>,
     pub sysroot: Option<&'a Path>,
     /// A macOS SDK the user chose with `SDKROOT`, which wins over the
     /// generated one (and over the `-isysroot` rustc passes on macOS).
@@ -64,8 +65,13 @@ pub(crate) fn is_compiler_builtins(p: &Path) -> bool {
 /// Rust's `compiler_builtins`, which stands in for libgcc: the helpers
 /// clang-built code calls, such as `__udivti3`.
 fn compiler_builtins(env: &LinkEnv) -> Vec<String> {
+    let runtime = env.sysroot.filter(|_| env.target.libc != Libc::Wasi);
+    compiler_builtins_in(env.rust_libdir, runtime)
+}
+
+fn compiler_builtins_in(rust_libdir: &Path, runtime: Option<&Path>) -> Vec<String> {
     let mut libs = Vec::new();
-    let Ok(entries) = std::fs::read_dir(env.rust_libdir) else {
+    let Ok(entries) = std::fs::read_dir(rust_libdir) else {
         return libs;
     };
     if let Some(archive) = entries
@@ -76,10 +82,8 @@ fn compiler_builtins(env: &LinkEnv) -> Vec<String> {
         libs.push(path(archive));
         // Only default-library C links reach here (not -nodefaultlibs or -nolibc).
         // Search after user libraries so an actual Rust personality wins.
-        if let Some(sr) = env.sysroot
-            && !matches!(env.target.libc, Libc::Wasi | Libc::Android(_))
-        {
-            libs.push(path(sr.join("libportable_personality.a")));
+        if let Some(dir) = runtime {
+            libs.push(path(dir.join("libportable_personality.a")));
         }
     }
     libs
@@ -466,6 +470,7 @@ mod tests {
         let target = Target::parse("aarch64-pc-windows-msvc").unwrap();
         let env = LinkEnv {
             target: &target,
+            android_runtime: None,
             sysroot: Some(Path::new("/sdk")),
             sdkroot: None,
             rust_libdir: Path::new("/rust/lib"),
@@ -667,6 +672,7 @@ mod tests {
         let t = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();
         let env = LinkEnv {
             target: &t,
+            android_runtime: None,
             sysroot: Some(Path::new("/sr")),
             sdkroot: None,
             rust_libdir: Path::new("/rust/lib"),
@@ -734,6 +740,7 @@ mod tests {
     fn env_for(t: &Target) -> LinkEnv<'_> {
         LinkEnv {
             target: t,
+            android_runtime: Some(Path::new("/android-runtime")),
             sysroot: Some(Path::new("/sr")),
             sdkroot: None,
             rust_libdir: Path::new("/rust/lib"),
@@ -1050,10 +1057,19 @@ mod tests {
     #[test]
     fn haiku_distinguishes_apps_libraries_and_partial_links() {
         let t = Target::parse("x86_64-unknown-haiku").unwrap();
-        let env = env_for(&t);
+        let sr = tempfile::tempdir().unwrap();
+        let mut env = env_for(&t);
+        env.sysroot = Some(sr.path());
         let link = |args: &[&str]| lld_args(&env, &s(args)).unwrap();
+        assert!(
+            !link(&["main.o"])
+                .iter()
+                .any(|a| a.ends_with("libc_nonshared.a"))
+        );
+        std::fs::write(sr.path().join("libc_nonshared.a"), []).unwrap();
         let app = link(&["-pie", "main.o", "-nodefaultlibs", "-lroot"]);
         let pos = |name: &str| app.iter().position(|a| a.ends_with(name)).unwrap();
+        assert!(pos("-lroot") < pos("libc_nonshared.a"));
         assert!(pos("crtbeginS.o") < pos("start_dyn.o"));
         assert!(pos("init_term_dyn.o") < pos("main.o"));
         assert!(pos("main.o") < pos("crtendS.o"));
@@ -1410,6 +1426,7 @@ mod tests {
             ("x86_64-unknown-linux-musl", "-nodefaultlibs"),
             ("x86_64-unknown-freebsd", "-nodefaultlibs"),
             ("x86_64-unknown-illumos", "-nodefaultlibs"),
+            ("riscv64-linux-android.35", "-nodefaultlibs"),
             ("aarch64-pc-windows-gnullvm", "-nolibc"),
         ] {
             let t = Target::parse(spec).unwrap();
@@ -1612,6 +1629,8 @@ mod tests {
             "x86_64-unknown-linux-musl",
             "x86_64-unknown-freebsd",
             "x86_64-unknown-illumos",
+            "aarch64-linux-android.21",
+            "riscv64-linux-android.35",
         ] {
             let target = Target::parse(spec).unwrap();
             let mut env = env_for(&target);

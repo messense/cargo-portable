@@ -427,6 +427,16 @@ fn linker_finds_gcc_library_names() {
         )
         .unwrap();
         ok(&["own.o", "-Lnative", "-latomic", "-o", "app"]);
+        if triple == "x86_64-unknown-linux-musl" {
+            for lib in ["util", "m", "rt", "crypt"] {
+                fs::copy(
+                    dir.path().join("native/libatomic.a"),
+                    dir.path().join(format!("native/lib{lib}.a")),
+                )
+                .unwrap();
+                ok(&["own.o", "-Lnative", &format!("-l{lib}"), "-o", "app"]);
+            }
+        }
     }
     eprintln!("linked for {tested} targets");
 }

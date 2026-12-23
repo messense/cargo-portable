@@ -18,6 +18,7 @@ use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
     target_os = "dragonfly",
     target_os = "illumos",
     target_os = "solaris",
+    target_os = "haiku",
 ))]
 core::arch::global_asm!(
     ".hidden __atomic_is_lock_free",

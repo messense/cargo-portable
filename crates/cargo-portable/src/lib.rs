@@ -143,7 +143,7 @@ fn dispatch(
     if tool == Tool::Dlltool {
         return dlltool::run(args);
     }
-    let config = wrapper::Config::read(config_dir)?;
+    let (config, runtime_root) = wrapper::Config::read_for_tool(config_dir)?;
     if matches!(config.target.libc, Libc::Android(_))
         && !config.portable_android
         && matches!(tool, Tool::Ar | Tool::Ranlib)
@@ -160,7 +160,13 @@ fn dispatch(
         return Ok(child_exit_code(status.code()));
     }
     match tool {
-        Tool::Cc | Tool::Cxx => cc::run(config, args, tool == Tool::Cxx, replace_process),
+        Tool::Cc | Tool::Cxx => cc::run(
+            config,
+            runtime_root.as_deref(),
+            args,
+            tool == Tool::Cxx,
+            replace_process,
+        ),
         Tool::ClangCl => cc::run_clang_cl(&config, args),
         Tool::Ar => archive::ar(&config, args),
         Tool::Ranlib => archive::ranlib(&config, args),

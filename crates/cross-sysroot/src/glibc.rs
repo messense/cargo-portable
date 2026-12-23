@@ -830,6 +830,14 @@ mod tests {
         let asm = stub_asm(&abi, &abi.symbols(1, 0, tv.unwrap()).unwrap(), false);
         assert!(asm.contains("__libc_start_main@@GLIBC_2.0"));
         assert!(asm.contains("clock_gettime@@GLIBC_2.17"));
+        let latest = abi.symbols(1, 0, abi.versions.len() - 1).unwrap();
+        let asm = stub_asm(&abi, &latest, false);
+        for soft_float in ["__floatundidf", "__sim_round_mode", "__atomic_feholdexcept"] {
+            assert!(
+                !asm.contains(soft_float),
+                "unexpected libc export {soft_float}"
+            );
+        }
     }
 
     #[test]

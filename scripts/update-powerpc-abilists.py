@@ -9,7 +9,8 @@ the main file. The zig binary is never run.
 
 usage: scripts/update-powerpc-abilists.py
 Writes crates/cross-sysroot/data/powerpc*.abilists. Honors ZIG_MIRRORS, and
-verifies the download against UPSTREAM_SHA256 in scripts/build-header-pack.py.
+verifies Zig against UPSTREAM_SHA256 in scripts/build-header-pack.py.
+Use glibc's own ABI lists to separate 32-bit hard and soft float.
 """
 
 import importlib.util
@@ -18,6 +19,8 @@ import os
 import tarfile
 
 ZIG_VERSION = "0.16.0"
+GLIBC_VERSION = "2.43"
+GLIBC_SHA256 = "d9c86c6b5dbddb43a3e08270c5844fc5177d19442cf5b8df4be7c07cd5fa3831"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -57,15 +60,29 @@ def leb(value):
             return bytes(out)
 
 
-def extract(data, target):
+def soft_float_only(pack):
+    # Zig merges the two PowerPC32 libc lists. Neither functions nor data
+    # from nofpu alone are available on Rust's hard-float target.
+    base = f"glibc-{GLIBC_VERSION}"
+    tarball = pack.fetch_any([f"https://ftp.gnu.org/gnu/glibc/{base}.tar.xz"], GLIBC_SHA256)
+    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:xz") as glibc:
+        def symbols(abi):
+            path = f"{base}/sysdeps/unix/sysv/linux/powerpc/powerpc32/{abi}/libc.abilist"
+            return {line.split()[1] for line in glibc.extractfile(path)}
+
+        return symbols("nofpu") - symbols("fpu")
+
+
+def extract(data, target, excluded):
     """The abilists file reduced to one target: a symbol's inclusions that
     name it, and only symbols with at least one."""
     r = Reader(data)
     out = bytearray()
     nlibs = r.u8()
     out.append(nlibs)
-    for _ in range(nlibs):
-        out += r.cstr() + b"\0"
+    libs = [r.cstr() for _ in range(nlibs)]
+    for lib in libs:
+        out += lib + b"\0"
     nversions = r.u8()
     out.append(nversions)
     out += r.take(3 * nversions)
@@ -88,7 +105,7 @@ def extract(data, target):
                 versions.append(b & 0x7F)
                 if b & 0x80:
                     break
-            if mask >> ti & 1:
+            if mask >> ti & 1 and not (libs[lib & 0x7F] == b"c" and name in excluded):
                 group.append((size, lib & 0x7F, versions))
             if not lib & 0x80:
                 continue
@@ -119,9 +136,10 @@ def main():
         data = zig.extractfile(member).read()
     for target in ("powerpc-linux-gnueabihf", "powerpc64-linux-gnu"):
         arch = target.split("-")[0]
+        excluded = soft_float_only(pack) if arch == "powerpc" else set()
         out = os.path.join(ROOT, "crates", "cross-sysroot", "data", f"{arch}.abilists")
         with open(out, "wb") as f:
-            f.write(extract(data, target))
+            f.write(extract(data, target, excluded))
         print(f"wrote {out} from zig {ZIG_VERSION}")
 
 

@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use cargo_portable::{Libc, Target, UNIVERSAL2, env_vars, expand_targets};
 use cross_sysroot::target::DefaultLinker;
 use cross_sysroot::toolchain::RustStd;
-use cross_sysroot::{cache, clang, glibc, msvc_sdk, toolchain};
+use cross_sysroot::{cache, clang, glibc, toolchain};
 use serde::Serialize;
 use serde_json::json;
 
@@ -15,6 +15,7 @@ use crate::cli::FORTANIX_SGX;
 use crate::commands::wasm;
 use cargo_portable::apple;
 
+mod msvc;
 mod project;
 pub use project::Project;
 
@@ -296,20 +297,9 @@ fn check_sdk(t: &Target, tc: Option<&toolchain::Toolchain>, report: &mut Report)
         }
         Libc::Android(_) => {
             let c = clang::find(t)?;
-            report.add(Level::Ok, "sdk", format!("Android NDK: {} ({})", c.exe.display(), c.version()?));
+            report.add(Level::Ok, "sdk", format!("Android NDK: {} ({}); no C++", c.exe.display(), c.version()?));
         }
-        Libc::Msvc => {
-            let root = msvc_sdk::locate(t)?;
-            for dir in msvc_sdk::lib_dirs(&root, t)? {
-                ensure!(
-                    dir.is_dir(),
-                    "missing {}; fix CARGO_PORTABLE_MSVC_SDK or run `cargo portable fetch-msvc-sdk --arch {}`",
-                    dir.display(),
-                    t.arch()
-                );
-            }
-            report.add(Level::Ok, "sdk", format!("MSVC SDK: {}", root.display()));
-        }
+        Libc::Msvc => msvc::check(t, report)?,
         Libc::Darwin => match std::env::var_os(env_vars::SDKROOT).map(PathBuf::from) {
             Some(root) => {
                 ensure!(
@@ -396,19 +386,23 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         report.add(
             Level::Ok,
             "clang",
-            format!("OpenHarmony startup, libunwind and C: {description}"),
+            format!("OpenHarmony startup, libunwind and C: {description}; no C++"),
         );
         return Ok(());
     }
     if t.is_hurd() || matches!(t.libc, Libc::Android(_) | Libc::Haiku) {
-        report.add(Level::Optional, "clang", format!("C: {description}"));
+        report.add(
+            Level::Optional,
+            "clang",
+            format!("C: {description}; no C++"),
+        );
         return Ok(());
     }
     if t.bsd() == Some(cross_sysroot::Bsd::DragonFly) {
         report.add(
             Level::Ok,
             "clang",
-            format!("CRT, unwinder and C: {description}; no C++"),
+            format!("DragonFly 6.4.2 CRT, unwinder and C: {description}; no C++"),
         );
         return Ok(());
     }

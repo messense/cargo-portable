@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 
-use super::{LinkEnv, compiler_builtins, defaults, gnu_common, has_dynamic_linker, is_relocatable};
+use super::{
+    LinkEnv, compiler_builtins_in, defaults, gnu_common, has_dynamic_linker, is_relocatable,
+};
 
 pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
     let root = env.sysroot.context("missing portable Android sysroot")?;
@@ -9,6 +11,9 @@ pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<Strin
     let (start, libs) = defaults(args);
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
+    if is_relocatable(&user) {
+        return Ok(user);
+    }
     anyhow::ensure!(
         !is_static,
         "portable Android has no static libc; link dynamically or use the Android NDK"
@@ -21,7 +26,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<Strin
         format!("-L{}", platform.display()),
         format!("-L{}", lib.display()),
     ];
-    if !is_relocatable(&user) && !user.iter().any(|a| a == "--eh-frame-hdr") {
+    if !user.iter().any(|a| a == "--eh-frame-hdr") {
         out.push("--eh-frame-hdr".into());
     }
     let (begin, end) = if shared {
@@ -50,7 +55,8 @@ pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<Strin
             .map(|d| format!("-L{}", d.display())),
     );
     if libs {
-        out.extend(compiler_builtins(env));
+        // Older exported wrappers predate the separate personality archive.
+        out.extend(compiler_builtins_in(env.rust_libdir, env.android_runtime));
         out.extend(["-lunwind", "-ldl", "-lc", "-lm"].map(String::from));
     }
     if start {

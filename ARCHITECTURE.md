@@ -27,7 +27,9 @@ The workspace has two crates:
   not identify a runtime. Diffs distinguish executables from shared libraries and
   compare numeric runtime version floors per provider and version family.
   The text renderer names the provider and version or Android import;
-  `--json` retains the structured values.
+  `--json` retains the structured values. When a previous Mach-O slice has
+  no known macOS minimum, the text output flags the incomplete comparison.
+  A newly known minimum alone does not establish a regression.
   Android ELF audits read symbol versions from `DT_VERSYM`
   even without section headers. Diffs compare mandatory imports and loader
   features against the previous API floor, separately from the declared API.
@@ -43,12 +45,22 @@ minimum API, then generates versioned stubs and Bionic startup objects per
 API. `scripts/android-api.py` derives the audit table from those stubs.
 The audit ignores imports available at the ABI's baseline.
 
+Portable `cc -r` passes only the translated inputs and options to the linker.
+On final C links the driver searches a weak Rust personality after
+`compiler_builtins` for helpers such as RISC-V `__divti3`. The archive is
+cached by target outside the pack, which can be shared or read-only. Exported
+wrappers pin `runtime_root` for both this archive and compiler-rt so changing
+the caller's cache does not change link inputs. Older wrappers fall back to
+the embedded bundle's cache or the current cache.
+
 RISC-V starts at API 35 and uses only the portable backend. Clang and the
 pack generator target `rv64gcv_zba_zbb_zbs` with LP64D and Bionic's
 `asm-riscv` headers. The linker uses `/system/bin/linker64` and 4 KiB
 pages, matching [AOSP's RISC-V configuration](https://android.googlesource.com/platform/build/soong/+/refs/heads/main/cc/config/riscv64_device.go).
 Rust's tier-three target uses the existing nightly `rust-src` build-std
-cache. Run `RUSTUP_TOOLCHAIN=nightly bash scripts/ci-android.sh riscv64`
+cache. `prepare_for_targets` resolves the mandatory portable sysroot before
+building std, using the same cache and local overrides as the link.
+Run `RUSTUP_TOOLCHAIN=nightly bash scripts/ci-android.sh riscv64`
 with the published pack or set `CARGO_PORTABLE_ANDROID_SYSROOT` to a local build to
 check C and Rust links, the JNI export and API boundaries without a device.
 
@@ -98,8 +110,12 @@ Each directory contains:
   the archive-specific executable path, cache root and shared Rust LLVM path
   without unpacking the driver. The first native wrapper extracts and probes
   it under the cache lock, publishing its exact version alongside the driver.
-  The wrapper key uses the bundled major and archive identity so extraction
-  does not change Cargo's compiler path on the next build.
+  Wrapper setup and standalone `cc` use the bundled major and archive identity
+  so extraction changes neither Cargo's compiler path nor the compiler-rt
+  archive selected by `prepare --compiler-rt`. One-step links use the archive
+  returned by compilation directly. Standalone object-only links use the last
+  recorded driver selection. If it is missing, they can derive the embedded
+  driver's identity from the host Rust sysroot without running Clang.
 - A `toolchain.cmake` file for `env --cmake`.
 
 `cargo portable install` builds outside the current project, so its
@@ -268,8 +284,10 @@ symbols, version maps, sonames and startup code.
 
 When rustup has no prebuilt std, `Toolchain::build_std` uses nightly Cargo's
 release profile at opt-level 3. Debug and release applications share this
-cached std. It retains bitcode for LTO and splits `compiler_builtins` into
-small objects so C-only links can pull in individual helpers.
+cached std. It supports unwinding regardless of the application's panic
+strategy, with `panic_abort` alone compiled for abort. It retains bitcode
+for LTO and splits `compiler_builtins` into small objects so C-only links
+can pull in individual helpers.
 
 ### Linux glibc
 
@@ -301,10 +319,13 @@ The default is glibc 2.34 because the prebuilt runtimes call
 commands, `doctor` and target-aware audits. ELF symbol versions alone cannot
 express the minimum for a `sysconf` argument.
 
+Big-endian PowerPC and PowerPC64 use the parts of Zig 0.16.0's `abilists`
+file that `scripts/update-powerpc-abilists.py` extracts. The script
+compares glibc 2.43's `nofpu` and `fpu` libc lists to exclude soft-float-only
+functions and data from the 32-bit hard-float ABI.
+
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs)
-parses Zig's vendored `abilists` file and generates, per target and glibc
-version (big-endian PowerPC and PowerPC64 use the parts of Zig
-0.16.0's file that `scripts/update-powerpc-abilists.py` extracts):
+parses the vendored `abilists` and generates, per target and glibc version:
 
 - Stub shared libraries (`libc.so.6`, `libm.so.6`, `libpthread.so.0`,
   `libdl.so.2`, `librt.so.1`, `libutil.so.1`, `libresolv.so.2`,
@@ -388,7 +409,9 @@ Linux UAPI headers and LLVM libunwind sources. The `ohos` part has separate
 ARM and LP64 symbol lists because ARM has EABI helpers and time64 redirects.
 `ohos.rs` builds a link-only `libc.so` with sized data symbols, startup
 objects, nonshared helpers and static `libunwind.a`. ARM EHABI needs unwind
-tables in the unwinder itself for Rust to catch a panic.
+tables in the unwinder itself for Rust to catch a panic. On x86-64, Clang
+uses binary128 `long double`, so compiler-rt supplies quad complex helpers
+without adding another copy of the atomic runtime.
 
 `elf::Link::ohos` links dynamic PIEs and shared objects. Executables use
 `/lib/ld-musl-<arch>.so.1` (`arm` for ARMv7). Clang uses native ELF TLS
@@ -413,7 +436,9 @@ before compiling Rust std unless a cached runtime or sysroot suffices.
 Targets with prebuilt std use rustup's `self-contained` musl (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`,
 `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`). As in an installed musl,
 `-lm`, `-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv` and `-lxnet`
-find empty archives because `libc.a` holds their code. On 32-bit x86 and 32-bit
+find empty archives because `libc.a` holds their code. These fallbacks follow
+the caller's search directories; the real `-lgcc_s` unwinder alias still
+precedes them. On 32-bit x86 and 32-bit
 ARM musl, [`crates/cross-sysroot/src/musl.rs`](crates/cross-sysroot/src/musl.rs)
 builds a `libc_nonshared.a` with the `__atomic_*` helpers (plus the
 `__sync_*` helpers and the weak EH personality routine on 32-bit ARM, and
@@ -451,7 +476,8 @@ state before calling `main`. Executables and shared libraries export version
 and ABI markers from `init_term_dyn.o`, including through rustc's cdylib
 export filter. On hybrid x86 this selects the modern `/boot/system/lib/x86`
 libraries instead of GCC 2. Haiku and NetBSD share `elf::frame_crt` to
-register `.eh_frame` with libgcc_s for unwinding.
+register `.eh_frame` with libgcc_s for unwinding. Links against libroot
+search `libc_nonshared.a` for wide atomics on both Haiku targets.
 
 ### FreeBSD, NetBSD, and OpenBSD
 
@@ -484,8 +510,14 @@ on this port bind lazily because NetBSD's RISC-V ld.elf_so fails when it
 eagerly binds a PLT slot to an undefined weak function.
 
 BSD native links search `libm` with `--as-needed` for compiler-rt's complex
-division helpers. On x86-64 OpenBSD, compiler-rt also supplies x87 complex
-multiplication and integer powers.
+division helpers. On x86 OpenBSD and DragonFly, compiler-rt also supplies
+x87 complex multiplication and integer powers. RISC-V OpenBSD uses `sysarch`
+to synchronize the instruction cache. RISC-V FreeBSD registers and requests
+`MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE`, which runs `fence.i` on CPUs
+active in the process. A rejected syscall leaves only the local fence.
+FreeBSD 14's `sysarch` returns `ENOTSUP` and its RISC-V context switch uses
+`sfence.vma`, not `fence.i`. Even on success this cannot cover migration to
+a previously inactive CPU. JITs need CPU affinity and execution-side fences.
 
 OpenBSD has no rustup standard library, so it uses the source-built std of
 tier-three Linux targets. On i686, `_start` reads argc, argv and envp from
@@ -514,6 +546,8 @@ generated from the libc and libm symbol maps and other libraries' declarations.
 The maps omit ELF types, so the generator records data sizes and marks `errno`
 and `_ThreadRuneLocale` as TLS. The unversioned `libpthread.so.0` stub uses
 `libthread_xu` aliases in preference to libc's fallback thread functions.
+Even Rust-only links need this pack, so preparation resolves it before
+building std. The target suffix names the ABI (`.6.4`), not the patch release.
 
 [`bsd/dragonfly.rs`](crates/cross-sysroot/src/bsd/dragonfly.rs) builds the
 stubs and compiles the startup files with Clang. `Scrt1.o` supplies both
@@ -759,8 +793,10 @@ spellings objects name. The result uses `xwin splat`'s layout under
 the fetch command atomically replaces `cache/msvc-sdk/current` so builds read
 either the previous or the new version pair. `CARGO_PORTABLE_MSVC_SDK` overrides it.
 
-- `arm64ec-pc-windows-msvc` shares the `aarch64` SDK cache: Microsoft's
-  ARM64 libraries contain both native and EC members. Clang still targets
+- `arm64ec-pc-windows-msvc` shares the `aarch64` SDK cache and requires
+  hybrid libraries. `discovery/msvc.rs` warns when `ucrt.lib` has native
+  ARM64 imports but no EC or x64 imports. It also reports a missing manifest
+  tool as optional for MSVC builds. Clang still targets
   ARM64EC, and `/machine:arm64ec` distinguishes EC links from ARM64X.
   The COFF archive index omits weak anti-dependencies in standard and BigObj
   members so fallback thunks don't hide CRT imports. Archive rewrites discard

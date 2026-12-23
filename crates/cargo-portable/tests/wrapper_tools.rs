@@ -60,6 +60,29 @@ fn exports(cmd: &mut Command) -> String {
 }
 
 #[test]
+fn delegated_tools_do_not_require_a_cache() {
+    for (target, tool, args) in [
+        ("aarch64-linux-android.24", "cc", &["-c", "main.c"][..]),
+        ("aarch64-linux-android.24", "cc", &["main.o"][..]),
+        ("wasm32-wasip1", "wasm-ld", &["main.o"][..]),
+    ] {
+        let project = Project::new(target);
+        let root = project.0.path();
+        let noop = project.noop();
+        fs::write(root.join("config"), format!(
+            "target={target}\nrust_sysroot=.\nrust_lld={0}\nclang={0}\nclang_version=clang version 20\n", noop.display()
+        )).unwrap();
+        let wrapper = root.join(tool);
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_cargo-portable"), &wrapper).unwrap();
+        exports(
+            Command::new(wrapper)
+                .env("CARGO_PORTABLE_CACHE_DIR", "")
+                .args(args),
+        );
+    }
+}
+
+#[test]
 fn cargo_inherits_non_utf8_path_entries() {
     use std::os::unix::ffi::OsStrExt;
 
@@ -215,8 +238,17 @@ fn msvc_appends_manifest_tool_without_exposing_host_compilers() {
     cmd.env("CARGO_PORTABLE_MSVC_SDK", project.0.path());
     assert!(!exports(&mut cmd).contains("export PATH="));
 
+    let mut doctor = project.command("doctor", target);
+    doctor.env("CARGO_PORTABLE_MSVC_SDK", project.0.path());
+    let needs_mt = |cmd: &mut Command| {
+        String::from_utf8(cmd.output().unwrap().stdout)
+            .unwrap()
+            .contains("mt.exe or llvm-mt")
+    };
+    assert!(needs_mt(&mut doctor));
     let mt = project.0.path().join("llvm-mt-18");
     std::os::unix::fs::symlink(project.noop(), &mt).unwrap();
+    assert!(!needs_mt(&mut doctor));
     let env = exports(&mut cmd);
     let bin = env
         .lines()

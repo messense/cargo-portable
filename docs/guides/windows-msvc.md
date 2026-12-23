@@ -15,7 +15,11 @@ cargo portable build --release --target x86_64-pc-windows-msvc
 
 Each architecture downloads about 200 MB and occupies about 550 MB on disk. Every downloaded file is verified against the SHA-256 digest in Microsoft's manifest.
 
+If `VisualStudio.vsman` fails checksum verification, the downloaded catalog differs from the one advertised by Microsoft's channel. This happens before version selection, so pinning an SDK version won't help. Builds can still use a previously fetched SDK or [an existing SDK](#using-an-existing-sdk).
+
 For `arm64ec-pc-windows-msvc`, use `--arch arm64ec` or reuse an existing `aarch64` SDK with hybrid ARM64 libraries. ARM64EC lets ARM code interoperate with x64 code on Windows 11 on Arm. Some native dependencies assume the x64 calling convention implies x86 instructions. For example, `ring` 0.17.14 requires SSE2 when built for this target and fails to compile.
+
+If `rust-lld` reports `undefined symbol: strlen (EC symbol)`, run `cargo portable doctor --target arm64ec-pc-windows-msvc`. A successful AArch64 link doesn't establish ARM64EC support. Check that the Windows 11 SDK supplies a hybrid `ucrt.lib` as well as hybrid system libraries such as `kernel32.lib`.
 
 Pass `--crt-version <ver>` and `--sdk-version <ver>` to pin the Visual C++ runtime and Windows SDK versions. Builds use the SDK fetched most recently for each architecture.
 

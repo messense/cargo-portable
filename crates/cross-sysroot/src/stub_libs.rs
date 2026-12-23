@@ -12,6 +12,11 @@ use crate::cache;
 /// one if the link already has the library's code. The request can then stay on
 /// the command line, where only the linker can tell it from an option's value.
 pub fn stub_libs(libs: &[(&str, Option<&Path>)]) -> Result<PathBuf> {
+    stub_libs_in(&cache::root()?, libs)
+}
+
+/// Use the cache selected when the wrapper was exported.
+pub fn stub_libs_in(root: &Path, libs: &[(&str, Option<&Path>)]) -> Result<PathBuf> {
     let mut files = Vec::new();
     for &(name, archive) in libs {
         let contents = match archive {
@@ -40,10 +45,15 @@ pub fn stub_libs(libs: &[(&str, Option<&Path>)]) -> Result<PathBuf> {
         .iter()
         .flat_map(|(name, contents)| [name.as_bytes(), contents.as_slice()]);
     let key = format!("stub-libs/{}", cache::hash_parts(parts));
-    cache::entry(&key, |out| {
-        for (name, contents) in &files {
-            fs::write(out.join(name), contents)?;
-        }
-        Ok(())
-    })
+    cache::checked_entry(
+        root,
+        &key,
+        |_| Ok(()),
+        |out| {
+            for (name, contents) in &files {
+                fs::write(out.join(name), contents)?;
+            }
+            Ok(())
+        },
+    )
 }

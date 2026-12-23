@@ -301,7 +301,7 @@ impl Toolchain {
     /// Sysroot generation itself needs core before the user's Cargo can run.
     fn build_std(&self, triple: &str) -> Result<PathBuf> {
         let id = crate::cache::hash(output(Command::new(&self.rustc).arg("-vV"))?.as_bytes());
-        crate::cache::entry(&format!("rust-std/{triple}-{id}-v4"), |out| {
+        crate::cache::entry(&format!("rust-std/{triple}-{id}-v5"), |out| {
             crate::reporter::status(format_args!("building std for {triple}"));
             let work = out.join("work");
             fs::create_dir(&work)?;
@@ -310,7 +310,23 @@ impl Toolchain {
             // helpers out of it without std.
             fs::write(
                 work.join("Cargo.toml"),
-                "cargo-features=['profile-rustflags']\n[workspace]\n[package]\nname='portable_std'\nversion='0.0.0'\nedition='2021'\n[lib]\npath='lib.rs'\n[profile.release]\nrustflags=['-Cembed-bitcode=yes']\n[profile.release.package.compiler_builtins]\ncodegen-units=10000\nrustflags=['-Cembed-bitcode=yes']\n",
+                r#"cargo-features = ["profile-rustflags"]
+[workspace]
+[package]
+name = "portable_std"
+version = "0.0.0"
+edition = "2021"
+[lib]
+path = "lib.rs"
+[profile.release]
+rustflags = ["-Cembed-bitcode=yes"]
+[profile.release.package.compiler_builtins]
+codegen-units = 10000
+rustflags = ["-Cembed-bitcode=yes"]
+# Match rust-src's library/Cargo.toml even when std supports unwinding.
+[profile.release.package.panic_abort]
+rustflags = ["-Cembed-bitcode=yes", "-Cpanic=abort"]
+"#,
             )?;
             fs::write(work.join("lib.rs"), "")?;
             let messages = output(
@@ -323,6 +339,7 @@ impl Toolchain {
                 .env(crate::env_vars::RUSTC, &self.rustc)
                 // One cached std serves all application profiles, including debug.
                 .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "3")
+                .env("CARGO_PROFILE_RELEASE_PANIC", "unwind")
                 .env(crate::env_vars::CARGO_ENCODED_RUSTFLAGS, "")
                 .env("CARGO_BUILD_BUILD_DIR", work.join("target"))
                 .args([

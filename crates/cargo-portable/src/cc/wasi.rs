@@ -85,7 +85,7 @@ pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
         None
     };
     let mut cmd = build_wasm_ld_command(config, &args, libcxx_dir.as_deref());
-    cmd.args(config.cached_runtime(&expanded));
+    cmd.args(config.link_runtime(config.runtime_root().ok().as_deref(), &expanded, None));
     if crate::env_vars::is_verbose() {
         let rendered: Vec<_> = cmd
             .get_args()

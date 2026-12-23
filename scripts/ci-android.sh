@@ -50,6 +50,30 @@ if [[ ${1:-} == riscv64 ]]; then
         TARGET_CFLAGS=-DEXPECTED_API=$api build --features configure-probe --target "$triple.$api"
         check "$triple" RISC-V
     done
+    # Partial links must leave __divti3 for the final C link, where Rust's
+    # compiler_builtins may also need a fallback unwind personality.
+    app=$CARGO_TARGET_DIR/$triple/div
+    echo 'volatile __int128 a = 33, b = 3; int main(void) { return a / b != 11; }' > "$app.c"
+    "$portable" portable cc --target "$triple.35" -r "$app.c" -o "$app.o"
+    nm -u "$app.o" | grep ' U __divti3$'
+    "$portable" portable cc --target "$triple.35" "$app.o" -o "$app"
+    "$portable" portable audit --target "$triple.35" "$app"
+    # Exercise both the Rust personality and a supplemental compiler-rt helper.
+    cc=$("$portable" portable env --target "$triple.35" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["env"]["CC_riscv64_linux_android"])')
+    echo 'extern _Complex long double __multc3(long double, long double, long double, long double);
+          long double quad(void) { return __real__ __multc3(1, 2, 3, 4); }' > "$app.quad.c"
+    "$cc" -c "$app.quad.c" -o "$app.quad.o"
+    nm -u "$app.quad.o" | grep ' U __multc3$'
+    # A regular file makes accidental writes to the caller's cache fail even as root.
+    CARGO_PORTABLE_CACHE_DIR="$app.o" "$cc" "$app.o" "$app.quad.o" -Wl,-u,quad -o "$app.wrapper"
+    "$portable" portable audit --target "$triple.35" "$app.wrapper"
+    # Exported wrappers from before runtime_root have no personality archive.
+    mkdir -p "$app.legacy"
+    cp -L "$cc" "$app.legacy/cc"
+    grep -v '^runtime_root=' "$(dirname "$cc")/config" > "$app.legacy/config"
+    echo 'int main(void) { return 0; }' > "$app.legacy/main.c"
+    CARGO_PORTABLE_CACHE_DIR="$app.legacy/cache" "$app.legacy/cc" "$app.legacy/main.c" -o "$app.legacy/main"
+
     # A direct C import must fail at link time and in a retrospective audit.
     app=$CARGO_TARGET_DIR/$triple/lchmod
     echo 'extern int lchmod(const char*, unsigned); int main(void) { return lchmod(".", 0); }' > "$app.c"

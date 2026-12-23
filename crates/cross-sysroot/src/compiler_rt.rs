@@ -16,12 +16,11 @@ fn sources(target: &Target) -> Option<&'static str> {
     // Both ELFv2 variants need the same sources, compiled for their own endianness.
     let abi = match crate::gnu_arch::linux_abi(target.native_triple()) {
         "powerpc64-unknown-linux-gnuelfv2" => "powerpc64le-unknown-linux-gnu",
-        // OHOS needs the same supplemental libcalls as Linux musl. Compile
-        // the sources for the actual OHOS triple, including soft-float ARM.
+        // x86-64 OHOS has its own row: binary128 instead of musl's x87,
+        // but unlike Android it already has a nonshared atomic runtime.
         "aarch64-unknown-linux-ohos" => "aarch64-unknown-linux-musl",
         "armv7-unknown-linux-ohos" => "armv7-unknown-linux-musleabi",
         "loongarch64-unknown-linux-ohos" => "loongarch64-unknown-linux-musl",
-        "x86_64-unknown-linux-ohos" => "x86_64-unknown-linux-musl",
         triple => triple,
     };
     TARGETS.lines().find_map(|line| {
@@ -65,6 +64,22 @@ pub fn cached(root: &Path, target: &Target, pinned: Option<(&Path, &str)>) -> Op
     path.is_file().then_some(path)
 }
 
+/// A wrapper may have warmed a read-only cache without standalone metadata.
+pub fn cached_for_toolchain(
+    root: &Path,
+    target: &Target,
+    _tc: &crate::Toolchain,
+) -> Option<PathBuf> {
+    sources(target)?;
+    let runtime = cached(root, target, None);
+    #[cfg(feature = "embedded-clang")]
+    if runtime.is_none() && std::env::var_os(crate::env_vars::CLANG).is_none_or(|v| v.is_empty()) {
+        let (exe, version) = clang::Embedded::cached_driver(root, &_tc.sysroot)?;
+        return cached(root, target, Some((&exe, &version)));
+    }
+    runtime
+}
+
 /// Build once under the cache publication lock, even for parallel cc jobs.
 pub fn prepare(
     root: &Path,
@@ -72,13 +87,25 @@ pub fn prepare(
     pinned: Option<(&Path, &str)>,
     clang: &Clang,
 ) -> Result<()> {
+    prepare_archive(root, target, pinned, clang).map(|_| ())
+}
+
+/// Return the selected archive directly: a read-only cache may not record
+/// the driver's identity for a subsequent object-only link.
+pub fn prepare_archive(
+    root: &Path,
+    target: &Target,
+    pinned: Option<(&Path, &str)>,
+    clang: &Clang,
+) -> Result<Option<PathBuf>> {
     let Some(names) = sources(target) else {
-        return Ok(());
+        return Ok(None);
     };
     let version = clang.version().unwrap_or_default();
-    let id = identity(pinned.unwrap_or((&clang.exe, &version)));
+    let runtime_version = clang.runtime_version.as_deref().unwrap_or(&version);
+    let id = identity(pinned.unwrap_or((&clang.exe, runtime_version)));
     let key = key(target, &id);
-    cache::checked_entry(
+    let dir = cache::checked_entry(
         root,
         &key,
         |dir| {
@@ -91,7 +118,7 @@ pub fn prepare(
     if pinned.is_none() {
         remember(target, &id);
     }
-    Ok(())
+    Ok(Some(dir.join(ARCHIVE)))
 }
 
 fn remember(target: &Target, id: &str) {
@@ -161,9 +188,10 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
         if (name.ends_with("bf2") && major < 18) || (name.contains("hf") && major < 15) {
             continue;
         }
-        // The availability helper needs Darwin's dispatch and libc headers,
-        // not the minimal freestanding headers used by arithmetic builtins.
-        let mut cmd = if name == "os_version_check" {
+        // Use target headers for Darwin dispatch and the BSD cache barriers.
+        let mut cmd = if matches!(name, "os_version_check" | "freebsd_clear_cache")
+            || (name == "clear_cache" && target.triple == "riscv64gc-unknown-openbsd")
+        {
             clang.compile_command(target, false)?
         } else {
             let mut cmd = clang.command();
@@ -227,6 +255,14 @@ mod tests {
                     .any(|s| s == "clear_cache")
             );
         }
+    }
+
+    #[test]
+    fn ohos_quad_helpers_share_the_sysroots_atomic_runtime() {
+        let target = Target::parse("x86_64-unknown-linux-ohos").unwrap();
+        let names: Vec<_> = sources(&target).unwrap().split_whitespace().collect();
+        assert!(names.contains(&"multc3") && names.contains(&"divtc3"));
+        assert!(!names.contains(&"atomic"));
     }
 
     #[test]

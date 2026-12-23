@@ -117,6 +117,50 @@ fn source_cache_commands_require_matching_receipts() {
 
 #[test]
 #[ignore = "requires nightly with rust-src"]
+fn dragonfly_and_android_check_required_packs_before_building_std() {
+    let dir = TempDir::new("pack-preflight");
+    let cache = dir.path().join("cache");
+    let android = "riscv64-linux-android.35";
+    let asset = "cross-sysroot-android-20261223.tar.xz";
+    fs::write(dir.path().join(asset), b"invalid").unwrap();
+    for (target, local, expected) in [
+        (
+            "x86_64-unknown-dragonfly",
+            false,
+            "-dragonfly.tar.xz offline",
+        ),
+        (android, false, "-android-20261223.tar.xz offline"),
+        (android, true, "has sha256"),
+    ] {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.current_dir(dir.path())
+            .args(["prepare", "--target", target])
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .env_remove("CARGO_PORTABLE_ANDROID_SYSROOT")
+            .env_remove("CARGO_PORTABLE_ANDROID_BACKEND")
+            .env_remove("CARGO_PORTABLE_DATA")
+            .env_remove("CARGO_NET_OFFLINE");
+        if local {
+            cmd.env("CARGO_PORTABLE_DATA", dir.path());
+        } else {
+            cmd.arg("--offline");
+        }
+        let out = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(expected),
+            "{out:?}"
+        );
+        assert!(
+            !stderr.contains("downloading") && !stderr.contains("building std"),
+            "{stderr}"
+        );
+        assert!(!cache.join("rust-std").exists());
+    }
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src"]
 fn source_musl_rejects_missing_or_invalid_inputs_before_building_std() {
     let dir = TempDir::new("musl-preflight");
     let cache = dir.path().join("cache");
@@ -334,6 +378,41 @@ fn musl_32bit_source_std_elf() {
             );
             assert_eq!(header.e_entry(header.endian().unwrap()) & 1, 1);
         }
+    }
+}
+
+#[test]
+#[ignore = "requires nightly with rust-src, clang and the DragonFly pack"]
+fn dragonfly_source_std_supports_both_panic_strategies() {
+    let dir = TempDir::new("panic-strategy");
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/main.rs"), "fn main() { panic!() }").unwrap();
+    let manifest = "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2021'\n";
+    // Share only our std cache. Cargo must link a fresh executable each time.
+    for case in ["env-abort", "default", "manifest-abort"] {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.current_dir(dir.path())
+            .args(["build", "--release", "--target", "x86_64-unknown-dragonfly"])
+            .env("CARGO_PORTABLE_CACHE_DIR", dir.path().join("cache"))
+            .env("CARGO_TARGET_DIR", dir.path().join(case))
+            .env_remove("CARGO_PROFILE_RELEASE_PANIC")
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS");
+        if case == "env-abort" {
+            cmd.env("CARGO_PROFILE_RELEASE_PANIC", "abort");
+        }
+        let profile = if case == "manifest-abort" {
+            "[profile.release]\npanic='abort'\n"
+        } else {
+            ""
+        };
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            format!("{manifest}{profile}"),
+        )
+        .unwrap();
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{case}: {out:?}");
     }
 }
 

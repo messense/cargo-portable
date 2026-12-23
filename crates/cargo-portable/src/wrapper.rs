@@ -151,6 +151,7 @@ impl Config {
         field(&mut s, "rust_lld", &self.rust_lld)?;
         if self.portable_android {
             s.push_str("android_backend=portable\n");
+            field(&mut s, "runtime_root", cross_sysroot::cache::root()?)?;
         }
         if let Some(sr) = &self.sysroot {
             field(&mut s, "sysroot", sr)?;
@@ -185,6 +186,11 @@ impl Config {
     }
 
     pub fn read(dir: &Path) -> Result<Self> {
+        Ok(Self::read_for_tool(dir)?.0)
+    }
+
+    // Keep the extra link input private without changing Config's public fields.
+    pub(crate) fn read_for_tool(dir: &Path) -> Result<(Self, Option<PathBuf>)> {
         let path = dir.join("config");
         let text = fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", path.display()))?;
@@ -201,7 +207,7 @@ impl Config {
             )),
             _ => None,
         };
-        Ok(Self {
+        let config = Self {
             target: Target::parse(&get("target").context("config has no target")?)?,
             portable_android: get("android_backend").as_deref() == Some("portable"),
             sysroot: get("sysroot").map(PathBuf::from),
@@ -224,7 +230,8 @@ impl Config {
                 llvm: get("clang_llvm").map(PathBuf::from),
             }),
             clang,
-        })
+        };
+        Ok((config, get("runtime_root").map(PathBuf::from)))
     }
 
     /// Keep the compiler identified by this wrapper's cache key. A build script

@@ -23,6 +23,12 @@ fn compare(previous: &Path, current: &Path) -> Result<(&'static str, Vec<Change>
 
 fn describe(change: &Change) -> String {
     let (from, to) = (&change.from, &change.to);
+    if change.field == "min_macos"
+        && from.is_null()
+        && let Some(version) = to.as_str()
+    {
+        return format!("unknown -> {version} (cannot compare deployment targets)");
+    }
     let value = if to.is_null() { from } else { to };
     if change.field == "runtime"
         && let Some(library) = value["library"].as_str()
@@ -87,7 +93,14 @@ pub fn run(previous: &Path, current: &Path, json: bool) -> Result<ExitCode> {
     if changes.is_empty() {
         println!("  No differences detected.");
     } else if !changes.iter().any(|c| c.regression) {
-        println!("  No regressions detected.");
+        if changes
+            .iter()
+            .any(|c| c.field == "min_macos" && c.from.is_null())
+        {
+            println!("  No regressions detected in comparable requirements.");
+        } else {
+            println!("  No regressions detected.");
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

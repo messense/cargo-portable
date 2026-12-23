@@ -452,6 +452,16 @@ impl<'a> Link<'a> {
             self.tail
                 .extend(["--as-needed", "-lgcc_s", "--no-as-needed", "-lroot"].map(String::from));
         }
+        // rustc passes -nodefaultlibs but requests libroot explicitly. Keep
+        // its atomic helpers lazy and after the caller's own libraries.
+        if !self.relocatable
+            && (self.libs || requested_libraries(self.args).any(|lib| lib == "root"))
+            && let Some(sr) = env.sysroot
+            // Older exported wrappers point to sysroots without these helpers.
+            && sr.join("libc_nonshared.a").is_file()
+        {
+            self.tail.push(path(sr.join("libc_nonshared.a")));
+        }
         if self.start
             && let Some(sr) = env.sysroot
         {

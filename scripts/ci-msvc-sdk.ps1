@@ -1,5 +1,5 @@
 # Map the runner's licensed Visual Studio and Windows SDK to the xwin layout.
-param([string]$Toolset, [string]$Stl)
+param([string]$Toolset, [string]$Stl, [switch]$Arm64)
 
 $ErrorActionPreference = 'Stop'
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -19,8 +19,10 @@ if ($Stl) {
     New-Item -ItemType Junction -Path "$root\crt\include" -Target "$vc\include"
 }
 New-Item -ItemType Junction -Path "$root\sdk\include" -Target "$kits\Include\$version"
-foreach ($arch in 'x86', 'x64') {
-    $name = if ($arch -eq 'x64') { 'x86_64' } else { 'x86' }
+$arches = @{ x86 = 'x86'; x64 = 'x86_64' }
+if ($Arm64) { $arches.arm64 = 'aarch64' }
+foreach ($arch in $arches.Keys) {
+    $name = $arches[$arch]
     New-Item -ItemType Junction -Path "$root\crt\lib\$name" -Target "$vc\lib\$arch"
     foreach ($lib in 'um', 'ucrt') {
         New-Item -ItemType Junction -Path "$root\sdk\lib\$lib\$name" -Target "$kits\Lib\$version\$lib\$arch"

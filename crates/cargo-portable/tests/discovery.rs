@@ -231,6 +231,96 @@ fn mingw_doctor_checks_offline_sources_without_preparing_imports() {
 }
 
 #[test]
+fn arm64ec_doctor_distinguishes_native_and_ec_imports() {
+    let sdk = tempfile::tempdir().unwrap();
+    let target = cargo_portable::Target::parse("arm64ec-pc-windows-msvc").unwrap();
+    std::fs::create_dir_all(sdk.path().join("crt/include")).unwrap();
+    for dir in cross_sysroot::msvc_sdk::lib_dirs(sdk.path(), &target).unwrap() {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let dir = sdk.path().join("sdk/lib/ucrt/aarch64");
+    std::fs::write(
+        dir.join("ucrt.def"),
+        "LIBRARY ucrtbase.dll\nEXPORTS\nstrlen\n",
+    )
+    .unwrap();
+    let tc = cargo_portable::Toolchain::detect().unwrap();
+    for (machine, warn) in [("arm64", true), ("arm64ec", false)] {
+        let out = tc
+            .lld("link")
+            .current_dir(&dir)
+            .args([
+                "/lib",
+                &format!("/machine:{machine}"),
+                "/def:ucrt.def",
+                "/out:ucrt.lib",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let out = portable()
+            .args(["doctor", "--json", "--target", &target.triple])
+            .env("CARGO_PORTABLE_MSVC_SDK", sdk.path())
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        assert!(
+            checks
+                .iter()
+                .any(|row| row["check"] == "sdk" && row["level"] == "ok"),
+            "{report}"
+        );
+        assert_eq!(
+            checks
+                .iter()
+                .any(|row| row["check"] == "ucrt" && row["level"] == "warning"),
+            warn,
+            "{report}"
+        );
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn android_ndk_doctor_reports_c_only() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.properties"), "Pkg.Revision = 28.0").unwrap();
+    fs::create_dir(root.join("meta")).unwrap();
+    fs::write(root.join("meta/platforms.json"), r#"{"min":21,"max":35}"#).unwrap();
+    let host = if cfg!(target_os = "macos") {
+        "darwin-x86_64"
+    } else {
+        "linux-x86_64"
+    };
+    let tools = root.join("toolchains/llvm/prebuilt").join(host);
+    fs::create_dir_all(tools.join("sysroot/usr/include")).unwrap();
+    fs::write(tools.join("sysroot/usr/include/jni.h"), []).unwrap();
+    fs::create_dir(tools.join("bin")).unwrap();
+    for name in ["llvm-ar", "llvm-ranlib"] {
+        fs::write(tools.join("bin").join(name), []).unwrap();
+    }
+    let clang = tools.join("bin/clang");
+    fs::write(&clang, "#!/bin/sh\necho 'Android clang version 20'\n").unwrap();
+    fs::set_permissions(&clang, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = portable()
+        .env("ANDROID_NDK_HOME", root)
+        .env_remove("CARGO_PORTABLE_ANDROID_BACKEND")
+        .args(["doctor", "--json", "--target", "aarch64-linux-android.21"])
+        .output()
+        .unwrap();
+    let report = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        report.contains("Android clang version 20); no C++"),
+        "{report}"
+    );
+}
+
+#[test]
 fn android_doctor_checks_distribution_without_filling_the_cache() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

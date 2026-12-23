@@ -62,6 +62,12 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | `wasm32-unknown-unknown`, `wasm32v1-none` | [Freestanding WebAssembly](#freestanding-webassembly) | Rust only. `wasm32v1-none` requires `#![no_std]`. |
 | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, `wasm32-wasip1-threads` | WASI | WASIp2 and WASIp3 commands are components. C++ uses `-fno-exceptions` and enables POSIX threads only for `wasip1-threads`. For WASIp3 C/C++ dependencies, use a compiler with cooperative threading support, such as Clang 23. Older Apple Clang lacks the `wasm32` target; use Homebrew LLVM or `zig` on macOS. |
 
+On RISC-V FreeBSD, `__clear_cache` cannot guarantee safe execution after CPU
+migration. Even a successful `membarrier` reaches only CPUs currently running
+the process. If the kernel denies it, only the calling CPU runs `fence.i`.
+JITs must pin each executing thread to a CPU and run `fence.i` there after
+publishing new code and before executing it. Keep the affinity while using it.
+
 ## Freestanding WebAssembly
 
 For a `.wasm` module, set `crate-type = ["cdylib"]` under `[lib]` in `Cargo.toml`.

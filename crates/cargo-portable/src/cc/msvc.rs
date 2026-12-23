@@ -72,6 +72,7 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     let rust_libdir = config.target_libdir();
     let env = LinkEnv {
         target: &config.target,
+        android_runtime: None,
         sysroot: config.sysroot.as_deref(),
         sdkroot: None,
         rust_libdir: &rust_libdir,

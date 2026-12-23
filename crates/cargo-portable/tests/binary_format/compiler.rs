@@ -363,6 +363,44 @@ fn embedded_clang_waits_for_native_wrappers() {
     assert_eq!(env.output().unwrap().stdout, stdout.as_bytes());
     assert!(compile(4).wait().unwrap().success());
     assert!(marker.exists(), "warm wrapper replaced the cache entry");
+    // Wrappers don't populate standalone driver metadata. Block its lock
+    // even for privileged test users so the link must use the compile result.
+    let driver = format!(
+        "driver-{}-{}-{}.lock",
+        config.target.spec(),
+        cross_sysroot::VERSION,
+        cross_sysroot::cache::hash(b"")
+    );
+    fs::create_dir(cache.join("compiler-rt").join(driver)).unwrap();
+    let standalone = |args: &[&str]| {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .env_remove("CLANG")
+            .env("CARGO_PORTABLE_DATA", tmp.path())
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .env("CARGO_PORTABLE_VERBOSE", "1")
+            .args(["cc", "--target=wasm32-wasip1"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    standalone(&["-c", "probe.c", "-o", "standalone.o"]);
+    for input in ["probe.c", "standalone.o"] {
+        let out = standalone(&[
+            "-nodefaultlibs",
+            "-nostartfiles",
+            "-Wl,--no-entry",
+            input,
+            "-o",
+            "standalone.wasm",
+        ]);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(runtime.to_str().unwrap()),
+            "{out:?}"
+        );
+    }
     fs::remove_file(&exe).unwrap();
     let out = Command::new(&cc)
         .current_dir(tmp.path())

@@ -37,6 +37,7 @@ struct CompileSettings<'a> {
     native_prefix: Option<&'a Path>,
     libstdcxx: Option<&'a crate::Libstdcxx>,
     wrapper: Option<&'a Config>,
+    runtime_root: Option<&'a Path>,
 }
 
 impl Config {
@@ -54,18 +55,19 @@ impl Config {
             .map(|(exe, _, version)| (exe.as_path(), version.as_str()))
     }
 
-    fn cached_runtime(&self, args: &[String]) -> Option<PathBuf> {
+    fn link_runtime(
+        &self,
+        root: Option<&Path>,
+        args: &[String],
+        prepared: Option<PathBuf>,
+    ) -> Option<PathBuf> {
         if args.iter().any(|a| a == "-nostdlib") || link::is_relocatable(args) {
             return None;
         }
-        compiler_rt::cached(
-            &self.runtime_root().ok()?,
-            &self.target,
-            self.pinned_driver(),
-        )
+        prepared.or_else(|| compiler_rt::cached(root?, &self.target, self.pinned_driver()))
     }
 
-    fn compile_settings(&self) -> CompileSettings<'_> {
+    fn compile_settings<'a>(&'a self, runtime_root: Option<&'a Path>) -> CompileSettings<'a> {
         CompileSettings {
             target: &self.target,
             android_root: self.sysroot.as_deref().filter(|_| self.portable_android),
@@ -73,6 +75,7 @@ impl Config {
             native_prefix: self.native_prefix.as_deref(),
             libstdcxx: self.libstdcxx.as_ref(),
             wrapper: Some(self),
+            runtime_root,
         }
     }
 }
@@ -110,6 +113,7 @@ pub fn standalone(
             native_prefix: native_prefix.as_deref(),
             libstdcxx: libstdcxx.as_ref(),
             wrapper: None,
+            runtime_root: None,
         };
         let clang = cross_sysroot::clang::for_driver(target, rust.as_ref(), crate::warn_fallback)?;
         return compile(&settings, &clang, &args, cxx, replace_process);
@@ -122,13 +126,14 @@ pub fn standalone(
     let mut config = Config::new(tc, &cross_sysroot::prepare(tc, target)?, None);
     config.libstdcxx = libstdcxx;
     config.native_prefix = native_prefix;
-    drive_link(&config, args, cxx, || {
+    drive_link(&config, None, Some(tc), args, cxx, || {
         cross_sysroot::clang::for_driver(target, Some(&rust), crate::warn_fallback)
     })
 }
 
 pub fn run(
     mut config: Config,
+    root: Option<&Path>,
     args: Vec<OsString>,
     cxx: bool,
     replace_process: bool,
@@ -137,14 +142,14 @@ pub fn run(
     normalize(&config.target, &mut args, cxx, &mut config.libstdcxx)?;
     if is_compile_only(&args) {
         return compile(
-            &config.compile_settings(),
+            &config.compile_settings(root),
             &config.clang()?,
             &args,
             cxx,
             replace_process,
         );
     }
-    drive_link(&config, args, cxx, || config.clang())
+    drive_link(&config, root, None, args, cxx, || config.clang())
 }
 
 fn normalize(
@@ -198,14 +203,19 @@ fn normalize(
     Ok(())
 }
 
-fn prepare_runtime(settings: &CompileSettings<'_>, clang: &Clang) -> Result<()> {
+fn prepare_runtime(settings: &CompileSettings<'_>, clang: &Clang) -> Result<Option<PathBuf>> {
     if matches!(settings.target.libc, Libc::Android(_)) && settings.android_root.is_none() {
-        return Ok(());
+        return Ok(None);
     }
-    let root = settings
-        .wrapper
-        .map_or_else(cache::root, Config::runtime_root)?;
-    compiler_rt::prepare(
+    let root = settings.runtime_root.map_or_else(
+        || {
+            settings
+                .wrapper
+                .map_or_else(cache::root, Config::runtime_root)
+        },
+        |p| Ok(p.to_owned()),
+    )?;
+    compiler_rt::prepare_archive(
         &root,
         settings.target,
         settings.wrapper.and_then(Config::pinned_driver),
@@ -236,6 +246,8 @@ fn compile(
 
 fn drive_link(
     config: &Config,
+    runtime_root: Option<&Path>,
+    standalone: Option<&Toolchain>,
     mut args: Vec<String>,
     cxx: bool,
     resolve: impl Fn() -> Result<Clang>,
@@ -249,7 +261,7 @@ fn drive_link(
         let clang = resolve()?;
         Ok(resolved.get_or_init(|| clang))
     };
-    let settings = config.compile_settings();
+    let settings = config.compile_settings(runtime_root);
     if matches!(config.target.libc, Libc::Android(_)) && !config.portable_android {
         // Keep the NDK driver in charge of CRT objects, unwind and page alignment.
         let mut cmd = compile_command(&settings, compiler()?, cxx, false)?;
@@ -273,6 +285,10 @@ fn drive_link(
         cmd.arg("-Wl,-z,defs");
         return crate::run_child(&mut cmd, false);
     }
+    let root = runtime_root
+        .map(Path::to_owned)
+        .or_else(|| config.runtime_root().ok());
+    let runtime_root = root.as_deref();
     // Keep explicit -L options ahead of the prefix on every driver link.
     args.extend(
         config
@@ -285,14 +301,25 @@ fn drive_link(
         deps,
     } = one_step(&args);
     if srcs.is_empty() {
-        return link(config, &link_args(args), cxx, compiler);
+        let runtime = standalone
+            .and_then(|tc| compiler_rt::cached_for_toolchain(runtime_root?, &config.target, tc));
+        return link(
+            config,
+            &link_args(args),
+            cxx,
+            compiler,
+            runtime_root,
+            runtime,
+        );
     }
     // `cc x.c -o x`, as autoconf and CMake's compiler checks run it: compile
     // each source to a temporary object, then link those with our linker.
     let clang = compiler()?;
-    if !args.iter().any(|a| a == "-nostdlib") {
-        prepare_runtime(&settings, clang)?;
-    }
+    let runtime = if args.iter().any(|a| a == "-nostdlib") {
+        None
+    } else {
+        prepare_runtime(&settings, clang)?
+    };
     let tmp = tempfile::tempdir()?;
     let mut objects = args.clone();
     for (n, &(i, _)) in srcs.iter().enumerate() {
@@ -350,7 +377,14 @@ fn drive_link(
     if let Some(result) = failure.into_inner() {
         return result;
     }
-    link(config, &link_args(objects), cxx, compiler)
+    link(
+        config,
+        &link_args(objects),
+        cxx,
+        compiler,
+        runtime_root,
+        runtime,
+    )
 }
 
 /// A clang command for the target. With a macOS SDK from `SDKROOT`, the
@@ -407,6 +441,8 @@ fn link<'a>(
     args: &[String],
     cxx: bool,
     compiler: impl Fn() -> Result<&'a Clang>,
+    runtime_root: Option<&Path>,
+    runtime: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let mut extra_lib_dirs = Vec::new();
     // ELF links default to libc++ even when build scripts request -lstdc++.
@@ -430,10 +466,19 @@ fn link<'a>(
         extra_lib_dirs.push(dir);
     }
     let rust_libdir = config.target_libdir();
-    let (stubs, late_lib_dirs) = config.stub_lib_dirs(cxx_archive.as_deref().filter(|_| stdcxx))?;
+    let (stubs, late_lib_dirs) = if config.portable_android && link::is_relocatable(args) {
+        Default::default()
+    } else {
+        config.stub_lib_dirs_in(runtime_root, cxx_archive.as_deref().filter(|_| stdcxx))?
+    };
     extra_lib_dirs.extend(stubs);
+    let android_runtime = runtime_root
+        .filter(|_| config.portable_android)
+        .map(|root| root.join(cross_sysroot::android::runtime_key(&config.target)))
+        .filter(|dir| dir.join("libportable_personality.a").is_file());
     let mut env = LinkEnv {
         target: &config.target,
+        android_runtime: android_runtime.as_deref(),
         sysroot: config.sysroot.as_deref(),
         sdkroot: config.sdkroot.as_deref(),
         rust_libdir: &rust_libdir,
@@ -474,7 +519,7 @@ fn link<'a>(
     // Keep this archive last and lazy. rustc passes -nodefaultlibs even for
     // normal final links; the user and sysroot providers must win first.
     if !args.iter().any(|a| a == "-nostdlib")
-        && let Some(runtime) = config.cached_runtime(&plan.body)
+        && let Some(runtime) = config.link_runtime(runtime_root, &plan.body, runtime)
     {
         plan.body.push(runtime.display().to_string());
     }
@@ -673,6 +718,7 @@ mod tests {
         let target = Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
         let env = LinkEnv {
             target: &target,
+            android_runtime: None,
             sysroot: Some(Path::new("/sr")),
             sdkroot: None,
             rust_libdir: Path::new("/rust/lib"),
@@ -953,6 +999,7 @@ mod tests {
         let target = cross_sysroot::Target::parse("aarch64-unknown-linux-gnu.2.28").unwrap();
         let env = LinkEnv {
             target: &target,
+            android_runtime: None,
             sysroot: Some(Path::new("/sr")),
             sdkroot: None,
             rust_libdir: Path::new("/rust/lib"),
@@ -1113,6 +1160,7 @@ mod tests {
         let rust_libdir = tc.target_libdir(triple);
         let env = LinkEnv {
             target: &target,
+            android_runtime: None,
             sysroot: None,
             sdkroot: None,
             rust_libdir: &rust_libdir,

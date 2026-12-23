@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Share source-built Rust std safely between unwinding and `panic = "abort"` builds, including when `CARGO_PROFILE_RELEASE_PANIC` is set.
+- Stop linking hard-float PowerPC binaries against soft-float-only glibc exports, and prefer project libraries over empty musl archives.
+- Supply missing C arithmetic, atomic and instruction-cache helpers on BSDs, Haiku, Hurd, illumos, Solaris and OpenHarmony.
+- Reuse compiler-rt on read-only caches even when only a wrapper has compiled code with embedded Clang.
+- Keep exported portable Android compilers working when the cache directory changes. Support `cc -r` partial links and C `__int128` division on RISC-V Android.
+- Report the Android C++ limitation in `doctor` for both the NDK and portable backends.
+- Check required DragonFly and portable Android packs before compiling Rust's standard library from source.
+- Clarify incomplete macOS deployment comparisons in `audit --diff` and report C++ limitations, missing MSVC manifest tools and ARM64-only UCRT imports in `doctor`.
 - Include the Haiku license in release archives alongside the other notices printed by `--licenses`.
 - Build and audit experimental `riscv64-linux-android` Rust and C binaries at API 35–37 with nightly Rust and the automatically downloaded portable Android pack.
 - Cross-compile and audit Rust and C executables for `aarch64-unknown-illumos` on OmniOS Braich with nightly and `rust-src`.

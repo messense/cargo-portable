@@ -50,7 +50,12 @@ fn shared_llvm(selected: Option<&Probe<'_>>) -> Result<Option<PathBuf>> {
     if !llvm.starts_with("23.1.") {
         bail!("selected rustc uses LLVM {llvm}, but embedded clang requires LLVM 23.1");
     }
-    let lib = rust.toolchain().sysroot.join("lib");
+    llvm_path(&rust.toolchain().sysroot)
+}
+
+#[cfg(feature = "embedded-clang")]
+fn llvm_path(sysroot: &Path) -> Result<Option<PathBuf>> {
+    let lib = sysroot.join("lib");
     if cfg!(target_os = "macos") {
         let name = "libLLVM.dylib";
         let path = lib.join(name);
@@ -126,6 +131,26 @@ pub struct Embedded {
 
 #[cfg(feature = "embedded-clang")]
 impl Embedded {
+    fn version() -> String {
+        format!("clang version {EMBEDDED_MAJOR} (embedded)")
+    }
+
+    pub(crate) fn cached_driver(root: &Path, sysroot: &Path) -> Option<(PathBuf, String)> {
+        let llvm = if cfg!(any(
+            target_os = "macos",
+            all(target_os = "linux", target_env = "gnu")
+        )) {
+            llvm_path(sysroot).ok()?
+        } else {
+            None
+        };
+        let bundle = Self {
+            root: root.to_owned(),
+            llvm,
+        };
+        Some((root.join(bundle.key()).join(Self::EXE), Self::version()))
+    }
+
     fn detect(tc: Option<&Probe<'_>>) -> Result<Self> {
         Ok(Self {
             root: cache::root()?,
@@ -219,18 +244,15 @@ pub(super) fn discover_bundle(mode: Discovery, rust: Option<&Probe<'_>>) -> Resu
         return Ok(None);
     }
     let bundle = Embedded::detect(rust)?;
+    // The executable path already identifies the archive and shared LLVM.
+    // Standalone cc must use the same compiler-rt key as unextracted wrappers.
     if mode == Discovery::Setup {
         let dir = bundle.root.join(bundle.key());
         let exe = dir.join(Embedded::EXE);
         if bundle.check(&dir).is_ok() {
             probe(&exe)?;
         }
-        // Keep wrapper keys stable across extraction. Bindgen only needs the major.
-        let mut clang = Clang::from_parts(
-            exe,
-            None,
-            Some(format!("clang version {EMBEDDED_MAJOR} (embedded)")),
-        );
+        let mut clang = Clang::from_parts(exe, None, Some(Embedded::version()));
         clang.embedded = Some(bundle);
         return Ok(Some(clang));
     }
@@ -239,5 +261,7 @@ pub(super) fn discover_bundle(mode: Discovery, rust: Option<&Probe<'_>>) -> Resu
         Some(version) => version,
         None => probe(&exe)?,
     };
-    Ok(Some(Clang::from_parts(exe, None, Some(version))))
+    let mut clang = Clang::from_parts(exe, None, Some(version));
+    clang.runtime_version = Some(Embedded::version());
+    Ok(Some(clang))
 }

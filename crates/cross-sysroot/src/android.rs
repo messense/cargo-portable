@@ -61,6 +61,11 @@ pub fn lib_dir(root: &Path, target: &crate::Target) -> PathBuf {
     root.join("usr/lib").join(ndk_triple(target))
 }
 
+/// The Rust fallback is target-specific, independent of the pack and minSdk.
+pub fn runtime_key(target: &crate::Target) -> String {
+    format!("android/{}-{}", target.triple, crate::VERSION)
+}
+
 /// Bionic's dynamic linker, the executable interpreter.
 pub fn linker(target: &crate::Target) -> &'static str {
     match target.arch() {

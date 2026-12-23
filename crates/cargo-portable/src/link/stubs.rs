@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use cross_sysroot::{Libc, stub_libs};
+use cross_sysroot::Libc;
 
 use super::elf::source_musl;
 use crate::wrapper::Config;
@@ -11,10 +11,22 @@ impl Config {
     /// the target has under another name or inside its C library. Return search
     /// directories before and after the caller's, respectively.
     pub fn stub_lib_dirs(&self, stdcxx: Option<&Path>) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+        self.stub_lib_dirs_in(None, stdcxx)
+    }
+
+    pub(crate) fn stub_lib_dirs_in(
+        &self,
+        root: Option<&Path>,
+        stdcxx: Option<&Path>,
+    ) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+        let stub_libs = |libs: &[(&str, Option<&Path>)]| match root {
+            Some(root) => cross_sysroot::stub_libs_in(root, libs),
+            None => cross_sysroot::stub_libs(libs),
+        };
         let mut early = Vec::new();
         let mut late = Vec::new();
         let empty = |names: &[&'static str]| names.iter().map(|name| (*name, None)).collect();
-        let mut libs: Vec<(&str, Option<&Path>)> = match self.target.libc {
+        let libs: Vec<(&str, Option<&Path>)> = match self.target.libc {
             // musl folds these into libc.a. Rustup ships no empty archives for them.
             Libc::Musl | Libc::Ohos => empty(&[
                 "m", "pthread", "dl", "rt", "util", "crypt", "resolv", "xnet",
@@ -27,13 +39,19 @@ impl Config {
             Libc::Bsd(..) => empty(&["gcc"]),
             _ => Vec::new(),
         };
-        // Only rustup ships a static LLVM unwinder in place of GCC's.
-        let unwinder = self.target_libdir().join("self-contained/libunwind.a");
-        if self.target.libc == Libc::Musl && source_musl(self.sysroot.as_deref()).is_none() {
-            libs.push(("gcc_s", Some(&unwinder)));
-        }
         if !libs.is_empty() {
-            early.push(stub_libs(&libs)?);
+            // A project can provide its own libutil.a, libcrypt.a, etc.
+            let dirs = if self.target.libc == Libc::Musl {
+                &mut late
+            } else {
+                &mut early
+            };
+            dirs.push(stub_libs(&libs)?);
+        }
+        // Only rustup ships a static LLVM unwinder in place of GCC's.
+        if self.target.libc == Libc::Musl && source_musl(self.sysroot.as_deref()).is_none() {
+            let unwinder = self.target_libdir().join("self-contained/libunwind.a");
+            early.push(stub_libs(&[("gcc_s", Some(&unwinder))])?);
         }
         // Keep this separate so prepare --cxx also warms plain C and Rust links.
         if self.target.is_elf()

@@ -181,7 +181,9 @@ pub struct Packages(HashMap<String, Package>);
 impl Packages {
     /// Download the package manifest from Visual Studio's release channel.
     pub fn load() -> Result<Self> {
-        Self::load_with(download::fetch)
+        Self::load_with(download::fetch).context(
+            "cannot load a verified Visual Studio catalog; for builds with an existing SDK, set CARGO_PORTABLE_MSVC_SDK to its xwin splat directory",
+        )
     }
 
     fn load_with(get: impl Fn(&str) -> Result<Vec<u8>>) -> Result<Self> {

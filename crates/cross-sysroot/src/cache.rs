@@ -172,6 +172,7 @@ const NAMESPACES: &[&str] = &[
     "glibc",
     "musl",
     "musl-runtime",
+    "android",
     "ohos",
     "rust-std",
     "sources",

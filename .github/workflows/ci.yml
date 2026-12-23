@@ -111,7 +111,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: i686-pc-windows-msvc, i686-pc-windows-gnullvm
+          targets: i686-pc-windows-msvc, i686-pc-windows-gnullvm, arm64ec-pc-windows-msvc
       - uses: swatinem/rust-cache@v2
         with:
           key: msvc
@@ -122,7 +122,9 @@ jobs:
       - name: Map Visual Studio and the Windows SDK to the xwin layout
         shell: pwsh
         # The runner's Clang 20 cannot compile the latest VS 2026 STL.
-        run: ./scripts/ci-msvc-sdk.ps1 -Toolset 14.44
+        run: ./scripts/ci-msvc-sdk.ps1 -Toolset 14.44 -Arm64
+      - name: Link and audit ARM64EC with the installed Windows SDK
+        run: target/release/cargo-portable build --locked --audit --target arm64ec-pc-windows-msvc --manifest-path tests/fixtures/hello/Cargo.toml
       - run: scripts/ci-test.sh build-msvc binaries/msvc
       - run: scripts/ci-test.sh run binaries/msvc
 

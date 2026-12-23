@@ -294,6 +294,9 @@ impl Target {
         };
         let mut macos_version = None;
         let libc = if let Some(os) = Bsd::from_triple(triple) {
+            if os == Bsd::DragonFly && version.is_some_and(|v| v.matches('.').count() > 1) {
+                bail!("`{spec}`: use `{triple}.6.4` for the DragonFly 6.4.2 source baseline");
+            }
             let (major, minor) = match version {
                 Some(v) => {
                     let (a, b) = v.split_once('.').unwrap_or((v, "0"));
@@ -761,6 +764,12 @@ mod tests {
         assert_eq!(t.pack_part(), "dragonfly");
         assert!(Target::parse("aarch64-unknown-dragonfly").is_err());
         assert!(Target::parse("x86_64-unknown-dragonfly.6.2").is_err());
+        assert!(
+            Target::parse("x86_64-unknown-dragonfly.6.4.2")
+                .unwrap_err()
+                .to_string()
+                .contains("use `x86_64-unknown-dragonfly.6.4`")
+        );
         let t = Target::parse("x86_64-unknown-netbsd.11").unwrap();
         assert_eq!(
             (t.bsd(), t.spec().as_str()),

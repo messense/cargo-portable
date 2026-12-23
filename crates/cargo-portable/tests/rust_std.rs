@@ -122,7 +122,7 @@ fn included_config_keeps_source_sysroot_with_global_flags() {
     // Stand in for a nightly with already built std and glibc stubs.
     let vv = "host: test-host\nrelease: 1.100.0-nightly\n";
     let root = dir.join(format!(
-        "rust-std/{triple}-{}-v4",
+        "rust-std/{triple}-{}-v5",
         cache::hash(vv.as_bytes())
     ));
     fs::create_dir_all(&root).unwrap();

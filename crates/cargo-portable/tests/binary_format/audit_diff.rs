@@ -462,4 +462,10 @@ fn compares_deployment_by_slice() {
     fs::write(&ios, bytes).unwrap();
     assert_eq!(diff(&new, &ios)["has_regressions"], true);
     assert_eq!(diff(&ios, &new)["has_regressions"], false);
+    let text = diff_text(&ios, &new);
+    assert!(
+        text.contains("aarch64: min macos: unknown -> 11.0.1"),
+        "{text}"
+    );
+    assert!(text.contains("in comparable requirements"), "{text}");
 }

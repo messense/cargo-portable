@@ -81,7 +81,10 @@ _Static_assert(sizeof(((ucontext_t *)0)->uc_mcontext.gregs) == 21 * 8, "V9 gregs
 _Static_assert(STACK_BIAS == 2047 && MINFRAME == 176, "V9 stack");
 int main(void) {
     volatile long double x = 3.0L, y = 7.0L;
-    return x * y != 21.0L;
+    volatile long double _Complex z = x + 2i;
+    char code[64];
+    __builtin___clear_cache(code, code + sizeof(code));
+    return x * y != 21.0L || z * z != 5 + 12i || z / z != 1;
 }
 "#,
         &[],
@@ -94,6 +97,9 @@ fn jit_clear_cache() {
         "clear-cache",
         &[
             "aarch64-unknown-freebsd",
+            "aarch64-unknown-openbsd",
+            "riscv64gc-unknown-freebsd",
+            "riscv64gc-unknown-openbsd",
             "mipsel-unknown-linux-gnu.2.17",
             "aarch64-unknown-linux-musl",
             "armv7-unknown-linux-musleabihf",
@@ -112,10 +118,38 @@ int main(void) {
 }
 
 #[test]
+fn x87_int128_conversions() {
+    check_c(
+        "x87-int128",
+        &[
+            "x86_64-unknown-illumos",
+            "x86_64-pc-solaris",
+            "x86_64-unknown-openbsd",
+            "x86_64-unknown-hurd-gnu",
+            "x86_64-unknown-haiku",
+            "x86_64-unknown-dragonfly",
+        ],
+        r#"
+int main(void) {
+    volatile unsigned __int128 u = (unsigned __int128)1 << 127;
+    volatile __int128 i = -((__int128)1 << 100);
+    volatile long double x = u, y = i;
+    return (unsigned __int128)x != u || (__int128)y != i;
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
 fn x87_to_half_rounds_once() {
     check_c(
         "half",
-        &["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"],
+        &[
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "x86_64-unknown-hurd-gnu",
+        ],
         r#"
 int main(void) {
 #if defined(__FLT16_MANT_DIG__) && __clang_major__ >= 15
@@ -143,6 +177,8 @@ fn wide_c11_atomics() {
             "riscv64gc-unknown-linux-gnu",
             "x86_64-unknown-freebsd",
             "x86_64-unknown-netbsd",
+            "x86_64-unknown-haiku",
+            "i686-unknown-haiku",
             "x86_64-pc-windows-gnu",
             "i686-pc-windows-gnu",
         ],
@@ -170,6 +206,25 @@ int main(void) {
 }
 "#,
         &["-latomic"],
+    );
+}
+
+#[test]
+fn haiku_atomics_with_rustc_library_flags() {
+    check_c(
+        "haiku-root",
+        &["x86_64-unknown-haiku", "i686-unknown-haiku"],
+        r#"
+typedef struct { unsigned long long a, b; } frame;
+static _Atomic(frame) last;
+int main(void) {
+    frame x = { 123, 456 };
+    __c11_atomic_store(&last, x, 5);
+    frame old = __c11_atomic_load(&last, 5);
+    return old.a != 123 || old.b != 456;
+}
+"#,
+        &["-nodefaultlibs", "-lroot", "-lgcc_s"],
     );
 }
 
@@ -308,8 +363,16 @@ fn long_double_complex_and_integer_powers() {
         &[
             "x86_64-unknown-illumos",
             "x86_64-pc-solaris",
+            "x86_64-unknown-dragonfly",
+            "x86_64-unknown-haiku",
+            "i686-unknown-haiku",
+            "x86_64-unknown-linux-ohos",
             "i686-unknown-freebsd",
             "x86_64-unknown-freebsd",
+            "riscv64gc-unknown-freebsd",
+            "riscv64gc-unknown-openbsd",
+            "i686-unknown-openbsd",
+            "aarch64-unknown-openbsd",
             "x86_64-unknown-openbsd",
             "x86_64-unknown-linux-gnu.2.17",
             "x86_64-unknown-linux-musl",
@@ -329,7 +392,7 @@ typedef long double real;
 typedef _Complex long double pair;
 // Clang can inline the finite fast path. Also exercise the helper directly.
 extern pair multiply(real, real, real, real)
-#if defined(__i386__) || defined(__x86_64__)
+#if __LDBL_MANT_DIG__ == 64
     __asm__("__mulxc3");
 #else
     __asm__("__multc3");

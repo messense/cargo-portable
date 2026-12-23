@@ -37,6 +37,9 @@ pub struct Clang {
     /// (`stddef.h`, `stdarg.h`, the intrinsics), which `zig clang` cannot
     /// find on its own because zig has no clang resource directory.
     pub zig_builtins: Option<PathBuf>,
+    // Standalone embedded Clang shares compiler-rt with lazy wrappers, but
+    // libc++ and other consumers still need the probed version line.
+    pub(crate) runtime_version: Option<String>,
     version: OnceLock<String>,
 }
 
@@ -66,6 +69,7 @@ impl Clang {
             #[cfg(feature = "embedded-clang")]
             embedded: None,
             zig_builtins,
+            runtime_version: None,
             version: version.map(OnceLock::from).unwrap_or_default(),
         }
     }

@@ -41,7 +41,7 @@ use anyhow::Result;
 
 pub use darwin::{DARWIN_WEAK_UTI, MACOS_ADDITIONS, darwin_sdk_version};
 pub use mingw::{mingw_dxguid, mingw_import_lib};
-pub use stub_libs::stub_libs;
+pub use stub_libs::{stub_libs, stub_libs_in};
 pub use target::{Bsd, GlibcVersion, Libc, Solarish, Target};
 pub use toolchain::Toolchain;
 
@@ -107,6 +107,19 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
     {
         musl::preflight_source(target, &musl_key(true))?;
     }
+    // These packs are required even for Rust-only links. Populate the normal
+    // cache before building std, but only after checking toolchain support.
+    let portable_android =
+        matches!(target.libc, Libc::Android(_)) && android::portable_for(target)?;
+    match target.libc {
+        Libc::Bsd(Bsd::DragonFly, ..) if tc.needs_build_std(target)? => {
+            data::part_for(target, target.pack_part())?;
+        }
+        Libc::Android(api) if portable_android && tc.needs_build_std(target)? => {
+            android::portable_root(target, api)?;
+        }
+        _ => {}
+    }
     let rust_sysroot = tc.prepare_std(&target.triple)?;
     let local;
     let tc = if rust_sysroot != tc.sysroot {
@@ -127,8 +140,6 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             include_str!("rt/personality.rs"),
         )
     };
-    let portable_android =
-        matches!(target.libc, Libc::Android(_)) && android::portable_for(target)?;
     let dir = match target.libc {
         Libc::Glibc(v) => {
             let mut key = format!(
@@ -156,7 +167,12 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
         }
         Libc::Ohos => Some(ohos::prepare(tc, target)?),
         Libc::Wasi => None,
-        Libc::Android(api) if portable_android => Some(android::portable_root(target, api)?),
+        Libc::Android(api) if portable_android => {
+            let root = android::portable_root(target, api)?;
+            // The pack may be shared or supplied read-only by the user.
+            cache::entry(&android::runtime_key(target), personality)?;
+            Some(root)
+        }
         Libc::Android(api) => Some(android::locate(api)?),
         // Microsoft's libraries, which cargo-portable never ships.
         Libc::Msvc => Some(msvc_sdk::locate(target)?),

@@ -51,6 +51,14 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }
         Ok(())
     }));
+    jobs.push(Box::new(|| {
+        let obj = tc.compile_obj(&target.triple, crate::ATOMIC_RT, &work, "atomic")?;
+        crate::ar::write(
+            &out.join("libc_nonshared.a"),
+            &[("atomic.o".into(), fs::read(obj)?)],
+            crate::ar::Kind::Gnu,
+        )
+    }));
     elf::run_jobs(jobs)?;
     fs::remove_dir_all(work)?;
     Ok(())
