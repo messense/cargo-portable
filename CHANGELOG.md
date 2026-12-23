@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.3
 
 - Warm linker aliases during `prepare` so builds can use a read-only cache.
   Support quoted and non-ASCII cache paths without linker scripts, including with wild.
