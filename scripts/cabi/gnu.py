@@ -10,7 +10,7 @@ import re
 import runpy
 import tarfile
 
-from . import DATA, SCRIPTS, fetch, pins
+from . import HERE, SCRIPTS, fetch, pins
 from .codec import Export
 
 HURD = runpy.run_path(str(SCRIPTS / 'build-hurd-pack.py'))
@@ -171,7 +171,7 @@ def hurd_snapshots(files, release):
         libs = {lib: symbols(lookup(files, 'hurd/' + cpu, lib), release)
                 for lib in CORE + ('pthread', 'rt')}
         for lib in ('machuser', 'hurduser'):
-            libs[lib] = list(rpc_symbols(DATA / f'{arch}-{lib}.txt'))
+            libs[lib] = list(rpc_symbols(HERE / f'{arch}-{lib}.txt'))
         snapshots[f'{arch}-hurd-gnu', release] = libs
     return snapshots
 

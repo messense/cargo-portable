@@ -24,7 +24,7 @@ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 
-The {i686,x86_64}-{mach,hurd}user.txt tables contain
+The scripts/cabi/{i686,x86_64}-{mach,hurd}user.txt tables contain
 ABI facts (symbol names and sizes) extracted by scripts/build-hurd-pack.py
 from GNU libc 2.41 (LGPL-2.1+), GNU Mach 1.8+git20250702, GNU Hurd
 0.9.git20261028 and GNU MiG 1.8+git20231217 (GPL-2.0+). The separate hurd

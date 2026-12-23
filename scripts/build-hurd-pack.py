@@ -15,7 +15,7 @@ import tarfile
 import tempfile
 
 SCRIPTS = Path(__file__).resolve().parent
-DATA = SCRIPTS.parent / 'crates/cross-sysroot/data'
+DATA = SCRIPTS / 'cabi'
 DEBIAN = 'https://deb.debian.org/debian/pool/main/'
 SOURCES = {
     'glibc': ('https://ftp.gnu.org/gnu/glibc/glibc-2.41.tar.xz',
