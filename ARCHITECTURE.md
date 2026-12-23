@@ -391,6 +391,9 @@ Neither scan edits the command.
 For glibc, musl, OpenHarmony, BSD and Solaris/illumos, [`elf::Link`](crates/cargo-portable/src/link/elf.rs)
 translates driver arguments once, applies the selected libc's rules, then
 combines startup objects, user inputs and trailing libraries in that order.
+On glibc and BSD, caller `-L` directories precede the sysroot. On musl and
+OpenHarmony, empty archives for libraries folded into libc come after the
+caller's directories too.
 For example:
 
 - On 32-bit ARM with glibc < 2.23, `rust-lld` places `.ARM.exidx` between

@@ -361,7 +361,9 @@ fn linker_finds_gcc_library_names() {
             "x86_64-unknown-linux-musl",
             &["-lgcc", "-lgcc_s", "-lstdc++", "-ldl"],
         ),
+        ("x86_64-unknown-linux-ohos", &["-lgcc", "-ldl"]),
         ("x86_64-unknown-freebsd", &["-lgcc", "-lstdc++"]),
+        ("x86_64-unknown-netbsd", &["-lgcc"]),
         ("x86_64-pc-windows-gnu", &["-lwinpthread"]),
         ("wasm32-wasip1", &[]),
     ] {
@@ -427,7 +429,8 @@ fn linker_finds_gcc_library_names() {
         )
         .unwrap();
         ok(&["own.o", "-Lnative", "-latomic", "-o", "app"]);
-        if triple == "x86_64-unknown-linux-musl" {
+        // Caller archives must beat both empty aliases and sysroot DSOs.
+        if Target::parse(triple).unwrap().is_elf() {
             for lib in ["util", "m", "rt", "crypt"] {
                 fs::copy(
                     dir.path().join("native/libatomic.a"),

@@ -689,6 +689,7 @@ mod tests {
                 "-g3",
                 "-w",
                 "x.o",
+                "-Lnative",
                 "-Wl,--as-needed,-z,noexecstack",
                 "-lc",
                 "-pie",
@@ -706,10 +707,10 @@ mod tests {
                 "/sr/Scrt1.o",
                 "--dynamic-linker=/lib/ld-linux-aarch64.so.1",
                 "/sr/lld/crtbeginS.o",
-                "-L/sr",
                 "--build-id=sha1",
                 "--eh-frame-hdr",
                 "x.o",
+                "-Lnative",
                 "--as-needed",
                 "-z",
                 "noexecstack",
@@ -717,6 +718,7 @@ mod tests {
                 "-pie",
                 "-o",
                 "out",
+                "-L/sr",
                 "/sr/lld/crtendS.o"
             ])
         );

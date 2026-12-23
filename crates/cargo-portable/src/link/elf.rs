@@ -100,7 +100,7 @@ impl<'a> Link<'a> {
 
     pub(super) fn glibc(mut self, linker: &Linker) -> Result<Vec<String>> {
         let env = self.env;
-        let (out, user, tail) = (&mut self.out, &self.user, &mut self.tail);
+        let (out, user, tail) = (&mut self.out, &mut self.user, &mut self.tail);
         // rust-lld, unlike GNU ld, mold and wild, leaves .ctors and .dtors
         // out of .init_array and .fini_array, so its crtbeginS.o runs them.
         let lld = matches!(linker, Linker::RustLld);
@@ -126,7 +126,7 @@ impl<'a> Link<'a> {
                 let crt = if lld { sr.join("lld") } else { sr.to_owned() };
                 out.push(path(crt.join("crtbeginS.o")));
             }
-            out.push(format!("-L{}", sr.display()));
+            user.push(format!("-L{}", sr.display()));
         }
         if self.libs {
             // rustc supplies the MSan runtime with -nodefaultlibs. Only
@@ -373,7 +373,7 @@ impl<'a> Link<'a> {
                 }
                 out.push(path(sr.join("crtbeginS.o")));
             }
-            out.push(format!("-L{}", sr.display()));
+            user.push(format!("-L{}", sr.display()));
         }
         if self.libs {
             tail.push("--as-needed".into());

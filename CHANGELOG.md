@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Prefer caller `-L` directories over system libraries on glibc and BSD and over empty fallback archives on OpenHarmony.
 - Share source-built Rust std safely between unwinding and `panic = "abort"` builds, including when `CARGO_PROFILE_RELEASE_PANIC` is set.
 - Stop linking hard-float PowerPC binaries against soft-float-only glibc exports, and prefer project libraries over empty musl archives.
 - Supply missing C arithmetic, atomic and instruction-cache helpers on BSDs, Haiku, Hurd, illumos, Solaris and OpenHarmony.

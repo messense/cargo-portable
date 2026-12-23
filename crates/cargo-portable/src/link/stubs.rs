@@ -41,7 +41,7 @@ impl Config {
         };
         if !libs.is_empty() {
             // A project can provide its own libutil.a, libcrypt.a, etc.
-            let dirs = if self.target.libc == Libc::Musl {
+            let dirs = if matches!(self.target.libc, Libc::Musl | Libc::Ohos) {
                 &mut late
             } else {
                 &mut early
