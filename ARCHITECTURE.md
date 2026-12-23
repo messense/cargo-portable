@@ -276,9 +276,9 @@ and `rust-lld`. Source-built musl, Vega and OpenHarmony also need Clang. ELFv1 P
 and SPARC64 targets (Linux glibc, NetBSD, OpenBSD and Solaris) use mold, and 32-bit
 SPARC Linux glibc uses GNU `ld` (`elf32_sparc`).
 
-Within `cross-sysroot`, `abilists.rs` reads Zig's byte encodings. glibc
-keeps all three version bytes; BSD consumes the third but uses only major
-and minor. `elf.rs` runs scoped jobs, assembles and links stubs, and emits
+Within `cross-sysroot`, `cabi.rs` reads GNU and BSD snapshots and
+`cabi/asm.rs` emits ELF definitions and version scripts. The format and
+embedded databases are private. `elf.rs` runs scoped jobs, assembles and links stubs, and emits
 common definitions such as `__dso_handle`. Each family chooses its linker,
 symbols, version maps, sonames and startup code.
 
@@ -319,13 +319,12 @@ The default is glibc 2.34 because the prebuilt runtimes call
 commands, `doctor` and target-aware audits. ELF symbol versions alone cannot
 express the minimum for a `sysconf` argument.
 
-Big-endian PowerPC and PowerPC64 use the parts of Zig 0.16.0's `abilists`
-file that `scripts/update-powerpc-abilists.py` extracts. The script
-compares glibc 2.43's `nofpu` and `fpu` libc lists to exclude soft-float-only
-functions and data from the 32-bit hard-float ABI.
+Big-endian PowerPC and PowerPC64 use the same Linux snapshots as the other
+ports. The 32-bit hard-float ABI uses glibc's `powerpc32/fpu` lists to
+exclude soft-float-only functions and data.
 
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs)
-parses the vendored `abilists` and generates, per target and glibc version:
+selects an exact target and release from `linux-gnu.cabi` and generates:
 
 - Stub shared libraries (`libc.so.6`, `libm.so.6`, `libpthread.so.0`,
   `libdl.so.2`, `librt.so.1`, `libutil.so.1`, `libresolv.so.2`,
@@ -484,17 +483,16 @@ search `libc_nonshared.a` for wide atomics on both Haiku targets.
 
 ### FreeBSD, NetBSD, and OpenBSD
 
-[`crates/cross-sysroot/src/bsd.rs`](crates/cross-sysroot/src/bsd.rs) parses
-Zig's `freebsd.abilists`, `netbsd.abilists`, and `openbsd.abilists` to
-generate versioned (`FBSD_1.x`) or unversioned stub libraries,
+[`crates/cross-sysroot/src/bsd.rs`](crates/cross-sysroot/src/bsd.rs) selects
+the newest CABI snapshot for the port no newer than the requested release.
+It generates versioned (`FBSD_1.x`) or unversioned stub libraries,
 `libc_nonshared.a` (with `__atomic_*` helpers grouped into `libc.so`),
 `Scrt1.o`, `crtbeginS.o`, and (on NetBSD) `crtendS.o` for `.eh_frame`
 registration. C compiles receive `-fPIE` because clang defaults to non-PIC on
 BSD while binaries link PIE. FreeBSD startup calls `__libc_start1`, so
-both `doctor` and sysroot generation require FreeBSD 14 or later even though
-Zig lists older symbols. FreeBSD supplements Zig's lists with `libgeom`,
-`libkvm`, `libmemstat`, `libprocstat`, and `libdevstat` from the FreeBSD
-public APIs. `-latomic` and the `-lgcc` rustc names on `powerpc64le` FreeBSD
+both `doctor` and sysroot generation require FreeBSD 14 or later.
+FreeBSD 15 adds `libsys` and moves `libutil` from `.so.9` to `.so.10`.
+`-latomic` and the `-lgcc` rustc names on `powerpc64le` FreeBSD
 find empty archives because `compiler_builtins` supplies those helpers.
 FreeBSD's ARMv6, ARMv7, RISC-V and PowerPC ports build std from source.
 PowerPC enters Rust's implementation of the C `_start` directly. ARM passes
@@ -507,7 +505,7 @@ entry point.
 NetBSD ports other than `x86_64` build std from source. On SPARC64 the
 `libgcc_s` stub exports `__register_frame_info` and `__deregister_frame_info`
 at `GCC_3.0` so mold keeps `crtbeginS.o`'s weak imports for ld.elf_so.
-Zig's RISC-V lists start at NetBSD 11.0, so `riscv64gc` defaults to that
+RISC-V snapshots start at NetBSD 11.0, so `riscv64gc` defaults to that
 release. Executables
 on this port bind lazily because NetBSD's RISC-V ld.elf_so fails when it
 eagerly binds a PLT slot to an undefined weak function.
@@ -526,9 +524,8 @@ OpenBSD has no rustup standard library, so it uses the source-built std of
 tier-three Linux targets. On i686, `_start` reads argc, argv and envp from
 the original stack and passes ld.so's cleanup function from `%edx` as the
 fourth argument to `___start` on a 16-byte aligned stack.
-Zig's lists end at OpenBSD 7.9, and the standard
-library calls `getexecpath` from 8.0, which `bsd/openbsd.rs` adds along with
-8.0's other libc changes. Rust's unwinder links the system `libc++abi.so`,
+The standard library calls `getexecpath` from the OpenBSD 8.0 snapshot.
+Rust's unwinder links the system `libc++abi.so`,
 which gets a stub with LLVM libunwind's `_Unwind_*` functions, and
 `compiler_builtins` links `libcompiler_rt.a`, which holds the `__atomic_*`
 helpers and `__emutls_get_address` for OpenBSD's emulated TLS
@@ -579,16 +576,17 @@ GNU ABI note with OS 1. The interpreters are `/lib/ld.so` on i686 and
 remain separate. The `libc.so` linker script groups `libc.so.0.3` with
 `libmachuser.so.1` and `libhurduser.so.0.3` under `AS_NEEDED` for RPCs.
 
-[`build-hurd-pack.py`](scripts/build-hurd-pack.py) reads glibc's Hurd
-ABI lists. The two RPC lists are empty upstream, so the generator runs
+The two RPC lists are empty upstream, so
+[`build-hurd-pack.py`](scripts/build-hurd-pack.py) runs
 MiG with each target's Mach headers and glibc's Machrules. It records
 public and internal calls, server dispatchers and routine table sizes for
-[`glibc/hurd.rs`](crates/cross-sysroot/src/glibc/hurd.rs). The `hurd` pack
+[`cabi/gnu.py`](scripts/cabi/gnu.py). The `hurd` pack
 contains the installed headers and licenses, never target binaries.
 On x86-64 Linux with gcc-multilib, flex, bison and gawk, run
 `python3 -I scripts/build-hurd-pack.py YYYYMMDD OUT_DIR` in a separate
 output directory to verify the tables and build just this part. Add
-`--update-abi` to regenerate tables after changing source pins.
+`--update-abi` to regenerate RPC inventories after changing source pins,
+then regenerate `hurd-gnu.cabi` with the GNU generator.
 
 Build `tests/fixtures/hurd` with nightly and `rust-src` and run `hurd-probe`
 in the corresponding Debian GNU/Hurd VM. It checks Mach port rights, compares
@@ -956,24 +954,138 @@ Every cache entry in [`crates/cross-sysroot/src/cache.rs`](crates/cross-sysroot/
 is built in a temporary directory under a file lock and renamed into place.
 [`crates/cross-sysroot/build.rs`](crates/cross-sysroot/build.rs) hashes
 `crates/cross-sysroot/src` into `CROSS_SYSROOT_SRC_HASH` so generator
-changes never reuse stale cached sysroots. The crate-level tests live in
-[`unit_tests.rs`](crates/cross-sysroot/unit_tests.rs) outside that tree so
-editing them does not invalidate cached sysroots.
+changes never reuse stale cached sysroots. It skips `tests/` directories
+under `src` so editing test modules and fixtures does not invalidate cached sysroots.
 Cache management includes `rust-std`, `musl-runtime` and `sources` entries
 with matching ownership receipts. MinGW and musl keys include the Rust commit
 date when available. Musl separates rustup and source-built standard libraries.
 
+## CABI v1 snapshot format
+
+`scripts/update-cabi.py` selects a source module in `scripts/cabi/`. Each
+module reads pinned inputs and returns snapshots to the shared encoder
+in `codec.py`. Repeat `--mirror` to try alternate roots in order.
+The encoder writes a separate database for each of `linux-gnu`,
+`hurd-gnu`, `freebsd`, `netbsd`, and `openbsd`. The sysroot cache key hashes
+the selected database. Family-specific code owns target aliases, release
+selection and stub policy. The codec answers exact lookups only.
+
+- The uncompressed header (at most 64 KiB) contains `CABI`, byte `1`, the
+  family, sorted target keys, sorted numeric release triples, and a support
+  bitmap. This lets callers reject unsupported pairs without inflating the
+  database. Each release starts a new row of `ceil(targets / 8)` bytes,
+  starting with target zero in the low bit. Unused bits are zero.
+- One zlib stream (at most 16 MiB inflated) holds sorted ELF version labels,
+  distinct coverage bitmaps in ascending little-endian integer order, then
+  libraries sorted by name. Coverage uses the same layout as support. A
+  library has a name, presence bitmap ID, and sorted symbol groups. Presence
+  distinguishes an empty library from one missing in that release.
+- Each group stores the name once and variants sorted by `(label ID, flags,
+  size)`. Each variant stores a bitmap ID, label ID (one-based, zero means
+  unversioned), one flags byte, then size for objects and TLS only. Bits 0–1
+  encode function (0), object (1), or TLS (2); bits 2 and 3 mark weak and
+  default-version definitions. Other bits are reserved.
+- Integers, including counts and zero-based bitmap IDs, are canonical unsigned
+  LEB128 (`u64`). Tables and variant lists start with counts. Strings are
+  byte-length-prefixed nonempty UTF-8 without NULs.
+
+`python3 -I scripts/cabi/test_cabi.py` checks the encoder against the shared
+fixture, comparing inflated bytes across zlib versions. Regenerate it only
+for deliberate contract changes with `--write-fixture`, then run
+`cargo test --locked -p cross-sysroot cabi` to check Rust selection and
+malformed input handling.
+
+### GNU libc and Hurd
+
+`python3 -I scripts/update-cabi.py gnu` generates `data/linux-gnu.cabi`
+and `data/hurd-gnu.cabi` from the release tarballs in `scripts/cabi/glibc.sha256`.
+Pass `--mirror file:///path/to/glibc` to use a local copy. The Linux matrix
+covers the 21 ABI keys used by `gnu_arch.rs` from glibc 2.17 through 2.44,
+subject to the Rust floors. More restrictive aliases still need their own
+floor checks. Each release supplies its own lists, including the pre-2.23
+grouped format and the older `ports/` tree. This preserves library moves
+such as `pthread_sigmask` moving from libpthread to libc in 2.32. The first
+PowerPC64 ELFv2 lists appeared in 2.19, so the 2.17 and 2.18 cells are
+inferred by filtering those lists to the requested symbol version.
+
+GNU `.abilist` files give names, versions, types and object sizes. They do
+not identify weak bindings or defaults. The generator assumes strong
+definitions and marks the newest numeric label per library and name as
+default. On Linux and Hurd, `pthread_atfork` stays compatibility-only so new
+links use the DSO-aware nonshared wrapper. On Linux, 32-bit file I/O names such as
+`open64` keep their `GLIBC_2.1` defaults when libpthread's `GLIBC_2.2`
+aliases join libc. On s390x, glibc 2.20 reverted the 2.19 jump buffer
+change, so libc again defaults to `GLIBC_2.2` for the affected jump and
+context functions and `GLIBC_2.11` for `__longjmp_chk`. From 2.22 both
+libpthread versions of `longjmp` and `siglongjmp` are compatibility-only.
+Skip absolute markers, GCC unwinder and legacy Hurd CThreads
+entries. From 2.34 the Linux snapshots omit libpthread, libdl, librt and
+libutil, which the stub builder supplies as empty archives.
+
+Hurd uses the exact glibc pin and architectures from `build-hurd-pack.py`.
+It retains HTL libpthread and librt and reads the four checked-in MiG
+inventories in `scripts/cabi/` generated by that script. Refresh them first when changing
+Hurd sources. Machrules emits the public RPC as a weak alias of `__call`;
+the routine tables are unversioned objects with target-specific sizes.
+
+### FreeBSD release sets
+
+`uv run scripts/update-cabi.py freebsd` generates `data/freebsd.cabi`
+from `https://archive.freebsd.org/old-releases` or a `--mirror` with the
+same layout. `scripts/cabi/freebsd.sha256` pins `base.txz` and `lib32.txz` from
+the release manifests and ARM `GENERICSD.img.xz` from the image checksums.
+The generator reads UFS through pytsk3 without mounting or executing the
+image. Allow 5 GiB of temporary disk space for one expanded image.
+
+The 14.0 and 15.0 snapshots use the armv7 hard-float image for the existing
+shared ARM key, not a separately verified ARMv6 build. In 15.0 the i386 and
+32-bit PowerPC libraries come from amd64 and powerpc64 `lib32` respectively,
+with `ld-elf32.so.1` from the parent base set. The shared BSD reader keeps
+ELF version labels (including private ones), compatibility aliases, default
+bits, weak bindings and TLS sizes. IFUNCs become link-only functions.
+Only libc's `__sys_writev` and `__sys_fsync` are exposed from the private
+namespace for snmalloc. The snapshots also supply `libgeom`, `libkvm`,
+`libmemstat`, `libprocstat`, `libdevstat` and, from 15.0, `libsys`.
+
+### OpenBSD release sets
+
+`uv run scripts/update-cabi.py openbsd` generates `data/openbsd.cabi`
+without Zig or an OpenBSD build. `scripts/cabi/openbsd.sha256` pins the `base`
+sets for all seven supported ports at 7.8, 7.9 and 8.0. To add a release,
+take the `baseNN.tgz` digest from each port's official `SHA256` file and
+add its path relative to `https://cdn.openbsd.org/pub/OpenBSD/`. The full
+download is about 6 GiB. `--mirror file:///path/to/OpenBSD` uses local sets
+with the same layout and checksum checks.
+
+The maintainer script uses pyelftools to read defined dynamic exports from
+libc, libm, libpthread, libutil, libexecinfo and ld.so. It skips linker
+boundaries and treats SPARC64 libc's untyped `_mcount` as a function. Other
+untyped exports require review. `cargo test -p cross-sysroot openbsd_cabi`
+checks the 7.8 through 8.0 libc and libutil changes without downloading sets.
+
+### NetBSD release sets
+
+`uv run scripts/update-cabi.py netbsd` generates `data/netbsd.cabi`
+from 10.1 (NetBSD archive) and 11.0 and 11.1 (NetBSD CDN). Verify new
+sets against `binary/sets/SHA512` before recording their SHA256 digests
+and `NetBSD-X.Y/` paths in `scripts/cabi/netbsd.sha256`. A local `--mirror`
+can serve all three release directories. All three BSD generators use
+`scripts/cabi/bsd.py` for archive handling and dynamic ELF symbol selection.
+
+NetBSD keeps ARMv6 and ARMv7 separate because only ARMv6 exports
+`__cpu_simple_lock`. Both x86-32 Rust targets use the i386 set. RISC-V
+starts at 11.0. For `mipsel`, use the O32 soft-float libraries and loader
+from `evbmips-mips64el` (`base.tgz` in 10.1, `base32.tgz` in 11.x).
+The native `evbmips-mipsel` set uses hard float. Its 15 additional atomic
+helpers from Zig's table are absent from the soft-float libc and must not
+be assumed available there. `cargo test -p cross-sysroot netbsd_cabi`
+checks the snapshot matrix offline.
+
 ## Maintaining data and upstream risks
 
-- **Refreshing vendored data**: run `scripts/update-data.sh <zig version>`,
+- **Refreshing Darwin metadata**: run `scripts/update-data.sh <zig version>`,
   which validates the Zig tarball against `UPSTREAM_SHA256` and copies
-  `abilists`, BSD `abilists`, `libSystem.tbd`, and `SDKSettings.json`. The
-  `abilists` files are generated upstream by
-  [ziglang/libc-abi-tools](https://codeberg.org/ziglang/libc-abi-tools) from
-  glibc `.abilist` and BSD symbol lists; if a new glibc release arrives
-  before Zig updates, regenerate `abilists` directly with `libc-abi-tools`.
-  `powerpc.abilists` and `powerpc64.abilists` stay at Zig 0.16.0 (glibc 2.43),
-  the last release with `powerpc-linux-gnueabihf` and `powerpc64-linux-gnu`.
+  `libSystem.tbd` and `SDKSettings.json`. ABI snapshots update independently.
 - **Upstream Rust changes to watch**:
   - `rust-lang/rust#163942`: moving mingw CRT objects into `rust-mingw`.
   - `rust-lang/compiler-team#993`: switching `windows-gnu` from msvcrt to UCRT.

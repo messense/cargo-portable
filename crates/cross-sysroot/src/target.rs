@@ -115,8 +115,7 @@ impl Bsd {
         }
     }
 
-    /// The release a target without a version suffix builds for: the
-    /// oldest one zig's lists and the Rust standard library both support.
+    /// The default baseline for a target without a version suffix.
     fn default_version(self, arch: &str) -> (u8, u8) {
         self.first_release(arch).unwrap_or(match self {
             Self::FreeBsd => (14, 0),
@@ -126,8 +125,7 @@ impl Bsd {
         })
     }
 
-    /// The first release of a port that zig's lists start later than the
-    /// OS's other ports.
+    /// The first supported release when a port starts later than its peers.
     fn first_release(self, arch: &str) -> Option<(u8, u8)> {
         (self == Self::NetBsd && arch == "riscv64gc").then_some((11, 0))
     }

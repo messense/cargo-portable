@@ -14,6 +14,10 @@ fn hash_dir(dir: &Path, h: &mut DefaultHasher, embedded: &mut [(&str, String)]) 
     entries.sort();
     for p in entries {
         if p.is_dir() {
+            // Test modules and their fixtures do not affect generated sysroots.
+            if p.ends_with("tests") {
+                continue;
+            }
             hash_dir(&p, h, embedded);
         } else {
             for (rt, files) in embedded.iter_mut() {

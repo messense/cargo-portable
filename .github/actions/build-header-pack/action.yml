@@ -7,7 +7,7 @@ runs:
       id: cache
       with:
         path: .cache/pack
-        key: header-pack-${{ hashFiles('crates/cross-sysroot/src/data.rs', 'scripts/*-pack.py', 'scripts/illumos-arm64.py', 'scripts/build-hurd-headers.sh', 'scripts/update-powerpc-abilists.py', 'crates/cross-sysroot/data/*hurd*', 'crates/cross-sysroot/data/*machuser.txt', 'scripts/licenses/*.txt') }}
+        key: header-pack-${{ hashFiles('crates/cross-sysroot/src/data.rs', 'scripts/*-pack.py', 'scripts/illumos-arm64.py', 'scripts/build-hurd-headers.sh', 'scripts/cabi/*user.txt', 'scripts/licenses/*.txt') }}
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: |

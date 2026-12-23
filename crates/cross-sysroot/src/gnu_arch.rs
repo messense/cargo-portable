@@ -10,7 +10,7 @@ use crate::target::GlibcVersion;
 pub(crate) struct GnuArch {
     /// Rust target triples that map to this entry.
     pub rust: &'static [&'static str],
-    /// Target name in zig's `abilists`.
+    /// Target key in the GNU CABI snapshot.
     pub abilists: &'static str,
     pub ldso: &'static str,
     pub ptr64: bool,

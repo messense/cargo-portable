@@ -269,6 +269,11 @@ jobs:
             export RUSTC="$(rustup run --install 1.100.1 rustc --print sysroot)/bin/rustc"
           fi
           echo '#include <stddef.h>' | target/${{ matrix.targets[0] }}/dist/cargo-portable clang --target=aarch64-linux-musl -ffreestanding -x c -c - -o probe.o
+      # Ubuntu 22.04's system Python lacks tomllib, used by the license check.
+      - uses: actions/setup-python@v7
+        if: matrix.targets[0] == 'x86_64-unknown-linux-gnu'
+        with:
+          python-version: '3.14'
       - name: Run packaged Clang on stable and exercise older Rust fallback
         if: matrix.targets[0] == 'x86_64-unknown-linux-gnu'
         run: |

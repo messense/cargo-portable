@@ -107,8 +107,8 @@ fn rustup_installs_only_for_the_selected_compiler() {
 
 #[test]
 fn included_config_keeps_source_sysroot_with_global_flags() {
-    use cross_sysroot::{Target, VERSION, cache, glibc};
-    let triple = "mips-unknown-linux-gnu";
+    use cross_sysroot::{VERSION, cache};
+    let triple = "mips-unknown-linux-musl";
     let temp = tempfile::Builder::new()
         .prefix("source std ")
         .tempdir()
@@ -119,19 +119,15 @@ fn included_config_keeps_source_sysroot_with_global_flags() {
     fs::write(dir.join(".cargo/empty.toml"), "").unwrap();
     fs::create_dir_all(dir.join("lib/rustlib/src/rust/library")).unwrap();
     fs::write(dir.join("lib/rustlib/src/rust/library/Cargo.lock"), "").unwrap();
-    // Stand in for a nightly with already built std and glibc stubs.
-    let vv = "host: test-host\nrelease: 1.100.0-nightly\n";
+    // A source-built musl sysroot needs no private ABI data in its cache key.
+    let release = "1.100.0-nightly";
+    let vv = format!("host: test-host\nrelease: {release}\n");
     let root = dir.join(format!(
         "rust-std/{triple}-{}-v5",
         cache::hash(vv.as_bytes())
     ));
     fs::create_dir_all(&root).unwrap();
-    let version = Target::parse(triple).unwrap().glibc().unwrap();
-    fs::create_dir_all(dir.join(format!(
-        "glibc/{triple}-{version}-{VERSION}-{}",
-        cache::hash(glibc::ABILISTS)
-    )))
-    .unwrap();
+    fs::create_dir_all(dir.join(format!("musl/{triple}-source-{release}-{VERSION}"))).unwrap();
     let probe = dir.join("probe");
     fs::write(
         &probe,
@@ -139,7 +135,7 @@ fn included_config_keeps_source_sysroot_with_global_flags() {
 case "$1" in
     -vV) printf '%s' "$VV";;
     --print=sysroot) pwd;;
-    --print=target-list) echo mips-unknown-linux-gnu;;
+    --print=target-list) echo "$TRIPLE";;
     --version) echo 'clang version 20.1.8';;
     metadata) printf '{"target_directory":"%s/target","workspace_root":"%s"}' "$PWD" "$PWD";;
     check) printf '%s' "$CARGO_ENCODED_RUSTFLAGS";;
@@ -152,7 +148,8 @@ esac"#,
         let out = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
             .current_dir(&dir)
             .env("CARGO_PORTABLE_CACHE_DIR", &dir)
-            .env("VV", vv)
+            .env("VV", &vv)
+            .env("TRIPLE", triple)
             .env("RUSTC", &probe)
             .env("CARGO", &probe)
             .env("CLANG", &probe)
@@ -186,7 +183,7 @@ esac"#,
     );
     assert!(
         report["env"]
-            .get("CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_RUSTFLAGS")
+            .get("CARGO_TARGET_MIPS_UNKNOWN_LINUX_MUSL_RUSTFLAGS")
             .is_none()
     );
     // The probe deliberately rejects --print=cfg. Global flags mask this table.

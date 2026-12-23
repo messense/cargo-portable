@@ -5,10 +5,10 @@
 
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
-mod abilists;
 pub mod android;
 pub mod ar;
 pub mod bsd;
+mod cabi;
 pub mod cache;
 pub mod clang;
 pub mod compiler_rt;
@@ -185,7 +185,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
                     data::id(&pack, target.pack_part())
                 )
             } else {
-                cache::hash(bsd::abilists(os))
+                cache::hash(bsd::database(os))
             };
             let key = format!(
                 "{}/{}-{VERSION}-{inputs}",
@@ -256,5 +256,4 @@ pub(crate) fn runtime_archive(
 }
 
 #[cfg(test)]
-#[path = "../unit_tests.rs"]
 mod tests;

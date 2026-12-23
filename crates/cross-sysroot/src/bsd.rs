@@ -1,8 +1,6 @@
 //! DragonFly uses upstream CRT sources and maps (see `dragonfly`).
 //! FreeBSD, NetBSD and OpenBSD sysroots: stub shared libraries generated
-//! from zig's `abilists` for each OS, plus `Scrt1.o` and `crtbeginS.o`.
-//! The stubs follow zig's `src/libs/{freebsd,netbsd,openbsd}.zig`. Like the
-//! glibc ones, everything is assembled by `rustc` and linked by `rust-lld`.
+//! from CABI release snapshots, plus `Scrt1.o` and `crtbeginS.o`.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -10,28 +8,31 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::abilists::Reader;
+use crate::cabi::{self, Header};
 use crate::elf::{self, Stubs};
 use crate::target::{Bsd, Target};
 use crate::toolchain::Toolchain;
 
 mod dragonfly;
 mod freebsd;
-mod openbsd;
 mod start;
 
-/// zig's `lib/libc/{freebsd,netbsd,openbsd}/abilists` (zig 0.17.1), vendored.
-static FREEBSD_ABILISTS: &[u8] = include_bytes!("../data/freebsd.abilists");
-static NETBSD_ABILISTS: &[u8] = include_bytes!("../data/netbsd.abilists");
-static OPENBSD_ABILISTS: &[u8] = include_bytes!("../data/openbsd.abilists");
-
-/// The Zig `abilists` file of `os`, empty for DragonFly which has none.
-pub fn abilists(os: Bsd) -> &'static [u8] {
+/// The CABI database for `os`, empty for DragonFly which has none.
+pub(crate) fn database(os: Bsd) -> &'static [u8] {
     match os {
-        Bsd::FreeBsd => FREEBSD_ABILISTS,
-        Bsd::NetBsd => NETBSD_ABILISTS,
-        Bsd::OpenBsd => OPENBSD_ABILISTS,
+        Bsd::FreeBsd => include_bytes!("../data/freebsd.cabi"),
+        Bsd::NetBsd => include_bytes!("../data/netbsd.cabi"),
+        Bsd::OpenBsd => include_bytes!("../data/openbsd.cabi"),
         Bsd::DragonFly => &[],
+    }
+}
+
+fn family(os: Bsd) -> &'static str {
+    match os {
+        Bsd::FreeBsd => "freebsd",
+        Bsd::NetBsd => "netbsd",
+        Bsd::OpenBsd => "openbsd",
+        Bsd::DragonFly => "dragonfly",
     }
 }
 
@@ -45,25 +46,18 @@ pub fn ldso(os: Bsd) -> &'static str {
     }
 }
 
-/// A library of one OS: its name, its soname's version, and the OS major
-/// version it first appeared in.
+/// A library of one OS and its soname version.
 struct Lib {
     name: &'static str,
     sover: u8,
-    added_in: u8,
 }
 
 const fn lib(name: &'static str, sover: u8) -> Lib {
-    Lib {
-        name,
-        sover,
-        added_in: 0,
-    }
+    Lib { name, sover }
 }
 
-/// zig's `libs` for each OS, in `abilists` order. OpenBSD bumps its sonames'
-/// minor versions often; the stubs use plain `lib<name>.so` names there
-/// (zig does the same), which OpenBSD's ld.so resolves to the newest one.
+/// OpenBSD bumps soname minor versions often. Its loader resolves
+/// `lib<name>.so` to the newest version.
 fn libs(os: Bsd) -> &'static [Lib] {
     const FREEBSD: &[Lib] = &[
         lib("m", 5),
@@ -75,11 +69,12 @@ fn libs(os: Bsd) -> &'static [Lib] {
         lib("ld", 1),
         lib("util", 9),
         lib("execinfo", 1),
-        Lib {
-            name: "sys",
-            sover: 7,
-            added_in: 15,
-        },
+        lib("sys", 7),
+        lib("geom", 5),
+        lib("kvm", 7),
+        lib("memstat", 3),
+        lib("devstat", 7),
+        lib("procstat", 1),
     ];
     const NETBSD: &[Lib] = &[
         lib("m", 0),
@@ -106,264 +101,38 @@ fn libs(os: Bsd) -> &'static [Lib] {
     }
 }
 
-/// The parsed header of a BSD `abilists` file. Versions are the OS's
-/// symbol versions (FreeBSD's `FBSD_1.x`) or, on NetBSD and OpenBSD, which
-/// version symbols not at all, the OS releases zig took the lists from.
-pub struct Abilists<'a> {
-    pub versions: Vec<(u8, u8)>,
-    pub targets: Vec<&'a str>,
-    inclusions: &'a [u8],
-}
-
-/// A symbol picked for one library: per version index, whether that
-/// version exports it weakly and (for objects) its size; plus the newest
-/// unversioned definition, if any.
-#[derive(Default)]
-struct Picked {
-    versioned: Vec<(usize, bool, u64)>,
-    unversioned: Option<(usize, bool, u64)>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Function,
-    Object,
-    Tls,
-}
-
-impl<'a> Abilists<'a> {
-    pub fn parse(os: Bsd, b: &'a [u8]) -> Result<Self> {
-        let mut r = Reader(b);
-        let names = libs(os);
-        for i in 0..r.u8()? as usize {
-            let name = r.cstr()?;
-            if names.get(i).map(|l| l.name) != Some(name) {
-                bail!("abilists: unexpected library `{name}` at index {i}");
-            }
-        }
-        let versions = (0..r.u8()?)
-            .map(|_| {
-                let v = (r.u8()?, r.u8()?);
-                r.u8()?;
-                Ok(v)
-            })
-            .collect::<Result<_>>()?;
-        let targets = (0..r.u8()?).map(|_| r.cstr()).collect::<Result<_>>()?;
-        Ok(Self {
-            versions,
-            targets,
-            inclusions: r.0,
-        })
-    }
-
-    /// Every function, object and (FreeBSD) TLS symbol of one library for
-    /// one target, with the versions up to `max_ver`.
-    fn symbols(
-        &self,
-        os: Bsd,
-        lib: usize,
-        target: usize,
-        max_ver: usize,
-    ) -> Result<Vec<(Kind, String, Picked)>> {
-        let mut r = Reader(self.inclusions);
-        let mut out = Vec::new();
-        let kinds: &[Kind] = if os == Bsd::FreeBsd {
-            &[Kind::Function, Kind::Object, Kind::Tls]
-        } else {
-            &[Kind::Function, Kind::Object]
-        };
-        for &kind in kinds {
-            let n = r.u16()?;
-            let mut name: Option<&str> = None;
-            let mut picked = Picked::default();
-            for _ in 0..n {
-                let sym = match name {
-                    Some(s) => s,
-                    None => {
-                        picked = Picked::default();
-                        let s = r.cstr()?;
-                        name = Some(s);
-                        s
-                    }
-                };
-                let targets = r.leb()?;
-                let size = if kind == Kind::Function { 0 } else { r.leb()? };
-                let lib_byte = r.u8()?;
-                let unversioned = lib_byte & 0x20 != 0;
-                let weak = lib_byte & 0x40 != 0;
-                let terminal = lib_byte & 0x80 != 0;
-                let ok = usize::from(lib_byte & 0x1f) == lib && targets & (1 << target) != 0;
-                loop {
-                    let b = r.u8()?;
-                    let vi = usize::from(b & 0x7f);
-                    if ok && vi <= max_ver {
-                        if unversioned || os != Bsd::FreeBsd {
-                            // NetBSD and OpenBSD export everything
-                            // unversioned; the newest release's entry wins.
-                            if picked.unversioned.is_none_or(|u| vi > u.0) {
-                                picked.unversioned = Some((vi, weak, size));
-                            }
-                        } else {
-                            match picked.versioned.iter_mut().find(|p| p.0 == vi) {
-                                Some(p) => *p = (vi, weak, size),
-                                None => picked.versioned.push((vi, weak, size)),
-                            }
-                        }
-                    }
-                    if b & 0x80 != 0 {
-                        break;
-                    }
-                }
-                if terminal {
-                    name = None;
-                    if !picked.versioned.is_empty() || picked.unversioned.is_some() {
-                        out.push((kind, sym.to_string(), std::mem::take(&mut picked)));
-                    }
-                }
-            }
-        }
-        Ok(out)
-    }
-}
-
-/// The stub assembly for one library.
-fn stub_asm(
-    abi: &Abilists,
-    syms: &[(Kind, String, Picked)],
-    is_libc: bool,
-    os: Bsd,
-    ptr64: bool,
-) -> String {
-    let word = if ptr64 { ".quad" } else { ".long" };
-    let align = if ptr64 { 8 } else { 4 };
-    let mut s = String::new();
-    for kind in [Kind::Function, Kind::Object, Kind::Tls] {
-        s.push_str(match kind {
-            Kind::Function => ".text\n",
-            Kind::Object => ".data\n",
-            Kind::Tls => ".section .tdata,\"awT\",%progbits\n",
-        });
-        if kind == Kind::Object && is_libc && os == Bsd::FreeBsd {
-            // libc.so.7 refers to these, which Scrt1.o defines; referring to
-            // them here puts the executable's in its dynamic symbol table.
-            let _ = writeln!(
-                s,
-                ".balign {align}\n.globl __progname\n.globl environ\n{word} __progname\n{word} environ"
-            );
-        }
-        if kind == Kind::Function && is_libc && os == Bsd::FreeBsd {
-            // snmalloc uses the non-interposed syscalls. FreeBSD 14's
-            // libc/sys/Symbol.map and 15's libsys/syscalls.map (also used
-            // by libc) export these outside Zig's public version series.
-            for sym in ["__sys_writev", "__sys_fsync"] {
-                let _ = writeln!(
-                    s,
-                    ".globl {sym}\n.type {sym}, %function\n.symver {sym}, {sym}@@FBSDprivate_1.0, remove\n{sym}: {word} 0"
-                );
-            }
-        }
-        let (ty, def) = match kind {
-            Kind::Function => ("%function", None),
-            Kind::Object => ("%object", Some(())),
-            Kind::Tls => ("%tls_object", Some(())),
-        };
-        for (_, sym, p) in syms.iter().filter(|x| x.0 == kind) {
-            let body = |size: u64| match def {
-                None => format!("{word} 0"),
-                Some(()) => format!(".fill {}, 1, 0", size.max(1)),
-            };
-            if let Some((_, weak, size)) = p.unversioned {
-                let bind = if weak { "weak" } else { "globl" };
-                let _ = writeln!(s, ".balign {align}\n.{bind} {sym}\n.type {sym}, {ty}");
-                if def.is_some() {
-                    let _ = writeln!(s, ".size {sym}, {size}");
-                }
-                let _ = writeln!(s, "{sym}: {}", body(size));
-            }
-            let default = p.versioned.iter().map(|v| v.0).max();
-            for &(vi, weak, size) in &p.versioned {
-                let (major, minor) = abi.versions[vi];
-                let alias = format!("{sym}_FBSD_{major}_{minor}");
-                let bind = if weak { "weak" } else { "globl" };
-                let at = if Some(vi) == default { "@@" } else { "@" };
-                let _ = writeln!(s, ".balign {align}\n.{bind} {alias}\n.type {alias}, {ty}");
-                if def.is_some() {
-                    let _ = writeln!(s, ".size {alias}, {size}");
-                }
-                let _ = writeln!(
-                    s,
-                    ".symver {alias}, {sym}{at}FBSD_{major}.{minor}, remove\n{alias}: {}",
-                    body(size)
-                );
-            }
-        }
-    }
-    s
-}
-
-/// The `abilists` target name for `target`.
+/// FreeBSD shares the ARM hard-float snapshot; NetBSD's ARM exports differ.
 fn abilists_target(target: &Target, os: Bsd) -> String {
     let arch = match target.arch() {
         "i686" | "i586" => "x86",
         "riscv64gc" => "riscv64",
-        "armv6" | "armv7" => "arm",
+        "armv6" | "armv7" if os == Bsd::FreeBsd => "arm",
         a => a,
     };
-    let os_name = match os {
-        Bsd::FreeBsd => "freebsd",
-        Bsd::NetBsd => "netbsd",
-        Bsd::OpenBsd => "openbsd",
-        Bsd::DragonFly => "dragonfly",
-    };
     let abi = match arch {
-        "arm" | "powerpc" => "eabihf",
+        "arm" | "armv6" | "armv7" | "powerpc" => "eabihf",
         "mipsel" => "eabi",
         _ => "none",
     };
-    format!("{arch}-{os_name}-{abi}")
+    format!("{arch}-{}-{abi}", family(os))
 }
 
-/// The version index in `abilists` for the target's OS release: FreeBSD N
-/// has symbol versions up to `FBSD_1.(N-7)`; NetBSD and OpenBSD list
-/// releases.
-fn version_index(abi: &Abilists, target: &Target, os: Bsd) -> Result<usize> {
+fn select(target: &Target, os: Bsd) -> Result<(Header<'static>, String, [u64; 3])> {
+    let header = Header::parse(database(os), family(os))?;
+    let key = abilists_target(target, os);
     let (major, minor) = target.bsd_version().context("not a BSD target")?;
-    let want = match os {
-        Bsd::FreeBsd if major < 14 => {
-            bail!("{target} requires FreeBSD 14 or newer for __libc_start1 (FBSD_1.7)")
-        }
-        Bsd::FreeBsd => (1, major - 7),
-        _ => (major, minor),
-    };
-    // The newest listed version not newer than the target's.
-    abi.versions
+    if os == Bsd::FreeBsd && major < 14 {
+        bail!("{target} requires FreeBSD 14 or newer for __libc_start1 (FBSD_1.7)");
+    }
+    let want = [u64::from(major), u64::from(minor), 0];
+    let release = header
+        .releases
         .iter()
-        .rposition(|&v| v <= want)
-        .with_context(|| {
-            let list: Vec<_> = abi
-                .versions
-                .iter()
-                .map(|v| match os {
-                    Bsd::FreeBsd => format!("{}", v.1 + 7),
-                    _ => format!("{}.{}", v.0, v.1),
-                })
-                .collect();
-            format!(
-                "{target} is older than every release zig's {} list covers ({})",
-                target.triple,
-                list.join(", ")
-            )
-        })
-}
-
-fn target_indices(abi: &Abilists, target: &Target, os: Bsd) -> Result<(usize, usize)> {
-    let tname = abilists_target(target, os);
-    let ti = abi
-        .targets
-        .iter()
-        .position(|t| *t == tname)
-        .with_context(|| format!("`{tname}` is not in zig's abilists"))?;
-    Ok((ti, version_index(abi, target, os)?))
+        .copied()
+        .rev()
+        .find(|&r| r <= want && header.cell(&key, r).is_ok())
+        .with_context(|| format!("{target} is older than every release available for `{key}`"))?;
+    Ok((header, key, release))
 }
 
 /// Validate the architecture and release without building linker stubs.
@@ -373,7 +142,7 @@ pub fn check_target(target: &Target) -> Result<()> {
         // Target::parse admits only the single release and architecture.
         return Ok(());
     }
-    target_indices(&Abilists::parse(os, abilists(os))?, target, os).map(|_| ())
+    select(target, os).map(|_| ())
 }
 
 fn write_link_script(out: &Path, name: &str, soname: &str) -> Result<()> {
@@ -386,32 +155,36 @@ fn write_link_script(out: &Path, name: &str, soname: &str) -> Result<()> {
     Ok(())
 }
 
+/// Generate the assembly and version script from the same filtered exports.
+fn stub(os: Bsd, name: &str, mut exports: Vec<cabi::Export<'_>>, ptr64: bool) -> (String, String) {
+    if os == Bsd::FreeBsd {
+        exports.retain(|e| freebsd::expose(name, e));
+    }
+    let script = cabi::version_script(exports.iter().filter_map(|e| e.version));
+    // Refer to Scrt1.o's definitions so they appear in the executable's dynsym.
+    let refs: &[&str] = if os == Bsd::FreeBsd && name == "c" {
+        &["__progname", "environ"]
+    } else {
+        &[]
+    };
+    (cabi::stub_asm(&exports, ptr64, refs), script)
+}
+
 /// Build a complete sysroot for a BSD `target` into `out`.
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let os = target.bsd().context("not a BSD target")?;
     if os == Bsd::DragonFly {
         return dragonfly::build(tc, target, out);
     }
-    let abi = Abilists::parse(os, abilists(os))?;
-    let (ti, tv) = target_indices(&abi, target, os)?;
+    let (header, key, release) = select(target, os)?;
     elf::check_linker(target)?;
-    let (os_major, _) = target.bsd_version().unwrap();
+    let db = header.inflate()?;
+    let mut snapshot = db.snapshot(&key, release)?;
     let ptr64 = target.is_64_bit();
 
     let work_dir = out.join("work");
     let work = work_dir.as_path();
     fs::create_dir_all(work)?;
-    if os == Bsd::FreeBsd {
-        let map: String = abi.versions[..=tv]
-            .iter()
-            .map(|(a, b)| format!("FBSD_{a}.{b} {{ }};\n"))
-            .collect();
-        fs::write(
-            work.join("libc.map"),
-            format!("{map}FBSDprivate_1.0 {{ }};\n"),
-        )?;
-        fs::write(work.join("all.map"), map)?;
-    }
 
     let stubs = Stubs {
         tc,
@@ -420,25 +193,21 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         out,
     };
     let mut jobs: Vec<elf::Job<'_>> = vec![];
-    let extra = if os == Bsd::FreeBsd {
-        freebsd::EXTRA
-    } else {
-        &[]
-    };
-    for (li, l) in libs(os).iter().chain(extra).enumerate() {
-        if os_major < l.added_in {
+    for l in libs(os) {
+        let name = l.name;
+        // Library presence is release-specific (e.g. libsys from FreeBSD 15).
+        let Some(exports) = snapshot.remove(name) else {
             continue;
-        }
-        let mut syms = if li < libs(os).len() {
-            abi.symbols(os, li, ti, tv)?
-        } else {
-            freebsd::symbols(l.name, &abi, tv)
         };
-        if os == Bsd::OpenBsd && l.name == "c" {
-            openbsd::update_libc(&mut syms, target.bsd_version().unwrap());
-        }
-        let asm = stub_asm(&abi, &syms, l.name == "c", os, ptr64);
-        let sover = if os == Bsd::FreeBsd && l.name == "util" && os_major >= 15 {
+        let (asm, script) = stub(os, name, exports, ptr64);
+        let map = if script.is_empty() {
+            None
+        } else {
+            let file = format!("lib{name}.map");
+            fs::write(work.join(&file), script)?;
+            Some(file)
+        };
+        let sover = if os == Bsd::FreeBsd && name == "util" && release[0] >= 15 {
             10
         } else {
             l.sover
@@ -453,14 +222,8 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         if soname != format!("lib{}.so", l.name) && l.name != "ld" {
             write_link_script(out, l.name, &soname)?;
         }
-        let name = l.name;
         jobs.push(Box::new(move || {
-            let map = match (os, name) {
-                (Bsd::FreeBsd, "c") => Some("libc.map"),
-                (Bsd::FreeBsd, _) => Some("all.map"),
-                _ => None,
-            };
-            stubs.link(&format!("stub_{name}"), &asm, &soname, map)
+            stubs.link(&format!("stub_{name}"), &asm, &soname, map.as_deref())
         }));
     }
     match os {
@@ -983,42 +746,42 @@ pub unsafe extern "C" fn ___start(cleanup: Option<F>, ps: *mut PsStrings) -> ! {
 
 #[cfg(test)]
 mod tests {
+    mod freebsd_cabi;
+    mod netbsd_cabi;
+    mod openbsd_cabi;
+
     use super::*;
 
     #[test]
-    fn ignores_patch_byte_and_reads_weak_tls() {
-        let os = Bsd::FreeBsd;
-        // No functions or objects, one terminal weak TLS inclusion.
-        let abi = Abilists::parse(
-            os,
-            b"\x01m\0\x01\x01\x07\x03\x01arch\0\
-                                        \x00\x00\x00\x00\x01\x00tls\0\x01\x00\xc0\x80",
-        )
-        .unwrap();
-        assert_eq!(abi.versions, [(1, 7)]);
-        assert_eq!(abi.targets, ["arch"]);
-        let asm = stub_asm(&abi, &abi.symbols(os, 0, 0, 0).unwrap(), false, os, true);
-        assert!(asm.contains(".weak tls_FBSD_1_7\n.type tls_FBSD_1_7, %tls_object"));
-        assert!(asm.contains(".size tls_FBSD_1_7, 0\n"));
-        assert!(asm.contains("tls_FBSD_1_7: .fill 1, 1, 0"));
+    fn selects_latest_supported_snapshot_not_newer_than_target() -> Result<()> {
+        for (spec, expected) in [
+            ("x86_64-unknown-freebsd.14.3", [14, 0, 0]),
+            ("x86_64-unknown-freebsd.16", [15, 0, 0]),
+            ("x86_64-unknown-netbsd.10.5", [10, 1, 0]),
+            ("riscv64gc-unknown-netbsd", [11, 0, 0]),
+            ("i586-unknown-netbsd.11.2", [11, 1, 0]),
+            ("x86_64-unknown-openbsd.8.1", [8, 0, 0]),
+        ] {
+            let target = Target::parse(spec)?;
+            assert_eq!(select(&target, target.bsd().unwrap())?.2, expected);
+        }
+        for spec in [
+            "x86_64-unknown-freebsd.13",
+            "x86_64-unknown-netbsd.10",
+            "x86_64-unknown-openbsd.7.7",
+        ] {
+            assert!(check_target(&Target::parse(spec)?).is_err());
+        }
+        Ok(())
     }
 
     fn libc_asm(spec: &str) -> String {
         let t = Target::parse(spec).unwrap();
         let os = t.bsd().unwrap();
-        let abi = Abilists::parse(os, abilists(os)).unwrap();
-        let ti = abi
-            .targets
-            .iter()
-            .position(|x| *x == abilists_target(&t, os))
-            .unwrap();
-        let tv = version_index(&abi, &t, os).unwrap();
-        let li = libs(os).iter().position(|l| l.name == "c").unwrap();
-        let mut syms = abi.symbols(os, li, ti, tv).unwrap();
-        if os == Bsd::OpenBsd {
-            openbsd::update_libc(&mut syms, t.bsd_version().unwrap());
-        }
-        stub_asm(&abi, &syms, true, os, true)
+        let (header, key, release) = select(&t, os).unwrap();
+        let db = header.inflate().unwrap();
+        let mut snapshot = db.snapshot(&key, release).unwrap();
+        stub(os, "c", snapshot.remove("c").unwrap(), t.is_64_bit()).0
     }
 
     #[test]
@@ -1039,15 +802,17 @@ mod tests {
             let asm = libc_asm(&format!("x86_64-unknown-freebsd.{release}"));
             assert!(asm.contains("__sys_writev@@FBSDprivate_1.0"));
             assert!(asm.contains("__sys_fsync@@FBSDprivate_1.0"));
+            assert_eq!(asm.matches("FBSDprivate").count(), 2);
+            assert!(asm.contains(".quad __progname") && asm.contains(".quad environ"));
         }
     }
 
     #[test]
-    fn openbsd_libc_follows_releases_after_zig_lists() {
+    fn openbsd_libc_follows_releases() {
         let old = libc_asm("x86_64-unknown-openbsd.7.9");
         assert!(old.contains(".weak SHA256Transform\n") && !old.contains("getexecpath"));
         let new = libc_asm("x86_64-unknown-openbsd");
-        assert!(new.contains(".globl getexecpath\n") && !new.contains("SHA256Transform"));
+        assert!(new.contains(".weak getexecpath\n") && !new.contains("SHA256Transform"));
     }
 
     #[test]
@@ -1057,6 +822,6 @@ mod tests {
             assert!(asm.contains(".globl malloc\n") && !asm.contains(".symver"));
         }
         let openbsd = libc_asm("sparc64-unknown-openbsd");
-        assert!(openbsd.contains(".globl getexecpath\n") && !openbsd.contains(".symver"));
+        assert!(openbsd.contains(".weak getexecpath\n") && !openbsd.contains(".symver"));
     }
 }

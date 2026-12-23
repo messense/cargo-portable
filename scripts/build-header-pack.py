@@ -59,8 +59,7 @@ ILLUMOS_LICENSE_URL = (
 ILLUMOS_LICENSE_SHA256 = "1ffb70c33c4f79f04e947facc5c7851f289609256aacb47fc115f700427d9520"
 
 # Pinned sha256s of upstream inputs per Zig release, so pack rebuilds never
-# silently consume modified or floating upstream files. 0.16.0 supplies the
-# PowerPC glibc ABI data (scripts/update-powerpc-abilists.py).
+# silently consume modified or floating upstream files.
 UPSTREAM_SHA256 = {
     "0.13.0": {
         "zig": "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea",

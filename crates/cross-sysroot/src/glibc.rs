@@ -1,46 +1,35 @@
-//! glibc sysroot generator: versioned stub shared libraries built from zig's
-//! `abilists`, plus `Scrt1.o`, `libc_nonshared.a` and a `libgcc_s.so.1` stub.
-//! The stub generation is a port of zig's `src/libs/glibc.zig`
-//! (`buildSharedObjects`). Only Vega needs Clang, for static libunwind.
+//! glibc sysroot generator: versioned stub shared libraries from CABI snapshots,
+//! plus `Scrt1.o`, `libc_nonshared.a` and a `libgcc_s.so.1` stub.
+//! Only Vega needs Clang, for static libunwind.
 
 mod hurd;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::abilists::Reader;
 use crate::ar;
+use crate::cabi::{self, Export, Header, Kind};
 use crate::elf::{self, Stubs};
 use crate::target::{DefaultLinker, GlibcVersion, GnuArch, Target, arm_or_thumb};
 use crate::toolchain::Toolchain;
 
-/// zig's `lib/libc/glibc/abilists` (zig 0.17.1), vendored.
-pub static ABILISTS: &[u8] = include_bytes!("../data/abilists");
-/// The big-endian PowerPC parts of zig 0.16.0's `abilists`, which zig 0.17
-/// dropped (see `scripts/update-powerpc-abilists.py`).
-static POWERPC_ABILISTS: &[u8] = include_bytes!("../data/powerpc.abilists");
-static POWERPC64_ABILISTS: &[u8] = include_bytes!("../data/powerpc64.abilists");
+/// The Linux glibc CABI database, including big-endian PowerPC.
+const LINUX: &[u8] = include_bytes!("../data/linux-gnu.cabi");
 
-/// The ABI data that lists `target`'s glibc symbols.
-pub(crate) fn abilists(target: &Target) -> Result<&'static [u8]> {
-    Ok(match target.gnu_arch()?.abilists {
-        "i686-hurd-gnu" | "x86_64-hurd-gnu" => hurd::ABI,
-        "powerpc-linux-gnueabihf" => POWERPC_ABILISTS,
-        "powerpc64-linux-gnu" => POWERPC64_ABILISTS,
-        _ => ABILISTS,
-    })
+fn database(target: &Target) -> (&'static [u8], &'static str) {
+    if target.is_hurd() {
+        (hurd::ABI, "hurd-gnu")
+    } else {
+        (LINUX, "linux-gnu")
+    }
 }
 
 pub(crate) fn abi_hash(target: &Target) -> Result<String> {
-    if target.is_hurd() {
-        Ok(hurd::hash(target.is_64_bit()))
-    } else {
-        Ok(crate::cache::hash(abilists(target)?))
-    }
+    target.gnu_arch()?;
+    Ok(crate::cache::hash(database(target).0))
 }
 
 /// Whether `rust-lld` cannot link `target` and `mold` is required.
@@ -48,156 +37,44 @@ pub fn requires_mold(target: &Target) -> bool {
     target.requires_mold()
 }
 
-/// The libraries in `abilists`, in its order: (name, soname major, removed in).
-const LIBS: &[(&str, u8, Option<GlibcVersion>)] = &[
-    ("m", 6, None),
-    ("c", 6, None),
-    ("ld", 2, None),
-    ("resolv", 2, None),
-    ("pthread", 0, Some(GlibcVersion::new(2, 34, 0))),
-    ("dl", 2, Some(GlibcVersion::new(2, 34, 0))),
-    ("rt", 1, Some(GlibcVersion::new(2, 34, 0))),
-    ("util", 1, Some(GlibcVersion::new(2, 34, 0))),
+/// Library names and soname majors.
+const LIBS: &[(&str, u8)] = &[
+    ("m", 6),
+    ("c", 6),
+    ("ld", 2),
+    ("resolv", 2),
+    ("pthread", 0),
+    ("dl", 2),
+    ("rt", 1),
+    ("util", 1),
 ];
 
-/// The parsed header of an `abilists` file.
-pub struct Abilists<'a> {
-    pub versions: Vec<GlibcVersion>,
-    pub targets: Vec<&'a str>,
-    inclusions: &'a [u8],
-}
-
-impl<'a> Abilists<'a> {
-    pub fn parse(b: &'a [u8]) -> Result<Self> {
-        let mut r = Reader(b);
-        let nlibs = r.u8()?;
-        for i in 0..nlibs as usize {
-            let name = r.cstr()?;
-            if LIBS.get(i).map(|l| l.0) != Some(name) {
-                bail!("abilists: unexpected library `{name}` at index {i}");
-            }
-        }
-        let versions = (0..r.u8()?)
-            .map(|_| Ok(GlibcVersion::new(r.u8()?, r.u8()?, r.u8()?)))
-            .collect::<Result<_>>()?;
-        let targets = (0..r.u8()?).map(|_| r.cstr()).collect::<Result<_>>()?;
-        Ok(Self {
-            versions,
-            targets,
-            inclusions: r.0,
+fn versions(header: &Header<'_>) -> Result<Vec<GlibcVersion>> {
+    header
+        .releases
+        .iter()
+        .map(|&[major, minor, patch]| {
+            Ok(GlibcVersion::new(
+                major.try_into()?,
+                minor.try_into()?,
+                patch.try_into()?,
+            ))
         })
-    }
-
-    /// For one library, target and glibc version: every function and object
-    /// symbol with its versions (newest is the default) and object sizes.
-    fn symbols(&self, lib: usize, target: usize, max_ver: usize) -> Result<LibSymbols> {
-        let mut r = Reader(self.inclusions);
-        let mut out = LibSymbols::default();
-        for is_obj in [false, true] {
-            let n = r.u16()?;
-            let mut name: Option<&str> = None;
-            // (version index, size) in file order, deduplicated by version.
-            let mut picked: Vec<(usize, u64)> = vec![];
-            for _ in 0..n {
-                let sym = match name {
-                    Some(s) => s,
-                    None => {
-                        picked.clear();
-                        let s = r.cstr()?;
-                        name = Some(s);
-                        s
-                    }
-                };
-                let targets = r.leb()?;
-                let size = if is_obj { r.leb()? } else { 0 };
-                let lib_byte = r.u8()?;
-                let terminal = lib_byte & 0x80 != 0;
-                let ok = usize::from(lib_byte & 0x7f) == lib && targets & (1 << target) != 0;
-                loop {
-                    let b = r.u8()?;
-                    let vi = usize::from(b & 0x7f);
-                    if ok && vi <= max_ver {
-                        // Like zig, a later inclusion's size wins for a version.
-                        match picked.iter_mut().find(|p| p.0 == vi) {
-                            Some(p) => p.1 = size,
-                            None => picked.push((vi, size)),
-                        }
-                    }
-                    if b & 0x80 != 0 {
-                        break;
-                    }
-                }
-                if !terminal {
-                    continue;
-                }
-                name = None;
-                if picked.is_empty() {
-                    continue;
-                }
-                let list = if is_obj {
-                    &mut out.objects
-                } else {
-                    &mut out.functions
-                };
-                list.push((sym.to_string(), picked.clone()));
-            }
-        }
-        Ok(out)
-    }
+        .collect()
 }
 
-#[derive(Default)]
-struct LibSymbols {
-    functions: Vec<(String, Vec<(usize, u64)>)>,
-    objects: Vec<(String, Vec<(usize, u64)>)>,
-}
-
-fn ver_name(v: GlibcVersion) -> String {
-    format!("GLIBC_{v}")
-}
-
-/// Generate the stub assembly for one library.
-fn stub_asm(abi: &Abilists, syms: &LibSymbols, ptr64: bool) -> String {
-    let word = if ptr64 { ".quad" } else { ".long" };
-    let align = if ptr64 { 8 } else { 4 };
-    let mut s = String::from(".text\n");
-    let emit = |s: &mut String, sym: &str, picked: &[(usize, u64)], obj: bool| {
-        let def = picked.iter().map(|p| p.0).max().unwrap();
-        for &(vi, size) in picked {
-            let v = abi.versions[vi];
-            let alias = format!("{sym}_{}_{}_{}", v.major, v.minor, v.patch);
-            let at = if vi == def { "@@" } else { "@" };
-            let kind = if obj { "%object" } else { "%function" };
-            let _ = writeln!(s, ".balign {align}\n.globl {alias}\n.type {alias}, {kind}");
-            if obj {
-                let _ = writeln!(s, ".size {alias}, {size}");
-            }
-            let _ = writeln!(s, ".symver {alias}, {sym}{at}{}, remove", ver_name(v));
-            if obj {
-                let _ = writeln!(s, "{alias}: .fill {size}, 1, 0");
-            } else {
-                let _ = writeln!(s, "{alias}: {word} 0");
-            }
-        }
+fn stub_asm(exports: &[Export<'_>], ptr64: bool) -> String {
+    // Export Scrt1.o's `_IO_stdin_used` from the executable so glibc does
+    // not assume the pre-2.1 `FILE` ABI on targets that still have it.
+    let refs: &[&str] = if exports
+        .iter()
+        .any(|e| e.name == "_IO_stdin_" && matches!(e.kind, Kind::Object(_)))
+    {
+        &["_IO_stdin_used"]
+    } else {
+        &[]
     };
-    for (sym, picked) in &syms.functions {
-        emit(&mut s, sym, picked, false);
-    }
-    s.push_str(".data\n");
-    // A reference (not a definition): it puts the executable's
-    // `_IO_stdin_used` (from Scrt1.o) in its dynamic symbol table, so glibc
-    // does not assume the pre-2.1 `FILE` ABI on targets that still have it.
-    if syms.objects.iter().any(|(name, _)| name == "_IO_stdin_") {
-        // In .data: in .rodata it would need a text relocation.
-        let _ = writeln!(
-            s,
-            ".balign {align}\n.globl _IO_stdin_used\n{word} _IO_stdin_used"
-        );
-    }
-    for (sym, picked) in &syms.objects {
-        emit(&mut s, sym, picked, true);
-    }
-    s
+    cabi::stub_asm(exports, ptr64, refs)
 }
 
 pub(crate) const SANITIZER_GLIBC: GlibcVersion = GlibcVersion::new(2, 34, 0);
@@ -215,19 +92,12 @@ pub fn sanitizer_warning(target: &Target) -> Option<String> {
 
 /// Check the requested glibc against the embedded ABI and Rust's minimum.
 pub fn check_version(target: &Target) -> Result<()> {
-    version_index(&Abilists::parse(abilists(target)?)?, target).map(|_| ())
+    selection(target).map(|_| ())
 }
 
-fn version_index(abi: &Abilists<'_>, target: &Target) -> Result<usize> {
+fn selection(target: &Target) -> Result<(Header<'static>, [u64; 3])> {
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;
-    let Some(tv) = abi.versions.iter().position(|v| *v == want) else {
-        let list: Vec<_> = abi.versions.iter().map(|v| v.to_string()).collect();
-        bail!(
-            "unknown glibc version {want}; known versions: {}",
-            list.join(", ")
-        );
-    };
     let floor = arch.floor(&target.triple);
     if want < floor {
         bail!(
@@ -236,7 +106,20 @@ fn version_index(abi: &Abilists<'_>, target: &Target) -> Result<usize> {
             target.triple
         );
     }
-    Ok(tv)
+    let (data, family) = database(target);
+    let header = Header::parse(data, family)?;
+    let release = [want.major, want.minor, want.patch].map(u64::from);
+    if !header.releases.contains(&release) {
+        let list: Vec<_> = versions(&header)?.iter().map(ToString::to_string).collect();
+        bail!(
+            "unknown glibc version {want}; known versions: {}",
+            list.join(", ")
+        );
+    }
+    header
+        .cell(arch.abilists, release)
+        .with_context(|| format!("unsupported glibc {want} for {}", target.triple))?;
+    Ok((header, release))
 }
 
 /// Build a complete glibc sysroot for `target` into `out`.
@@ -252,22 +135,16 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     }
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;
-    let abi = Abilists::parse(abilists(target)?)?;
-    let ti = abi
-        .targets
-        .iter()
-        .position(|t| *t == arch.abilists)
-        .with_context(|| format!("`{}` is not in abilists", arch.abilists))?;
-    let tv = version_index(&abi, target)?;
+    let (header, release) = selection(target)?;
     elf::check_linker(target)?;
+    let db = header.inflate()?;
+    let libs = db.snapshot(arch.abilists, release)?;
+    let hurd = target.is_hurd();
 
     let work_dir = out.join("work");
     let work = work_dir.as_path();
     fs::create_dir_all(work)?;
-    let map: String = abi.versions[..=tv]
-        .iter()
-        .map(|v| format!("{} {{ }};\n", ver_name(*v)))
-        .collect();
+    let map = cabi::version_script(libs.values().flatten().filter_map(|e| e.version));
     fs::write(work.join("all.map"), map)?;
     // i386 Hurd binaries request /lib/ld.so, a symlink to ld.so.1.
     let ldso_name = if arch.ldso == "/lib/ld.so" {
@@ -275,10 +152,14 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     } else {
         Path::new(arch.ldso).file_name().unwrap().to_str().unwrap()
     };
-    let hurd = target.is_hurd();
-
     // Everything below is independent; run the compiler and linker jobs in parallel.
-    let mut libc_symbols = BTreeSet::new();
+    let libc_symbols = libs
+        .get("c")
+        .context("missing glibc libc")?
+        .iter()
+        .filter(|e| e.kind == Kind::Function)
+        .map(|e| e.name)
+        .collect();
     let stubs = Stubs {
         tc,
         target,
@@ -286,18 +167,16 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         out,
     };
     let mut jobs: Vec<elf::Job<'_>> = vec![];
-    for (li, &(name, sover, removed)) in LIBS.iter().enumerate() {
-        // Hurd's HTL pthread and realtime libraries remain separate DSOs.
-        if removed.is_some_and(|r| want >= r) && !(hurd && matches!(name, "pthread" | "rt")) {
+    for &(name, sover) in LIBS {
+        let Some(exports) = libs.get(name) else {
+            if !matches!(name, "pthread" | "dl" | "rt" | "util") {
+                bail!("missing glibc library {name}");
+            }
             // Merged into libc since 2.34, but rustc still passes -lpthread etc.
             ar::write(&out.join(format!("lib{name}.a")), &[], ar::Kind::Gnu)?;
             continue;
-        }
-        let syms = abi.symbols(li, ti, tv)?;
-        if name == "c" {
-            libc_symbols.extend(syms.functions.iter().map(|f| f.0.clone()));
-        }
-        let asm = stub_asm(&abi, &syms, arch.ptr64);
+        };
+        let asm = stub_asm(exports, arch.ptr64);
         let soname = match name {
             "ld" => ldso_name.to_string(),
             "c" | "pthread" if hurd => format!("lib{name}.so.0.3"),
@@ -315,7 +194,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }));
     }
     let group = if hurd {
-        jobs.push(Box::new(move || hurd::rpc_stubs(stubs)));
+        jobs.push(Box::new(|| hurd::rpc_stubs(stubs, &libs)));
         "libc.so.0.3 AS_NEEDED ( libmachuser.so.1 libhurduser.so.0.3 )"
     } else {
         "libc.so.6"
@@ -602,7 +481,7 @@ fn build_nonshared(
     target: &Target,
     arch: &GnuArch,
     want: GlibcVersion,
-    libc: &BTreeSet<String>,
+    libc: &BTreeSet<&str>,
     work: &Path,
     out: &Path,
 ) -> Result<()> {
@@ -737,29 +616,68 @@ pub fn ldso(target: &Target) -> Result<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    mod cabi;
+
     use super::*;
 
-    #[test]
-    fn patch_version_and_last_object_size_survive_parsing() {
-        // Two inclusions for the same object, target and version.
-        let abi = Abilists::parse(
-            b"\x01m\0\x01\x02\x03\x04\x01arch\0\
-                                    \x00\x00\x02\x00obj\0\x01\x04\x00\x80\
-                                    \x01\x80\x01\x80\x80",
-        )
-        .unwrap();
-        assert_eq!(abi.versions, [GlibcVersion::new(2, 3, 4)]);
-        assert_eq!(abi.targets, ["arch"]);
-        let asm = stub_asm(&abi, &abi.symbols(0, 0, 0).unwrap(), false);
-        assert!(asm.contains("obj@@GLIBC_2.3.4,"));
-        assert!(asm.contains(".size obj_2_3_4, 128\n"));
+    fn libc_asm(arch: &str, v: GlibcVersion) -> String {
+        let db = Header::parse(LINUX, "linux-gnu")
+            .unwrap()
+            .inflate()
+            .unwrap();
+        let libs = db
+            .snapshot(arch, [v.major, v.minor, v.patch].map(u64::from))
+            .unwrap();
+        stub_asm(&libs["c"], true)
     }
 
-    fn libc_asm(arch: &str, v: GlibcVersion) -> String {
-        let abi = Abilists::parse(ABILISTS).unwrap();
-        let ti = abi.targets.iter().position(|t| *t == arch).unwrap();
-        let tv = abi.versions.iter().position(|x| *x == v).unwrap();
-        stub_asm(&abi, &abi.symbols(1, ti, tv).unwrap(), true)
+    #[test]
+    fn merged_pthread_aliases_do_not_override_libc_defaults() {
+        let asm = libc_asm("x86-linux-gnu", GlibcVersion::new(2, 34, 0));
+        assert!(asm.contains("open64@@GLIBC_2.1,"));
+        assert!(asm.contains("open64@GLIBC_2.2,"));
+        assert!(asm.contains("pthread_atfork@GLIBC_2.0,"));
+        assert!(!asm.contains("pthread_atfork@@"));
+    }
+
+    #[test]
+    fn s390x_reverted_jump_buffer_versions_after_2_19() {
+        let db = Header::parse(LINUX, "linux-gnu")
+            .unwrap()
+            .inflate()
+            .unwrap();
+        for minor in [19, 20, 21, 22, 33, 41] {
+            let libs = db.snapshot("s390x-linux-gnu", [2, minor, 0]).unwrap();
+            let libc = stub_asm(&libs["c"], true);
+            for name in [
+                "setjmp",
+                "_setjmp",
+                "__sigsetjmp",
+                "longjmp",
+                "_longjmp",
+                "siglongjmp",
+                "getcontext",
+                "__longjmp_chk",
+            ] {
+                let base = if name == "__longjmp_chk" { 11 } else { 2 };
+                let (default, compat) = if minor == 19 { (19, base) } else { (base, 19) };
+                assert!(libc.contains(&format!(", {name}@@GLIBC_2.{default},")));
+                assert!(libc.contains(&format!(", {name}@GLIBC_2.{compat},")));
+            }
+            if minor < 34 {
+                let pthread = stub_asm(&libs["pthread"], true);
+                for name in ["longjmp", "siglongjmp"] {
+                    assert_eq!(
+                        pthread.contains(&format!(", {name}@@GLIBC_2.19,")),
+                        minor == 19
+                    );
+                    assert_eq!(
+                        pthread.contains(&format!(", {name}@@GLIBC_2.2,")),
+                        matches!(minor, 20 | 21)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -779,16 +697,13 @@ mod tests {
             assert_eq!(target.pack_part(), "hurd");
             assert_eq!(target.clang_triple(), triple);
             assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 41, 0)));
-            let abi = Abilists::parse(abilists(&target).unwrap()).unwrap();
-            let ti = abi
-                .targets
-                .iter()
-                .position(|t| *t == target.gnu_arch().unwrap().abilists)
+            let (header, release) = selection(&target).unwrap();
+            let db = header.inflate().unwrap();
+            let libs = db
+                .snapshot(target.gnu_arch().unwrap().abilists, release)
                 .unwrap();
-            let tv = version_index(&abi, &target).unwrap();
-            let pthread = abi.symbols(4, ti, tv).unwrap();
             assert!(
-                stub_asm(&abi, &pthread, target.is_64_bit())
+                stub_asm(&libs["pthread"], target.is_64_bit())
                     .contains(&format!("pthread_create@@GLIBC_{version},"))
             );
             for pin in ["2.40", "2.42"] {
@@ -815,23 +730,17 @@ mod tests {
     }
 
     #[test]
-    fn powerpc_reads_zig_0_16_data() {
+    fn powerpc_uses_hard_float_snapshots_through_2_44() {
         let target = Target::parse("powerpc-unknown-linux-gnu").unwrap();
         assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 17, 0)));
         check_version(&target).unwrap();
-        check_version(&Target::parse("powerpc-unknown-linux-gnu.2.43").unwrap()).unwrap();
-        assert!(check_version(&Target::parse("powerpc-unknown-linux-gnu.2.44").unwrap()).is_err());
-        let abi = Abilists::parse(abilists(&target).unwrap()).unwrap();
-        assert_eq!(abi.targets, ["powerpc-linux-gnueabihf"]);
-        let tv = abi
-            .versions
-            .iter()
-            .position(|x| *x == GlibcVersion::new(2, 17, 0));
-        let asm = stub_asm(&abi, &abi.symbols(1, 0, tv.unwrap()).unwrap(), false);
+        check_version(&Target::parse("powerpc-unknown-linux-gnu.2.44").unwrap()).unwrap();
+        check_version(&Target::parse("powerpc64-unknown-linux-gnu.2.44").unwrap()).unwrap();
+        let arch = target.gnu_arch().unwrap().abilists;
+        let asm = libc_asm(arch, target.glibc().unwrap());
         assert!(asm.contains("__libc_start_main@@GLIBC_2.0"));
         assert!(asm.contains("clock_gettime@@GLIBC_2.17"));
-        let latest = abi.symbols(1, 0, abi.versions.len() - 1).unwrap();
-        let asm = stub_asm(&abi, &latest, false);
+        let asm = libc_asm(arch, GlibcVersion::new(2, 44, 0));
         for soft_float in ["__floatundidf", "__sim_round_mode", "__atomic_feholdexcept"] {
             assert!(
                 !asm.contains(soft_float),
@@ -843,9 +752,6 @@ mod tests {
     #[test]
     fn picks_newest_version_up_to_the_target_as_default() {
         // memcpy got a new version in 2.14; the 2.2.5 one stays as a compat symbol.
-        let old = libc_asm("x86_64-linux-gnu", GlibcVersion::new(2, 13, 0));
-        assert!(old.contains("memcpy@@GLIBC_2.2.5"));
-        assert!(!old.contains("GLIBC_2.14"));
         let new = libc_asm("x86_64-linux-gnu", GlibcVersion::new(2, 17, 0));
         assert!(new.contains("memcpy@@GLIBC_2.14"));
         assert!(new.contains("memcpy@GLIBC_2.2.5,"));

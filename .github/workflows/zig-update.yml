@@ -86,11 +86,11 @@ jobs:
           trap 'rm -f "$body"' EXIT
           cat <<EOF > "$body"
           ## Why
-          Updates the pinned Zig release for the C/C++ header pack and vendored ABI data from \`${CURRENT_VERSION}\` to \`${LATEST_VERSION}\` (pack \`${pack_version}\`).
+          Updates the pinned Zig release for the C/C++ header pack and Darwin metadata from \`${CURRENT_VERSION}\` to \`${LATEST_VERSION}\` (pack \`${pack_version}\`).
 
           ## What changed
           - Pinned upstream \`zig\` and \`libcxx.zig\` SHA-256 digests in \`scripts/build-header-pack.py\`
-          - Refreshed vendored ABI data and \`crates/cross-sysroot/data/LICENSES\` via \`scripts/update-data.sh\`
+          - Refreshed \`libSystem.tbd\`, \`SDKSettings.json\` and \`crates/cross-sysroot/data/LICENSES\`
           - Updated \`ZIG_VERSION\`, \`PACK_VERSION\`, \`BASE_URL\`, and \`PARTS\` in \`crates/cross-sysroot/src/data.rs\`
           - Synced \`ZIG_VERSION\` in \`.github/workflows/ci.yml\`
 
