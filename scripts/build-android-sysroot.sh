@@ -36,7 +36,7 @@ for dir in include kernel/uapi kernel/android/uapi; do
 done
 fetch "$base/bionic/+archive/$bionic/libc/arch-common/bionic.tar.gz" | tar xz -C "$crt"
 file bionic "$bionic" libc/bionic/libc_init_common.h libc/bionic/libc_init_common.h
-for f in private/bionic_asm{,_arm,_arm64,_x86,_x86_64,_note}.h; do
+for f in private/bionic_asm{,_arm,_arm64,_riscv64,_x86,_x86_64,_note}.h; do
     file bionic "$bionic" "libc/$f" "$f"
 done
 for lib in libc libdl libm; do
@@ -59,16 +59,19 @@ tar xJf unwind.tar.xz
 cp "$u/LICENSE.TXT" "$root/LICENSE.libunwind"
 cp -r "$crt" "$root/bionic-crt-sources"
 echo '{}' > api.json
-for arch in arm64 arm x86 x86_64; do
+for arch in arm64 arm x86 x86_64 riscv64; do
+    floor=21
+    headers=${arch%_64}
     case $arch in
         arm64) triple=aarch64-linux-android; opts=(-mno-outline-atomics) ;;
         arm) triple=armv7a-linux-androideabi; opts=(-mfloat-abi=softfp -mfpu=vfpv3-d16) ;;
         x86) triple=i686-linux-android; opts=(-mstackrealign) ;;
         x86_64) triple=x86_64-linux-android; opts=() ;;
+        riscv64) triple=riscv64-linux-android; opts=(-march=rv64gcv_zba_zbb_zbs -mabi=lp64d); floor=35; headers=riscv ;;
     esac
     dir=$root/usr/lib/$triple
     mkdir -p "$dir" "$arch"
-    cc=("$clang" --sysroot="$root" -idirafter "$inc/asm-${arch%_64}" "${opts[@]}" -O2 -fPIC)
+    cc=("$clang" --sysroot="$root" -idirafter "$inc/asm-$headers" "${opts[@]}" -O2 -fPIC)
     # Build once at the floor: later headers can introduce references to stderr.
     for src in "$u"/src/{libunwind.cpp,Unwind-EHABI.cpp,UnwindLevel1.c,UnwindLevel1-gcc-ext.c,UnwindRegistersRestore.S,UnwindRegistersSave.S}; do
         case $src in
@@ -76,11 +79,11 @@ for arch in arm64 arm x86 x86_64; do
             *.c) lang=(-std=c99 -fexceptions) ;;
             *) lang=() ;;
         esac
-        "${cc[@]}" --target="${triple}21" -I"$u/include" -D_LIBUNWIND_IS_NATIVE_ONLY -DNDEBUG \
+        "${cc[@]}" --target="$triple$floor" -I"$u/include" -D_LIBUNWIND_IS_NATIVE_ONLY -DNDEBUG \
             -funwind-tables -ffunction-sections -fdata-sections "${lang[@]}" -c "$src" -o "$arch/${src##*/}.o"
     done
     llvm-ar crs "$dir/libunwind.a" "$arch"/*.o
-    for api in {21..37}; do
+    for ((api=floor; api<=37; api++)); do
         echo "Building $triple.$api"
         dst=$dir/$api
         mkdir "$dst"
