@@ -277,8 +277,4 @@ impl Database<'_> {
 }
 
 #[cfg(test)]
-#[path = "../unit_tests/gnu.rs"]
-mod gnu;
-#[cfg(test)]
-#[path = "../unit_tests/cabi.rs"]
 mod tests;

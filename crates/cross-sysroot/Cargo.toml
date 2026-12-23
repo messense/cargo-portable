@@ -10,7 +10,7 @@ authors.workspace = true
 readme = "README.md"
 keywords = ["cross-compile", "sysroot", "glibc", "libcxx", "rust-lld"]
 categories = ["development-tools::build-utils"]
-include = ["build.rs", "unit_tests.rs", "unit_tests/**/*", "src/**/*", "data/**/*", "README.md"]
+include = ["build.rs", "src/**/*", "data/**/*", "README.md"]
 
 [features]
 embedded-clang = []

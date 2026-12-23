@@ -616,6 +616,8 @@ pub fn ldso(target: &Target) -> Result<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    mod cabi;
+
     use super::*;
 
     fn libc_asm(arch: &str, v: GlibcVersion) -> String {

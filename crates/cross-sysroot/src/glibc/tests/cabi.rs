@@ -1,9 +1,6 @@
 use super::*;
 use crate::gnu_arch::GNU_ARCHES;
 
-const LINUX: &[u8] = include_bytes!("../data/linux-gnu.cabi");
-const HURD: &[u8] = include_bytes!("../data/hurd-gnu.cabi");
-
 #[test]
 fn linux_release_matrix_matches_rust_abi_floors() -> Result<()> {
     let header = Header::parse(LINUX, "linux-gnu")?;
@@ -66,7 +63,7 @@ fn linux_preserves_aliases_and_library_moves() -> Result<()> {
 
 #[test]
 fn hurd_preserves_htl_and_mig_aliases() -> Result<()> {
-    let header = Header::parse(HURD, "hurd-gnu")?;
+    let header = Header::parse(hurd::ABI, "hurd-gnu")?;
     assert_eq!(header.releases, [[2, 41, 0]]);
     let db = header.inflate()?;
     for (target, size, version) in [

@@ -256,5 +256,4 @@ pub(crate) fn runtime_archive(
 }
 
 #[cfg(test)]
-#[path = "../unit_tests.rs"]
 mod tests;

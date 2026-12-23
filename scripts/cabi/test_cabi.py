@@ -10,7 +10,7 @@ sys.path.insert(0, str(SCRIPTS))
 from cabi.codec import Export, encode, leb
 from cabi.gnu import symbols
 
-FIXTURE = SCRIPTS.parent / 'crates/cross-sysroot/unit_tests/snapshot.cabi'
+FIXTURE = SCRIPTS.parent / 'crates/cross-sysroot/src/cabi/tests/snapshot.cabi'
 OLD, NEW, PATCH = (14, 0, 0), (15, 0, 0), (15, 0, 1)
 
 

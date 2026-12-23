@@ -745,19 +745,11 @@ pub unsafe extern "C" fn ___start(cleanup: Option<F>, ps: *mut PsStrings) -> ! {
 "#;
 
 #[cfg(test)]
-#[path = "../unit_tests/freebsd.rs"]
-mod freebsd_cabi;
-
-#[cfg(test)]
-#[path = "../unit_tests/netbsd.rs"]
-mod netbsd_cabi;
-
-#[cfg(test)]
-#[path = "../unit_tests/openbsd.rs"]
-mod openbsd_cabi;
-
-#[cfg(test)]
 mod tests {
+    mod freebsd_cabi;
+    mod netbsd_cabi;
+    mod openbsd_cabi;
+
     use super::*;
 
     #[test]
