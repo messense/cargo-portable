@@ -179,7 +179,7 @@ pub fn libc_include_dirs(libc: &Path, target: &Target) -> Vec<PathBuf> {
         }
         // The headers of the illumos sysroot, for both illumos and Solaris.
         Libc::Solarish(_) if arch == "sparcv9" => vec!["sparcv9-illumos".into(), "illumos".into()],
-        Libc::Solarish(_) => vec!["illumos".into()],
+        Libc::Solarish(_) => vec![target.pack_part().into()],
     };
     names
         .into_iter()
@@ -371,7 +371,13 @@ pub(super) fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) 
             }
         }
         // GCC on illumos defines it; Clang knows illumos only as Solaris.
-        Libc::Solarish(crate::Solarish::Illumos) => f.push("-D__illumos__".into()),
+        Libc::Solarish(crate::Solarish::Illumos) => {
+            f.push("-D__illumos__".into());
+            // Clang's AArch64 backend lacks the Solaris OS predefines.
+            if target.arch() == "aarch64" {
+                f.extend(["-D__sun", "-D__unix", "-D__SVR4"].map(String::from));
+            }
+        }
         Libc::Wasi if opts.libcxx.is_some() => f.push("-fno-exceptions".into()),
         _ => {}
     }

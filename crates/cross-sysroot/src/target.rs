@@ -261,6 +261,7 @@ impl Target {
                 "riscv64gc-unknown-openbsd",
                 "sparc64-unknown-openbsd",
                 "x86_64-unknown-illumos",
+                "aarch64-unknown-illumos",
                 "x86_64-pc-solaris",
                 "sparcv9-sun-solaris",
                 "wasm32-wasip1",
@@ -335,7 +336,7 @@ impl Target {
             Libc::Msvc
         } else if triple.starts_with("wasm32-wasip") {
             Libc::Wasi
-        } else if triple == "x86_64-unknown-illumos" {
+        } else if matches!(triple, "x86_64-unknown-illumos" | "aarch64-unknown-illumos") {
             Libc::Solarish(Solarish::Illumos)
         } else if matches!(triple, "x86_64-pc-solaris" | "sparcv9-sun-solaris") {
             Libc::Solarish(Solarish::Solaris)
@@ -428,6 +429,7 @@ impl Target {
                 self.triple.replacen("riscv64gc-", "riscv64-", 1)
             ),
             // LLVM knows illumos as Solaris; Solaris 11 is SunOS 5.11.
+            Libc::Solarish(_) if self.arch() == "aarch64" => "aarch64-unknown-solaris2.11".into(),
             Libc::Solarish(_) if self.arch() == "sparcv9" => "sparcv9-sun-solaris2.11".into(),
             Libc::Solarish(_) => format!("{}-pc-solaris2.11", self.arch()),
             // Clang selects the RISC-V profile with -march.
@@ -520,6 +522,7 @@ impl Target {
             Libc::Bsd(Bsd::FreeBsd, ..) => "freebsd",
             Libc::Bsd(Bsd::NetBsd, ..) => "netbsd",
             Libc::Bsd(Bsd::OpenBsd, ..) => "openbsd",
+            Libc::Solarish(_) if self.arch() == "aarch64" => "illumos-arm64",
             Libc::Solarish(_) => "illumos",
         }
     }
@@ -729,6 +732,11 @@ mod tests {
         assert_eq!(illumos.clang_triple(), "x86_64-pc-solaris2.11");
         assert_eq!(illumos.pack_part(), "illumos");
         assert!(illumos.is_elf());
+        let arm = Target::parse("aarch64-unknown-illumos").unwrap();
+        assert_eq!(arm.libc, illumos.libc);
+        assert_eq!(arm.clang_triple(), "aarch64-unknown-solaris2.11");
+        assert_eq!(arm.pack_part(), "illumos-arm64");
+        assert!(!arm.requires_mold());
         let solaris = Target::parse("x86_64-pc-solaris").unwrap();
         assert_eq!(solaris.libc, Libc::Solarish(Solarish::Solaris));
         assert_eq!(solaris.clang_triple(), "x86_64-pc-solaris2.11");

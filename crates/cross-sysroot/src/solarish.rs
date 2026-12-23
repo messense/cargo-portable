@@ -1,8 +1,8 @@
 //! illumos and Solaris sysroots: stub shared libraries generated from the
-//! dynamic symbols of the illumos sysroot's libraries, plus `crt1.o` and
+//! illumos dynamic symbols or ARM64 source mapfiles, plus `crt1.o` and
 //! `crtbegin.o`. Solaris 11.4 runs binaries linked against them, as it does
 //! older Solaris builds: both descend from OpenSolaris. As for the other
-//! ELF targets, `rustc` assembles the stubs. SPARC uses mold, x86 uses rust-lld.
+//! ELF targets, `rustc` assembles the stubs. Only SPARC requires mold.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -17,6 +17,13 @@ use crate::toolchain::Toolchain;
 /// Each library's exported functions and objects, from
 /// `scripts/update-illumos-stubs.py`.
 pub static SYMBOLS: &str = include_str!("../data/illumos.symbols");
+
+pub(crate) fn symbols(arch: &str) -> &'static str {
+    match arch {
+        "aarch64" => include_str!("../data/illumos-arm64.symbols"),
+        _ => SYMBOLS,
+    }
+}
 
 /// XPG7 names that Rust's libc crate links on Solaris 11.4 but illumos lacks.
 const SOLARIS_LIBC: &[&str] = &[
@@ -36,20 +43,20 @@ pub const LDSO: &str = "/usr/lib/amd64/ld.so.1";
 
 /// The interpreter requested by a dynamically linked executable.
 pub fn ldso(target: &Target) -> &'static str {
-    if target.arch() == "sparcv9" {
-        "/usr/lib/sparcv9/ld.so.1"
-    } else {
-        LDSO
+    match target.arch() {
+        "aarch64" => "/usr/lib/ld.so.1",
+        "sparcv9" => "/usr/lib/sparcv9/ld.so.1",
+        _ => LDSO,
     }
 }
 
 /// A library's `(name, object size)` pairs, with no size for functions.
 type Symbols = Vec<(&'static str, Option<u64>)>;
 
-/// The libraries in [`SYMBOLS`], by soname.
+/// The target's libraries by soname.
 fn libraries(isa: &str) -> Result<Vec<(&'static str, Symbols)>> {
     let mut libs: Vec<(&str, Symbols)> = Vec::new();
-    for line in SYMBOLS.lines().filter(|l| !l.starts_with('#')) {
+    for line in symbols(isa).lines().filter(|l| !l.starts_with('#')) {
         if let Some(soname) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             libs.push((soname, Vec::new()));
             continue;
@@ -117,11 +124,16 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         out,
     };
     let mut jobs: Vec<elf::Job<'_>> = vec![];
-    let isa = if target.arch() == "sparcv9" {
-        "sparcv9"
-    } else {
-        "amd64"
+    let isa = match target.arch() {
+        "x86_64" => "amd64",
+        arch => arch,
     };
+    if isa == "aarch64" {
+        // Braich's libposix4.so is a symlink to librt.so.1.
+        fs::write(out.join("libposix4.so"), "INPUT ( librt.so.1 )\n")?;
+        // rustc requests -lssp, but this libc exports both stack protector symbols.
+        fs::write(out.join("libssp.so"), "INPUT ( libc.so.1 )\n")?;
+    }
     for (soname, syms) in libraries(isa)? {
         let name = soname
             .split_once(".so")
@@ -146,7 +158,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             crate::ar::Kind::Gnu,
         )
     }));
-    jobs.push(Box::new(|| stubs.gcc_stub(crate::target::GCC_S)));
+    jobs.push(Box::new(|| {
+        let mut gcc = crate::target::GCC_S.to_vec();
+        if isa == "aarch64" {
+            gcc.push(("__register_frame", "GCC_3.0"));
+        }
+        stubs.gcc_stub(&gcc)
+    }));
     jobs.push(Box::new(|| {
         let obj = tc.compile_obj(&target.triple, CRT1, work, "crt1")?;
         fs::copy(obj, out.join("crt1.o"))?;
@@ -186,6 +204,23 @@ core::arch::global_asm!(
     ".section .note.GNU-stack,\"\",%progbits",
     options(att_syntax, raw)
 );
+// lib/crt/aarch64/mach-crt1.S: preserve the loader's finalizer in x2.
+#[cfg(target_arch = "aarch64")]
+core::arch::global_asm!(
+    ".text",
+    ".globl _start",
+    ".type _start, %function",
+    "_start:",
+    "stp xzr, xzr, [sp, #-16]!",
+    "mov x29, sp",
+    "ldr x0, [sp, #16]",
+    "add x1, sp, #24",
+    "bl _start_crt",
+    "brk #0",
+    ".size _start, . - _start",
+    ".hidden _start_crt",
+    options(raw)
+);
 // illumos lib/crt/sparc/mach-crt1.S: argc follows the 128-byte register
 // window at the V9 stack bias (2047). Reserve six outgoing argument slots.
 #[cfg(target_arch = "sparc64")]
@@ -212,8 +247,12 @@ unsafe extern "C" {
     fn main(argc: i32, argv: *mut *mut u8, envp: *mut *mut u8) -> i32;
     fn exit(code: i32) -> !;
     fn atexit(f: F) -> i32;
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     fn __fpstart();
+    #[cfg(target_arch = "aarch64")]
+    fn __register_frame(start: *const u8);
+    #[cfg(target_arch = "aarch64")]
+    static __eh_start: u8;
     static mut _environ: *mut *mut u8;
     static mut ___Argv: *mut *mut u8;
 }
@@ -233,8 +272,11 @@ pub unsafe extern "C" fn _start_crt(argc: i32, argv: *mut *mut u8, exit_handler:
         }
         _environ = argv.add(argc as usize + 1);
         ___Argv = argv;
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         __fpstart();
+        // Braich's libgcc_s does not discover the executable's FDEs via PT_GNU_EH_FRAME.
+        #[cfg(target_arch = "aarch64")]
+        __register_frame(&raw const __eh_start);
         exit(main(argc, argv, _environ))
     }
 }
@@ -267,6 +309,17 @@ mod tests {
         assert!(libc.contains(&("__flt_rounds", None)));
         assert!(libc.contains(&("_Qp_mul", None)));
         assert!(!libc.contains(&("__fpstart", None)));
+
+        let libs = libraries("aarch64").unwrap();
+        let libc = &libs.iter().find(|l| l.0 == "libc.so.1").unwrap().1;
+        assert!(libc.contains(&("__fpstart", None)));
+        assert!(libc.contains(&("__flt_rounds", None)));
+        assert!(libc.contains(&("_sys_fpelist", Some(64))));
+        assert!(!libc.contains(&("_Qp_mul", None)));
+        let libm = &libs.iter().find(|l| l.0 == "libm.so.0").unwrap().1;
+        assert!(libm.contains(&("signgam", Some(4))));
+        assert!(libm.contains(&("fmal", None)));
+        assert!(!libm.contains(&("_isnand", None)));
     }
 
     #[test]

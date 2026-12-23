@@ -170,7 +170,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             let key = format!(
                 "illumos/{}-{VERSION}-{}",
                 target.triple,
-                cache::hash(solarish::SYMBOLS.as_bytes())
+                cache::hash(solarish::symbols(target.arch()).as_bytes())
             );
             Some(cache::entry(&key, |out| {
                 solarish::build(tc, target, out)?;

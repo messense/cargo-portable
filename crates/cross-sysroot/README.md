@@ -17,8 +17,8 @@ For each target it prepares, and caches:
   `libgcc_s.so.1` stub;
 - FreeBSD and NetBSD targets at any release: stub libraries from zig's BSD
   symbol lists, plus `Scrt1.o` and `crtbeginS.o` (and `crtendS.o` on NetBSD);
-- illumos and Solaris (`x86_64`, plus `sparcv9` on Solaris with mold): stub libraries from the public symbols of
-  the illumos sysroot's libraries, plus `crt1.o` and `crtbegin.o`;
+- illumos and Solaris (`x86_64`, plus `sparcv9` on Solaris with mold and `aarch64` on illumos with nightly and `rust-src`):
+  stubs from illumos library exports or ARM64 source mapfiles, plus `crt1.o` and `crtbegin.o`;
 - macOS targets: a minimal SDK with `libSystem.tbd` and link stubs for
   34 frameworks and the `/usr/lib` libraries (such as `libz`, `libsqlite3`,
   `libxml2`, `libcurl` and `libobjc`) from the osxcross Open SDK (no
@@ -54,7 +54,11 @@ cache directory plus `cargo-portable`.
 
 - **Refreshing illumos stubs:** run `scripts/update-illumos-stubs.py` to
   regenerate `data/illumos.symbols` from the pinned illumos sysroot archive
-  and the matching libc mapfile for SPARC V9.
+  and the matching libc mapfile for SPARC V9. For Braich, run
+  `python3 -I scripts/illumos-arm64.py` to regenerate `data/illumos-arm64.symbols`
+  or append `--pack YYYYMMDD dist-arm64` to build just its header part and
+  `SHA256SUMS` in a separate directory. Both accept `--archive gate.tar.gz`
+  to reuse a local copy of the checksum-pinned source archive.
 - **Refreshing macOS stubs:** run `scripts/update-macos-stubs.py` to copy the
   framework and `/usr/lib` stubs from the pinned osxcross Open SDK release,
   use Bash and a pinned upstream commit to generate seven new frameworks

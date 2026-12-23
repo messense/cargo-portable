@@ -363,6 +363,10 @@ impl<'a> Link<'a> {
             if !self.shared && !self.relocatable {
                 if self.start {
                     out.push(path(sr.join("crt1.o")));
+                    if env.target.arch() == "aarch64" {
+                        // crt1 registers the complete table with Braich's libgcc_s.
+                        out.push("--defsym=__eh_start=ADDR(.eh_frame)".into());
+                    }
                 }
                 if !self.is_static && !has_dynamic_linker(user) {
                     out.push(format!(

@@ -50,6 +50,7 @@ For freestanding WebAssembly, Fortanix SGX and Apple static libraries, `doctor` 
 | `riscv64gc-unknown-netbsd[.<release>]` | NetBSD 11.0 | Source-built std. Supports NetBSD 11.0 or later. |
 | `{x86_64,i686,aarch64,powerpc,powerpc64,riscv64gc,sparc64}-unknown-openbsd[.<release>]` | OpenBSD 8.0 | [Source-built std](#targets-without-prebuilt-std). Supports OpenBSD 7.8 or later, but the current standard library needs 8.0. `sparc64` requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild). |
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the libraries of the illumos sysroot Rust's own illumos builds use. C only: libc++ does not support illumos. |
+| `aarch64-unknown-illumos` | OmniOS Braich 151059 | [Source-built std](#targets-without-prebuilt-std). Dynamic Rust and C executables use source-derived stubs and ARM64 headers. No external SDK or sysroot required. No C++. The experimental ARM64 ABI may change. |
 | `x86_64-pc-solaris` | Solaris 11.4 | Uses illumos libraries and headers. C functions illumos added after the fork may be missing at run time. No C++. |
 | `sparcv9-sun-solaris` | Solaris 11.4 | Big-endian SPARC V9. Uses the same illumos base with SPARC headers and libc symbols. Requires [mold on `PATH`](../guides/building.md#faster-linking-with-mold-or-wild) and a SPARC-capable Clang for C. No C++. [Tested on OpenIndiana under QEMU](../guides/openindiana.md) with guest workarounds. Oracle Solaris execution is unverified. |
 | `x86_64-fortanix-unknown-sgx` | Fortanix SGX | Rust `build` only, one target at a time, without `--audit`, `--isolated` or `--native-prefix`. Convert the resulting ELF with `ftxsgx-elf2sgxs` before [running an enclave](https://doc.rust-lang.org/rustc/platform-support/x86_64-fortanix-unknown-sgx.html). |
@@ -73,7 +74,7 @@ Build these targets separately from other platforms. `--isolated` works, but `--
 
 ## Targets without prebuilt std
 
-If rustup distributes the target for your toolchain, cargo-portable uses the installed library or runs `rustup target add` for that toolchain. A failed installation never triggers a source build. For a supported Linux or BSD target that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
+If rustup distributes the target for your toolchain, cargo-portable uses the installed library or runs `rustup target add` for that toolchain. A failed installation never triggers a source build. For ARM64 illumos and supported Linux or BSD targets that rustc recognizes but rustup doesn't distribute, use nightly with its matching `rust-src`:
 
 ```sh
 rustup toolchain install nightly --component rust-src

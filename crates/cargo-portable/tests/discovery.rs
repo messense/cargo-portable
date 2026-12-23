@@ -294,6 +294,11 @@ fn catalog_survives_missing_compiler() {
     }
     for (triple, clang, baseline) in [
         (
+            "aarch64-unknown-illumos",
+            "aarch64-unknown-solaris2.11",
+            "Braich 151059",
+        ),
+        (
             "riscv32gc-unknown-linux-gnu",
             "riscv32-unknown-linux-gnu",
             "glibc 2.33",

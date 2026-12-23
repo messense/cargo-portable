@@ -2,6 +2,7 @@ aarch64-apple-darwin divdc3 divsc3 os_version_check
 aarch64-linux-android atomic clear_cache divtc3 multc3
 aarch64-pc-windows-gnullvm clear_cache
 aarch64-unknown-freebsd divtc3 multc3
+aarch64-unknown-illumos clear_cache divtc3 multc3
 aarch64-unknown-linux-musl clear_cache divtc3 multc3
 aarch64_be-unknown-linux-musl clear_cache divtc3 multc3
 arm-linux-androideabi atomic clear_cache truncdfbf2 truncsfbf2

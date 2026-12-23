@@ -96,6 +96,9 @@ fn baseline(t: &Target) -> Option<String> {
         Libc::Glibc(v) => Some(format!("glibc {v}")),
         Libc::Bsd(_, major, minor) => Some(format!("{} {major}.{minor}", t.pack_part())),
         Libc::Darwin => Some(format!("macOS {}", t.macos_deployment_target())),
+        Libc::Solarish(cross_sysroot::Solarish::Illumos) if t.arch() == "aarch64" => {
+            Some("Braich 151059".into())
+        }
         Libc::Solarish(cross_sysroot::Solarish::Solaris) => Some("Solaris 11.4".into()),
         _ => None,
     }

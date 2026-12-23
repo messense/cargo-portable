@@ -477,7 +477,7 @@ AArch64, so it compiles there with `-fno-stack-protector`.
 ### illumos and Solaris
 
 Zig has no illumos or Solaris libc data, and Solaris 11.4's own headers and
-libraries are not open source. All three targets therefore use the illumos
+libraries are not open source. The x86-64 and SPARC targets use the illumos
 project's sysroot archive `20210501-e0b4275f34-v0`, the one Rust's CI builds
 the illumos standard library against.
 [`scripts/update-illumos-stubs.py`](scripts/update-illumos-stubs.py) reads
@@ -493,19 +493,35 @@ Clang and bindgen search `include/sparcv9-illumos` first. The pack builder
 reads the `install_h` lists in `uts/sparc` at the sysroot's source revision
 so register sets, contexts and stack layouts match V9 rather than x86.
 
+ARM64 illumos instead targets OmniOS Braich 151059, whose kernel identifies
+the [arm64-gate revision](https://github.com/richlowe/illumos-gate/tree/1ba5fbc24a02c87b2b4d3e8d635d5af58338826e).
+[`scripts/illumos-arm64.py`](scripts/illumos-arm64.py) selects public headers
+from `head` and `uts/common` using the package manifests, then installs the
+`uts/aarch64` machine headers into a separate `illumos-arm64` part. It also
+evaluates the LP64 ARM branches of the library mapfiles to generate
+`data/illumos-arm64.symbols`, including `libm.so.0` rather than `libm.so.2`.
+`-lposix4` resolves to `librt.so.1` and libc supplies the `-lssp` symbols.
+Neither generation nor compilation reads a guest SDK or guest libraries.
+
 [`crates/cross-sysroot/src/solarish.rs`](crates/cross-sysroot/src/solarish.rs)
-generates unversioned stub libraries from that list, so binaries need no
-illumos-only symbol versions and also load on Solaris, plus the shared
+generates unversioned stub libraries from the selected list, plus the shared
 `libgcc_s.so.1` stub and `libc_nonshared.a` with the `__atomic_*` helpers.
 `crt1.o` follows illumos' `usr/src/lib/crt`: `_start` hands argc, argv and
 `ld.so.1`'s exit handler to `_start_crt`, which sets `_environ` and
-`___Argv`, calls `__fpstart` on x86 only and runs `main`; `ld.so.1` runs the init and
+`___Argv`, calls `__fpstart` on x86 and ARM64 and runs `main`; `ld.so.1` runs the init and
 fini arrays. On SPARC, argc follows the register window at `%sp + 2047 + 128`
 and `%g1` holds the exit handler. `crt1.o` also defines `_lib_version`,
 `__xpg4` and `__xpg6`, as the `values-Xa.o`
 and `values-xpg6.o` objects that GCC and Clang link do, and the libc stub
 refers to them so they land in the executable's dynamic symbol table, where
 libc and libm look them up. `crtbegin.o` defines `__dso_handle`.
+
+On ARM64, the initial SP points to argc, argv starts eight bytes later and
+`x2` holds the exit handler. Braich's `libgcc_s` needs explicit unwind table
+registration: `rust-lld` defines `__eh_start` at `ADDR(.eh_frame)` for links
+with `crt1.o`, which calls `__register_frame` before `main`. Without it,
+even a caught Rust panic aborts. The [guest fixture](tests/fixtures/illumos/README.md)
+checks this path, argv and C thread-local storage across Rust threads.
 
 Solaris 11.4 runs binaries built against these libraries as it runs those
 built on older Solaris releases. Its stubs add `__sysconf_xpg7` and
@@ -515,11 +531,11 @@ Solaris lacks it.
 
 The link driver translates rustc's Solaris ld flags `-z ignore` and
 `-z record` to `--as-needed` and `--no-as-needed`, uses
-`/usr/lib/amd64/ld.so.1` or `/usr/lib/sparcv9/ld.so.1` as the interpreter,
+`/usr/lib/amd64/ld.so.1`, `/usr/lib/ld.so.1` (ARM64) or `/usr/lib/sparcv9/ld.so.1` as the interpreter,
 and passes `--hash-style=sysv`,
 since `ld.so.1` does not read `DT_GNU_HASH`. Executables are not PIE, as with
 rustc's own illumos and Solaris links. C compiles target
-`x86_64-pc-solaris2.11` or `sparcv9-sun-solaris2.11`, and illumos adds `-D__illumos__` as its GCC does.
+`x86_64-pc-solaris2.11`, `aarch64-unknown-solaris2.11` or `sparcv9-sun-solaris2.11`, and illumos adds `-D__illumos__` as its GCC does.
 Compiler-rt supplies x87 long double complex multiplication, division and
 integer powers. The driver adds `-lm` under `--as-needed` because `__divxc3`
 uses libm's `fmaxl`, `logbl` and `scalbnl`.
@@ -776,6 +792,7 @@ directory. Checks and non-PIE executables keep the installed runtime.
 `openbsd`, `libcxx`, and `libcxx18`) from pinned Zig releases without executing `zig`,
 verifying each upstream Zig tarball and `libcxx.zig` against
 `UPSTREAM_SHA256`. The `illumos` part comes from the separately pinned illumos sysroot.
+The `illumos-arm64` part has its own source archive and CDDL license.
 Each part is published on GitHub Releases (`data-YYYYMMDD`) and checked against
 the sha256 pins in
 [`crates/cross-sysroot/src/data.rs`](crates/cross-sysroot/src/data.rs).

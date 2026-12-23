@@ -410,6 +410,41 @@ fn freebsd_source_std_elf() {
 }
 
 #[test]
+#[ignore = "requires nightly with rust-src, AArch64 clang and the illumos-arm64 header pack"]
+fn illumos_arm64_source_std_elf() {
+    let dir = TempDir::new("illumos-arm64");
+    let triple = "aarch64-unknown-illumos";
+    let out = Command::new(cargo_portable_bin())
+        .args(["build", "--audit", "--locked", "--target", triple])
+        .arg("--manifest-path")
+        .arg(workspace_root().join("tests/fixtures/illumos/Cargo.toml"))
+        .arg("--target-dir")
+        .arg(dir.path())
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let bytes = fs::read(dir.path().join(triple).join("debug/illumos")).unwrap();
+    let file = object::File::parse(&*bytes).unwrap();
+    assert_ne!(file.entry(), 0);
+    assert!(
+        file.imports()
+            .unwrap()
+            .iter()
+            .any(|i| i.name() == b"__register_frame")
+    );
+    let audit = cargo_portable::audit::Audit::parse(&bytes).unwrap();
+    audit
+        .check_arch(&cargo_portable::Target::parse(triple).unwrap())
+        .unwrap();
+    assert_eq!(audit.interpreter.as_deref(), Some("/usr/lib/ld.so.1"));
+    assert!(audit.needed.iter().any(|n| n == "libc.so.1"));
+    assert!(audit.needed.iter().any(|n| n == "libm.so.0"));
+    assert!(!audit.needed.iter().any(|n| n == "libssp.so.0"));
+}
+
+#[test]
 #[ignore = "requires nightly with rust-src"]
 fn netbsd_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};
