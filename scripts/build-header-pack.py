@@ -8,8 +8,8 @@ the libc++/libc++abi sources and the lists of files zig compiles for them.
 Every part unpacks into the same layout and carries its upstream licenses
 and a `parts/<part>` file naming the pack version. The zig binary is never
 run: only files from its lib/ directory, and libcxx.zig from its
-source, are read. Zig has no illumos headers: that part comes from the
-illumos project's sysroot archive and the matching SPARC source headers.
+source, are read. The illumos part combines the project's sysroot archive
+and matching SPARC headers. illumos-arm64 comes entirely from arm64-gate source.
 
 usage: scripts/build-header-pack.py [--allow-unpinned] [--zig-version VERSION] YYYYMMDD <output dir>
 The pack date is independent of the Zig version pinned in data.rs.
@@ -30,6 +30,7 @@ import lzma
 import os
 from pathlib import Path
 import re
+import runpy
 import sys
 import tarfile
 import urllib.error
@@ -487,7 +488,12 @@ def main():
         ).encode()
     parts["libcxx18"] = libcxx18_part(pack_version)
     parts["illumos"] = illumos_part(pack_version)
+    arm = runpy.run_path(str(Path(__file__).with_name("illumos-arm64.py")))
+    parts[arm["PART"]] = arm["headers"](pack_version)
+    write_parts(pack_version, out_dir, parts)
 
+
+def write_parts(pack_version, out_dir, parts):
     os.makedirs(out_dir, exist_ok=True)
     sums = []
     for part, members in parts.items():

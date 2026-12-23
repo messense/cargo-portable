@@ -73,6 +73,10 @@ sizes of the objects, that the amd64 libraries of the illumos sysroot
 scripts/update-illumos-stubs.py reads them from the libraries' dynamic symbol
 tables and derives the SPARC V9 libc differences from usr/src/lib/libc/port/mapfile-vers
 at illumos-gate commit e0b4275f346eda86b39157cd7dd3cc889a1f6988.
+illumos-arm64.symbols records ABI names and object sizes extracted by
+scripts/illumos-arm64.py from the ARM64 library mapfiles in
+https://github.com/richlowe/illumos-gate/tree/1ba5fbc24a02c87b2b4d3e8d635d5af58338826e/usr/src
+including lib/libm_aarch64/src and cmd/sgs/libdl/common.
 illumos is distributed under the Common Development and Distribution
 License 1.0:
 https://github.com/illumos/illumos-gate/blob/master/usr/src/OPENSOLARIS.LICENSE
