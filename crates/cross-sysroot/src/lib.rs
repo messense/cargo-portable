@@ -9,6 +9,7 @@ mod abilists;
 pub mod android;
 pub mod ar;
 pub mod bsd;
+mod cabi;
 pub mod cache;
 pub mod clang;
 pub mod compiler_rt;
