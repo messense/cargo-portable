@@ -27,51 +27,71 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
 /// The zig release the pack is built from.
 pub const ZIG_VERSION: &str = "0.17.1";
 /// UTC release date of the header pack, independent of the Zig version.
-pub const PACK_VERSION: &str = "20261223";
+pub const PACK_VERSION: &str = "20261224";
 /// Where `cross-sysroot-data-<PACK_VERSION>-<part>.tar.xz` are published.
 pub const BASE_URL: &str =
-    "https://github.com/messense/cargo-portable/releases/download/data-20261223";
+    "https://github.com/messense/cargo-portable/releases/download/data-20261224";
 /// Each part and the sha256 of its tarball.
 pub const PARTS: &[(&str, &str)] = &[
     (
         "linux",
-        "cdf289db459544ae1efb06ab46c2e68b4305c21c4e42936d14145690d399565f",
+        "bab0fde75e3f73247725cec65f4c015906f071238e0e6164edd2b57b9e3fbced",
     ),
     (
         "darwin",
-        "429c4f7757d8ad5987b5c0303ebb73e8ab81ec90100ebac55585a87f73ca158b",
+        "76758c5cf23591d76fdd5d6d3ef74837fa02354aac958352fc0b8948bb456867",
     ),
     (
         "windows",
-        "56997463ce3a391e91eac7cd9da1469c96cd04a5ae76118051539e837d57f077",
+        "a3d31537a0d935515b65f86d703e07f283a55fa502be1d5bdadef1b2b7e01e67",
     ),
     (
         "wasi",
-        "c3bd047dd713d3d4e3603a0c133e58f5e3362f2ce465ff030b68f86c3754aae7",
+        "0af14c58acc2fdea20b3d3b0a5e0c86ecd8e5e5157dc74b92134d9e1e464ef1a",
     ),
     (
         "freebsd",
-        "197054371c7d0793920c87aa17f410243dadf7e1bac8bcde8ae5d479caf2e927",
+        "e46c4db13e3149eedd86328708d0216fcde614d6495244695787b295ada81e3e",
     ),
     (
         "netbsd",
-        "150c31c80ab84cc8d42103b50c477b44bd86d0327597d4d9932f0e663cd1ca9a",
+        "9d2d1ff564b292a93fc24030c9a3a0c8f7b41dacc5445341e2e8a0429ce7995a",
     ),
     (
         "openbsd",
-        "9abc1c732b711f85e430e75d7e7ab4c450a256af747aecf3b6d002b97009a5d7",
+        "807c68c99c422afb60b92131949642aea9153d3febb0b2cca30a785bea389e08",
     ),
     (
         "libcxx",
-        "683e02124caf385e3955a9665970dfa9dfa618936d476fbb7ce6f0e3afeff44f",
+        "5643de98bcd5ddbf0b56eda1f3f5b5ba1ce985498160f677b777759c39527c77",
     ),
     (
         "libcxx18",
-        "1e19d1add8190f8005b32732c219e79ceba7034a83b1933cd9e779887fd76954",
+        "1d9286504abf5fcc43da608ae56d8a718fbfdfeda82a841cfecb61f396720921",
     ),
     (
         "illumos",
-        "16942cdfda997f9f7424ffa222409dbb82f443475a9d58ff4ba1fb1d488f6586",
+        "7aa741946a40518706873cedfac1241f298c695287369b72836dccd548e0bf39",
+    ),
+    (
+        "haiku",
+        "a31ed3c2415498ea1b3c3fff79bc681f8a68adc67186fe3a7e290542cfb48ed5",
+    ),
+    (
+        "illumos-arm64",
+        "ebe1c5f30e9db1703fc125291cd1f426459ab3399d44aa492e991d911b3e1161",
+    ),
+    (
+        "ohos",
+        "450c55df65b30d6a130c82400007476d131037c9494bfae3a6f3f71d069e761b",
+    ),
+    (
+        "hurd",
+        "7a62115acc8c608eea2ae6cc768787292931d7e4464bb308f676607e393e78d4",
+    ),
+    (
+        "dragonfly",
+        "77dc6ddf84bed5f085c568f62678592f320e2459160794cf5e6f151333e95bc6",
     ),
 ];
 

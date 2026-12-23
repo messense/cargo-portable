@@ -6,10 +6,10 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::{cache, data, download};
 
-const ASSET: &str = "cross-sysroot-android-20261219.tar.xz";
+const ASSET: &str = "cross-sysroot-android-20261223.tar.xz";
 const BASE_URL: &str =
-    "https://github.com/messense/cargo-portable/releases/download/android-20261219";
-const SHA256: &str = "d8a572a70b74785e93045aad95b52551d2def822f744c3e6c938b2176d20509a";
+    "https://github.com/messense/cargo-portable/releases/download/android-20261223";
+const SHA256: &str = "6996df8185c30ec1eeb8901d2a112b03e3d0bda93370fbc22127f731034dced8";
 
 pub const TRIPLES: [&str; 7] = [
     "aarch64-linux-android",
@@ -87,10 +87,6 @@ fn local_root(target: &crate::Target, api: u32) -> Result<Option<PathBuf>> {
         "Android minSdk {api} outside portable range {floor}..=37"
     );
     let root = env::var_os(crate::env_vars::CARGO_PORTABLE_ANDROID_SYSROOT);
-    ensure!(
-        target.arch() != "riscv64" || root.is_some(),
-        "{ASSET} lacks RISC-V; build scripts/build-android-sysroot.sh and set CARGO_PORTABLE_ANDROID_SYSROOT to its output directory"
-    );
     root.map(|dir| {
         ensure!(!dir.is_empty(), "CARGO_PORTABLE_ANDROID_SYSROOT is empty");
         Ok(std::path::absolute(dir)?)
@@ -99,7 +95,7 @@ fn local_root(target: &crate::Target, api: u32) -> Result<Option<PathBuf>> {
 }
 
 fn pack_key() -> String {
-    format!("data/android-20261219-{}", &SHA256[..16])
+    format!("data/android-20261223-{}", &SHA256[..16])
 }
 
 fn local_pack(target: &crate::Target) -> Result<Option<Vec<u8>>> {

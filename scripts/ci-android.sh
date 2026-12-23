@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build JNI shared libraries and executables with the selected backend and inspect them on Linux.
-# Run `RUSTUP_TOOLCHAIN=nightly bash scripts/ci-android.sh riscv64` with rust-src and a local pack.
+# Run `RUSTUP_TOOLCHAIN=nightly bash scripts/ci-android.sh riscv64` with rust-src.
 set -euo pipefail
 shopt -s globstar
 portable=${CARGO_PORTABLE_BIN:-target/debug/cargo-portable}

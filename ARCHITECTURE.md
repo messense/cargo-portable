@@ -49,7 +49,7 @@ pack generator target `rv64gcv_zba_zbb_zbs` with LP64D and Bionic's
 pages, matching [AOSP's RISC-V configuration](https://android.googlesource.com/platform/build/soong/+/refs/heads/main/cc/config/riscv64_device.go).
 Rust's tier-three target uses the existing nightly `rust-src` build-std
 cache. Run `RUSTUP_TOOLCHAIN=nightly bash scripts/ci-android.sh riscv64`
-with `CARGO_PORTABLE_ANDROID_SYSROOT` pointing at the generated pack to
+with the published pack or set `CARGO_PORTABLE_ANDROID_SYSROOT` to a local build to
 check C and Rust links, the JNI export and API boundaries without a device.
 
 ## Wrapper model and environment scoping
