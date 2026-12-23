@@ -297,7 +297,7 @@ fn check_sdk(t: &Target, tc: Option<&toolchain::Toolchain>, report: &mut Report)
         }
         Libc::Android(_) => {
             let c = clang::find(t)?;
-            report.add(Level::Ok, "sdk", format!("Android NDK: {} ({}); no C++", c.exe.display(), c.version()?));
+            report.add(Level::Ok, "sdk", format!("Android NDK: {} ({})", c.exe.display(), c.version()?));
         }
         Libc::Msvc => msvc::check(t, report)?,
         Libc::Darwin => match std::env::var_os(env_vars::SDKROOT).map(PathBuf::from) {
@@ -390,7 +390,11 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         );
         return Ok(());
     }
-    if t.is_hurd() || matches!(t.libc, Libc::Android(_) | Libc::Haiku) {
+    if matches!(t.libc, Libc::Android(_)) {
+        report.add(Level::Optional, "clang", format!("C: {description}"));
+        return Ok(());
+    }
+    if t.is_hurd() || t.libc == Libc::Haiku {
         report.add(
             Level::Optional,
             "clang",
@@ -679,6 +683,13 @@ pub fn doctor(
                 Ok(source)
             });
             report_std(&mut report, &t.triple, lib, installed);
+        }
+        if matches!(t.libc, Libc::Android(_)) {
+            report.add(
+                Level::Info,
+                "languages",
+                "cargo-portable supports Rust and C on Android; no C++",
+            );
         }
         let sdk = check_sdk(t, tc.ok(), &mut report);
         report.required("sdk", sdk);

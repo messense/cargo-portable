@@ -60,3 +60,5 @@ When selecting bundled Clang, `cargo-portable` checks for the driver, `stddef.h`
 Run `cargo portable cache clean` **between builds**, not while a build is active. It deletes managed entries, including fetched macOS and MSVC SDKs, while leaving lock files, unmarked directories from older versions, unrelated files, Cargo outputs, and `rustup` toolchains untouched.
 
 Use `CARGO_PORTABLE_CACHE_DIR` to isolate a cache directory for a specific job or to save and restore it in CI.
+
+Portable Android compilers exported by `cargo portable env` keep using the original sysroot and runtime paths even if you change `CARGO_PORTABLE_CACHE_DIR`. If you move the cache or restore it at a different path, rerun `cargo portable env` with the new cache directory and use the new exports.

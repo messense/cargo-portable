@@ -45,6 +45,9 @@ minimum API, then generates versioned stubs and Bionic startup objects per
 API. `scripts/android-api.py` derives the audit table from those stubs.
 The audit ignores imports available at the ABI's baseline.
 
+`doctor` reports Rust and C support independently of SDK and compiler
+discovery. Neither Android backend supports C++ through cargo-portable.
+
 Portable `cc -r` passes only the translated inputs and options to the linker.
 On final C links the driver searches a weak Rust personality after
 `compiler_builtins` for helpers such as RISC-V `__divti3`. The archive is

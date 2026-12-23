@@ -11,8 +11,8 @@
 - Stop linking hard-float PowerPC binaries against soft-float-only glibc exports, and prefer project libraries over empty musl archives.
 - Supply missing C arithmetic, atomic and instruction-cache helpers on BSDs, Haiku, Hurd, illumos, Solaris and OpenHarmony.
 - Reuse compiler-rt on read-only caches even when only a wrapper has compiled code with embedded Clang.
-- Keep exported portable Android compilers working when the cache directory changes. Support `cc -r` partial links and C `__int128` division on RISC-V Android.
-- Report the Android C++ limitation in `doctor` for both the NDK and portable backends.
+- Keep exported portable Android compilers using their original cache when the caller changes `CARGO_PORTABLE_CACHE_DIR`. Support `cc -r` partial links and C `__int128` division on RISC-V Android.
+- Report the Android C++ limitation in `doctor` for both backends even when the NDK or Clang is missing.
 - Check required DragonFly and portable Android packs before compiling Rust's standard library from source.
 - Clarify incomplete macOS deployment comparisons in `audit --diff` and report C++ limitations, missing MSVC manifest tools and ARM64-only UCRT imports in `doctor`.
 - Include the Haiku license in release archives alongside the other notices printed by `--licenses`.
