@@ -17,6 +17,7 @@ nav = [
     { "Building and running" = "guides/building.md" },
     { "C and C++ dependencies" = "guides/c-and-cpp.md" },
     { "macOS" = "guides/macos.md" },
+    { "SPARC testing with OpenIndiana" = "guides/openindiana.md" },
     { "Android and iOS" = "guides/mobile.md" },
     { "Windows MSVC" = "guides/windows-msvc.md" },
     { "Auditing binaries" = "guides/auditing.md" },
