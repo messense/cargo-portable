@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the cross-sysroot header pack from pinned Zig and illumos releases.
+"""Build the cross-sysroot header pack from pinned upstream sources.
 
 The pack is split into parts, so a build downloads only what its target
 needs: one part per OS with its C headers (and, for Windows, mingw-w64's
@@ -9,7 +9,9 @@ Every part unpacks into the same layout and carries its upstream licenses
 and a `parts/<part>` file naming the pack version. The zig binary is never
 run: only files from its lib/ directory, and libcxx.zig from its
 source, are read. The illumos part combines the project's sysroot archive
-and matching SPARC headers. illumos-arm64 comes entirely from arm64-gate source.
+and matching SPARC headers. ARM64 illumos, DragonFly, OpenHarmony and
+GNU/Hurd use separate source-derived parts.
+GNU/Hurd requires x86-64 Linux with gcc-multilib, flex, bison and gawk.
 
 usage: scripts/build-header-pack.py [--allow-unpinned] [--zig-version VERSION] YYYYMMDD <output dir>
 The pack date is independent of the Zig version pinned in data.rs.
