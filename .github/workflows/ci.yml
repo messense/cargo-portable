@@ -52,6 +52,7 @@ jobs:
             aarch64-apple-ios-macabi, x86_64-apple-ios-macabi, aarch64-apple-tvos, aarch64-apple-tvos-sim,
             aarch64-apple-watchos, aarch64-apple-watchos-sim, aarch64-apple-visionos, aarch64-apple-visionos-sim,
             arm-unknown-linux-gnueabi, armv7-unknown-linux-musleabihf, x86_64-unknown-illumos, x86_64-pc-solaris,
+            aarch64-unknown-linux-ohos, armv7-unknown-linux-ohos, x86_64-unknown-linux-ohos,
             aarch64-apple-darwin, x86_64-apple-darwin, wasm32-wasip1, wasm32-wasip2, wasm32-wasip3,
             wasm32-unknown-unknown, wasm32v1-none, x86_64-fortanix-unknown-sgx, i686-pc-windows-gnullvm
       - run: cargo fmt --all --check

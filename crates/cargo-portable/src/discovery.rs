@@ -400,7 +400,7 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         );
         return Ok(());
     }
-    if matches!(t.libc, Libc::Android(_) | Libc::Haiku) {
+    if t.is_hurd() || matches!(t.libc, Libc::Android(_) | Libc::Haiku) {
         report.add(Level::Optional, "clang", format!("C: {description}"));
         return Ok(());
     }

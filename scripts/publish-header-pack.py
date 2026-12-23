@@ -57,7 +57,8 @@ def publish(version, directory):
             f"C/C++ header pack {version}, built by `scripts/build-header-pack.py`: "
             f"OS headers and libc++ from Zig {zig}, libc++ 18 from Zig 0.13.0, "
             "illumos headers from the project’s sysroot and source trees, "
-            f"OpenHarmony C interfaces, musl startup sources and LLVM libunwind.\n\n```\n{sums.read_text()}```"
+            "source-derived interfaces for ARM64 illumos, DragonFly BSD, Haiku, "
+            f"GNU/Hurd and OpenHarmony, and LLVM libunwind sources.\n\n```\n{sums.read_text()}```"
         )
         # Reserve the complete set of hashes before uploading any parts.
         subprocess.run([

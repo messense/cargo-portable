@@ -5,16 +5,19 @@
 [![docs.rs](https://docs.rs/cross-sysroot/badge.svg)](https://docs.rs/cross-sysroot/)
 
 Generate cross-compilation sysroots for Rust targets using only `rustc` and
-`rust-lld` from the rustup toolchain, plus an optional clang for C and C++.
+`rust-lld` from the rustup toolchain, plus Clang for C, C++ and some startup code.
 It is the library behind
 [cargo-portable](https://github.com/messense/cargo-portable).
 
 For each target it prepares, and caches:
 
-- glibc targets at any version from 2.17: stub `libc.so.6`, `libm.so.6` and
+- Linux glibc targets at any version from 2.17: stub `libc.so.6`, `libm.so.6` and
   the other glibc libraries, exporting each symbol only at the versions that
   release had, plus `Scrt1.o`, `crtbeginS.o`, `libc_nonshared.a` and a
   `libgcc_s.so.1` stub;
+- GNU/Hurd (`x86_64`, `i686`): glibc 2.41 stubs, including Mach and Hurd RPC libraries;
+- OpenHarmony: musl link stubs, startup objects and static LLVM libunwind built with Clang;
+- DragonFly BSD 6.4.2 (`x86_64`): versioned stubs, startup code and an unwinder built with Clang;
 - FreeBSD and NetBSD targets at any release: stub libraries from zig's BSD
   symbol lists, plus `Scrt1.o` and `crtbeginS.o` (and `crtendS.o` on NetBSD);
 - illumos and Solaris (`x86_64`, plus `sparcv9` on Solaris with mold and `aarch64` on illumos with nightly and `rust-src`):

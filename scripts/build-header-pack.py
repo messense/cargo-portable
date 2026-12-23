@@ -9,7 +9,7 @@ Every part unpacks into the same layout and carries its upstream licenses
 and a `parts/<part>` file naming the pack version. The zig binary is never
 run: only files from its lib/ directory, and libcxx.zig from its
 source, are read. The illumos part combines the project's sysroot archive
-and matching SPARC headers. ARM64 illumos, DragonFly, OpenHarmony and
+and matching SPARC headers. ARM64 illumos, DragonFly, Haiku, OpenHarmony and
 GNU/Hurd use separate source-derived parts.
 GNU/Hurd requires x86-64 Linux with gcc-multilib, flex, bison and gawk.
 

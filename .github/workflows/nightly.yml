@@ -146,6 +146,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with:
+          components: rust-src
           targets: >-
             x86_64-unknown-linux-gnu, aarch64-unknown-linux-musl,
             x86_64-unknown-linux-musl, x86_64-pc-windows-gnu,
@@ -158,6 +159,11 @@ jobs:
           echo CLANG=/usr/bin/clang-20 >> "$GITHUB_ENV"
       - run: rustc -vV
       - run: cargo test --workspace --locked
+      - name: Link and audit targets without prebuilt std
+        run: |
+          cargo test --locked -p cargo-portable --test binary_format -- --ignored dragonfly hurd illumos_arm64 haiku
+          target/debug/cargo-portable build --locked --audit --target loongarch64-unknown-linux-ohos --manifest-path tests/fixtures/ohos/Cargo.toml
+          bash scripts/ci-android.sh riscv64
       - run: cargo build --release --locked
       - name: Build fixtures with nightly Rust
         run: scripts/ci-test.sh build binaries/rust-nightly
