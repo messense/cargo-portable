@@ -79,16 +79,13 @@ pub fn run(args: Vec<OsString>) -> Result<ExitCode> {
 mod tests {
     use super::*;
     use object::read::archive::ArchiveFile;
+    use object::read::coff::{ImportFile, ImportName};
 
-    fn symbols(machine: &str, extra: &[&str]) -> Vec<String> {
-        let temp = tempfile::tempdir().unwrap();
+    fn import_library(machine: &str, extra: &[&str], text: &str) -> Result<Vec<u8>> {
+        let temp = tempfile::tempdir()?;
         let dir = temp.path();
         let (def, lib) = (dir.join("k.def"), dir.join("k.lib"));
-        std::fs::write(
-            &def,
-            "EXPORTS\nGetCurrentProcessId\nGetVersion @12 NONAME\n",
-        )
-        .unwrap();
+        std::fs::write(&def, text)?;
         // What rustc passes for raw-dylib on *-windows-gnu.
         let mut args: Vec<OsString> = ["-d", def.to_str().unwrap(), "-D", "kernel32.dll"]
             .into_iter()
@@ -97,8 +94,17 @@ mod tests {
             .map(OsString::from)
             .collect();
         args.extend(["--temp-prefix", "kernel32.dll"].map(OsString::from));
-        let _code = run(args).unwrap();
-        let data = std::fs::read(&lib).unwrap();
+        let _code = run(args)?;
+        Ok(std::fs::read(lib)?)
+    }
+
+    fn symbols(machine: &str, extra: &[&str]) -> Vec<String> {
+        let data = import_library(
+            machine,
+            extra,
+            "EXPORTS\nGetCurrentProcessId\nGetVersion @12 NONAME\n",
+        )
+        .unwrap();
         let archive = ArchiveFile::parse(&*data).unwrap();
         let mut out: Vec<String> = archive
             .symbols()
@@ -108,6 +114,38 @@ mod tests {
             .collect();
         out.sort();
         out
+    }
+
+    #[test]
+    fn exportas_uses_the_exact_name_even_when_an_ordinal_export_matches() {
+        let text = "EXPORTS\nrenamed EXPORTAS ExactDllName\nExactDllName @7 NONAME\n";
+        for (machine, prefix) in [("i386:x86-64", ""), ("i386", "_")] {
+            let data = import_library(machine, &[], text).unwrap();
+            let archive = ArchiveFile::parse(&*data).unwrap();
+            let imports: Vec<_> = archive
+                .members()
+                .filter_map(|m| ImportFile::parse(m.unwrap().data(&*data).unwrap()).ok())
+                .map(|i| (i.symbol(), i.import()))
+                .collect();
+            assert_eq!(imports.len(), 2, "{imports:?}");
+            assert!(imports.contains(&(
+                format!("{prefix}renamed").as_bytes(),
+                ImportName::Name(b"ExactDllName"),
+            )));
+            assert!(imports.contains(&(
+                format!("{prefix}ExactDllName").as_bytes(),
+                ImportName::Ordinal(7),
+            )));
+        }
+    }
+
+    #[test]
+    fn reports_unterminated_quotes_in_export_targets() {
+        for operator in ["==", "EXPORTAS"] {
+            let text = format!("EXPORTS\nrenamed {operator} \"unfinished\nnext\n");
+            let err = import_library("i386:x86-64", &[], &text).unwrap_err();
+            assert_eq!(err.root_cause().to_string(), "unterminated quoted string");
+        }
     }
 
     #[test]
