@@ -2,7 +2,7 @@
 
 This test procedure runs `sparcv9-sun-solaris` repository fixtures under full-system QEMU on a SPARC V9 illumos kernel. Linux user-mode `qemu-sparc64` cannot supply Solaris system calls. This checks startup, the C ABI, and Rust execution, **not compatibility with Oracle Solaris 11.4**. The Rust fixtures require two guest-only workarounds.
 
-Run the commands from the repository root in one Bash session on x86-64 Linux. Install Rust, [mold](../guides/building.md#faster-linking-with-mold-or-wild), Clang with the `sparcv9` backend, GNU tar, and Docker. Only the guest needs Docker. Reserve room for a 20 GiB virtual disk and the appliance image.
+Run the commands from the repository root in one Bash session on x86-64 Linux. Install Rust, [`mold`](../reference/compilers.md#targets-requiring-external-linkers), Clang with the `sparcv9` backend, GNU tar, and Docker. Only the guest needs Docker. Reserve room for a 20 GiB virtual disk and the appliance image.
 
 ## Build the fixtures on the host
 

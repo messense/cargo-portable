@@ -2,32 +2,49 @@
 
 `cargo-portable` cross-compiles portable Rust binaries without Docker, `gcc`, or preinstalled cross-compiler sysroots. Most pure Rust targets need only `rustup`, and `cargo-portable` installs missing published targets automatically. See [Prerequisites](getting-started/installation.md#prerequisites) for C and C++ or SDK-backed targets.
 
-## Getting started
+## Tutorials
 
-- [Installation](getting-started/installation.md): install prebuilt binaries, build from source, or add `setup-cargo-portable` to GitHub Actions.
-- [First steps](getting-started/first-steps.md): check prerequisites with `doctor`, discover supported targets, run a cross-build, and audit the binary.
+Start here if you are new to `cargo-portable`:
 
-## Guides
+- [Your first cross-build](getting-started/first-steps.md): create a small Rust binary, check host readiness with `doctor`, cross-compile for Linux ARM64 pinned to glibc 2.17, and verify the output with `audit`.
 
-- [Building and running](guides/building.md): Cargo subcommands, toolchains, glibc and BSD version pins, isolated target directories, faster linking with `mold` or `wild`, PGO, and running binaries under emulators.
-- [C and C++ dependencies](guides/c-and-cpp.md): bundled Clang and compiler discovery, `libc++` and `libstdc++`, `--native-prefix`, `pkg-config`, `bindgen`, CMake, Autotools, standalone `cc`/`c++`, and troubleshooting.
-- [macOS](guides/macos.md): deployment target suffixes, `universal2-apple-darwin`, built-in framework stubs, `SDKROOT`, `fetch-macos-sdk`, Linux `libtool` support, and crate compatibility notes.
-- [Android and iOS](guides/mobile.md): call Rust from Java through JNI or link a Rust static library into a Swift app.
-- [Windows MSVC](guides/windows-msvc.md): fetching Microsoft's Visual C++ runtime and Windows SDK, `clang-cl` and `lld-link`, manifests, resource and assembly files, and static CRT linking.
-- [Auditing binaries](guides/auditing.md): checking ELF, recursive sysroot dependencies, Mach-O slices, Apple static archives, Windows PE images, and release diffs locally and in CI.
-- [Offline builds and cache](guides/offline-and-cache.md): warming caches with `prepare`, building with `--offline`, hosting local header packs, and managing the cache.
+## How-to guides
 
-## Integrations
+Task-focused guides for real-world cross-compilation workflows:
 
-- [GitHub Actions](guides/integration/github-actions.md): cross-compile, audit, and cache builds with [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable).
-- [Plain Cargo, maturin, and napi-rs](guides/integration/maturin-and-napi.md): export target-scoped environments with `cargo portable env`, build `manylinux` and `musllinux` Python wheels, and build Node.js addons.
+- [Install and update cargo-portable](getting-started/installation.md): install with standalone installers, `cargo-binstall`, Cargo from source, or GitHub Actions, and update in place with `self update`.
+- [Build and pin targets](guides/building.md): run Cargo subcommands, pin glibc/BSD/macOS versions, isolate builds with `--isolated`, audit during builds, embed dependencies with `cargo-auditable`, and resolve strict linker warnings.
+- [Use faster linkers and PGO](guides/linkers-and-pgo.md): link with `mold` or `wild`, configure targets requiring external linkers, and build with profile-guided optimization.
+- [Run and test under emulators](guides/emulators.md): execute cross-compiled binaries and test suites with QEMU, Wine, or Wasmtime.
+- [Build C and C++ dependencies](guides/c-and-cpp.md): override Clang, switch to GCC `libstdc++`, link prebuilt libraries with `--native-prefix`, configure CMake/`bindgen`/Autotools, compile standalone C/C++, and troubleshoot native errors.
+- [Cross-compile for macOS](guides/macos.md): pin deployment targets, build `universal2` binaries, fetch or configure a full Apple SDK, and use the Linux `libtool` fallback.
+- [Build Android and iOS libraries](guides/mobile.md): call Rust from Java through JNI or link a Rust static library into a Swift app.
+- [Cross-compile for Windows MSVC](guides/windows-msvc.md): fetch Microsoft's Visual C++ runtime and Windows SDK, reuse an `xwin` SDK, build for ARM64EC, and configure manifests, resources, assembly, and static CRT.
+- [Audit binaries for portability](guides/auditing.md): audit ELF, recursive sysroots, Android, BSD, Mach-O, Apple static archives, and PE images, and catch release regressions in CI.
+- [Prepare offline builds and manage the cache](guides/offline-and-cache.md): warm caches with `prepare`, build with `--offline`/`--frozen`, use mirrors, and inspect, verify, or clean the cache.
+- **Integrations:**
+  - [Cross-compile in GitHub Actions](guides/integration/github-actions.md): set up pinned, audited, and matrix workflows with [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable).
+  - [Integrate plain Cargo, maturin, and napi-rs](guides/integration/maturin-and-napi.md): export target-scoped environments with `cargo portable env`, consume JSON output from scripts, build `manylinux`/`musllinux` wheels, and build Node.js addons.
 
 ## Reference
 
-- [CLI reference](reference/cli.md): subcommands, options, and JSON output formats.
-- [Supported targets](reference/targets.md): standard and nightly target triples, version baselines, and platform notes.
-- [Environment variables](reference/environment.md): configuration variables for compilers, SDKs, caches, and offline overrides.
-- [Audit output and rules](reference/audit.md): per-format audit rules, JSON schemas, and regression diff details.
+Factual lookup tables, command options, and output schemas:
+
+- [CLI reference](reference/cli.md): subcommands, options, exit behavior, and JSON output schemas.
+- [Supported targets](reference/targets.md): standard and nightly target triples, version baselines, suffix syntax, and platform constraints.
+- [Environment variables](reference/environment.md): runtime variables, offline asset overrides, and pinned archive URLs.
+- [Compilers, hosts, and C++ runtimes](reference/compilers.md): supported release hosts, bundled Clang availability, compiler discovery precedence, `libc++`/`libstdc++`/MSVC STL matrices, linker support, and Windows tools.
+- [macOS stubs and API compatibility](reference/macos-stubs.md): deployment minimums, built-in framework and `/usr/lib` stubs, floor checks, Linux `xcrun`/`libtool` behavior, and crate compatibility matrix.
+- [Audit output and rules](reference/audit.md): per-format validation rules, JSON schemas, and regression diff rules.
+- [GitHub Action (`setup-cargo-portable`)](reference/github-action.md): action inputs, outputs, cache key composition, and runner requirements.
+
+## Explanation
+
+Conceptual background on how `cargo-portable` is designed and what it guarantees:
+
+- [How cargo-portable works](explanation/how-it-works.md): generated link-stub sysroots versus runtime filesystems, host isolation, wrapper baking, and compiler/C++ runtime strategy.
+- [Portability baselines and audit limits](explanation/portability-and-abi.md): how OS version pinning works, what pins do not restrict, weak imports, and static versus runtime verification.
+- [Trust, verification, and SDK policy](explanation/trust-and-sdks.md): SHA-256 and build attestation checks, what `cache verify` detects, and why Apple and Microsoft SDKs are fetched on demand.
 
 ## Development and testing
 

@@ -1,6 +1,6 @@
 # CLI reference
 
-Complete reference for `cargo portable` subcommands, options, and JSON output.
+Complete reference for `cargo portable` subcommands, options, exit behavior, and JSON output schemas. Subcommands are grouped to match `cargo portable --help`.
 
 ## Cargo build subcommands
 
@@ -9,59 +9,22 @@ cargo portable <build|check|clippy|test|run|rustc|doc|install|bench> [options] [
 cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
 ```
 
-Short aliases `b` (`build`), `c` (`check`), `t` (`test`), and `r` (`run`) are supported. Place a `rustup` toolchain selector before `portable` (for example `cargo +nightly portable build`). Without `--target`, Cargo subcommands pass through without cross-compilation setup.
+Short aliases `b` (`build`), `c` (`check`), `t` (`test`), and `r` (`run`) are supported. A `rustup` toolchain selector precedes `portable` (for example `cargo +nightly portable build`). Without `--target`, Cargo subcommands pass through unchanged without cross-compilation setup. Arguments after `--` pass through unchanged.
+
+For `cargo portable metadata --filter-platform`, supported glibc and BSD version suffixes are stripped before Cargo queries `rustc`.
 
 | Option | Applies to | Description |
 | --- | --- | --- |
-| `--target <spec>` | All Cargo subcommands | Target triple with optional glibc, BSD, macOS, or iOS deployment suffix. Repeatable where Cargo supports multiple targets. [iOS](targets.md#ios-static-libraries) supports `build` with one target only. |
+| `--target <spec>` | All Cargo subcommands | Target triple with optional glibc, BSD, macOS, or Apple platform deployment suffix. Repeatable where Cargo supports multiple targets. [Apple static library targets](targets.md#ios-static-libraries) support `build` with one target only. |
 | `--native-prefix <dir>` | Cargo build subcommands | Add a target dependency prefix (`include`, `lib`, `lib64`, `pkgconfig`) for a single target without replacing the sysroot. |
 | `--isolated` | Cargo build subcommands | Separate artifacts into `target/cargo-portable/isolated/<targets>/` so builds with different version pins do not overwrite one another. |
-| `--audit` | Cargo build subcommands | Audit every executable and shared library reported by Cargo after the build succeeds. |
-| `--runner <qemu\|wine\|wasmtime>` | `run`, `test` | Run a single target through the named emulator on `PATH`. Existing Cargo runners take precedence. |
+| `--audit` | Cargo build subcommands | Audit every executable and shared library reported by Cargo after the build succeeds. Diagnostics go to stderr; returns nonzero if any check fails. |
+| `--runner <qemu\|wine\|wasmtime>` | `run`, `test` | Execute a single target through the named emulator on `PATH`. Existing Cargo runners take precedence. |
 | `--runtime <root>` | `run`, `test` | Target root directory containing loader and shared libraries for QEMU (`QEMU_LD_PREFIX`). |
-
-## `cargo portable self update`
-
-Update a [shell or PowerShell installation](../getting-started/installation.md#updating-cargo-portable) to the latest stable GitHub release. Installation requires an authenticated GitHub CLI (`gh`) and a verified build attestation. Use `--dry-run` to check availability without verifying or installing the archive, or `--version` to select a specific release, including a downgrade.
-
-```sh
-cargo portable self update [--dry-run] [--version <version>]
-```
-
-## `cargo portable clang`
-
-Run [bundled Clang](../guides/c-and-cpp.md#bundled-clang) directly, without compiler discovery, sysroot setup, or linker configuration. Requires the `embedded-clang` feature, enabled in `x86_64` and `aarch64` releases for GNU/Linux, macOS, and Windows.
-
-```sh
-cargo portable clang [clang args]
-```
-
-## `cargo portable nm`
-
-List symbols in ELF, Mach-O, and COFF objects or static archives. The format is detected from the file, so no `--target`, SDK, or external `nm` is needed.
-
-Use `llvm-nm` for LLVM bitcode; `cargo portable nm` exits with an error if it encounters bitcode (including inside an archive).
-
-```sh
-cargo portable nm -g --defined-only libexample.a
-cargo portable nm -u example.o
-```
-
-By default, symbols are sorted by name and show hexadecimal value, type letter, and original symbol name (undefined symbols have no value; for Mach-O, `-u` alone prints names only).
-
-| Option | Effect |
-| --- | --- |
-| `-a` | Include debug and section symbols. |
-| `-g` | Show only external symbols. |
-| `-u`, `--undefined-only` | Show only undefined symbols. |
-| `--defined-only` | Show only definitions. |
-| `-n`, `-p` | Sort by address or preserve symbol table order, respectively. |
-| `-A` | Prefix each line with the file and, for archives, member name. |
-| `-P` | Print `name type value size` with hexadecimal numbers. |
 
 ## `cargo portable targets`
 
-List supported Rust-to-clang target mappings and whether the active Rust toolchain has each target's standard library installed. Does not install targets, download assets, or write to the cache.
+List supported Rust-to-Clang target mappings and whether the active Rust toolchain has each target's standard library installed. Does not install targets, download assets, or write to the cache.
 
 ```text
 cargo portable targets [--json]
@@ -69,11 +32,22 @@ cargo portable targets [--json]
 
 | Option | Description |
 | --- | --- |
-| `--json` | Emit a JSON array of objects containing `target`, `installed` (`bool` or `null` if `rustc` could not be queried), and `mappings` (`rust`, `clang`, `baseline`). `universal2-apple-darwin` has two mappings. |
+| `--json` | Emit a JSON array of target row objects to stdout. |
+
+### `targets --json` schema
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `target` | string | Supported target spec (Android entries include the architecture's minimum API example). |
+| `installed` | boolean or `null` | Whether every mapped Rust standard library is installed in the active toolchain, or `null` if `rustc` could not be queried. |
+| `mappings` | array of objects | One entry per Rust target (`universal2-apple-darwin` has two entries). |
+| `mappings[].rust` | string | Plain Rust target triple. |
+| `mappings[].clang` | string or `null` | Clang target triple, or `null` for Rust-only targets without native wrappers. |
+| `mappings[].baseline` | string or `null` | Default OS or ABI baseline description, or `null` when none applies. |
 
 ## `cargo portable doctor`
 
-Check host tools, Rust target installation, deployment baselines, SDKs, cache directory metadata, and optional project metadata without installing targets, preparing sysroots, downloading assets, or writing to the cache. Exits nonzero on blockers.
+Check host tools, Rust target installation, deployment baselines, SDKs, cache directory metadata, and optional project metadata without installing targets, preparing sysroots, downloading assets, or writing to the cache. Exits nonzero on any `blocker` check.
 
 ```text
 cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
@@ -82,19 +56,30 @@ cargo portable doctor --target <target> [--json] [--project [--manifest-path <pa
 | Option | Description |
 | --- | --- |
 | `--target <spec>` | Target spec to validate. |
-| `--project` | Inspect Cargo metadata (`cargo metadata --frozen`) and native dependencies without running build scripts. Falls back to workspace declarations with a warning if a lockfile or sources are missing (run `cargo fetch` for full results). Advisory only. |
-| `--manifest-path <path>` | Path to `Cargo.toml` (used with `--project`). |
-| `--native-prefix <dir>` | Validate target headers, library architectures (including ELF objects in static archives), and shared library glibc requirements under `<dir>` (used with `--project`). |
-| `--json` | Emit one JSON object with `ok` (boolean) and `checks` (array of `{check, message, target, level}`, where `target` is `null` for host checks and `level` is `ok`, `info`, `optional`, `warning`, or `blocker`). Only blockers set `ok` to `false`. |
+| `--project` | Inspect `cargo metadata --frozen` and native dependencies without running build scripts. Falls back to workspace declarations with a warning if a lockfile or sources are missing. Advisory only. |
+| `--manifest-path <path>` | Path to `Cargo.toml` (requires `--project`). |
+| `--native-prefix <dir>` | Validate target headers, library architectures (including ELF objects in static archives), and shared library glibc requirements under `<dir>` (requires `--project`). |
+| `--json` | Emit one JSON report object to stdout. |
 
-Notes on warnings:
+### `doctor --json` schema
 
-- `host-search-path` warnings flag global compiler, library, `pkg-config`, and CMake variables (such as `CPATH` or `CMAKE_PREFIX_PATH`) that may expose host files to target builds. Unset `CPATH` or use target-scoped variables such as `PKG_CONFIG_PATH_aarch64_unknown_linux_gnu`.
-- If the active Rust toolchain lacks a compatible shared LLVM library for bundled Clang, `doctor` warns and explains the fallback to system Clang or Zig. Setting `CLANG` bypasses the bundled compiler check.
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `ok` | boolean | `true` when no check has level `"blocker"`, `false` otherwise. |
+| `checks` | array of objects | Ordered check results. |
+| `checks[].target` | string or `null` | Target spec for target-specific checks, or `null` for host-level checks. |
+| `checks[].level` | string | One of `"info"`, `"ok"`, `"optional"`, `"warning"`, or `"blocker"`. Only `"blocker"` sets `ok` to `false`. |
+| `checks[].check` | string | Machine identifier such as `"rustc"`, `"rust-lld"`, `"rust-std"`, `"cache"`, `"sdk"`, `"clang"`, `"mold"`, `"ld"`, or `"host-search-path"`. |
+| `checks[].message` | string | Human-readable diagnostic message. |
+
+Diagnostic notes:
+
+- `host-search-path` warnings flag global compiler, library, `pkg-config`, and CMake variables (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, `LIBRARY_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `PKG_CONFIG_*`, `CMAKE_PREFIX_PATH`, `CMAKE_INCLUDE_PATH`, `CMAKE_LIBRARY_PATH`) that can expose host files to target builds.
+- When the active Rust toolchain lacks a compatible shared LLVM library for bundled Clang, `doctor` emits a warning and reports the fallback to system Clang or Zig. Setting `CLANG` bypasses the bundled compiler check.
 
 ## `cargo portable env`
 
-Prepare the sysroot and wrappers and print the environment for plain Cargo and build tools as shell commands or JSON.
+Prepare the sysroot and wrappers and print target-scoped environment setup for plain Cargo and external build tools as shell commands or JSON. Installs missing published Rust targets before printing output.
 
 ```text
 cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
@@ -104,13 +89,19 @@ cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|po
 | --- | --- |
 | `--target <spec>` | Target spec to configure. |
 | `--native-prefix <dir>` | Include a target dependency prefix in wrappers, CMake, `pkg-config`, and `bindgen`. |
-| `--shell <sh\|fish\|powershell>` | Output syntax (`sh` default; `pwsh` is an alias for `powershell`). |
+| `--shell <sh\|fish\|powershell>` | Output syntax (`sh` default; `pwsh` is an alias for `powershell`). Cannot be combined with `--json`. |
 | `--json` | Write one JSON object to stdout. Cannot be combined with `--shell`. |
-| `--cmake` | Export `CMAKE_TOOLCHAIN_FILE_<target>` for `cmake-rs`. |
-| `--bindgen` | Export `BINDGEN_EXTRA_CLANG_ARGS_<target>` for `bindgen`. |
+| `--cmake` | Export `CMAKE_TOOLCHAIN_FILE_<target>` for `cmake-rs`. Unsupported for Android targets. |
+| `--bindgen` | Export `BINDGEN_EXTRA_CLANG_ARGS_<target>` with target and header pack flags for `bindgen`. |
 | `--manifest-path <path>` | Locate the Cargo project target directory when run outside the project root. |
 
-With `--json`, merge `env` (map of names to unquoted string values, excluding `PATH`) into the child process environment, and construct `PATH` from `path_prepend`, the existing `PATH`, and `path_append` in that order.
+### `env --json` schema
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `env` | object (`string -> string`) | Map of environment variable names to unquoted values, excluding `PATH`. |
+| `path_prepend` | array of strings | Directories to place before the caller's `PATH`. |
+| `path_append` | array of strings | Directories to place after the caller's `PATH`. |
 
 ## `cargo portable sysroot`
 
@@ -122,7 +113,7 @@ cargo portable sysroot --target <target>
 
 ## `cargo portable prepare`
 
-Warm sysroots, `rust-mingw` (where needed), and C header packs for offline or cached builds.
+Warm sysroots, `rust-mingw` (where required), C header packs, and published Rust targets for offline or cached builds. Requires no Cargo project.
 
 ```text
 cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
@@ -131,13 +122,13 @@ cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--
 | Option | Description |
 | --- | --- |
 | `--target <spec>` | Target spec to prepare. Repeat for multiple targets. |
-| `--compiler-rt` | Build supplemental LLVM builtins from bundled sources with Clang or Zig on targets that need them. Useful when linking prebuilt C/C++ objects without compiling sources or after cleaning the cache while Cargo kept native objects. |
-| `--cxx` | Also download `libc++` sources and build `libc++` and `libc++abi` for each target. |
-| `--offline` | Prepare using [local inputs](../guides/offline-and-cache.md#offline-and-frozen-builds) only without network requests. |
+| `--compiler-rt` | Build supplemental LLVM builtins from bundled sources with Clang or Zig on targets that need them. Omit for Rust-only targets. |
+| `--cxx` | Download `libc++` sources and compile `libc++` and `libc++abi` for each target. Omit for Rust-only targets. |
+| `--offline` | Prepare using local inputs only without network requests. |
 
 ## `cargo portable cache`
 
-Inspect, verify, and clean `cargo-portable`'s managed cache without touching Cargo or `rustup`.
+Inspect, verify, and clean `cargo-portable`'s managed cache without modifying Cargo outputs or `rustup` toolchains.
 
 ```text
 cargo portable cache <dir|list|verify|clean>
@@ -145,45 +136,29 @@ cargo portable cache <dir|list|verify|clean>
 
 | Subcommand | Description |
 | --- | --- |
-| `dir` | Print the cache root directory. |
+| `dir` | Print the managed cache root directory. |
 | `list` | List managed cache entries. |
-| `verify` | Verify SHA-256 fingerprints of managed entries against recorded metadata without network access. |
-| `clean` | Remove managed cache entries, including fetched SDKs. Run between builds. |
+| `verify` | Verify SHA-256 fingerprints of managed entries against recorded local metadata without network access. Mutable wrapper directories receive an ownership check only. |
+| `clean` | Remove managed cache entries, including fetched macOS and MSVC SDKs. Leaves lock files, unmarked directories, unrelated files, Cargo outputs, and `rustup` toolchains untouched. |
 
-## `cargo portable audit`
+## `cargo portable self update`
 
-Inspect ELF, Mach-O, Apple static archives, and PE binaries without executing them.
+Update a shell or PowerShell installation to a verified GitHub release. Requires the `self-update` Cargo feature (enabled in official release binaries; omitted by `cargo install`). Installing an update requires an authenticated GitHub CLI (`gh`) to verify the release attestation.
 
 ```text
-cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
-cargo portable audit [--json] --diff <previous-binary> <current-binary>
+cargo portable self update [--dry-run] [--version <version>]
 ```
 
 | Option | Description |
 | --- | --- |
-| `--target <spec>` | Validate architecture, interpreter, and glibc/API baseline (ELF), slices and deployment minimum (Mach-O and Apple archives), or format and architecture (PE). |
-| `--deny-absolute-rpath` | Fail if any ELF `DT_RPATH`/`DT_RUNPATH` or Mach-O `LC_RPATH` entry starts with `/`. No effect on PE. |
-| `--recursive` | Check the ELF interpreter and traverse `DT_NEEDED` libraries breadth-first inside `--sysroot`. Requires `--sysroot` and a Linux GNU `--target`. |
-| `--sysroot <root>` | Staged target root filesystem containing real runtime libraries for `--recursive`. |
-| `--diff` | Compare two binaries of the same format and report regressions without failing. Only `--json` can accompany this option. |
-| `--json` | Write a JSON array of per-file audit reports in input order, or one comparison object with `--diff`. |
+| `--dry-run` | Check for an available release without verifying or installing it. Does not require `gh`. |
+| `--version <version>` | Install a specific attested release, including a downgrade (default: latest stable). |
 
-See [Auditing binaries](../guides/auditing.md) for usage examples and [Audit output and rules](audit.md) for JSON schemas and format rules.
-
-## `cargo portable cc` and `cargo portable c++`
-
-Compile and link C or C++ files directly with `cargo-portable`'s driver, sysroot, headers, `libc++`, and `rust-lld`.
-
-```text
-cargo portable cc --target <target> [--native-prefix <dir>] [clang/gcc args]
-cargo portable c++ --target <target> [--native-prefix <dir>] [clang/gcc args]
-```
-
-Pass a single target (`universal2-apple-darwin` is not supported). All other arguments pass through to the driver.
+`cargo portable update` passes through to `cargo update` for project dependencies.
 
 ## `cargo portable fetch-macos-sdk`
 
-Download and cache an Apple Command Line Tools macOS SDK from Apple's public Software Update catalog and print its path to stdout.
+Download and cache an Apple Command Line Tools macOS SDK from Apple's public Software Update catalog and print its cached path to stdout.
 
 ```text
 cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
@@ -211,10 +186,70 @@ cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version 
 | `--sdk-version <ver>` | Pin the Windows SDK version (default latest). |
 | `--list` | List available CRT and SDK versions without downloading. |
 
+## `cargo portable cc` and `cargo portable c++`
+
+Compile and link C or C++ files directly with `cargo-portable`'s driver, sysroot, headers, `libc++`, and `rust-lld`.
+
+```text
+cargo portable cc --target <target> [--native-prefix <dir>] [clang/gcc args]
+cargo portable c++ --target <target> [--native-prefix <dir>] [clang/gcc args]
+```
+
+Accepts a single `--target` (`universal2-apple-darwin` is unsupported). All other arguments pass through to the driver. Compile-only invocations (`-c`, `-S`, `-E`) require target headers only and skip the linker sysroot. Multiple source files in one command compile in parallel up to the available CPU count and link in argument order.
+
+## `cargo portable clang`
+
+Run [bundled Clang](compilers.md#bundled-clang-and-embedded-headers) directly without compiler discovery, sysroot setup, or linker configuration. Requires the `embedded-clang` feature, enabled in `x86_64` and `aarch64` releases for GNU/Linux, macOS, and Windows.
+
+```text
+cargo portable clang [clang args]
+```
+
+## `cargo portable nm`
+
+List symbols in ELF, Mach-O, and COFF object files or static archives. Detects file format automatically without `--target`, an SDK, or external `nm`. Exits with an error on LLVM bitcode (including bitcode archive members); use `llvm-nm` for bitcode.
+
+```text
+cargo portable nm [options] <file>...
+```
+
+Default output sorts symbols by name and prints hexadecimal value, type letter, and original symbol name (undefined symbols omit the value; on Mach-O, `-u` alone prints names only).
+
+| Option | Effect |
+| --- | --- |
+| `-a` | Include debug and section symbols. |
+| `-g` | Show only external symbols. |
+| `-u`, `--undefined-only` | Show only undefined symbols. |
+| `--defined-only` | Show only defined symbols. |
+| `-n` | Sort by address. |
+| `-p` | Preserve symbol table order. |
+| `-A` | Prefix each line with the file name and, for archives, member name. |
+| `-P` | Print `name type value size` with hexadecimal numbers. |
+
+## `cargo portable audit`
+
+Inspect ELF, Mach-O, Apple static archives, and PE binaries on disk without executing them. Exits `0` if every check passes and `1` if any check fails (`--diff` exits `0` even when regressions are found).
+
+```text
+cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
+cargo portable audit [--json] --diff <previous-binary> <current-binary>
+```
+
+| Option | Description |
+| --- | --- |
+| `--target <spec>` | Validate architecture, interpreter, and glibc/API baseline (ELF), slices and deployment minimum (Mach-O and Apple archives), or format and architecture (PE). |
+| `--deny-absolute-rpath` | Fail if any ELF `DT_RPATH`/`DT_RUNPATH` or Mach-O `LC_RPATH` entry starts with `/`. No effect on PE. |
+| `--recursive` | Check the ELF interpreter and traverse `DT_NEEDED` libraries breadth-first inside `--sysroot`. Requires `--sysroot` and a Linux GNU `--target`. |
+| `--sysroot <root>` | Staged target root filesystem containing real runtime libraries for `--recursive`. |
+| `--diff` | Compare two binaries of the same format and report regressions without failing. Only `--json` can accompany `--diff`. |
+| `--json` | Write a JSON array of per-file audit reports in input order, or one comparison object with `--diff`. |
+
+See [Audit output and rules](audit.md) for per-format rules and JSON schemas, and [Audit binaries for portability](../guides/auditing.md) for usage examples.
+
 ## `cargo portable --licenses`
 
 Print third-party license notices bundled in the `cargo-portable` binary. Every build includes notices for vendored ABI data and LLVM `compiler-rt` ports; official release binaries built with `embedded-notices` also include Rust dependency licenses and source links.
 
-```sh
+```text
 cargo portable --licenses
 ```

@@ -1,42 +1,31 @@
-# Plain Cargo, maturin, and napi-rs
+# Integrate plain Cargo, maturin, and napi-rs
 
-When an external tool invokes `cargo` directly, export `cargo-portable`'s target-scoped environment variables with `cargo portable env` instead of wrapping the command with `cargo portable`.
+When an external build tool invokes `cargo` directly, export `cargo-portable`'s target-scoped environment variables with `cargo portable env` instead of wrapping the command with `cargo portable`.
 
-## Exporting environment variables
+For all `cargo portable env` flags, shell formats, and `--json` output fields, see [`cargo portable env`](../../reference/cli.md#cargo-portable-env). For why wrappers bake compiler and cache paths at export time, see [Wrapper baking in `cargo portable env`](../../explanation/how-it-works.md#wrapper-baking-in-cargo-portable-env).
 
-`cargo portable env` prepares the sysroot and wrappers and prints shell commands to configure plain `cargo`, CMake, `bindgen`, and Autotools:
+## Export environment variables for plain Cargo
 
-```sh
-cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
-```
-
-Evaluate the output in your shell before running `cargo` or a wrapper tool:
+Evaluate `cargo portable env` in your shell before invoking `cargo`:
 
 ```sh
 eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 cargo build --release --target aarch64-unknown-linux-gnu
 ```
 
-`env` runs `rustup target add` for missing published targets before printing the environment variables.
+Add `--cmake`, `--bindgen`, or `--native-prefix <dir>` if your project uses CMake, `bindgen`, or prebuilt target libraries, or pass `--shell fish` or `--shell powershell` for non-POSIX shells.
 
-The wrappers keep the compiler selected at setup. After changing `CLANG`, switching Rust toolchains, or cleaning the cache, rerun `cargo portable env` in a fresh shell and evaluate its output before rebuilding. Changing `CLANG` alone does not invalidate Cargo's native build outputs.
+After changing `CLANG`, switching Rust toolchains, cleaning the cache, or editing a `--native-prefix` directory, rerun `cargo portable env` in a fresh shell before rebuilding.
 
-Supported shell formats are `sh` (default), `fish`, and `powershell` (`pwsh`).
-
-- Pass `--cmake` to export `CMAKE_TOOLCHAIN_FILE_<target>` for `cmake-rs`, preventing CMake's `find_path` and `find_library` from selecting host headers or libraries.
-- Pass `--bindgen` to export `BINDGEN_EXTRA_CLANG_ARGS_<target>` with the target and header pack flags for `bindgen`.
-- Pass `--native-prefix <dir>` to add a target dependency installation (`include`, `lib`, `lib64`, and `pkgconfig` directories) without modifying the generated sysroot.
-- For Autotools projects that run `configure --host=$TARGET`, `cargo portable env` (except MSVC and WASI) prepends target-prefixed tools such as `aarch64-unknown-linux-gnu-gcc` to `PATH`. Unprefixed tools such as `gcc` still build for the host.
-
-To prepare a sysroot and print its cached path without exporting environment variables, run:
+To prepare a sysroot and print its cached path without exporting environment variables:
 
 ```sh
 cargo portable sysroot --target aarch64-unknown-linux-gnu.2.17
 ```
 
-## Using JSON from a script
+## Consume `env --json` from a build script
 
-Use `--json` instead of parsing shell commands. For example, this Python script keeps the caller's tools on `PATH` and applies the changes only to the build:
+Use `--json` instead of parsing shell output when orchestrating builds from Python or another scripting language:
 
 ```python
 import json
@@ -54,20 +43,20 @@ env["PATH"] = os.pathsep.join([
 subprocess.run(["cargo", "build", "--target", target], env=env, check=True)
 ```
 
-## Python wheels with maturin
+## Build Python wheels with `maturin`
 
-### manylinux wheels (glibc)
+### `manylinux` wheels (glibc)
 
-Build a `manylinux2014` (`glibc 2.17`) wheel for `aarch64` from any host:
+Build a `manylinux2014` (glibc 2.17) wheel for `aarch64` from any host:
 
 ```sh
 eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 maturin build --release --target aarch64-unknown-linux-gnu --compatibility manylinux2014
 ```
 
-### musl shared libraries and musllinux wheels
+### `musllinux` wheels and musl shared libraries
 
-On static-default musl targets such as `x86_64`, disable static CRT linking so `rustc` emits a `cdylib`. The [dynamic-default targets](../../reference/targets.md#dynamic-musl-targets) (`riscv64gc`, `loongarch64`, `powerpc64`) already use this mode. Dynamic links use `libc.musl-<arch>.so.1` and executables load `/lib/ld-musl-<arch>.so.1`. The unwinder still links statically, so wheels need no bundled `libgcc_s`:
+On static-default musl targets such as `x86_64`, disable static CRT linking so `rustc` emits a `cdylib` (the [dynamic-default targets](../../reference/targets.md#dynamic-musl-targets) already link dynamically). Dynamic musl links against `libc.musl-<arch>.so.1` while keeping the unwinder static, so wheels need no bundled `libgcc_s`:
 
 ```sh
 eval "$(cargo portable env --target x86_64-unknown-linux-musl)"
@@ -77,9 +66,9 @@ RUSTFLAGS="-C target-feature=-crt-static" \
 
 Linking a shared library through `cargo portable cc -shared` also links musl dynamically, while C executables remain static.
 
-## Node.js addons with napi-rs
+## Build Node.js addons with `napi-rs`
 
-Pass the glibc version suffix to `cargo portable env` and pass the plain Rust triple to `napi build`. The `napi` CLI invokes `cargo metadata` directly, so setting `CARGO=cargo-portable` alone does not strip a version suffix there:
+Pass the glibc version suffix to `cargo portable env` and the plain Rust triple to `napi build` (`napi` runs `cargo metadata` directly, so setting `CARGO=cargo-portable` alone does not strip a version suffix there):
 
 ```sh
 eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
