@@ -109,6 +109,8 @@ Each directory contains:
   name rustc looks up for raw-dylib imports. It is appended to `PATH`, so a
   binutils `dlltool` on `PATH` wins. `implib` parses rustc's `.def` file and
   `ar_archive_writer` writes the import library as `llvm-dlltool` does.
+  `EXPORTAS` imports the symbol by its exact export name, while a
+  GNU `==` alias can resolve to an ordinal through its target's linker name.
 - A `config` file storing the resolved target spec, sysroot path, user
   `SDKROOT` (if any), `rust_sysroot`, `rust_lld` path, and resolved `clang`
   path, zig builtins path, and version line. For embedded Clang, setup pins

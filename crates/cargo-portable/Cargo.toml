@@ -37,7 +37,7 @@ cross-sysroot.workspace = true
 fat-macho.workspace = true
 goblin.workspace = true
 lddtree = "0.6.1"
-implib = { version = "0.8.0", default-features = false, features = ["msvc"] }
+implib = { version = "0.8.1", default-features = false, features = ["msvc"] }
 ar_archive_writer.workspace = true
 object = { workspace = true, features = ["read_core", "archive", "elf", "macho", "pe", "std"] }
 serde.workspace = true

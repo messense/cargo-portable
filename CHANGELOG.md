@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix `EXPORTAS` name imports and GNU `==` aliases to ordinal-only exports in the Windows GNU `dlltool` fallback. Report unterminated quotes in `.def` files.
 - Match glibc's weak function bindings on 32-bit PowerPC, 32-bit SPARC and both MIPS64 N64 byte orders, including version-specific long-double aliases.
 - Restore the `__sqrtl_finite` default on 32-bit SPARC, retire legacy compiler helpers and `_mcount` on 32-bit PowerPC, and correct glibc function bindings on 32-bit PowerPC and MIPS64 N64.
 - Match glibc's weak `pthread_setcancelstate` in libc through 2.22 and the x86-64 `pthread_atfork` compatibility symbol in 2.43 and 2.44. The verbose ABI checker now explains known CentOS 7 and ARMv7 binding differences without filtering them.
