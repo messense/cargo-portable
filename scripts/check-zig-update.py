@@ -472,6 +472,11 @@ class CheckZigUpdateTests(unittest.TestCase):
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(b"tampered-bytes")
+                elif self.path.startswith("/truncated/"):
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(good_payload)))
+                    self.end_headers()
+                    self.wfile.write(good_payload[:5])
                 elif self.path.startswith("/good/"):
                     self.send_response(200)
                     self.end_headers()
@@ -491,6 +496,7 @@ class CheckZigUpdateTests(unittest.TestCase):
             candidates = [
                 f"http://127.0.0.1:{port}/down/zig.tar.xz?source=github-messense-cargo-portable",
                 f"http://127.0.0.1:{port}/corrupt/zig.tar.xz?source=github-messense-cargo-portable",
+                f"http://127.0.0.1:{port}/truncated/zig.tar.xz?source=github-messense-cargo-portable",
                 f"http://127.0.0.1:{port}/good/zig.tar.xz?source=github-messense-cargo-portable",
             ]
             got = mod.fetch_any(candidates, expected_sha256=good_sha)
@@ -500,11 +506,12 @@ class CheckZigUpdateTests(unittest.TestCase):
                 [
                     "/down/zig.tar.xz?source=github-messense-cargo-portable",
                     "/corrupt/zig.tar.xz?source=github-messense-cargo-portable",
+                    "/truncated/zig.tar.xz?source=github-messense-cargo-portable",
                     "/good/zig.tar.xz?source=github-messense-cargo-portable",
                 ],
             )
             with self.assertRaises(SystemExit):
-                mod.fetch_any(candidates[:2], expected_sha256=good_sha)
+                mod.fetch_any(candidates[:3], expected_sha256=good_sha)
         finally:
             server.shutdown()
             server.server_close()

@@ -15,11 +15,14 @@ import tarfile
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sources import fetch, write_parts
+from sources import fetch_any, write_parts
 
 SCRIPTS = Path(__file__).resolve().parent
 DATA = SCRIPTS / 'cabi'
 DEBIAN = 'https://deb.debian.org/debian/pool/main/'
+# The live pool drops superseded versions. The notice in the pinned part lists
+# only the pool URLs, so keep those first and fall back to the snapshot.
+SNAPSHOT = 'https://snapshot.debian.org/archive/debian/20261201T000000Z/pool/main/'
 SOURCES = {
     'glibc': ('https://ftp.gnu.org/gnu/glibc/glibc-2.41.tar.xz',
               'a5a26b22f545d6b7d7b3dd828e11e428f24f4fac43c934fb071b6a7d0828e901'),
@@ -82,7 +85,10 @@ Pinned sources (URL and SHA256):
         root = Path(tmp)
         for project, (url, sha) in SOURCES.items():
             notice += f'{url}  {sha}\n'
-            with tarfile.open(fileobj=io.BytesIO(fetch(url, sha))) as archive:
+            urls = [url]
+            if url.startswith(DEBIAN):
+                urls.append(SNAPSHOT + url.removeprefix(DEBIAN))
+            with tarfile.open(fileobj=io.BytesIO(fetch_any(urls, sha))) as archive:
                 archive.extractall(root, filter='data')
             src = next(root.glob(project + '-*'))
             for name in ['COPYING', 'COPYING.LIB', 'LICENSES']:

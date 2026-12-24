@@ -1,6 +1,7 @@
 """Verified downloads, data.rs pins and pack archives shared by the generators."""
 
 import hashlib
+import http.client
 import io
 import lzma
 import os
@@ -9,7 +10,6 @@ import re
 import sys
 import tarfile
 from typing import NamedTuple
-import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,7 +129,8 @@ def fetch_any(urls, expected_sha256=None, allow_unpinned=False):
         try:
             with urllib.request.urlopen(url, timeout=60) as r:
                 data = r.read()
-        except (urllib.error.URLError, OSError, TimeoutError) as err:
+        except (OSError, http.client.HTTPException) as err:
+            # HTTPException covers truncated bodies. URLError and timeouts are OSErrors.
             reason = f"{url}: {err}"
             errors.append(reason)
             if idx + 1 < len(urls):
