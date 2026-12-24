@@ -514,9 +514,12 @@ dependencies = [
 
 [[package]]
 name = "implib"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fcca31f93dd085d5c75083b464af5290adc387c487b75ae7df516f1e87e8f9d"
+checksum = "838a94575edd2f2a1f2e17839ab0e6f3ded715835ddfb4357006ff2ffd92f66e"
+dependencies = [
+ "ar_archive_writer",
+]
 
 [[package]]
 name = "indexmap"

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use ar_archive_writer::{COFFShortExport, MachineTypes};
 use implib::MachineType;
-use implib::def::ModuleDef;
+use implib::def::{ModuleDef, ParseOptions};
 
 pub fn run(args: Vec<OsString>) -> Result<ExitCode> {
     let args = crate::link::expand_response_files(args)?;
@@ -39,47 +39,38 @@ pub fn run(args: Vec<OsString>) -> Result<ExitCode> {
     }
     let def = def.context("dlltool: missing -d <file.def>")?;
     let lib = lib.context("dlltool: missing -l <output.lib>")?;
-    let machine = match machine.as_deref() {
-        Some("i386:x86-64") => MachineTypes::AMD64,
-        Some("i386") => MachineTypes::I386,
-        Some("arm64" | "aarch64") => MachineTypes::ARM64,
-        Some("arm") => MachineTypes::ARMNT,
+    let (machine, coff_machine) = match machine.as_deref() {
+        Some("i386:x86-64") => (MachineType::AMD64, MachineTypes::AMD64),
+        Some("i386") => (MachineType::I386, MachineTypes::I386),
+        Some("arm64" | "aarch64") => (MachineType::ARM64, MachineTypes::ARM64),
+        Some("arm") => (MachineType::ARMNT, MachineTypes::ARMNT),
         Some(m) => bail!("dlltool: unsupported machine `{m}`"),
         None => bail!("dlltool: missing -m <machine>"),
     };
     let text = std::fs::read_to_string(&def).with_context(|| format!("dlltool: {def}"))?;
-    // implib's parser adds the C `_` prefix to undecorated names only for
-    // i386, so parse as i386 only when that prefix is wanted. rustc passes
-    // --no-leading-underscore and expects its names unchanged.
-    let parse_as = if machine == MachineTypes::I386 && underscores {
-        MachineType::I386
-    } else {
-        MachineType::AMD64
-    };
-    let module = ModuleDef::parse(&text, parse_as)
+    let options = ParseOptions::new().add_underscores(underscores);
+    let module = ModuleDef::parse_with_options(&text, machine, options)
         .with_context(|| format!("dlltool: cannot parse {def}"))?;
-    let exports: Vec<COFFShortExport> = module
+    let exports: Vec<_> = module
         .exports
         .into_iter()
-        .map(|e| COFFShortExport {
-            name: e.name,
-            ext_name: e.ext_name,
-            symbol_name: Some(e.symbol_name).filter(|s| !s.is_empty()),
-            import_name: Some(e.alias_target).filter(|s| !s.is_empty()),
-            export_as: None,
-            ordinal: e.ordinal,
-            noname: e.no_name,
-            data: e.data,
-            private: e.private,
-            constant: e.constant,
-        })
+        .map(COFFShortExport::from)
         .collect();
     let dll = dll
         .or(Some(module.import_name).filter(|n| !n.is_empty()))
         .context("dlltool: missing -D <dll name>")?;
     let mut out = Cursor::new(Vec::new());
-    ar_archive_writer::write_import_library(&mut out, &dll, &exports, machine, true, false, &[])
-        .with_context(|| format!("dlltool: cannot write {lib}"))?;
+    // Use the short COFF writer in MinGW mode so `_foo@4` imports `foo@4`.
+    ar_archive_writer::write_import_library(
+        &mut out,
+        &dll,
+        &exports,
+        coff_machine,
+        true,
+        false,
+        &[],
+    )
+    .with_context(|| format!("dlltool: cannot write {lib}"))?;
     std::fs::write(&lib, out.into_inner()).with_context(|| format!("dlltool: {lib}"))?;
     Ok(ExitCode::SUCCESS)
 }
