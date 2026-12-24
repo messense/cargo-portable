@@ -42,7 +42,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Map the runner's VS 2026 toolset with the 14.51 STL
         shell: pwsh
-        run: ./scripts/ci-msvc-sdk.ps1 -Toolset '14.5?' -Stl .cache/STL/stl/inc
+        run: ./scripts/ci/msvc-sdk.ps1 -Toolset '14.5?' -Stl .cache/STL/stl/inc
       - name: Build with system Clang discovery
         if: matrix.clang == 20
         run: cargo build --release --locked

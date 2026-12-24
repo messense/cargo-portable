@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tar -xf "$1" -C "$work" --strip-components=1
 bin=$work/cargo-portable
-python3 -I scripts/check-release-licenses.py "$bin" "$CARGO_PORTABLE_RUST_NOTICES"
+python3 -I scripts/ci/check-release-licenses.py "$bin" "$CARGO_PORTABLE_RUST_NOTICES"
 unset CLANG RUSTC CARGO_PORTABLE_CLANG_ARCHIVE
 export CARGO_PORTABLE_CACHE_DIR="$work/cache"
 triple=x86_64-unknown-linux-gnu
@@ -30,7 +30,7 @@ for pass in cold offline; do
     if [[ $pass == cold ]]; then
         "$exe"
     else
-        bash scripts/test-glibc-2.17.sh "$exe"
+        bash scripts/ci/test-glibc-2.17.sh "$exe"
     fi | grep -Fx 'from C++: map=2 caught=1 thread_tls=3 rt=1'
 done
 

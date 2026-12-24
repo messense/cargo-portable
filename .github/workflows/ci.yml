@@ -73,7 +73,7 @@ jobs:
       - run: cargo test --workspace --locked
         env:
           CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack
-      - run: python3 -I scripts/check-release-licenses.py target/debug/cargo-portable
+      - run: python3 -I scripts/ci/check-release-licenses.py target/debug/cargo-portable
       - run: cargo test --locked -p cross-sysroot --examples
       - run: python3 -I scripts/cabi/test_cabi.py
       - run: python3 -I scripts/test-macos-runtime.py
@@ -123,7 +123,7 @@ jobs:
       - name: Map Visual Studio and the Windows SDK to the xwin layout
         shell: pwsh
         # The runner's Clang 20 cannot compile the latest VS 2026 STL.
-        run: ./scripts/ci-msvc-sdk.ps1 -Toolset 14.44 -Arm64
+        run: ./scripts/ci/msvc-sdk.ps1 -Toolset 14.44 -Arm64
       - name: Link and audit ARM64EC with the installed Windows SDK
         run: target/release/cargo-portable build --locked --audit --target arm64ec-pc-windows-msvc --manifest-path tests/fixtures/hello/Cargo.toml
       - run: scripts/ci-test.sh build-msvc binaries/msvc
@@ -241,10 +241,10 @@ jobs:
       - run: cargo build --release --locked
       - name: Check native dependency search paths
         if: matrix.host == 'linux-1'
-        run: scripts/check-native-prefix.sh
+        run: scripts/ci/check-native-prefix.sh
       - name: Check linker diagnostics and macOS system SQLite
         if: matrix.host == 'linux-1'
-        run: scripts/check-linker-diagnostics.sh
+        run: scripts/ci/check-linker-diagnostics.sh
       - name: Test offline builds with libc++ 18
         if: matrix.host == 'linux-1'
         env:
@@ -252,7 +252,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq --no-install-recommends clang-16
           cargo fetch --locked --manifest-path tests/fixtures/cpptest/Cargo.toml
-          scripts/check-offline.sh
+          scripts/ci/check-offline.sh
       - name: Prepare i686 Windows GNU offline from local Rust archives
         if: matrix.host == 'linux-1'
         run: |
@@ -276,7 +276,7 @@ jobs:
         run: |
           rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
           sudo apt-get install -y -qq --no-install-recommends llvm-20 ninja-build
-          scripts/check-msvc.sh
+          scripts/ci/check-msvc.sh
       - run: scripts/ci-test.sh ${{ matrix.zig && 'build-c' || 'build' }} "binaries/${{ matrix.host }}"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -479,25 +479,25 @@ jobs:
         with:
           release: ${{ matrix.release }}
           copyback: false
-          run: for t in ${{ matrix.targets }}; do sh scripts/bsd-run.sh "$t" binaries/binaries-* || exit 1; done
+          run: for t in ${{ matrix.targets }}; do sh scripts/ci/bsd-run.sh "$t" binaries/binaries-* || exit 1; done
       - name: Run on NetBSD
         if: matrix.os == 'netbsd'
         uses: vmactions/netbsd-vm@v1
         with:
           release: ${{ matrix.release }}
           copyback: false
-          run: for t in ${{ matrix.targets }}; do sh scripts/bsd-run.sh "$t" binaries/binaries-* || exit 1; done
+          run: for t in ${{ matrix.targets }}; do sh scripts/ci/bsd-run.sh "$t" binaries/binaries-* || exit 1; done
       - name: Run on OmniOS
         if: matrix.os == 'omnios'
         uses: vmactions/omnios-vm@v1
         with:
           release: ${{ matrix.release }}
           copyback: false
-          run: for t in ${{ matrix.targets }}; do sh scripts/bsd-run.sh "$t" binaries/binaries-* || exit 1; done
+          run: for t in ${{ matrix.targets }}; do sh scripts/ci/bsd-run.sh "$t" binaries/binaries-* || exit 1; done
       - name: Run on Solaris
         if: matrix.os == 'solaris'
         uses: vmactions/solaris-vm@v1
         with:
           release: ${{ matrix.release }}
           copyback: false
-          run: for t in ${{ matrix.targets }}; do sh scripts/bsd-run.sh "$t" binaries/binaries-* || exit 1; done
+          run: for t in ${{ matrix.targets }}; do sh scripts/ci/bsd-run.sh "$t" binaries/binaries-* || exit 1; done

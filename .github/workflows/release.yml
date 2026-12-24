@@ -225,7 +225,7 @@ jobs:
           if [[ $TARGET == *-linux-gnu && $TARGET == '${{ matrix.host }}' ]]; then
             sudo apt-get update
             sudo apt-get install -y rpm2cpio cpio patchelf
-            bash scripts/test-glibc-2.17.sh "target/$TARGET/dist/cargo-portable" --version
+            bash scripts/ci/test-glibc-2.17.sh "target/$TARGET/dist/cargo-portable" --version
           fi
           echo "dist ran successfully"
       - name: Check for exactly one copy of each embedded archive
@@ -281,7 +281,7 @@ jobs:
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
             export CARGO_PORTABLE_DATA="$PWD/.cache/pack"
           fi
-          bash scripts/check-release-clang.sh target/distrib/cargo-portable-x86_64-unknown-linux-gnu.tar.xz
+          bash scripts/ci/check-release-clang.sh target/distrib/cargo-portable-x86_64-unknown-linux-gnu.tar.xz
       - name: Test embedded compiler discovery and cache handling
         if: matrix.targets[0] == 'x86_64-unknown-linux-gnu'
         env:

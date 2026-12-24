@@ -12,7 +12,7 @@
 #        scripts/ci-test.sh run <dir>...            run each binary this host can run
 #
 # Any host (Linux, macOS, Windows) builds every target. FreeBSD, NetBSD,
-# illumos and Solaris binaries run on those OSes with scripts/bsd-run.sh. Running depends on the
+# illumos and Solaris binaries run on those OSes with scripts/ci/bsd-run.sh. Running depends on the
 # host: Linux runs the Linux binaries (under qemu-user for other architectures;
 # glibc 2.17 ones with CentOS 7's own ld-2.17.so as their interpreter where
 # CentOS 7 had that architecture, the rest against Debian's cross glibc) and the Windows ones

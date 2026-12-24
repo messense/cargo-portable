@@ -87,7 +87,7 @@ jobs:
               fi
               rustlib=$(rustup run 1.100.1 rustc --print sysroot)/lib
               ln -s "$rustlib"/libLLVM.so.23.1-rust-* lib/libLLVM.so.23.1
-              bash ../scripts/test-glibc-2.17.sh ./bin/clang --version ;;
+              bash ../scripts/ci/test-glibc-2.17.sh ./bin/clang --version ;;
             *-apple-darwin)
               ln -s "$(rustup run 1.100.1 rustc --print sysroot)/lib/libLLVM.dylib" lib/libLLVM.dylib
               # Intel uses LC_VERSION_MIN_MACOSX; arm64 uses LC_BUILD_VERSION.

@@ -570,7 +570,7 @@ directory because this also writes `SHA256SUMS`. `--dragonfly-source PATH`
 selects a local checkout of the pinned commit. Set `CARGO_PORTABLE_DATA` to
 `DIR` and build `tests/fixtures/{dragonfly,hello,ctest}` with nightly for
 `x86_64-unknown-dragonfly` using one `--target-dir`. On Linux, run
-`scripts/test-dragonfly.sh dfly-x86_64-6.4.2_REL.iso TARGET_DIR/x86_64-unknown-dragonfly/debug`
+`scripts/ci/test-dragonfly.sh dfly-x86_64-6.4.2_REL.iso TARGET_DIR/x86_64-unknown-dragonfly/debug`
 with xorriso and QEMU. Only this runtime test uses the release ISO. The build
 never reads libraries or headers from the guest.
 
@@ -1214,7 +1214,7 @@ checks the snapshot matrix offline.
   targets whose rustup std lacks `profiler_builtins`. On Linux it runs under
   `qemu-user`, its profile goes through `llvm-profdata merge`, and the
   `-C profile-use` rebuild must not warn under `-pgo-warn-missing-function`.
-  `scripts/bsd-run.sh` checks that the BSD, illumos and Solaris builds write
+  `scripts/ci/bsd-run.sh` checks that the BSD, illumos and Solaris builds write
   a profile.
 - MinGW startup objects: `ci-test.sh build` checks that the `crt2.o` and
   `dllcrt2.o` each windows-gnu(llvm) link uses, the prepared sysroot's copy
@@ -1228,7 +1228,7 @@ on Linux, macOS, Windows, `linux-zig`, and `windows-zig`, and runs every
 host's binaries on Linux (`qemu-user` with CentOS 7's `ld-2.17.so` for
 glibc 2.17), macOS (native + Rosetta), Windows (native + 32-bit Python for
 i686 `cdylib`), and FreeBSD, NetBSD, OmniOS and Solaris 11.4 QEMU VMs
-(`scripts/bsd-run.sh`).
+(`scripts/ci/bsd-run.sh`).
 Before running a glibc binary, the Linux run job checks it with
 `cargo portable audit --target <target>`, so a binary built for the wrong
 architecture or needing a newer glibc than its target fails. It uses the
