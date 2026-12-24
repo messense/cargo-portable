@@ -7,38 +7,32 @@
 set -u
 target=$1
 shift
+# shellcheck source=scripts/ci/run-fixture.sh
+. "$(dirname "$0")/run-fixture.sh"
+export LLVM_PROFILE_FILE="${TMPDIR:-/tmp}/hellopgo-$$.profraw"
+trap 'rm -f "$LLVM_PROFILE_FILE"' EXIT
 failures=0 ran=0
 for dir in "$@"; do
     for path in "$dir"/*--"$target"*; do
         [ -f "$path" ] || continue
         file=$(basename "$path")
         fixture=${file%%--*}
-        case $fixture in
-        hello | hellopgo) want="hello args=1 map=3 unwind_ok=true t=true" ;;
-        ctest) want="sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
-        cpptest) want="from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
-        onestep | cmake) want="cdriver add=5" ;;
-        rustlib) want="rustlib linkme=3 inventory=2 add=5" ;;
-        rustlibtest) want="test result: ok. 1 passed" ;;
-        sysdeps) want="sysdeps jemalloc=true zng=true zlib=2" ;;
-        *) continue ;;
-        esac
+        # A cdylib does not run on its own.
+        if [ "$fixture" = cdylib ] || [ -z "$(expected "$fixture")" ]; then continue; fi
         ran=$((ran + 1))
         chmod +x "$path"
-        profile=${TMPDIR:-/tmp}/hellopgo-$$.profraw
-        out=$(LLVM_PROFILE_FILE=$profile "$path" 2>/dev/null)
+        name="run $fixture $target ($(basename "$dir"))"
+        rm -f "$LLVM_PROFILE_FILE"
         # ci-test.sh pgo builds hellopgo instrumented, so it must write a profile.
-        if [ "$fixture" = hellopgo ] && [ ! -s "$profile" ]; then
-            out="no profile"
-        fi
-        rm -f "$profile"
-        case $out in
-        *"$want"*) echo "ok   run $fixture $target ($(basename "$dir"))" ;;
-        *)
-            echo "FAIL run $fixture $target ($(basename "$dir")): unexpected output: $out"
+        if ! err=$(run_fixture "$fixture" "$path"); then
+            echo "FAIL $name: $err"
             failures=$((failures + 1))
-            ;;
-        esac
+        elif [ "$fixture" = hellopgo ] && [ ! -s "$LLVM_PROFILE_FILE" ]; then
+            echo "FAIL $name: no profile"
+            failures=$((failures + 1))
+        else
+            echo "ok   $name"
+        fi
     done
 done
 [ "$ran" -gt 0 ] || { echo "FAIL found no $target binaries"; exit 1; }

@@ -918,7 +918,10 @@ directory. Checks and non-PIE executables keep the installed runtime.
 `.tar.xz` parts (`linux`, `darwin`, `windows`, `wasi`, `freebsd`, `netbsd`,
 `openbsd`, `libcxx`, and `libcxx18`) from pinned Zig releases without executing `zig`,
 verifying each upstream Zig tarball and `libcxx.zig` against
-`UPSTREAM_SHA256`. The `illumos` part comes from the separately pinned illumos sysroot.
+`UPSTREAM_SHA256`. [`scripts/sources.py`](scripts/sources.py) holds the verified
+downloads, `data.rs` pins and archive writer that the pack builders, stub
+generators and CABI generators share.
+The `illumos` part comes from the separately pinned illumos sysroot.
 The `illumos-arm64` part has its own source archive and CDDL license.
 Each part is published on GitHub Releases (`data-YYYYMMDD`) and checked against
 the sha256 pins in
@@ -998,7 +1001,7 @@ selection and stub policy. The codec answers exact lookups only.
   LEB128 (`u64`). Tables and variant lists start with counts. Strings are
   byte-length-prefixed nonempty UTF-8 without NULs.
 
-`python3 -I scripts/cabi/test_cabi.py` checks the encoder against the shared
+`python3 -I scripts/tests/test_cabi.py` checks the encoder against the shared
 fixture, comparing inflated bytes across zlib versions. Regenerate it only
 for deliberate contract changes with `--write-fixture`, then run
 `cargo test --locked -p cross-sysroot cabi` to check Rust selection and
@@ -1178,7 +1181,7 @@ checks the snapshot matrix offline.
 
 ## Maintaining data and upstream risks
 
-- **Refreshing Darwin metadata**: run `scripts/update-data.sh <zig version>`,
+- **Refreshing Darwin metadata**: run `scripts/update-data.py <zig version>`,
   which validates the Zig tarball against `UPSTREAM_SHA256` and copies
   `libSystem.tbd` and `SDKSettings.json`. ABI snapshots update independently.
 - **Upstream Rust changes to watch**:
@@ -1190,7 +1193,9 @@ checks the snapshot matrix offline.
 ## Testing
 
 [`scripts/ci-test.sh`](scripts/ci-test.sh) builds and runs the fixtures in
-`tests/fixtures` and `tests/corpus`:
+`tests/fixtures` and `tests/corpus`. Each binary it runs must exit 0 and print
+the output listed in [`scripts/ci/run-fixture.sh`](scripts/ci/run-fixture.sh),
+which `scripts/ci/bsd-run.sh` shares:
 
 - `hello`: pure Rust built with no C toolchain on `PATH`.
 - `rustlib`: `linkme` and `inventory` registries, a `cdylib` loaded via

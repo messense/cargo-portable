@@ -3,13 +3,13 @@
 import hashlib
 import os
 from pathlib import Path
-import re
 import subprocess
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sources import read_data_rs
 
-data = Path("crates/cross-sysroot/src/data.rs").read_text(encoding="utf-8")
-version = re.search(r'pub const PACK_VERSION: &str = "(\d{8})";', data)[1]
-pins = dict(re.findall(r'"(\w+)",\s*"([0-9a-f]{64})"', data))
+_, version, pins = read_data_rs()
 local = os.environ.get("CARGO_PORTABLE_DATA")
 dest = Path(".cache/headers")
 dest.mkdir(parents=True, exist_ok=True)

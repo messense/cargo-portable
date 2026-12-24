@@ -26,29 +26,23 @@ ubuntu-24.04 (Python's lzma output can vary across liblzma versions).
 
 import argparse
 from datetime import datetime
-import hashlib
 import io
-import lzma
 import os
 from pathlib import Path
 import re
 import runpy
 import sys
 import tarfile
-import urllib.error
-import urllib.request
 
-ZIG_MIRROR_SOURCE = "github-messense-cargo-portable"
-LIBCXX_ZIG_URL = "https://codeberg.org/ziglang/zig/raw/tag/{v}/src/libs/libcxx.zig"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sources import (
+    ILLUMOS_SYSROOT, ILLUMOS_SYSROOT_SHA256, ILLUMOS_SYSROOT_URL, LIBCXX_ZIG_URL,
+    fetch, fetch_any, read_data_rs, write_parts, zig_urls,
+)
+
 LIBCXX18_ZIG_URL = "https://raw.githubusercontent.com/ziglang/zig/0.13.0/src/libcxx.zig"
 
 # The illumos sysroot and the CDDL text of the illumos-gate commit it was built from.
-ILLUMOS_SYSROOT = "20210501-e0b4275f34-v0"
-ILLUMOS_SYSROOT_URL = (
-    f"https://github.com/illumos/sysroot/releases/download/{ILLUMOS_SYSROOT}/"
-    f"illumos-sysroot-i386-{ILLUMOS_SYSROOT}.tar.gz"
-)
-ILLUMOS_SYSROOT_SHA256 = "28d8f4f6d84331ff1e99ac3d68b917cf8174897a5c00171c5e493253eb1587f6"
 ILLUMOS_GATE = "e0b4275f346eda86b39157cd7dd3cc889a1f6988"
 ILLUMOS_GATE_URL = f"https://codeload.github.com/illumos/illumos-gate/tar.gz/{ILLUMOS_GATE}"
 ILLUMOS_GATE_SHA256 = "6b63e415d3efcfc7b93e947dbf8ea56d4688ee6cfc81d0cf5dbcd31c1dd11b7f"
@@ -144,59 +138,6 @@ https://github.com/messense/cargo-portable. Each file keeps its upstream
 license, in the {licenses}/ directory:
 
 {files}"""
-
-
-def zig_urls(version, mirrors_env=None):
-    """Candidate Zig tarball URLs: ZIG_MIRRORS first, then ziglang.org."""
-    platform = "linux-x86_64" if version == "0.13.0" else "x86_64-linux"
-    filename = f"zig-{platform}-{version}.tar.xz"
-    raw = os.environ.get("ZIG_MIRRORS", "") if mirrors_env is None else mirrors_env
-    urls = []
-    for entry in raw.split(","):
-        base = entry.strip().rstrip("/")
-        if not base:
-            continue
-        urls.append(f"{base}/{filename}?source={ZIG_MIRROR_SOURCE}")
-    urls.append(f"https://ziglang.org/download/{version}/{filename}")
-    return urls
-
-
-def fetch_any(urls, expected_sha256=None, allow_unpinned=False):
-    if not urls:
-        raise SystemExit("error: no download URLs configured")
-    errors = []
-    for idx, url in enumerate(urls):
-        print(f"downloading {url}", file=sys.stderr)
-        try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                data = r.read()
-        except (urllib.error.URLError, OSError, TimeoutError) as err:
-            reason = f"{url}: {err}"
-            errors.append(reason)
-            if idx + 1 < len(urls):
-                print(f"warning: mirror failed ({reason}); trying next URL", file=sys.stderr)
-            continue
-        got = hashlib.sha256(data).hexdigest()
-        if expected_sha256 is None:
-            if not allow_unpinned:
-                raise SystemExit(
-                    f"error: no pinned sha256 in UPSTREAM_SHA256 for {url} (got {got}); "
-                    "add it to UPSTREAM_SHA256 or pass --allow-unpinned"
-                )
-            print(f"unpinned {url}: sha256={got}", file=sys.stderr)
-            return data
-        if got.lower() != expected_sha256.lower():
-            reason = f"{url} has sha256 {got}, expected {expected_sha256}"
-            errors.append(reason)
-            if idx + 1 < len(urls):
-                print(f"warning: mirror failed ({reason}); trying next URL", file=sys.stderr)
-            continue
-        return data
-    raise SystemExit("error: all download URLs failed:\n  - " + "\n  - ".join(errors))
-
-
-def fetch(url, expected_sha256=None, allow_unpinned=False):
-    return fetch_any([url], expected_sha256, allow_unpinned)
 
 
 def zig_files(src, name):
@@ -483,8 +424,7 @@ def upstream_parts(args, pack_version):
     allow_unpinned = args.allow_unpinned
     version = args.zig_version
     if not version:
-        data = Path(__file__).resolve().parents[1] / "crates/cross-sysroot/src/data.rs"
-        version = re.search(r'pub const ZIG_VERSION: &str = "([^"]+)";', data.read_text(encoding="utf-8"))[1]
+        version = read_data_rs().zig_version
     pins = UPSTREAM_SHA256.get(version, {})
     zig_bytes = fetch_any(zig_urls(version), pins.get("zig"), allow_unpinned)
     zig = tarfile.open(fileobj=io.BytesIO(zig_bytes), mode="r:xz")
@@ -544,30 +484,8 @@ def upstream_parts(args, pack_version):
     ohos = runpy.run_path(str(Path(__file__).with_name("ohos-pack.py")))
     parts["ohos"] = ohos["ohos_part"](pack_version, parts["linux"])
     hurd = runpy.run_path(str(Path(__file__).with_name("build-hurd-pack.py")))
-    parts["hurd"] = hurd["hurd_part"](pack_version, fetch)
+    parts["hurd"] = hurd["hurd_part"](pack_version)
     return parts
-
-
-def write_parts(pack_version, out_dir, parts):
-    os.makedirs(out_dir, exist_ok=True)
-    sums = []
-    for part, members in parts.items():
-        asset = f"cross-sysroot-data-{pack_version}-{part}.tar.xz"
-        raw = io.BytesIO()
-        with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as t:
-            for name in sorted(members):
-                info = tarfile.TarInfo(name)
-                info.size, info.mode, info.mtime = len(members[name]), 0o644, 0
-                t.addfile(info, io.BytesIO(members[name]))
-        data = lzma.compress(raw.getvalue(), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=9 | lzma.PRESET_EXTREME)
-        with open(os.path.join(out_dir, asset), "wb") as f:
-            f.write(data)
-        sha = hashlib.sha256(data).hexdigest()
-        sums.append(f"{sha}  {asset}\n")
-        print(f"{asset}: {len(members)} files, {len(data)} bytes", file=sys.stderr)
-        print(f'    ("{part}", "{sha}"),')
-    with open(os.path.join(out_dir, "SHA256SUMS"), "w") as f:
-        f.writelines(sums)
 
 
 if __name__ == "__main__":

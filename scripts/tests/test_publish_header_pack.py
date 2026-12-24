@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import call, patch
 
-publish = runpy.run_path(str(Path(__file__).with_name("publish-header-pack.py")))["publish"]
+publish = runpy.run_path(str(Path(__file__).resolve().parents[1] / "publish-header-pack.py"))["publish"]
 
 
 @patch.dict(os.environ, GITHUB_SHA="source")

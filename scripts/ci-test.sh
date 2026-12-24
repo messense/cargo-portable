@@ -42,6 +42,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 fixtures=$root/tests/fixtures
+# shellcheck source=scripts/ci/run-fixture.sh
+. "$root/scripts/ci/run-fixture.sh"
 failures=0
 
 case $(uname -s) in
@@ -85,23 +87,6 @@ PGO_TARGETS=(
     armv7-unknown-linux-musleabihf x86_64-unknown-linux-gnux32
     i686-unknown-freebsd x86_64-unknown-netbsd x86_64-unknown-illumos x86_64-pc-solaris
 )
-
-expected() {
-    case $1 in
-    hello | hellopgo) echo "hello args=1 map=3 unwind_ok=true t=true" ;;
-    ctest) echo "sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
-    cpptest) echo "from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
-    onestep | cmake) echo "cdriver add=5" ;;
-    rustlib | rustlibdyn) echo "rustlib linkme=3 inventory=2 add=5" ;;
-    rustlibtest) echo "test result: ok. 1 passed" ;;
-    cdylib) echo "cdylib add=5" ;;
-    sysdeps) echo "sysdeps jemalloc=true zng=true zlib=2" ;;
-    wasic | wasionestep) echo "wasic add=5" ;;
-    wasicpp) echo "wasicpp add=5" ;;
-    bindgen) echo "bindgen sum=5" ;;
-    corpus) echo "corpus aws_lc=true openssl=true zstd=true bzip2=true git2=true probe=true" ;;
-    esac
-}
 
 pass() { echo "ok   $1"; }
 fail() {
@@ -269,9 +254,10 @@ build_driver() {
 # cdylib (rustc builds none for static musl), and its unit tests as built by
 # `cargo test`. Its proc macros link for the host, so PATH needs a cc.
 build_rustlib() {
-    local triple=${1%%.*} ext="" dir lib exe
+    local triple=${1%%.*} ext="" target_dir dir lib exe
     [[ $1 == *windows* ]] && ext=.exe
-    dir=$fixtures/rustlib/target/$triple/release
+    target_dir=${CARGO_TARGET_DIR:-$fixtures/rustlib/target}
+    dir=$target_dir/$triple/release
     if (cd "$fixtures/rustlib" && PATH=$2 cargo portable build -q --release --target "$1"); then
         cp "$dir/rustlib$ext" "$3/rustlib--$1$ext"
         for lib in librustlib.so librustlib.dylib rustlib.dll; do
@@ -283,7 +269,7 @@ build_rustlib() {
     fi
     # Without crt-static, musl links dynamically and rustc builds the cdylib.
     if [[ $1 == *-linux-musl* ]]; then
-        local dyn=$fixtures/rustlib/target/dynamic
+        local dyn=$target_dir/dynamic
         if (cd "$fixtures/rustlib" && PATH=$2 CARGO_TARGET_DIR=$dyn RUSTFLAGS="-Ctarget-feature=-crt-static" \
             cargo portable build -q --release --target "$1"); then
             cp "$dyn/$triple/release/rustlib" "$3/rustlibdyn--$1"
@@ -552,7 +538,7 @@ build_corpus() {
         triple=${t%%.*} ext=""
         [[ $t == *windows* ]] && ext=.exe
         if (cd "$root/tests/corpus" && PATH="$(dirname "$bin"):$PATH" cargo portable build -q --release --target "$t"); then
-            cp "$root/tests/corpus/target/$triple/release/corpus$ext" "$out/corpus--$t$ext"
+            cp "${CARGO_TARGET_DIR:-$root/tests/corpus/target}/$triple/release/corpus$ext" "$out/corpus--$t$ext"
             pass "build corpus $t"
         else
             fail "build corpus $t" "build failed"
@@ -635,7 +621,7 @@ check_probe_abi() {
     if ((minor >= 34)); then
         # libpthread, libdl and librt merged into libc.
         want+=(pthread_create@GLIBC_2.34 pthread_key_create@GLIBC_2.34 dlsym@GLIBC_2.34 timer_create@GLIBC_2.34)
-        if readelf -d "$1" | grep -Eq 'NEEDED.*\[lib(pthread|dl|rt)\.so'; then
+        if readelf -d "$1" | grep -E 'NEEDED.*\[lib(pthread|dl|rt)\.so' >/dev/null; then
             echo "still needs libpthread, libdl or librt"
             return 1
         fi
@@ -699,7 +685,7 @@ musl_runner() {
 }
 
 run() {
-    local dir path file fixture target how out err name ran=0
+    local dir path file fixture target how err name ran=0
     (($# > 0)) || { echo "usage: $0 run <dir>..." >&2; exit 2; }
     [[ $host != linux ]] || bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
     for dir in "$@"; do
@@ -741,18 +727,16 @@ run() {
                 patchelf --set-interpreter "$libdir/ld-2.17.so" --set-rpath "$libdir" "$path.c7"
                 path=$path.c7
             fi
-            if [[ $how == cdylib_run ]]; then
-                out=$(cdylib_run "$path" "$target" 2>/dev/null) || true
-            else
-                # shellcheck disable=SC2086 # $how is a command prefix
-                out=$($how "$path" 2>/dev/null) || true
-            fi
-            [[ $path != *.c7 ]] || rm -f "$path"
-            if [[ $out == *"$(expected "$fixture")"* ]]; then
+            # cdylib_run also needs the target; the other prefixes take only the path.
+            local cmd=("$path")
+            [[ $how != cdylib_run ]] || cmd+=("$target")
+            # shellcheck disable=SC2086 # $how is a command prefix
+            if err=$(run_fixture "$fixture" $how "${cmd[@]}"); then
                 pass "$name"
             else
-                fail "$name" "unexpected output: $out"
+                fail "$name" "$err"
             fi
+            [[ $path != *.c7 ]] || rm -f "$path"
         done
     done
     ((ran > 0)) || fail "run $*" "found nothing this host can run"
