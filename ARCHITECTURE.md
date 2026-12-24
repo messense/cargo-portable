@@ -918,7 +918,10 @@ directory. Checks and non-PIE executables keep the installed runtime.
 `.tar.xz` parts (`linux`, `darwin`, `windows`, `wasi`, `freebsd`, `netbsd`,
 `openbsd`, `libcxx`, and `libcxx18`) from pinned Zig releases without executing `zig`,
 verifying each upstream Zig tarball and `libcxx.zig` against
-`UPSTREAM_SHA256`. The `illumos` part comes from the separately pinned illumos sysroot.
+`UPSTREAM_SHA256`. [`scripts/sources.py`](scripts/sources.py) holds the verified
+downloads, `data.rs` pins and archive writer that the pack builders, stub
+generators and CABI generators share.
+The `illumos` part comes from the separately pinned illumos sysroot.
 The `illumos-arm64` part has its own source archive and CDDL license.
 Each part is published on GitHub Releases (`data-YYYYMMDD`) and checked against
 the sha256 pins in

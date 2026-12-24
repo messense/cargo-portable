@@ -1,12 +1,14 @@
 """Pinned source inputs shared by the CABI generators."""
 
 from pathlib import Path
-import runpy
+import sys
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 DATA = SCRIPTS.parent / 'crates/cross-sysroot/data'
-fetch_any = runpy.run_path(str(SCRIPTS / 'build-header-pack.py'))['fetch_any']
+
+sys.path.insert(0, str(SCRIPTS))
+from sources import fetch_any
 
 
 def pins(source):

@@ -32,11 +32,10 @@ import unittest
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sources import LIBCXX_ZIG_URL, read_data_rs, sub_once, update_data_rs
+
 ZIG_INDEX_URL = "https://ziglang.org/download/index.json"
-LIBCXX_ZIG_URL = "https://codeberg.org/ziglang/zig/raw/tag/{v}/src/libs/libcxx.zig"
-RELEASE_BASE_URL = (
-    "https://github.com/messense/cargo-portable/releases/download/data-{pack_version}"
-)
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -78,16 +77,8 @@ def latest_stable_release(index: dict) -> tuple[str, str, str]:
     return best[1], best[2], best[3]
 
 
-def read_current_zig_version(data_rs: Path) -> str:
-    text = data_rs.read_text(encoding="utf-8")
-    m = re.search(r'^pub const ZIG_VERSION: &str = "([^"]+)";$', text, re.M)
-    if not m:
-        raise RuntimeError(f"could not find ZIG_VERSION in {data_rs}")
-    return m.group(1)
-
-
 def compute_status(root: Path, index: dict) -> dict:
-    current = read_current_zig_version(root / "crates/cross-sysroot/src/data.rs")
+    current = read_data_rs(root / "crates/cross-sysroot/src/data.rs").zig_version
     latest, tarball_url, shasum = latest_stable_release(index)
     cur_parsed = parse_semver(current)
     lat_parsed = parse_semver(latest)
@@ -169,65 +160,15 @@ def parse_sha256sums(sums_path: Path, pack_version: str) -> list[tuple[str, str]
     return parts
 
 
-def _sub_once(pattern: str, repl: str, text: str, label: str, flags: int = 0) -> str:
-    new_text, count = re.subn(pattern, repl, text, count=1, flags=flags)
-    if count != 1:
-        raise RuntimeError(f"failed to update {label}")
-    return new_text
-
-
-def update_data_rs(
-    path: Path, zig_version: str, pack_version: str, parts: list[tuple[str, str]]
-) -> None:
-    text = path.read_text(encoding="utf-8")
-    text = _sub_once(
-        r'^pub const ZIG_VERSION: &str = "[^"]+";$',
-        f'pub const ZIG_VERSION: &str = "{zig_version}";',
-        text,
-        "ZIG_VERSION in data.rs",
-        flags=re.M,
-    )
-    text = _sub_once(
-        r'^pub const PACK_VERSION: &str = "[^"]+";$',
-        f'pub const PACK_VERSION: &str = "{pack_version}";',
-        text,
-        "PACK_VERSION in data.rs",
-        flags=re.M,
-    )
-    base_url = RELEASE_BASE_URL.format(pack_version=pack_version)
-    text = _sub_once(
-        r'^pub const BASE_URL: &str =\s*\n?\s*"[^"]+";$',
-        f'pub const BASE_URL: &str =\n    "{base_url}";',
-        text,
-        "BASE_URL in data.rs",
-        flags=re.M,
-    )
-    part_lines = ["pub const PARTS: &[(&str, &str)] = &["]
-    for part, sha in parts:
-        part_lines.append("    (")
-        part_lines.append(f'        "{part}",')
-        part_lines.append(f'        "{sha}",')
-        part_lines.append("    ),")
-    part_lines.append("];")
-    text = _sub_once(
-        r"^pub const PARTS: &\[\(&str, &str\)\] = &\[.*?\n\];$",
-        "\n".join(part_lines),
-        text,
-        "PARTS in data.rs",
-        flags=re.M | re.S,
-    )
-    path.write_text(text, encoding="utf-8")
-
-
 def update_licenses(path: Path, zig_version: str) -> None:
     text = path.read_text(encoding="utf-8")
-    text = _sub_once(
+    text = sub_once(
         r"(The following files come from zig )[^']+'s lib/ directory",
         rf"\g<1>{zig_version}'s lib/ directory",
         text,
         "zig version line in LICENSES",
     )
-    text = _sub_once(
+    text = sub_once(
         r"\(https://ziglang\.org/download/[^/]+/\), unmodified:",
         f"(https://ziglang.org/download/{zig_version}/), unmodified:",
         text,
@@ -242,7 +183,7 @@ def update_ci_yml(path: Path, zig_version: str) -> None:
     text = path.read_text(encoding="utf-8")
     if not re.search(r"^\s+ZIG_VERSION:\s+\S+$", text, re.M):
         return
-    text = _sub_once(
+    text = sub_once(
         r"^(\s+ZIG_VERSION:\s+)\S+$",
         rf"\g<1>{zig_version}",
         text,
@@ -476,7 +417,9 @@ class CheckZigUpdateTests(unittest.TestCase):
                 f'"https://github.com/messense/cargo-portable/releases/download/data-{new_pack}";',
                 data_text,
             )
-            self.assertEqual(read_current_zig_version(tmp_root / "crates/cross-sysroot/src/data.rs"), new_ver)
+            self.assertEqual(
+                read_data_rs(tmp_root / "crates/cross-sysroot/src/data.rs"), (new_ver, new_pack, dict(parts))
+            )
             # Check exact sed extraction used by scripts/check-header-pack.sh.
             extracted = subprocess.check_output(
                 [

@@ -3,15 +3,17 @@
 Open SDK release and add the imports it lacks."""
 
 import fnmatch
-import hashlib
 import io
 import json
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
-import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sources import fetch
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "crates/cross-sysroot/data"
@@ -232,18 +234,10 @@ def add_exports(name, text):
     return text.replace("\nexports:\n", "\nexports:\n" + out, 1)
 
 
-def download(url, checksum):
-    with urllib.request.urlopen(url, timeout=60) as response:
-        data = response.read()
-    if hashlib.sha256(data).hexdigest() != checksum:
-        raise SystemExit(f"unexpected checksum for {url}")
-    return io.BytesIO(data)
-
-
 def doc_frameworks(stubs, license_text):
     # PR #4 and the subsequent static declaration fix are not in a release yet.
     commit = "0be2a034d7a7567f75fdfc2a83c73f3f4abe8061"
-    source = download(
+    source = fetch(
         f"https://codeload.github.com/tpoechtrager/osxcross-open-sdk/tar.gz/{commit}",
         "98b0466b18a832c8e1792e4479f573722b4f2ac16cd334da6bc0d620c79e0167",
     )
@@ -257,7 +251,7 @@ def doc_frameworks(stubs, license_text):
         "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreMedia",
         "Foundation", "Metal", "Vision",
     )
-    with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=source) as archive:
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=io.BytesIO(source)) as archive:
         archive.extractall(tmp, filter="data")
         root = Path(tmp) / f"osxcross-open-sdk-{commit}"
         if (root / "data/licenses/0BSD.txt").read_text() != license_text:
@@ -289,7 +283,7 @@ def doc_frameworks(stubs, license_text):
 
 
 stubs = {}
-with tarfile.open(fileobj=download(URL, SHA256), mode="r:xz") as archive:
+with tarfile.open(fileobj=io.BytesIO(fetch(URL, SHA256)), mode="r:xz") as archive:
     prefix = f"{SDK}.sdk/"
     meta = json.load(archive.extractfile(prefix + "OpenSDK.json"))
     license_text = archive.extractfile(prefix + "usr/share/licenses/open-sdk/own-files-0BSD/LICENSE.txt")

@@ -4,9 +4,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sources import read_data_rs
 
 
 def api(endpoint):
@@ -51,8 +53,7 @@ def publish(version, directory):
         refs = api(f"git/matching-refs/tags/{tag}")
         if any(ref["ref"] == f"refs/tags/{tag}" for ref in refs):
             sys.exit(f"{tag} already exists without a release; bump PACK_VERSION")
-        data = Path(__file__).resolve().parents[1] / "crates/cross-sysroot/src/data.rs"
-        zig = re.search(r'pub const ZIG_VERSION: &str = "([^"]+)";', data.read_text(encoding="utf-8"))[1]
+        zig = read_data_rs().zig_version
         notes = (
             f"C/C++ header pack {version}, built by `scripts/build-header-pack.py`: "
             f"OS headers and libc++ from Zig {zig}, libc++ 18 from Zig 0.13.0, "

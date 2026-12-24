@@ -4,6 +4,8 @@ Run these commands from the repository root. The top level holds the commands
 used by contributors and pack builders. [`ci/`](ci/) holds individual workflow
 checks and platform runners. Look up their prerequisites in the calling
 [workflow](../.github/workflows/).
+[`sources.py`](sources.py) is a library: put downloads, `data.rs` access and
+pack archive changes there instead of in individual scripts.
 
 | Task | Start here |
 | --- | --- |
