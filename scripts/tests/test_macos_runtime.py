@@ -11,7 +11,7 @@ import unittest
 from importlib import import_module
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 runtime = import_module("macos-runtime")
 
 FRAMEWORK = "/System/Library/Frameworks/Example.framework/Versions/A/Example"

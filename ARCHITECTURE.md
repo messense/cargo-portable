@@ -1001,7 +1001,7 @@ selection and stub policy. The codec answers exact lookups only.
   LEB128 (`u64`). Tables and variant lists start with counts. Strings are
   byte-length-prefixed nonempty UTF-8 without NULs.
 
-`python3 -I scripts/cabi/test_cabi.py` checks the encoder against the shared
+`python3 -I scripts/tests/test_cabi.py` checks the encoder against the shared
 fixture, comparing inflated bytes across zlib versions. Regenerate it only
 for deliberate contract changes with `--write-fixture`, then run
 `cargo test --locked -p cross-sysroot cabi` to check Rust selection and

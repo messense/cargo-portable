@@ -12,10 +12,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked                      # set CARGO_PORTABLE_DATA=<pack dir> for C/C++ tests
 cargo test --locked -p cross-sysroot --examples
 cargo test --locked -p cargo-portable --features self-update self_update
-python3 -I scripts/test-macos-runtime.py
+python3 -I -m unittest discover -s scripts/tests
 ```
 
-- Run additional CI checks when touching their areas: `python -m zensical build --clean --strict` (`docs`), `python3 -I scripts/test-publish-header-pack.py` (`pack`), `cargo check --workspace --locked` on the MSRV in `Cargo.toml` (`msrv`), `bash scripts/ci-android.sh` (`android`), and optional Cargo features (`self-update`, `embedded-clang`, `embedded-headers`, `embedded-notices`).
+- Run additional CI checks when touching their areas: `python -m zensical build --clean --strict` (`docs`), `cargo check --workspace --locked` on the MSRV in `Cargo.toml` (`msrv`), `bash scripts/ci-android.sh` (`android`), and optional Cargo features (`self-update`, `embedded-clang`, `embedded-headers`, `embedded-notices`).
 - Run one integration suite with `cargo test -p cargo-portable --test <suite> [filter]`. Missing `rustup` targets or `clang` cause many tests to return early, so verify which tests ran instead of trusting a green pass.
 - End-to-end fixture tests require a release build (`cargo build --release --locked`) and `scripts/ci-test.sh build|run` (see the script header for narrowing env vars, and `.agents/setup` for Debian provisioning).
 

@@ -6,6 +6,8 @@ checks and platform runners. Look up their prerequisites in the calling
 [workflow](../.github/workflows/).
 [`sources.py`](sources.py) is a library: put downloads, `data.rs` access and
 pack archive changes there instead of in individual scripts.
+[`tests/`](tests/) holds the Python tests, which need no network. Run them with
+`python3 -I -m unittest discover -s scripts/tests`.
 
 | Task | Start here |
 | --- | --- |

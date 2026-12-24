@@ -151,7 +151,7 @@ cache directory plus `cargo-portable`.
   ```
 
   Run `cargo test -p cross-sysroot --examples` and
-  `python3 -I scripts/test-macos-runtime.py` after changing these tools.
+  `python3 -I scripts/tests/test_macos_runtime.py` after changing these tools.
 - **Refreshing ABI snapshots:** run `python3 -I scripts/update-cabi.py gnu`
   for Linux and Hurd or `uv run scripts/update-cabi.py <os>` for
   `freebsd`, `netbsd` or `openbsd`. See `ARCHITECTURE.md` for source pins,
