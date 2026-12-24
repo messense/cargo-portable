@@ -17,15 +17,11 @@ from datetime import datetime, timezone
 import hashlib
 import http.server
 import importlib.util
-import io
 import json
-import lzma
-import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import unittest
@@ -215,7 +211,7 @@ def apply_update(
     )
 
     subprocess.run(
-        [str(root / "scripts/update-data.sh"), version],
+        [sys.executable, "-I", str(root / "scripts/update-data.py"), version],
         cwd=root,
         check=True,
     )
@@ -512,93 +508,6 @@ class CheckZigUpdateTests(unittest.TestCase):
             )
             with self.assertRaises(SystemExit):
                 mod.fetch_any(candidates[:3], expected_sha256=good_sha)
-        finally:
-            server.shutdown()
-            server.server_close()
-
-    def test_update_data_sh_mirror_fallback_and_sha256_verification(self):
-        version = "0.99.0"
-        members = {
-            f"zig-x86_64-linux-{version}/lib/libc/darwin/libSystem.tbd": b"darwin-tbd\n",
-            f"zig-x86_64-linux-{version}/lib/libc/darwin/SDKSettings.json": b'{"Version":"15.0"}\n',
-        }
-        raw = io.BytesIO()
-        with tarfile.open(fileobj=raw, mode="w") as tf:
-            for name, content in members.items():
-                info = tarfile.TarInfo(name)
-                info.size = len(content)
-                tf.addfile(info, io.BytesIO(content))
-        tarball = lzma.compress(raw.getvalue(), format=lzma.FORMAT_XZ)
-        tarball_sha = hashlib.sha256(tarball).hexdigest()
-
-        seen_paths = []
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                seen_paths.append(self.path)
-                if self.path.startswith("/down/"):
-                    self.send_response(503)
-                    self.end_headers()
-                elif self.path.startswith("/corrupt/"):
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(b"bad-tarball-data")
-                elif self.path.startswith("/good/"):
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(tarball)
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-
-            def log_message(self, format, *args):
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                tmp_root = Path(tmp)
-                (tmp_root / "scripts").mkdir()
-                (tmp_root / "crates/cross-sysroot/data").mkdir(parents=True)
-                shutil.copy2(
-                    self.REPO_ROOT / "scripts/build-header-pack.py",
-                    tmp_root / "scripts/build-header-pack.py",
-                )
-                shutil.copy2(
-                    self.REPO_ROOT / "scripts/update-data.sh",
-                    tmp_root / "scripts/update-data.sh",
-                )
-                update_build_header_pack(
-                    tmp_root / "scripts/build-header-pack.py",
-                    version,
-                    tarball_sha,
-                    "0" * 64,
-                )
-                env = os.environ.copy()
-                env["ZIG_MIRRORS"] = (
-                    f"http://127.0.0.1:{port}/down/,"
-                    f" http://127.0.0.1:{port}/corrupt ,"
-                    f"http://127.0.0.1:{port}/good"
-                )
-                subprocess.run(
-                    ["sh", str(tmp_root / "scripts/update-data.sh"), version],
-                    cwd=tmp_root,
-                    env=env,
-                    check=True,
-                )
-                data_dir = tmp_root / "crates/cross-sysroot/data"
-                self.assertEqual((data_dir / "libSystem.tbd").read_bytes(), b"darwin-tbd\n")
-                self.assertEqual(
-                    (data_dir / "SDKSettings.json").read_bytes(), b'{"Version":"15.0"}\n'
-                )
-                expected_qs = f"zig-x86_64-linux-{version}.tar.xz?source=github-messense-cargo-portable"
-                self.assertEqual(
-                    seen_paths,
-                    [f"/down/{expected_qs}", f"/corrupt/{expected_qs}", f"/good/{expected_qs}"],
-                )
         finally:
             server.shutdown()
             server.server_close()

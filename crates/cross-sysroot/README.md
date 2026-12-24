@@ -156,7 +156,7 @@ cache directory plus `cargo-portable`.
   for Linux and Hurd or `uv run scripts/update-cabi.py <os>` for
   `freebsd`, `netbsd` or `openbsd`. See `ARCHITECTURE.md` for source pins,
   release coverage and the CABI format.
-- **Refreshing Darwin metadata:** `scripts/update-data.sh <zig version>`
+- **Refreshing Darwin metadata:** `scripts/update-data.py <zig version>`
   copies `libSystem.tbd` and `SDKSettings.json` from a Zig release tarball
   after checking its SHA256 against `UPSTREAM_SHA256` in `scripts/build-header-pack.py`.
 - **Rebuilding header packs:** `scripts/build-header-pack.py YYYYMMDD dist`

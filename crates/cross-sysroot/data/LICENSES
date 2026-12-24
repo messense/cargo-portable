@@ -62,7 +62,7 @@ The following files come from zig 0.17.1's lib/ directory
   libSystem.tbd     lib/libc/darwin/libSystem.tbd
   SDKSettings.json  lib/libc/darwin/SDKSettings.json
 
-Update them with scripts/update-data.sh.
+Update them with scripts/update-data.py.
 
 Copyright (c) Zig contributors
 

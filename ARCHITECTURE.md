@@ -1181,7 +1181,7 @@ checks the snapshot matrix offline.
 
 ## Maintaining data and upstream risks
 
-- **Refreshing Darwin metadata**: run `scripts/update-data.sh <zig version>`,
+- **Refreshing Darwin metadata**: run `scripts/update-data.py <zig version>`,
   which validates the Zig tarball against `UPSTREAM_SHA256` and copies
   `libSystem.tbd` and `SDKSettings.json`. ABI snapshots update independently.
 - **Upstream Rust changes to watch**:
