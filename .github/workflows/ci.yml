@@ -70,6 +70,8 @@ jobs:
         with:
           name: header-pack
           path: .cache/pack/
+      - name: Install dsymutil and llvm-dwarfdump for macOS LTO tests
+        run: sudo apt-get install -y --no-install-recommends llvm
       - run: cargo test --workspace --locked
         env:
           CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack

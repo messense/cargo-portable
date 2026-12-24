@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve Rust source lines in macOS `.dSYM` bundles when building with
+  `-C linker-plugin-lto` and packed debug information.
 - Opt into mold 3.1.0 or newer for `x86_64-pc-windows-msvc` with
   `-fuse-ld=mold`. Rust, C and C++ links use `mold-link` with the MSVC SDK.
 - Opt into mold 3.1.0 or newer for ARM64 and x86-64 macOS targets with

@@ -379,7 +379,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         "mold" | "ld64.mold"
             if target.libc == Libc::Darwin && matches!(target.arch(), "aarch64" | "x86_64") =>
         {
-            if LinkArgs::new(args).any(|arg| darwin::plugin_option(arg.as_str()).is_some()) {
+            if darwin::plugin_lto(args) {
                 return fallback("macOS linker-plugin LTO requires rust-lld".into());
             }
             (Linker::Mold(requested), None)
@@ -1797,6 +1797,28 @@ mod tests {
         let reloc = lld_args(&env, &s(&["-r", "x.o"])).unwrap();
         assert!(!reloc.contains(&"-headerpad_max_install_names".into()));
         assert!(!reloc.contains(&"-no_warn_duplicate_libraries".into()));
+    }
+
+    #[test]
+    fn darwin_lto_object_path() {
+        let target = Target::parse("aarch64-apple-darwin").unwrap();
+        let paths = |args: &[&str]| {
+            let mut args = s(args);
+            args.extend(s(&["-o", "my lib.dylib"]));
+            lld_args(&env_for(&target), &args)
+                .unwrap()
+                .windows(2)
+                .filter(|w| w[0] == "-object_path_lto")
+                .map(|w| w[1].clone())
+                .collect::<Vec<_>>()
+        };
+        let plugin = "-Wl,-plugin-opt=O2";
+        assert_eq!(paths(&[plugin]), ["my lib.dylib.lto"]);
+        assert_eq!(paths(&[plugin, "-Wl,-object_path_lto,custom"]), ["custom"]);
+        assert!(paths(&["x.o"]).is_empty());
+        for flag in ["-r", "-Wl,-S", "-s", "--plugin-opt=emit-llvm"] {
+            assert!(paths(&[plugin, flag]).is_empty(), "{flag}");
+        }
     }
 
     #[test]

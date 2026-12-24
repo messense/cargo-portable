@@ -693,6 +693,12 @@ Mach-O by `argv[0]`. Both linkers use the same Darwin arguments, response
 files and generated-SDK output checks. Only `rust-lld` gets `-flavor darwin`;
 it remains the default and handles linker-plugin LTO.
 
+For linker-plugin LTO, `link/darwin.rs` passes `-object_path_lto <output>.lto`
+unless the caller supplies a path or strips debug information. `rustc` runs
+`dsymutil` after `rust-lld` exits, so the native objects must survive the link.
+The linker arguments don't distinguish packed debug info from a build without
+debug info, so both can leave objects in the Cargo target directory.
+
 [`crates/cross-sysroot/src/darwin.rs`](crates/cross-sysroot/src/darwin.rs) builds
 a minimal SDK from Zig's `libSystem.tbd` (with aliases for `libc`, `libm`,
 `libpthread`, `libdl`, `libinfo`, and `librpcsvc`) and `SDKSettings.json`.

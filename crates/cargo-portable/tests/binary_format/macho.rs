@@ -109,6 +109,43 @@ fn darwin_libtool_universal_archives_and_warnings() {
 }
 
 #[test]
+fn macos_plugin_lto_preserves_rust_lines() {
+    for tool in ["dsymutil", "llvm-dwarfdump"] {
+        if cross_sysroot::toolchain::which(tool).is_none() {
+            eprintln!("skipping macOS LTO debug info: {tool} is not on PATH");
+            return;
+        }
+    }
+    for triple in ["x86_64-apple-darwin", "aarch64-apple-darwin"] {
+        if !target_installed(triple) {
+            eprintln!("skipping {triple}: target is not installed");
+            continue;
+        }
+        let dir = TempDir::new("darwin-lto");
+        let bin = build_hello(
+            triple,
+            dir.path(),
+            &[(
+                "RUSTFLAGS",
+                "-Clinker-plugin-lto -Csplit-debuginfo=packed -Cdebuginfo=1",
+            )],
+        );
+        // dsymutil can succeed even when all the Rust objects are missing.
+        let dump = Command::new("llvm-dwarfdump")
+            .arg("--debug-line")
+            .arg(bin.with_extension("dSYM"))
+            .output()
+            .unwrap();
+        assert!(dump.status.success(), "{triple}: {dump:?}");
+        let lines = String::from_utf8_lossy(&dump.stdout);
+        assert!(
+            lines.contains("main.rs\""),
+            "{triple}: missing main.rs in dSYM line tables"
+        );
+    }
+}
+
+#[test]
 fn macos_links_with_mold() {
     let Some(driver) = cross_sysroot::toolchain::which("ld64.mold") else {
         eprintln!("skipping macOS mold: ld64.mold is not on PATH");

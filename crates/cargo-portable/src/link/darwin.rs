@@ -4,7 +4,11 @@ use anyhow::{Context, Result};
 
 use super::{LinkArg, LinkArgs, LinkEnv, defaults, is_driver_only, read_response};
 
-pub(super) fn plugin_option(arg: &str) -> Option<&str> {
+pub(super) fn plugin_lto(args: &[String]) -> bool {
+    LinkArgs::new(args).any(|arg| plugin_option(arg.as_str()).is_some())
+}
+
+fn plugin_option(arg: &str) -> Option<&str> {
     arg.strip_prefix("-plugin-opt=")
         .or_else(|| arg.strip_prefix("--plugin-opt="))
 }
@@ -175,6 +179,20 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     out.push("-syslibroot".into());
     out.push(sdk.display().to_string());
     if !relocatable {
+        // rustc runs dsymutil after lld exits. Keep its native LTO objects
+        // beside this output so concurrent links don't share a directory.
+        if plugin_lto(args)
+            && !user.iter().any(|a| {
+                matches!(
+                    a.as_str(),
+                    "-object_path_lto" | "--lto-emit-llvm" | "-S" | "-s"
+                )
+            })
+            && let Some(pair) = user.windows(2).rfind(|w| w[0] == "-o")
+        {
+            out.push("-object_path_lto".into());
+            out.push(format!("{}.lto", pair[1]));
+        }
         if !user
             .iter()
             .any(|a| a == "-headerpad_max_install_names" || a == "-headerpad")
