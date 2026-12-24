@@ -1,17 +1,19 @@
-# Android and iOS libraries
+# Build Android and iOS libraries
 
-Build the Rust library with `cargo-portable`, then let Gradle or Xcode package it with the app. The examples below assume a Rust 2024 library crate named `probe` with the default Cargo output directory. Choose the `[lib]` configuration for the platform you're building.
+Build a Rust library with `cargo-portable`, then let Gradle or Xcode package it into your mobile app. The examples below assume a Rust 2024 library crate named `probe` with Cargo's default output directory.
 
 ## Call Rust from Android
 
-Install Android NDK r28 or newer through Android Studio's SDK Manager, or [build a portable sysroot on Linux](../reference/targets.md#experimental-android-builds-without-an-ndk) and skip the `ANDROID_NDK_HOME` step. In `Cargo.toml`, request a shared library:
+1. Install Android NDK r28 or newer through Android Studio's SDK Manager. Alternatively, use the [experimental portable backend on Linux](../reference/targets.md#experimental-android-builds-without-an-ndk) and set `CARGO_PORTABLE_ANDROID_BACKEND=portable` instead of `ANDROID_NDK_HOME`.
+
+2. Configure a shared library in `Cargo.toml`:
 
 ```toml
 [lib]
 crate-type = ["cdylib"]
 ```
 
-For a Java class `org.example.Probe` with a `public static native int answer()` method, export the matching JNI symbol from `src/lib.rs`:
+3. For a Java class `org.example.Probe` with a `public static native int answer()` method, export the matching JNI symbol from `src/lib.rs`:
 
 ```rust
 use std::ffi::c_void;
@@ -25,7 +27,7 @@ pub extern "system" fn Java_org_example_Probe_answer(
 }
 ```
 
-Set the NDK path to your installed version. Replace `.24` with the app's `minSdk`, not its `targetSdk`. For an ARM64 device and an x86-64 emulator:
+4. Point `ANDROID_NDK_HOME` at your installed NDK, check prerequisites, and build for each Android ABI you ship. Replace `.24` with your app's `minSdk`, not `targetSdk`:
 
 ```sh
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
@@ -34,25 +36,29 @@ cargo portable build --release --target aarch64-linux-android.24
 cargo portable build --release --target x86_64-linux-android.24
 ```
 
-Copy each `libprobe.so` into the app module's `src/main/jniLibs` directory. Gradle uses Android ABI names rather than Rust triples:
+5. Copy each `libprobe.so` into your Android app module's `src/main/jniLibs` directory, mapping Rust triples to Android ABI directory names:
 
 | Cargo output directory | Gradle destination |
 | --- | --- |
 | `target/aarch64-linux-android/release/` | `jniLibs/arm64-v8a/` |
 | `target/x86_64-linux-android/release/` | `jniLibs/x86_64/` |
 
-Call `System.loadLibrary("probe")` before `Probe.answer()`. If loading fails, check that the APK contains the device's ABI. If linking fails on a newer Android API, see [Android API levels and NDK limits](../reference/targets.md#android-jni-libraries).
+6. Call `System.loadLibrary("probe")` before invoking `Probe.answer()`.
+
+If loading fails at runtime, confirm the APK includes the device's ABI. For ABI mappings, API level limits, and RISC-V Android details, see [Android JNI libraries](../reference/targets.md#android-jni-libraries).
 
 ## Call Rust from iOS
 
-For a pure Rust library, you can build device and simulator archives on Linux without an Apple SDK. In `Cargo.toml`, request a static library:
+Pure Rust iOS static libraries build on Linux, macOS, or Windows without Xcode or an Apple SDK.
+
+1. Configure a static library in `Cargo.toml`:
 
 ```toml
 [lib]
 crate-type = ["staticlib"]
 ```
 
-Export a C function from `src/lib.rs`:
+2. Export a C-ABI function from `src/lib.rs`:
 
 ```rust
 #[unsafe(no_mangle)]
@@ -61,7 +67,7 @@ pub extern "C" fn probe_answer() -> i32 {
 }
 ```
 
-Build each platform separately, using a deployment target no higher than the app's minimum iOS version:
+3. Build each platform separately with a deployment target no higher than your app's minimum iOS version:
 
 ```sh
 cargo portable build --lib --release --target aarch64-apple-ios.15.0
@@ -69,13 +75,13 @@ cargo portable build --lib --release --target aarch64-apple-ios-sim.15.0
 cargo portable build --lib --release --target x86_64-apple-ios.15.0
 ```
 
-Link `target/<triple>/release/libprobe.a` using `aarch64-apple-ios` for devices, `aarch64-apple-ios-sim` for ARM64 simulators, or `x86_64-apple-ios` for Intel simulators. Keep device and simulator builds separate. Use an XCFramework to distribute them together.
+4. Link `target/<triple>/release/libprobe.a` in Xcode using `aarch64-apple-ios` for devices, `aarch64-apple-ios-sim` for ARM64 simulators, or `x86_64-apple-ios` for Intel simulators. Keep device and simulator archives separate, or bundle them in an XCFramework.
 
-In Xcode, include this declaration in the app's bridging header, then call `probe_answer()` from Swift:
+5. Add the C declaration to your Xcode project's bridging header, then call `probe_answer()` from Swift:
 
 ```c
 #include <stdint.h>
 int32_t probe_answer(void);
 ```
 
-Xcode handles the final link. See [iOS static libraries](../reference/targets.md#ios-static-libraries) for SDK requirements, archive checks, and XCFramework packaging.
+Xcode performs the final link. See [iOS static libraries](../reference/targets.md#ios-static-libraries) and [Other Apple static libraries](../reference/targets.md#other-apple-static-libraries) for deployment defaults, Mac Catalyst/tvOS/watchOS/visionOS builds, and archive rules.

@@ -9,28 +9,38 @@ edit_uri = "edit/main/docs/"
 
 nav = [
   { "Introduction" = "index.md" },
-  { "Getting started" = [
-    { "Installation" = "getting-started/installation.md" },
-    { "First steps" = "getting-started/first-steps.md" },
+  { "Tutorials" = [
+    { "Your first cross-build" = "getting-started/first-steps.md" },
   ] },
-  { "Guides" = [
-    { "Building and running" = "guides/building.md" },
-    { "C and C++ dependencies" = "guides/c-and-cpp.md" },
-    { "macOS" = "guides/macos.md" },
-    { "Android and iOS" = "guides/mobile.md" },
-    { "Windows MSVC" = "guides/windows-msvc.md" },
-    { "Auditing binaries" = "guides/auditing.md" },
-    { "Offline builds and cache" = "guides/offline-and-cache.md" },
+  { "How-to guides" = [
+    { "Install and update" = "getting-started/installation.md" },
+    { "Build and pin targets" = "guides/building.md" },
+    { "Use faster linkers and PGO" = "guides/linkers-and-pgo.md" },
+    { "Run and test under emulators" = "guides/emulators.md" },
+    { "Build C and C++ dependencies" = "guides/c-and-cpp.md" },
+    { "Cross-compile for macOS" = "guides/macos.md" },
+    { "Build Android and iOS libraries" = "guides/mobile.md" },
+    { "Cross-compile for Windows MSVC" = "guides/windows-msvc.md" },
+    { "Audit binaries for portability" = "guides/auditing.md" },
+    { "Prepare offline builds and cache" = "guides/offline-and-cache.md" },
     { "Integrations" = [
-      { "GitHub Actions" = "guides/integration/github-actions.md" },
-      { "Plain Cargo, maturin, and napi-rs" = "guides/integration/maturin-and-napi.md" },
+      { "Cross-compile in GitHub Actions" = "guides/integration/github-actions.md" },
+      { "Integrate plain Cargo, maturin, and napi-rs" = "guides/integration/maturin-and-napi.md" },
     ] },
   ] },
   { "Reference" = [
     { "CLI" = "reference/cli.md" },
     { "Supported targets" = "reference/targets.md" },
     { "Environment variables" = "reference/environment.md" },
+    { "Compilers, hosts, and C++ runtimes" = "reference/compilers.md" },
+    { "macOS stubs and API compatibility" = "reference/macos-stubs.md" },
     { "Audit output and rules" = "reference/audit.md" },
+    { "GitHub Action (setup-cargo-portable)" = "reference/github-action.md" },
+  ] },
+  { "Explanation" = [
+    { "How cargo-portable works" = "explanation/how-it-works.md" },
+    { "Portability baselines and audit limits" = "explanation/portability-and-abi.md" },
+    { "Trust, verification, and SDK policy" = "explanation/trust-and-sdks.md" },
   ] },
   { "Development and testing" = [
     { "Packaging and releases" = "development/packaging-and-releases.md" },

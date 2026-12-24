@@ -1,6 +1,6 @@
 # Audit output and rules
 
-Detailed format rules, JSON schemas, and regression comparison behavior for `cargo portable audit` and `cargo portable build --audit`. For everyday usage examples, see [Auditing binaries](../guides/auditing.md).
+Per-format validation rules, JSON output schemas, and regression comparison behavior for `cargo portable audit` and `cargo portable build --audit`. For task workflows and CI recipes, see [Audit binaries for portability](../guides/auditing.md). For conceptual background on what static auditing can and cannot detect, see [Portability baselines and audit limits](../explanation/portability-and-abi.md).
 
 ## ELF rules
 
@@ -12,7 +12,7 @@ Detailed format rules, JSON schemas, and regression comparison behavior for `car
 - The minimum glibc version counts mandatory requirements only. A version need is classified as optional only when it has `VER_FLG_WEAK`, every symbol at that version index is an undefined `STB_WEAK` import, the import list is complete and nonempty, and the version sections match the tables the loader uses. Mixed bindings, copy relocations, and ABI markers such as `GLIBC_ABI_DT_RELR` stay mandatory.
 - If `audit` can read a requirement but cannot confirm that it is optional, it treats the requirement as mandatory.
 - If the version-need chain is truncated or its entry counts and links disagree, `audit` rejects the file even without `--target`.
-- Optional versions above the pin emit a warning without failing the audit. Static inspection cannot tell whether the binary guards missing weak symbols against `NULL`.
+- Optional versions above the pin emit a warning without failing the audit.
 
 ### Recursive ELF resolution rules
 
@@ -54,9 +54,9 @@ Expected `PT_INTERP` paths for dynamic executables (static binaries and shared l
 | Target family | Expected interpreter | Version check notes |
 | --- | --- | --- |
 | Linux musl | `/lib/ld-musl-<arch>.so.1` | Unversioned C library symbols. |
-| FreeBSD | `/libexec/ld-elf.so.1` | Warns on `FBSD_1.x` versions newer than the requested release (default 14.0). `FBSD_1.x` first appeared in FreeBSD `x + 7.0`, but FreeBSD backports symbols under newer versions. |
-| NetBSD | `/usr/libexec/ld.elf_so` | Unversioned C library symbols. Explicit release pins (for example `x86_64-unknown-netbsd.10.1`) warn that the pin cannot be verified without changing the exit status. |
-| OpenBSD | `/usr/libexec/ld.so` | Unversioned C library symbols. Explicit release pins warn that the pin cannot be verified without changing the exit status. |
+| FreeBSD | `/libexec/ld-elf.so.1` | Warns on `FBSD_1.x` versions newer than the requested release (default 14.0). `FBSD_1.x` first appeared in FreeBSD `x + 7.0`, and FreeBSD backports symbols under newer versions. |
+| NetBSD | `/usr/libexec/ld.elf_so` | Unversioned C library symbols. Explicit release pins (for example `x86_64-unknown-netbsd.10.1`) emit a warning without changing the exit status. |
+| OpenBSD | `/usr/libexec/ld.so` | Unversioned C library symbols. Explicit release pins emit a warning without changing the exit status. |
 | DragonFly BSD | `/usr/libexec/ld-elf.so.2` | Checks x86-64 architecture and interpreter; does not infer minimum releases from `DF` symbol versions. |
 | illumos / Solaris (x86-64) | `/usr/lib/amd64/ld.so.1` | Links against unversioned stubs. |
 | illumos (ARM64) | `/usr/lib/ld.so.1` | Links against unversioned stubs. |
@@ -65,7 +65,7 @@ Expected `PT_INTERP` paths for dynamic executables (static binaries and shared l
 
 ## Mach-O and Apple archive rules
 
-- Mach-O import warnings match exact library install names and symbols against the [built-in macOS stub rules](../guides/macos.md), including strong loads of `UniformTypeIdentifiers` before macOS 11.0. Warnings do not change the exit status.
+- Mach-O import warnings match exact library install names and symbols against the [built-in macOS stub rules](macos-stubs.md#deployment-floor-checks), including strong loads of `UniformTypeIdentifiers` before macOS 11.0. Warnings do not change the exit status.
 - Coverage is partial: flat-namespace imports, stripped symbol tables, dynamic lookups, and unlisted APIs are not detected.
 - Apple static archives must contain uniform Mach-O members matching the requested architecture and platform (device, simulator, or Mac Catalyst). The highest member minimum version determines the archive minimum.
 
@@ -79,7 +79,7 @@ Expected `PT_INTERP` paths for dynamic executables (static binaries and shared l
 
 ## JSON output schemas
 
-With `--json`, `audit` writes a JSON array of per-file objects in input order. Invalid CLI arguments still print diagnostics to stderr rather than JSON.
+With `--json`, `audit` writes a JSON array of per-file objects in input order. Invalid CLI arguments print diagnostics to stderr rather than JSON.
 
 Every entry includes:
 
@@ -87,7 +87,7 @@ Every entry includes:
 - `ok` (boolean)
 - `errors` (array of strings, empty on success)
 
-Unreadable or unparseable files include only those three fields. Parsed files add format-specific fields below.
+Unreadable or unparseable files include only those three fields. Parsed files add the format-specific fields below.
 
 ### ELF fields
 
@@ -105,8 +105,10 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 
 ### iOS and Apple archive fields
 
-- iOS archives set `format` to `"ios-archive"`, `arch` to `"aarch64"` or `"x86_64"`, `platform` to the detected device or simulator triple, `min_ios` to the archive's minimum iOS version, and `target` to the requested triple with resolved deployment version (or `null`).
-- Mac Catalyst, tvOS, watchOS, and visionOS archives set `format` to `"apple-archive"`, use `min_version` instead of `min_ios`, and set `platform` to the exact Rust triple (including `-macabi` or `-sim`).
+| Format value | Fields |
+| --- | --- |
+| `"ios-archive"` | `arch` (`"aarch64"` or `"x86_64"`), `platform` (detected device or simulator triple), `min_ios` (archive minimum iOS version), `target` (requested triple with resolved deployment version, or `null`). |
+| `"apple-archive"` (Mac Catalyst, tvOS, watchOS, visionOS) | `arch`, `platform` (exact Rust triple including `-macabi` or `-sim`), `min_version`, `target` (requested triple with resolved deployment version, or `null`). |
 
 ### Mach-O fields
 
@@ -137,39 +139,22 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 | Mach-O | Removed slice, higher or lost macOS minimum, new strong system import above the previous slice's known floor | Added slice, lower or newly known minimum, other known imports including weak imports, dylibs, ordered rpaths |
 | PE | Changed machine or bitness | Direct and delay-loaded DLLs, compared separately and case-insensitively |
 
-Notes:
+Comparison details:
 
 - ELF comparisons group runtime versions by provider and family (so `GLIBCXX_3.4.10` is newer than `GLIBCXX_3.4.9`). Executables and shared libraries are distinct image kinds even when both use `ET_DYN`. Android rules activate when either side has Android metadata or an Android interpreter.
 - Mach-O matches slices by architecture. A higher declared minimum is a regression even if a previous strong import already required that version. For new strong imports, the previous floor includes both the declared minimum and known strong imports. If symbol inspection coverage changes across versions, `symbol_imports_examined` reports the change as informational.
-- Review added or removed libraries manually because the binary alone cannot indicate whether a library ships alongside the application.
 
 ### `--diff --json` schema
 
-A `--diff --json` run emits one JSON object containing `previous`, `current`, `ok`, and `errors`. Completed comparisons add `format`, `has_regressions`, and `changes`. Each change entry has `field`, `arch` (Mach-O slice or `null`), `from`, `to`, and `regression`. A `null` endpoint means absent or unknown. Input errors set `ok` to `false` and exit nonzero.
+A `--diff --json` run emits one JSON object:
 
-### Comparing `GLIBCXX`, `CXXABI`, and `GCC` minimums in CI
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `previous`, `current` | string | Input file paths. |
+| `ok` | boolean | `true` when comparison succeeded; `false` on input errors (with nonzero exit status). |
+| `errors` | array of strings | Input or comparison errors. |
+| `format` | string | `"elf"`, `"macho"`, or `"pe"` (present when `ok` is `true`). |
+| `has_regressions` | boolean | `true` if any entry in `changes` has `regression: true`. |
+| `changes` | array of objects | Entries with `field`, `arch` (Mach-O slice or `null`), `from`, `to`, and `regression`. A `null` endpoint means absent or unknown. |
 
-Because a glibc pin does not catch a higher `libstdc++` or `libgcc` symbol version requirement, you can compare all runtime families across two ELF releases using `audit --json` and `jq` (pass the previous release first):
-
-```bash
-set -eo pipefail
-cargo portable audit --json --target x86_64-unknown-linux-gnu.2.28 \
-  previous/app current/app | jq -e '
-  def version: (. // "0") | split(".") | map(tonumber);
-  def minimums:
-    reduce (.requirements[] | .library as $lib |
-      .name | capture("^(?<family>GLIBCXX|CXXABI|GCC)_(?<v>[0-9.]+)$") |
-      {key: ($lib + ":" + .family), v}) as $r
-      ({glibc: .min_glibc};
-       .[$r.key] = ([.[$r.key], $r.v] | max_by(version)));
-
-  if any(.[]; .ok == false) then error(map(.errors[]) | join("; ")) else . end |
-  map(minimums) as [$old, $new] |
-  {added_libraries: (.[1].needed - .[0].needed),
-   raised_minimums: [$new | to_entries[] |
-     select((.value | version) > ($old[.key] | version)) |
-     {runtime: .key, from: $old[.key], to: .value}]}
-'
-```
-
-To fail the CI job on any new or higher runtime minimum, append `| .raised_minimums == []` inside the `jq` filter.
+For CI recipes that fail on `--diff` regressions or compare `GLIBCXX`, `CXXABI`, and `GCC` minimums with `jq`, see [Audit binaries for portability](../guides/auditing.md#detecting-portability-regressions-between-releases).

@@ -1,0 +1,73 @@
+# Use faster linkers and PGO
+
+Switch Linux builds from `rust-lld` to `mold` or `wild`, configure targets that require an external linker, or build with profile-guided optimization (PGO) and LLVM coverage.
+
+## Opt into `mold` or `wild` on Linux
+
+Most targets link with `rust-lld` by default. On supported Linux targets, configure `.cargo/config.toml` to use [mold](https://github.com/rui314/mold) or [wild](https://github.com/davidlattimore/wild) while keeping the generated sysroot and glibc version pin:
+
+```toml
+# .cargo/config.toml
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+```
+
+You can pass `-fuse-ld=mold`, `-fuse-ld=wild`, an explicit linker path (`-fuse-ld=/path/to/mold`), or Clang's `--ld-path=/path/to/mold` (`--ld-path=` takes precedence over `-fuse-ld=`).
+
+Check supported architectures and LTO restrictions in [Linkers by target](../reference/compilers.md#linkers-by-target). Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
+
+## Build targets that require `mold` or GNU `ld`
+
+A small set of big-endian PowerPC and SPARC targets lack `rust-lld` support and pick up `mold` or GNU `ld` from `PATH` automatically.
+
+1. Install the required linker on `PATH` (for SPARC64 builds with C or C++ dependencies, install `mold` 2.41.0 or newer; for `sparc-unknown-linux-gnu`, install GNU `ld` with `elf32_sparc` support).
+2. Verify the detected linker and version with `doctor`:
+
+```sh
+cargo portable doctor --target sparc64-unknown-linux-gnu.2.17
+```
+
+3. Build as usual with no extra linker flags:
+
+```sh
+cargo portable build --release --target sparc64-unknown-linux-gnu.2.17
+```
+
+To select a specific GNU `ld` binary for the final link on `sparc-unknown-linux-gnu`, pass `--ld-path=/path/to/ld` in link arguments (sysroot generation still requires a compatible linker on `PATH`). See [Targets requiring external linkers](../reference/compilers.md#targets-requiring-external-linkers) for the full target list.
+
+## Build with profile-guided optimization
+
+`-C profile-generate` and `-C instrument-coverage` link LLVM's profile runtime (`profiler_builtins`). When a target's `rustup` standard library omits `profiler_builtins`, `cargo-portable` compiles one automatically with Clang and the selected `rustc`, caches it, and passes `-L all=` to `rustc` without modifying `rustup`.
+
+1. Install `llvm-tools` for the same Rust toolchain so `llvm-profdata` matches `rustc`:
+
+```sh
+rustup component add llvm-tools
+```
+
+2. Build an instrumented binary:
+
+```sh
+RUSTFLAGS="-C profile-generate=/tmp/pgo" \
+  cargo portable build --release --target armv7-unknown-linux-musleabihf
+```
+
+3. Run the instrumented binary on the target or under an emulator to collect profile data:
+
+```sh
+qemu-arm target/armv7-unknown-linux-musleabihf/release/app
+```
+
+4. Merge the profile files and rebuild with `-C profile-use`:
+
+```sh
+llvm-profdata merge -o /tmp/pgo.profdata /tmp/pgo
+RUSTFLAGS="-C profile-use=/tmp/pgo.profdata" \
+  cargo portable build --release --target armv7-unknown-linux-musleabihf
+```
+
+Notes for PGO builds:
+
+- Automatic profile runtime builds support Linux, FreeBSD, NetBSD, illumos, and Solaris targets on toolchains using LLVM 23 (check `rustc -vV`).
+- When integrating with plain Cargo or `maturin`, set `RUSTFLAGS` before calling `cargo portable env`. Scope those exports to the build when `CARGO_ENCODED_RUSTFLAGS` is emitted (used for global flags or paths with spaces), because encoded flags override per-target flags.
+- On `powerpc-unknown-linux-gnu`, `cargo-portable` replaces `rustup`'s profile runtime with a Clang-built copy via `rust-lld` for PIE binaries to prevent a startup crash (do not switch to `mold` for that build).

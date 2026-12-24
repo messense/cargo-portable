@@ -1,60 +1,71 @@
-# First steps
+# Your first cross-build
 
-This guide walks through checking your host environment, running a cross-compilation build, and auditing the resulting binary.
+In this tutorial, you create a small Rust binary, cross-compile it for Linux ARM64 pinned to glibc 2.17, and verify the output binary with `cargo portable audit`. The steps work from Linux, macOS, or Windows with no Docker or cross-GCC installed.
 
-## Choose a Rust target
+Before you start, [install `cargo-portable`](installation.md) and confirm `rustup` has an active Rust toolchain.
 
-Pass `--target` directly to `cargo portable`. If the active `rustup` toolchain publishes that target and it is not installed yet, `cargo-portable` runs `rustup target add` automatically on first use. Pass `--offline` or set `CARGO_NET_OFFLINE=true` to disable automatic target installation.
+## 1. Create a binary project
 
-## Check prerequisites with doctor
+Create a new Cargo binary named `hello` and enter its directory:
 
-Before building, run `cargo portable doctor` for your target spec:
+```sh
+cargo new --bin hello
+cd hello
+```
+
+You should see `Created binary (application) \`hello\` package`.
+
+## 2. Check your environment with `doctor`
+
+Check that your host can cross-compile for `aarch64-unknown-linux-gnu.2.17`:
 
 ```sh
 cargo portable doctor --target aarch64-unknown-linux-gnu.2.17
 ```
 
-`doctor` checks `rustc`, `rust-lld`, the Rust target library, deployment baseline, SDKs, and the cache path without downloading assets or modifying the cache. It exits nonzero when a blocker is found and suggests fixes. Missing `clang` or `libc++` support only affects crates with native C or C++ dependencies.
+`doctor` reads your toolchain and cache settings without downloading files or modifying your system. You should see output similar to:
 
-To inspect a Cargo project's native dependencies, `pkg-config` search paths, `bindgen` setup, and optional `--native-prefix` libraries as well, add `--project`:
-
-```sh
-cargo portable doctor --target aarch64-unknown-linux-gnu.2.17 --project \
-  --native-prefix /opt/deps/aarch64
+```text
+[ok] rustc 1.99.0 (x86_64-unknown-linux-gnu), sysroot: /home/you/.rustup/toolchains/stable-...
+rust-lld: /home/you/.rustup/toolchains/stable-.../rust-lld
+[ok] Cache: /home/you/.cache/cargo-portable (exists)
+Target: aarch64-unknown-linux-gnu.2.17 (clang: aarch64-linux-gnu)
+Deployment baseline: glibc 2.17
+[info] Will run `rustup target add aarch64-unknown-linux-gnu --toolchain stable-...`
+[optional] C/C++: ...
 ```
 
-Add `--manifest-path path/to/Cargo.toml` when running outside the project root, or `--json` for machine-readable output. See [`cargo portable doctor`](../reference/cli.md#cargo-portable-doctor) for JSON fields and metadata behavior.
+The `[optional]` lines for C and C++ do not block pure Rust builds. If `doctor` prints a `[blocker]` line, follow its suggested fix before continuing.
 
-## Discover supported targets
+## 3. Build the Linux ARM64 binary
 
-List all supported targets and see which Rust standard libraries are installed in your active toolchain:
-
-```sh
-cargo portable targets
-```
-
-`targets` lists every supported mapping even when the active toolchain lacks its standard library. **Installed** means Rust has the target library directory, not that optional SDKs or native compilers are ready. Pass `--json` for structured output (see [`cargo portable targets`](../reference/cli.md#cargo-portable-targets)).
-
-## Run a cross-build
-
-Pass `--target` to `cargo portable build` with an optional version suffix to pin the minimum OS runtime version:
+Cross-compile `hello` in release mode for glibc 2.17:
 
 ```sh
 cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
-Add `--audit` to check the produced binary immediately after Cargo finishes:
+On the first run, `cargo-portable` installs the `aarch64-unknown-linux-gnu` standard library with `rustup`, generates a cached glibc 2.17 link sysroot, and invokes Cargo. When Cargo finishes, you should see:
 
-```sh
-cargo portable build --release --audit --target aarch64-unknown-linux-gnu.2.17
+```text
+   Compiling hello v0.1.0 (/path/to/hello)
+    Finished `release` profile [optimized] target(s) in ...
 ```
 
-## Audit the binary directly
+Cargo writes the compiled binary to `target/aarch64-unknown-linux-gnu/release/hello`.
 
-Verify the target architecture and minimum glibc version of any compiled binary on any host:
+## 4. Verify the binary with `audit`
 
-```console
-$ cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unknown-linux-gnu/release/hello
+Check that the compiled binary matches the target architecture and glibc 2.17 baseline:
+
+```sh
+cargo portable audit --target aarch64-unknown-linux-gnu.2.17 \
+  target/aarch64-unknown-linux-gnu/release/hello
+```
+
+Because `audit` reads the ELF binary headers directly, it works on any host OS. You should see:
+
+```text
 target/aarch64-unknown-linux-gnu/release/hello:
   architecture: aarch64 (ELF64, little-endian)
   interpreter:  /lib/ld-linux-aarch64.so.1
@@ -62,8 +73,11 @@ target/aarch64-unknown-linux-gnu/release/hello:
   min glibc:    2.17 (GLIBC_2.17 from libc.so.6)
 ```
 
-## Next steps
+`cargo portable audit` exits with status `0` because the binary is an AArch64 ELF executable using the standard loader and requiring glibc 2.17 or older.
 
-- Learn about Cargo subcommands, version pinning, `--isolated`, faster linkers, and emulators in [Building and running](../guides/building.md).
-- Configure C and C++ dependencies in [C and C++ dependencies](../guides/c-and-cpp.md).
-- Set up CI workflows in [GitHub Actions](../guides/integration/github-actions.md).
+## Where to go next
+
+- Learn how generated link sysroots and host isolation work in [How cargo-portable works](../explanation/how-it-works.md).
+- Pin versions, isolate multiple builds, and pass `--audit` during builds in [Build and pin targets](../guides/building.md).
+- Configure C and C++ dependencies or `--native-prefix` in [Build C and C++ dependencies](../guides/c-and-cpp.md).
+- Browse every target triple in [Supported targets](../reference/targets.md), or run `cargo portable targets` locally to see which standard libraries are already installed.
