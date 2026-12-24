@@ -498,7 +498,7 @@ fn append_fallback_tools(
     Ok(())
 }
 
-fn join_path_env(
+pub(crate) fn join_path_env(
     prepend: &[PathBuf],
     existing: Option<&OsStr>,
     append: &[PathBuf],

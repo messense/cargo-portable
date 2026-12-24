@@ -66,6 +66,12 @@ Flags accepted in `rustflags` or linker arguments: `-fuse-ld=mold`, `-fuse-ld=wi
 
 `aarch64-apple-darwin` and `x86_64-apple-darwin` support mold's beta Mach-O linker. `-fuse-ld=mold` selects `ld64.mold` from mold 3.1.0 or newer on the host's `PATH`. An explicit path to `mold` selects `ld64.mold` in the same directory. A missing or incompatible driver fails the link. Linker-plugin LTO requests fall back to `rust-lld` with a note.
 
+### Optional linker for Windows MSVC
+
+`x86_64-pc-windows-msvc` supports the beta PE/COFF driver from mold 3.1.0 or newer. `-fuse-ld=mold` selects `mold-link` (`mold-link.exe` on Windows) on the host's `PATH`. `--ld-path=` takes precedence over `-fuse-ld=`. A path to `mold` selects `mold-link` in the same directory. A missing or incompatible driver fails the link.
+
+The MSVC SDK remains required. `i686`, `aarch64`, `arm64ec` and MinGW targets fall back to `rust-lld` with a note. `rust-lld` remains the default and supports linker-plugin LTO without a separate LLVM library.
+
 ### Targets requiring external linkers
 
 These targets lack `rust-lld` support and require an external linker on `PATH`:
@@ -79,7 +85,7 @@ These targets lack `rust-lld` support and require an external linker on `PATH`:
 
 | Task | Tool lookup / override |
 | --- | --- |
-| Embedding application manifests (`/manifestinput`) | Uses `mt.exe` on `PATH` if present; otherwise exposes `llvm-mt` (including versioned `llvm-mt-NN`) as `mt.exe`. |
+| Embedding application manifests (`/manifestinput`) | `rust-lld` uses `mt.exe` or an alias to `llvm-mt`. `mold-link` requires `llvm-mt`. Both accept versioned `llvm-mt-NN` installations. |
 | Compiling `.rc` resource files in CMake builds | `llvm-rc`, `llvm-rc-NN`, or `rc` on `PATH`. Override with `CMAKE_RC_COMPILER` or `RC`. |
 | Assembling `.asm` files in `cc-rs` | Set `CC_MASM_ASM_<target>` to `llvm-ml` (for example `llvm-ml-20`), because `ml64.exe` is unavailable on non-Windows hosts. |
 | CMake generator | `cmake-rs` uses Ninja and may require both `llvm-mt` and `llvm-rc` during compiler checks. |

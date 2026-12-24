@@ -1,6 +1,6 @@
 # Use faster linkers and PGO
 
-Switch Linux or macOS targets to `mold`, use `wild` on Linux, configure targets that require an external linker, or build with profile-guided optimization (PGO) and LLVM coverage.
+Switch Linux, macOS or x64 Windows MSVC targets to `mold`, use `wild` on Linux, configure targets that require an external linker, or build with profile-guided optimization (PGO) and LLVM coverage.
 
 ## Opt into `mold` or `wild` on Linux
 
@@ -32,6 +32,23 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 ```
 
 For `cargo portable cc` or `cargo portable c++`, pass `-fuse-ld=mold` directly. To use a specific installation, pass `--ld-path=/path/to/ld64.mold` instead.
+
+## Opt into `mold` for Windows MSVC
+
+Use the beta `mold-link` driver for x86-64 Windows MSVC targets. For linker-plugin LTO, keep the default `rust-lld`.
+
+1. [Set up the MSVC runtime and Windows SDK](windows-msvc.md#fetch-the-msvc-runtime-and-windows-sdk).
+2. Install [mold 3.1.0 or newer](https://github.com/rui314/mold/releases/tag/v3.1.0) on the build host. Add its `bin` directory to `PATH`.
+3. Run `mold-link --version` and check for `compatible with link.exe`.
+
+Add this to `.cargo/config.toml` to keep cargo-portable's SDK search paths:
+
+```toml
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+```
+
+For `cargo portable cc` or `cargo portable c++`, pass `-fuse-ld=mold` directly. For a CMake target that uses the generated toolchain, use `target_link_options(myapp PRIVATE -fuse-ld=mold)`. To select a specific installation, replace `-fuse-ld=mold` with `--ld-path=/path/to/mold-link`.
 
 ## Build targets that require `mold` or GNU `ld`
 

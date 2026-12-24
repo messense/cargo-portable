@@ -2,6 +2,63 @@ use super::*;
 use object::{Architecture, LittleEndian, Object as _, read::pe::PeFile64};
 
 #[test]
+fn msvc_links_with_mold() {
+    let triple = "x86_64-pc-windows-msvc";
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    if !target_installed(triple)
+        || cross_sysroot::msvc_sdk::locate(&target).is_err()
+        || cross_sysroot::toolchain::which("mold-link").is_none()
+    {
+        eprintln!("skipping MSVC mold: needs rust-std, the x64 MSVC SDK and mold-link");
+        return;
+    }
+    let dir = TempDir::new("msvc-link");
+    let exe = build_hello(
+        triple,
+        dir.path(),
+        &[("RUSTFLAGS", "-Clink-arg=-fuse-ld=mold -Cdebuginfo=2")],
+    );
+    let (ok, out, err) = audit(triple, &exe);
+    assert!(ok, "{out}{err}");
+    // The linker's CodeView compiler record distinguishes mold from an LLD fallback.
+    let pdb = fs::read(exe.with_extension("pdb")).unwrap();
+    assert!(pdb.windows(6).any(|w| w == b"\0mold\0"));
+    #[cfg(windows)]
+    assert!(Command::new(&exe).status().unwrap().success());
+
+    if cross_sysroot::clang::find(&target).is_err() {
+        eprintln!("skipping standalone MSVC link: no C compiler");
+        return;
+    }
+    fs::write(
+        dir.path().join("main.c"),
+        "#include <windows.h>\nint main(void) { return !GetCurrentProcessId(); }",
+    )
+    .unwrap();
+    let output = Command::new(cargo_portable_bin())
+        .current_dir(dir.path())
+        .env("CARGO_PORTABLE_VERBOSE", "1")
+        .args([
+            "cc",
+            "--target",
+            triple,
+            "main.c",
+            "-lKeRnEl32",
+            "--ld-path=mold-link",
+            "-o",
+            "C app.exe",
+        ])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && log.contains("cargo-portable: mold-link "),
+        "{log}"
+    );
+    assert!(audit(triple, &dir.path().join("C app.exe")).0);
+}
+
+#[test]
 fn audit_pe_executables() {
     let dir = TempDir::new("audit-pe");
     let mut previous: Option<(PathBuf, &str)> = None;

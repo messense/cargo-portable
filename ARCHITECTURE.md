@@ -687,7 +687,7 @@ build target, or be no higher than the requested standalone audit target.
 ### macOS
 
 For `aarch64` and `x86_64`, `-fuse-ld=mold` selects the `ld64.mold`
-driver from mold 3.1.0 or newer. `link/darwin.rs` probes the requested
+driver from mold 3.1.0 or newer. `link/mold.rs` probes the requested
 driver with `-v` at link time and preserves its name because mold selects
 Mach-O by `argv[0]`. Both linkers use the same Darwin arguments, response
 files and generated-SDK output checks. Only `rust-lld` gets `-flavor darwin`;
@@ -827,13 +827,21 @@ either the previous or the new version pair. `CARGO_PORTABLE_MSVC_SDK` overrides
   `/MD` (or `/MT` under `+crt-static`). C++ uses Microsoft's
   STL, so no `libc++` is built and `CXXSTDLIB_<t>` is not set.
 - `CARGO_TARGET_<T>_LINKER` is the `lld-link` wrapper. rustc passes it
-  link.exe-style arguments; it runs `rust-lld -flavor link` with them plus
+  link.exe-style arguments; by default it runs `rust-lld -flavor link` with them plus
   `/Brepro`, `/ignore:4099`, and the SDK's `/libpath:`s. On non-Windows hosts
   a separate VFS overlay makes SDK library names case-insensitive, too.
   CMake calls the same linker directly. GNU-style link lines such as
   `cc x.c -o x.exe` go through `cc` and are translated
   to `lld-link` options, with `msvcrt` (or `libcmt`) and `oldnames` as
   default libraries. Response files use Windows quoting.
+- Both drivers accept `-fuse-ld=mold` for `x86_64-pc-windows-msvc`.
+  `cc/msvc/response.rs` extracts linker selectors from rustc's UTF-16
+  response files without applying GNU escaping to Windows paths.
+  `link/mold.rs` probes `mold-link --version` for the link.exe driver.
+  It searches libraries case-insensitively, so only LLD gets the library
+  overlay and `-flavor link`. The compiler still uses its header overlay.
+  For `/manifestinput`, the driver exposes a versioned `llvm-mt` under
+  its unversioned name on the mold child process's `PATH`.
 - `ar` writes COFF archives and also accepts cc-rs's `lib.exe`-style
   `-out:<lib> <objects>` form, which cc-rs uses for every MSVC archiver not
   named `llvm-ar`.

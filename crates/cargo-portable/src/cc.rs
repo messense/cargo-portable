@@ -535,12 +535,10 @@ fn link<'a>(
             }
             .unwrap_or_else(|| cross_sysroot::toolchain::lld_command(&config.rust_lld))
         }
-        link::Linker::Mold(program) if config.target.libc == Libc::Darwin => {
-            link::darwin_mold(program)?
+        link::Linker::Mold(program) => link::mold_command(program, &config.target.libc)?,
+        link::Linker::Wild(program, _) | link::Linker::Bfd(Some(program), _) => {
+            Command::new(program)
         }
-        link::Linker::Mold(program)
-        | link::Linker::Wild(program, _)
-        | link::Linker::Bfd(Some(program), _) => Command::new(program),
         link::Linker::Bfd(None, emulation) => Command::new(
             cross_sysroot::toolchain::find_bfd(emulation)
                 .with_context(|| format!("{}", config.target))?,
@@ -560,6 +558,9 @@ fn link<'a>(
         None
     };
     let _rsp = plan.append_body(&mut cmd)?;
+    if msvc {
+        return msvc::exec_link(cmd, config, &linker);
+    }
     let code = exec_lld(cmd, config);
     if let Some(capture) = capture {
         let replay = capture.finish(&config.target, matches!(code, Ok(ExitCode::SUCCESS)));

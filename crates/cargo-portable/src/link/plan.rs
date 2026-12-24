@@ -25,6 +25,14 @@ enum Quoting {
 }
 
 impl Linker<'_> {
+    pub(crate) fn flavor(&self, name: &'static str) -> Vec<&'static str> {
+        if matches!(self, Self::RustLld) {
+            vec!["-flavor", name]
+        } else {
+            vec![]
+        }
+    }
+
     pub(crate) fn plan(&self, env: &LinkEnv, args: &[String]) -> Result<LinkPlan> {
         use Quoting::*;
         let elf = || elf::Link::new(env, args);
@@ -45,20 +53,13 @@ impl Linker<'_> {
                 if cfg!(windows) { Windows } else { Gnu },
                 mingw::args(env, args)?,
             ),
-            Libc::Darwin => {
-                let prefix = if matches!(self, Self::Mold(_)) {
-                    vec![]
-                } else {
-                    vec!["-flavor", "darwin"]
-                };
-                (prefix, Gnu, darwin::args(env, args)?)
-            }
+            Libc::Darwin => (self.flavor("darwin"), Gnu, darwin::args(env, args)?),
             Libc::Wasi => (
                 vec!["-flavor", "wasm"],
                 ExplicitPosix,
                 wasi::args(env, args)?,
             ),
-            Libc::Msvc => (vec!["-flavor", "link"], Windows, msvc::args(env, args)?),
+            Libc::Msvc => (self.flavor("link"), Windows, msvc::args(env, args, self)?),
         };
         Ok(LinkPlan {
             prefix,

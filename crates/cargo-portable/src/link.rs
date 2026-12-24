@@ -12,6 +12,7 @@ mod args;
 mod darwin;
 mod elf;
 mod mingw;
+mod mold;
 mod msvc;
 mod plan;
 mod stubs;
@@ -20,8 +21,8 @@ mod wasi;
 use args::{LinkArg, LinkArgs, option_values};
 
 pub(crate) use args::{requested_libraries, takes_link_value, takes_target_value};
-pub(crate) use darwin::darwin_mold;
 pub use mingw::missing_libs;
+pub(crate) use mold::mold_command;
 pub use msvc::{msvc_libpaths, msvc_static_crt};
 
 /// What the link driver knows beyond the command line.
@@ -124,6 +125,10 @@ pub(crate) fn expand_args(args: Vec<OsString>, darwin: bool) -> Result<Vec<Strin
 }
 
 fn read_response(file: &str) -> Result<Vec<String>> {
+    Ok(split_gcc(&response_text(file)?))
+}
+
+pub(crate) fn response_text(file: &str) -> Result<String> {
     let bytes =
         std::fs::read(file).with_context(|| format!("failed to read response file {file}"))?;
     // LLVM accepts UTF-8 and BOM-marked UTF-16 in either byte order.
@@ -140,7 +145,7 @@ fn read_response(file: &str) -> Result<Vec<String>> {
         }
         _ => String::from_utf8(bytes)?,
     };
-    Ok(split_gcc(&text))
+    Ok(text)
 }
 
 fn split_gcc(s: &str) -> Vec<String> {
@@ -302,7 +307,7 @@ pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Optio
 /// use. As with gcc and clang, the last `-fuse-ld=` wins, so a user's
 /// `-Clink-arg=-fuse-ld=mold` overrides the `-fuse-ld=lld` rustc passes.
 /// As with clang, the last `--ld-path=` takes precedence over any
-/// `-fuse-ld=`. macOS uses mold's ld64 driver. Linux also supports wild,
+/// `-fuse-ld=`. macOS uses ld64.mold and x64 MSVC uses mold-link. Linux also supports wild,
 /// but only on the architectures it links correctly
 /// (on powerpc64le it writes binaries that crash). PowerPC64 ELFv1 and SPARC64
 /// targets require mold; 32-bit SPARC Linux requires GNU ld.
@@ -368,6 +373,9 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         )
     };
     match name {
+        "mold" | "mold-link" if target.libc == Libc::Msvc && target.arch() == "x86_64" => {
+            (Linker::Mold(requested), None)
+        }
         "mold" | "ld64.mold"
             if target.libc == Libc::Darwin && matches!(target.arch(), "aarch64" | "x86_64") =>
         {
@@ -376,7 +384,7 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
             }
             (Linker::Mold(requested), None)
         }
-        "mold" if !linux => fallback(format!("mold is not supported for {target}")),
+        "mold-link" | "mold" if !linux => fallback(format!("{name} is not supported for {target}")),
         "wild" if !linux => fallback("wild is used only for Linux targets".into()),
         "mold" if powerpc_profiler(target, args).is_some() => {
             fallback("the PowerPC profile runtime requires --remap-inputs".into())
@@ -661,10 +669,23 @@ mod tests {
             );
         }
         assert_eq!(pick(x86, &["-fuse-ld=ld64.mold"]), unsupported);
+        let msvc = "x86_64-pc-windows-msvc";
+        assert_eq!(pick(msvc, &[]), lld);
+        assert_eq!(pick(msvc, &["-fuse-ld=mold", "-fuse-ld=lld"]), lld);
         assert_eq!(
-            pick("x86_64-pc-windows-msvc", &["-fuse-ld=mold"]),
-            unsupported
+            pick(msvc, &["--ld-path=/my bin/mold-link.exe", "-fuse-ld=lld"]),
+            (r#"Mold("/my bin/mold-link.exe")"#.into(), false)
         );
+        for triple in [
+            "i686-pc-windows-msvc",
+            "aarch64-pc-windows-msvc",
+            "arm64ec-pc-windows-msvc",
+            "x86_64-pc-windows-gnu",
+            "x86_64-pc-windows-gnullvm",
+        ] {
+            assert_eq!(pick(triple, &["-fuse-ld=mold"]), unsupported);
+            assert_eq!(pick(triple, &["--ld-path=mold-link.exe"]), unsupported);
+        }
         assert_eq!(pick(x86, &["-fuse-ld=gold"]), unsupported);
         // clang's --ld-path= wins over -fuse-ld= wherever it appears.
         assert_eq!(
@@ -823,6 +844,7 @@ mod tests {
             (linux, "lld", &["-flavor", "gnu"][..], true, false),
             (linux, "mold", &[], false, false),
             (linux, "wild", &["-m", "elf_x86_64"], false, false),
+            ("x86_64-pc-windows-msvc", "mold", &[], false, true),
             (
                 "sparc-unknown-linux-gnu",
                 "bfd",

@@ -1,32 +1,8 @@
 use std::path::Path;
-use std::process::Command;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 use super::{LinkArg, LinkArgs, LinkEnv, defaults, is_driver_only, read_response};
-
-/// mold dispatches by argv[0]. Keep an explicit directory and never resolve
-/// the ld64.mold symlink to its ELF-defaulting destination.
-pub(crate) fn darwin_mold(requested: &str) -> Result<Command> {
-    let suffix = &requested[crate::strip_exe(requested).len()..];
-    let driver = Path::new(requested).with_file_name(format!("ld64.mold{suffix}"));
-    let hint = || {
-        format!(
-            "install mold 3.1.0 or newer as {} to use mold for macOS",
-            driver.display()
-        )
-    };
-    let probe = Command::new(&driver)
-        .arg("-v")
-        .output()
-        .with_context(hint)?;
-    ensure!(
-        probe.status.success() && probe.stderr.starts_with(b"mold-macho "),
-        "{}",
-        hint()
-    );
-    Ok(Command::new(driver))
-}
 
 pub(super) fn plugin_option(arg: &str) -> Option<&str> {
     arg.strip_prefix("-plugin-opt=")

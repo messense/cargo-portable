@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 
-use super::{LinkArg, LinkArgs, LinkEnv, defaults};
+use super::{LinkArg, LinkArgs, LinkEnv, Linker, defaults};
 
 /// Whether MSVC code links the static runtime (`libcmt`) rather than the
 /// DLL one (`msvcrt`): asked for on the command line as clang does, or by
@@ -19,7 +19,7 @@ pub fn msvc_static_crt(args: &[String]) -> bool {
 }
 
 /// Target and SDK options shared by the `lld-link` and GNU-style drivers.
-pub fn msvc_libpaths(env: &LinkEnv) -> Result<Vec<String>> {
+pub fn msvc_libpaths(env: &LinkEnv, linker: &Linker<'_>) -> Result<Vec<String>> {
     let root = env.sysroot.context("no MSVC SDK")?;
     let mut dirs = cross_sysroot::msvc_sdk::lib_dirs(root, env.target)?;
     let mut args: Vec<_> = dirs
@@ -31,7 +31,8 @@ pub fn msvc_libpaths(env: &LinkEnv) -> Result<Vec<String>> {
     if env.target.arch() == "arm64ec" {
         args.push("/machine:arm64ec".into());
     }
-    if !cfg!(windows) {
+    // mold-link looks up library names case-insensitively itself and rejects /vfsoverlay.
+    if !cfg!(windows) && matches!(linker, Linker::RustLld) {
         dirs.retain(|d| d.is_dir());
         if !dirs.is_empty() {
             let overlay = cross_sysroot::clang::msvc_vfs_overlay(&dirs)?;
@@ -44,7 +45,7 @@ pub fn msvc_libpaths(env: &LinkEnv) -> Result<Vec<String>> {
 /// A gcc-style link line, as CMake and one-step `cc x.c -o x.exe` builds
 /// give clang for MSVC targets, as `lld-link` options. As with clang, the
 /// default libraries are the C runtime and `oldnames`.
-pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker<'_>) -> Result<Vec<String>> {
     let mut out: Vec<String> = ["/nologo", "/Brepro", "/ignore:4099"]
         .map(String::from)
         .into();
@@ -90,7 +91,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         // Other driver options (-O2, -g, -fuse-ld=lld-link, ...) do not
         // reach the linker.
     }
-    out.extend(msvc_libpaths(env)?);
+    out.extend(msvc_libpaths(env, linker)?);
     if defaults(args).1 {
         let crt = if msvc_static_crt(args) {
             "libcmt"

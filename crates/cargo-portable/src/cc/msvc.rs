@@ -2,14 +2,16 @@
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use anyhow::Result;
 use cross_sysroot::{Libc, Target};
 
 use super::diagnostics::exec_lld;
-use crate::link::{self, LinkEnv};
+use crate::link::{self, LinkEnv, Linker};
 use crate::wrapper::Config;
+
+mod response;
 
 /// Use Clang's native CL frontend for cc-rs and CMake. Pass our GNU-only
 /// SDK flags through /clang: without reinterpreting the caller's CL flags.
@@ -65,10 +67,8 @@ pub(super) fn msvc_runtime(target: &Target, args: &[String]) -> Option<&'static 
 }
 
 /// The `lld-link` wrapper for MSVC targets (`CARGO_TARGET_<T>_LINKER`):
-/// rustc's link.exe-style arguments go to `rust-lld -flavor link`, with the
-/// SDK's library directories after its own. Response files pass through, as
-/// lld-link reads rustc's UTF-16 ones itself.
-pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
+/// Keep rustc's link.exe-style arguments ahead of the SDK library directories.
+pub fn run_lld_link(config: &Config, mut args: Vec<OsString>) -> Result<ExitCode> {
     let rust_libdir = config.target_libdir();
     let env = LinkEnv {
         target: &config.target,
@@ -82,13 +82,21 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
         libstdcxx: None,
     };
     // rustc passes `-flavor link` itself, taking `lld-link` for rust-lld.
-    let rest = match args.as_slice() {
-        [f, l, rest @ ..] if f == "-flavor" && l == "link" => rest,
-        _ => &args[..],
+    if matches!(args.as_slice(), [f, l, ..] if f == "-flavor" && l == "link") {
+        args.drain(..2);
+    }
+    let mut selectors = Vec::new();
+    let _files = response::extract(&mut args, &mut selectors)?;
+    let (linker, note) = link::select_linker(&config.target, &selectors);
+    if let Some(note) = note {
+        eprintln!("cargo-portable: note: {note}");
+    }
+    let mut cmd = match linker {
+        Linker::Mold(program) => link::mold_command(program, &config.target.libc)?,
+        _ => cross_sysroot::toolchain::lld_command(&config.rust_lld),
     };
-    let mut cmd = cross_sysroot::toolchain::lld_command(&config.rust_lld);
-    cmd.args(["-flavor", "link"])
-        .args(rest)
+    cmd.args(linker.flavor("link"))
+        .args(args)
         .args(
             config
                 .native_lib_dirs()
@@ -96,13 +104,45 @@ pub fn run_lld_link(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
         )
         // LNK4099: Microsoft's static runtime names PDBs it does not ship.
         .args(["/Brepro", "/ignore:4099"])
-        .args(link::msvc_libpaths(&env)?);
+        .args(link::msvc_libpaths(&env, &linker)?);
     if crate::env_vars::is_verbose() {
         let rendered: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
         eprintln!(
             "cargo-portable: {} {}",
             Path::new(cmd.get_program()).display(),
             rendered.join(" ")
+        );
+    }
+    exec_link(cmd, config, &linker)
+}
+
+pub(super) fn exec_link(
+    mut cmd: Command,
+    config: &Config,
+    linker: &Linker<'_>,
+) -> Result<ExitCode> {
+    // Unlike LLD, mold looks for llvm-mt, not mt.exe. Expose versioned
+    // installations to the linker only, including standalone cc invocations.
+    let alias;
+    if matches!(linker, Linker::Mold(_))
+        && cmd.get_args().any(|a| {
+            let a = a.to_string_lossy();
+            a.starts_with('@')
+                || a.split_once(':').is_some_and(|(flag, _)| {
+                    flag.eq_ignore_ascii_case("/manifestinput")
+                        || flag.eq_ignore_ascii_case("-manifestinput")
+                })
+        })
+        && cross_sysroot::toolchain::which("llvm-mt").is_none()
+        && let Some(mt) = crate::wrapper::llvm_tool("llvm-mt")?
+    {
+        alias = tempfile::tempdir()?;
+        let name = format!("llvm-mt{}", std::env::consts::EXE_SUFFIX);
+        crate::wrapper::link_exe(&mt, &alias.path().join(name))?;
+        let path = std::env::var_os("PATH");
+        cmd.env(
+            "PATH",
+            crate::setup::join_path_env(&[], path.as_deref(), &[alias.path().to_owned()])?,
         );
     }
     exec_lld(cmd, config)

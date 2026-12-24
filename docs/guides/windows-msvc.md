@@ -4,6 +4,8 @@ Build `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `arm64ec-pc-windows-m
 
 For Visual C++ runtime and Clang version compatibility, and Windows auxiliary tool lookup (`llvm-mt`, `llvm-rc`, `llvm-ml`), see [Compilers, hosts, and C++ runtimes](../reference/compilers.md).
 
+For `x86_64-pc-windows-msvc`, you can [opt into mold](linkers-and-pgo.md#opt-into-mold-for-windows-msvc) instead of the default `rust-lld`.
+
 ## Fetch the MSVC runtime and Windows SDK
 
 `*-pc-windows-msvc` targets require Microsoft's Visual C++ runtime and Windows SDK even for pure Rust crates. Fetch them once from Microsoft's Visual Studio servers (prompts you to accept the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714)):

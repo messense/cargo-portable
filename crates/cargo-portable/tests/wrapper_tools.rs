@@ -229,6 +229,60 @@ fn cross_strip_is_next_to_cc_only_without_user_overrides() {
 }
 
 #[test]
+fn msvc_consumes_mold_selectors_in_rustc_response_files() {
+    let target = "x86_64-pc-windows-msvc";
+    let project = Project::new(target);
+    let root = project.0.path();
+    fs::create_dir_all(root.join("crt/include")).unwrap();
+    fs::create_dir_all(root.join("crt/lib/x86_64")).unwrap();
+    let env = exports(project.env(target).env("CARGO_PORTABLE_MSVC_SDK", root));
+    let wrapper = env
+        .lines()
+        .find_map(|s| s.strip_prefix("export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="))
+        .unwrap();
+    let dir = root.join("custom tools");
+    fs::create_dir(&dir).unwrap();
+    let driver = dir.join("mold-link");
+    let rsp = root.join("link.rsp");
+    let text = format!(
+        "\"-flavor\" \"link\"\r\n\"--ld-path={}\"\r\n\"C:\\two words\\ф.obj\" KERNEL32.LIB",
+        driver.display()
+    );
+    let bytes: Vec<_> = "\u{feff}"
+        .encode_utf16()
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fs::write(&rsp, &bytes).unwrap();
+    let mut cmd = Command::new(wrapper);
+    cmd.arg(format!("@{}", rsp.display())).arg("-fuse-ld=lld");
+    let out = cmd.output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("install mold 3.1.0"));
+    fs::write(
+        &driver,
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'mold 3.1.0 (compatible with link.exe)'; exit; fi
+cat "${1#@}"
+shift
+printf '%s\n' "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o755)).unwrap();
+    let args = exports(&mut cmd);
+    assert!(
+        args.starts_with("\"C:\\two words\\ф.obj\"\nKERNEL32.LIB\n"),
+        "{args}"
+    );
+    assert!(args.contains("/libpath:") && args.contains("/Brepro"));
+    for flag in ["-flavor", "-fuse-ld=", "--ld-path=", "/vfsoverlay:"] {
+        assert!(!args.contains(flag), "{args}");
+    }
+    assert_eq!(fs::read(rsp).unwrap(), bytes);
+}
+
+#[test]
 fn msvc_appends_manifest_tool_without_exposing_host_compilers() {
     let target = "x86_64-pc-windows-msvc";
     let project = Project::new(target);

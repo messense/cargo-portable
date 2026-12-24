@@ -150,6 +150,16 @@ jobs:
         shell: pwsh
         # The runner's Clang 20 cannot compile the latest VS 2026 STL.
         run: ./scripts/ci/msvc-sdk.ps1 -Toolset 14.44 -Arm64
+      - name: Link and run x64 MSVC with mold
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\mold.zip"
+          Invoke-WebRequest https://github.com/rui314/mold/releases/download/v3.1.0/mold-3.1.0-x86_64-windows.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '7809959a179e9d8f466e840656c92db50d6b7ad31fc02db66bb747d058c8ca82') { throw 'mold checksum mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\mold"
+          $env:PATH = "$env:RUNNER_TEMP\mold\bin;$env:PATH"
+          mold-link --version
+          cargo test --locked -p cargo-portable --test binary_format msvc_links_with_mold
       - name: Link and audit ARM64EC with the installed Windows SDK
         run: target/release/cargo-portable build --locked --audit --target arm64ec-pc-windows-msvc --manifest-path tests/fixtures/hello/Cargo.toml
       - run: scripts/ci-test.sh build-msvc binaries/msvc
