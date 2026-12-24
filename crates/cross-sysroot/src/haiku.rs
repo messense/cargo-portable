@@ -9,7 +9,7 @@ use crate::cabi::{self, Header};
 use crate::elf::{self, Stubs};
 use crate::{Target, Toolchain};
 
-pub(crate) const ABI: &[u8] = include_bytes!("../data/haiku.cabi");
+pub(crate) static ABI: &[u8] = include_bytes!("../data/haiku.cabi");
 
 pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let ptr64 = target.arch() == "x86_64";

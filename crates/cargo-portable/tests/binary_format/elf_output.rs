@@ -576,6 +576,178 @@ fn glibc_copy_relocations_share_weak_data_aliases() {
     assert!(out.status.success(), "{out:?}");
 }
 
+/// Multiple same-sized versions of a glibc data pair (`sys_nerr` / `_sys_nerr`)
+/// must keep distinct per-version storage while unambiguous cross-version pairs
+/// (`signgam` / `__signgam`) still share storage, so copy relocations never
+/// collapse distinct versioned values to one address.
+#[test]
+fn glibc_versioned_data_aliases_keep_per_version_storage() {
+    if !target_installed("x86_64-unknown-linux-gnu")
+        || cross_sysroot::clang::find(
+            &cargo_portable::Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap(),
+        )
+        .is_err()
+    {
+        return;
+    }
+
+    // 1. In glibc 2.17 libc.so.6, all four (sys_nerr@V, _sys_nerr@V) pairs must
+    // share storage within each version and occupy four distinct addresses; in
+    // glibc 2.23 libm.so.6, signgam@GLIBC_2.2.5 must share __signgam@GLIBC_2.23.
+    let sysroot_dir = |spec: &str| {
+        let out = Command::new(cargo_portable_bin())
+            .args(["sysroot", "--target", spec])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        std::path::PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+    };
+    let versioned_addrs = |path: &std::path::Path| {
+        let bytes = fs::read(path).unwrap();
+        let elf = goblin::elf::Elf::parse(&bytes).unwrap();
+        let versym = elf.versym.unwrap();
+        let mut verdefs = std::collections::HashMap::new();
+        for vd in elf.verdef.unwrap().iter() {
+            if vd.vd_flags == 0
+                && let Some(aux) = vd.iter().next()
+            {
+                verdefs.insert(vd.vd_ndx, elf.dynstrtab.get_at(aux.vda_name).unwrap());
+            }
+        }
+        let mut map = std::collections::HashMap::new();
+        for (idx, sym) in elf.dynsyms.iter().enumerate() {
+            if sym.st_shndx != 0
+                && let Some(name) = elf.dynstrtab.get_at(sym.st_name)
+                && let Some(vs) = versym.get_at(idx)
+                && let Some(&ver) = verdefs.get(&(vs.vs_val & 0x7fff))
+                && name != ver
+            {
+                map.insert((name.to_owned(), ver.to_owned()), sym.st_value);
+            }
+        }
+        map
+    };
+    let libc_217 = versioned_addrs(&sysroot_dir("x86_64-unknown-linux-gnu.2.17").join("libc.so.6"));
+    let mut nerr_addrs = std::collections::BTreeSet::new();
+    for ver in ["GLIBC_2.2.5", "GLIBC_2.3", "GLIBC_2.4", "GLIBC_2.12"] {
+        let pub_addr = libc_217[&("sys_nerr".into(), ver.into())];
+        let priv_addr = libc_217[&("_sys_nerr".into(), ver.into())];
+        assert_ne!(pub_addr, 0);
+        assert_eq!(
+            pub_addr, priv_addr,
+            "sys_nerr@{ver} must alias _sys_nerr@{ver}"
+        );
+        assert!(nerr_addrs.insert(pub_addr), "duplicate storage at {ver}");
+    }
+    let libm_223 = versioned_addrs(&sysroot_dir("x86_64-unknown-linux-gnu.2.23").join("libm.so.6"));
+    assert_eq!(
+        libm_223[&("signgam".into(), "GLIBC_2.2.5".into())],
+        libm_223[&("__signgam".into(), "GLIBC_2.23".into())],
+    );
+
+    // 2. Link and run copy-relocation executables paired with a DSO reading a
+    // different version on both 2.17 (default GLIBC_2.12 vs compat GLIBC_2.2.5)
+    // and 2.32 (all sys_nerr versions compat-only, as on modern glibc).
+    let tmp = TempDir::new("glibc-versioned-data-aliases");
+    for (spec, lib_symver, main_symver, main_sym, sub_order, expected_exports) in [
+        (
+            "x86_64-unknown-linux-gnu.2.17",
+            ".symver probe_sym, sys_nerr@GLIBC_2.2.5",
+            "",
+            "sys_nerr",
+            "subl %eax, %ebx\nmovl %ebx, %eax",
+            &["sys_nerr", "_sys_nerr"][..],
+        ),
+        (
+            "x86_64-unknown-linux-gnu.2.32",
+            ".symver probe_sym, _sys_nerr@GLIBC_2.12",
+            ".symver main_sym, sys_nerr@GLIBC_2.2.5",
+            "main_sym",
+            "subl %ebx, %eax",
+            &["sys_nerr"][..],
+        ),
+    ] {
+        let sub = tmp.path().join(spec);
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(
+            sub.join("lib.s"),
+            format!(
+                r#"
+                .text
+                .globl read_other
+                .type read_other, %function
+                {lib_symver}
+                read_other:
+                    movq probe_sym@GOTPCREL(%rip), %rax
+                    movl (%rax), %eax
+                    ret
+                "#
+            ),
+        )
+        .unwrap();
+        fs::write(
+            sub.join("main.s"),
+            format!(
+                r#"
+                .text
+                .globl main
+                .type main, %function
+                {main_symver}
+                main:
+                    pushq %rbx
+                    movl {main_sym}(%rip), %ebx
+                    call read_other
+                    {sub_order}
+                    cmpl $10, %eax
+                    sete %al
+                    movzbl %al, %eax
+                    xorl $1, %eax
+                    popq %rbx
+                    ret
+                "#
+            ),
+        )
+        .unwrap();
+        let cc = |args: &[&str]| {
+            let out = Command::new(cargo_portable_bin())
+                .current_dir(&sub)
+                .args(["cc", "--target", spec])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{spec}: {out:?}");
+        };
+        cc(&["-shared", "-fPIC", "lib.s", "-o", "libprobe.so"]);
+        cc(&[
+            "-no-pie",
+            "main.s",
+            "./libprobe.so",
+            "-Wl,-rpath,$ORIGIN",
+            "-o",
+            "app",
+        ]);
+
+        let bytes = fs::read(sub.join("app")).unwrap();
+        let elf = goblin::elf::Elf::parse(&bytes).unwrap();
+        for &wanted in expected_exports {
+            let syms: Vec<_> = elf
+                .dynsyms
+                .iter()
+                .filter(|s| s.st_shndx != 0 && elf.dynstrtab.get_at(s.st_name) == Some(wanted))
+                .collect();
+            assert_eq!(syms.len(), 1, "{spec}: expected one copied {wanted}");
+            assert_eq!(syms[0].st_size, 4);
+        }
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            let out = Command::new(sub.join("app"))
+                .current_dir(&sub)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{spec}: {out:?}");
+        }
+    }
+}
+
 /// Unversioned BSD data aliases must also share storage so copy relocations
 /// export the internal names (`_tzname`, `_C_compat_bsdctype`) libc writes to.
 #[test]

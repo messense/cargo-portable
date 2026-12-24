@@ -16,7 +16,7 @@ use crate::target::{Libc, Solarish, Target};
 use crate::toolchain::Toolchain;
 
 /// The illumos CABI v2 database covering `aarch64`, `amd64`, and `sparcv9`.
-pub(crate) const ABI: &[u8] = include_bytes!("../data/illumos.cabi");
+pub(crate) static ABI: &[u8] = include_bytes!("../data/illumos.cabi");
 
 /// XPG7 names that Rust's libc crate links on Solaris 11.4 but illumos lacks.
 const SOLARIS_LIBC: &[&str] = &[

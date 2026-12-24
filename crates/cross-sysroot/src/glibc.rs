@@ -17,7 +17,7 @@ use crate::target::{DefaultLinker, GlibcVersion, GnuArch, Target, arm_or_thumb};
 use crate::toolchain::Toolchain;
 
 /// The Linux glibc CABI database, including big-endian PowerPC.
-const LINUX: &[u8] = include_bytes!("../data/linux-gnu.cabi");
+static LINUX: &[u8] = include_bytes!("../data/linux-gnu.cabi");
 
 fn database(target: &Target) -> (&'static [u8], &'static str) {
     if target.is_hurd() {

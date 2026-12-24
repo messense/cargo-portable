@@ -25,12 +25,22 @@ pub(crate) fn stub_asm(exports: &[Export<'_>], ptr64: bool, data_references: &[&
     }
 
     // Register concrete non-aliased data/TLS definitions first so forward
-    // aliases (such as ___brk_addr -> __curbrk or _C_tolower_ -> _C_tolower_tab_)
-    // bind to the owner's storage, and policy-filtered targets degrade cleanly.
-    let mut owners = BTreeMap::new();
+    // aliases bind to the owner's storage, versioned aliases with multiple
+    // same-sized definitions (such as sys_nerr -> _sys_nerr) bind to their
+    // matching version, cross-version aliases (such as signgam -> __signgam)
+    // resolve only when the owner is unambiguous, and policy-filtered targets
+    // degrade cleanly.
+    let mut exact_owners = BTreeMap::new();
+    let mut any_owners = BTreeMap::new();
     for (i, export) in exports.iter().enumerate() {
         if export.alias.is_none() && !matches!(export.kind, Kind::Function) {
-            owners.entry((export.name, export.kind)).or_insert(i);
+            exact_owners
+                .entry((export.name, export.kind, export.version))
+                .or_insert(i);
+            any_owners
+                .entry((export.name, export.kind))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(i));
         }
     }
 
@@ -66,9 +76,17 @@ pub(crate) fn stub_asm(exports: &[Export<'_>], ptr64: bool, data_references: &[&
             let at = if export.default { "@@" } else { "@" };
             let _ = writeln!(asm, ".symver {name}, {}{at}{version}, remove", export.name);
         }
-        let owner = export
-            .alias
-            .map(|target| *owners.entry((target, export.kind)).or_insert(i));
+        let owner = export.alias.map(|target| {
+            exact_owners
+                .get(&(target, export.kind, export.version))
+                .copied()
+                .or_else(|| any_owners.get(&(target, export.kind)).copied().flatten())
+                .unwrap_or_else(|| {
+                    *exact_owners
+                        .entry((target, export.kind, export.version))
+                        .or_insert(i)
+                })
+        });
         if let Some(target_idx) = owner.filter(|&idx| idx != i) {
             let target_sym = sym_name(target_idx, &exports[target_idx]);
             let n = size.unwrap_or(0);

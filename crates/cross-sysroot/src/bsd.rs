@@ -19,10 +19,13 @@ mod start;
 
 /// The CABI database for `os`, empty for DragonFly which has none.
 pub(crate) fn database(os: Bsd) -> &'static [u8] {
+    static FREEBSD: &[u8] = include_bytes!("../data/freebsd.cabi");
+    static NETBSD: &[u8] = include_bytes!("../data/netbsd.cabi");
+    static OPENBSD: &[u8] = include_bytes!("../data/openbsd.cabi");
     match os {
-        Bsd::FreeBsd => include_bytes!("../data/freebsd.cabi"),
-        Bsd::NetBsd => include_bytes!("../data/netbsd.cabi"),
-        Bsd::OpenBsd => include_bytes!("../data/openbsd.cabi"),
+        Bsd::FreeBsd => FREEBSD,
+        Bsd::NetBsd => NETBSD,
+        Bsd::OpenBsd => OPENBSD,
         Bsd::DragonFly => &[],
     }
 }

@@ -130,8 +130,8 @@ fn real_main() -> Result<ExitCode> {
             print!("{}", cross_sysroot::VENDORED_LICENSES);
             #[cfg(feature = "embedded-notices")]
             {
-                let data = include_bytes!(env!("CARGO_PORTABLE_RUST_NOTICES"));
-                let mut notices = lzma_rust2::XzReader::new(&data[..], false);
+                static DATA: &[u8] = include_bytes!(env!("CARGO_PORTABLE_RUST_NOTICES"));
+                let mut notices = lzma_rust2::XzReader::new(DATA, false);
                 std::io::copy(&mut notices, &mut std::io::stdout().lock())?;
             }
             Ok(ExitCode::SUCCESS)

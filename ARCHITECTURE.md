@@ -1105,14 +1105,18 @@ while the old `strtold_l` becomes strong in 2.43. On MIPS N64 the floating-point
 environment aliases become weak in 2.21 even though their label is `GLIBC_2.2`.
 
 GNU and BSD stubs give co-located data aliases such as `environ` (`__environ`),
-`sys_errlist` (`_sys_errlist`), and NetBSD's `tzname` (`_tzname`) and
-`_C_ctype_` (`_C_compat_bsdctype`) the same address as their canonical
-definitions so linkers copy both names when a non-PIC executable uses the
-variable. Each stub DSO emits a version script containing only the version
-labels its own exports define. ELF stubs align 8-byte objects to 8 bytes even
-on 32-bit targets and objects of at least 16 bytes to 16 bytes because linkers
-infer copy alignment from the stub. On x86-64, `tzset` can write the two
-`__tzname` pointers with a single instruction requiring that alignment.
+`sys_errlist` (`_sys_errlist`), `sys_nerr` (`_sys_nerr`), and NetBSD's `tzname`
+(`_tzname`) and `_C_ctype_` (`_C_compat_bsdctype`) the same address as their
+canonical definitions so linkers copy both names when a non-PIC executable uses
+the variable. Versioned aliases prefer a concrete owner with the matching
+version (keeping separate per-version storage for pairs such as `sys_nerr` /
+`_sys_nerr`) and fall back across versions only when the concrete owner is
+unique (`signgam` → `__signgam`). Each stub DSO emits a version script
+containing only the version labels its own exports define. ELF stubs align
+8-byte objects to 8 bytes even on 32-bit targets and objects of at least 16
+bytes to 16 bytes because linkers infer copy alignment from the stub. On
+x86-64, `tzset` can write the two `__tzname` pointers with a single instruction
+requiring that alignment.
 
 On Linux and Hurd, `pthread_atfork` stays compatibility-only so new links
 use the DSO-aware nonshared wrapper. On Linux, 32-bit file I/O names such as
@@ -1129,12 +1133,13 @@ libutil, which the stub builder supplies as empty archives.
 `uv run scripts/check-glibc-abi.py STUB_DIR RUNTIME_LIB_DIR` compares the
 generated Linux DSOs with the same architecture and release of glibc.
 Point both directories at the files named by their sonames. The comparison
-covers numeric `GLIBC_*` definitions, treating IFUNCs as functions. It exits
-1 on differences and `--verbose` lists the affected symbols. `compat-only`
-means the stub makes a symbol available to new links while the runtime
-provides it only for old binaries. `default` flags a mismatch when the
-runtime has a default version. `--verbose` marks known binding differences
-with `[known: …]`. These still count as differences and still cause exit 1.
+covers numeric `GLIBC_*` definitions, treating IFUNCs as functions, and checks
+co-located data alias storage (`alias`). It exits 1 on differences and
+`--verbose` lists the affected symbols. `compat-only` means the stub makes a
+symbol available to new links while the runtime provides it only for old
+binaries. `default` flags a mismatch when the runtime has a default version.
+`--verbose` marks known binding differences with `[known: …]`. These still
+count as differences and still cause exit 1.
 
 `scripts/cabi/glibc_comparison.py` records 87 CentOS 7 backports (17 libc
 exports on each of five ports plus `pthread_once` in both x86 libpthread

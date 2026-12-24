@@ -2,7 +2,7 @@ use super::*;
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::Write;
 
-const FIXTURE: &[u8] = include_bytes!("snapshot.cabi");
+static FIXTURE: &[u8] = include_bytes!("snapshot.cabi");
 const OLD: [u64; 3] = [14, 0, 0];
 const NEW: [u64; 3] = [15, 0, 0];
 const PATCH: [u64; 3] = [15, 0, 1];
@@ -199,6 +199,39 @@ fn stub_asm_emits_forward_aliases_protected_visibility_and_32bit_alignment() {
     assert!(asm.contains(".balign 8\n.globl _tzname\n"));
     assert!(asm.contains(".size tzname, 8\n.set tzname, _tzname\n"));
     assert!(asm.contains(".size orphan, 4\norphan: .fill 4, 1, 0\n"));
+}
+
+#[test]
+fn stub_asm_binds_versioned_data_aliases_by_version_or_unambiguous_owner() {
+    let obj = |name, version, weak, alias| Export {
+        name,
+        version: Some(version),
+        kind: Kind::Object(4),
+        weak,
+        default: false,
+        protected: false,
+        alias,
+    };
+    let exports = [
+        obj("__signgam", "GLIBC_2.23", false, None),
+        obj("_sys_nerr", "GLIBC_2.2.5", false, None),
+        obj("_sys_nerr", "GLIBC_2.12", false, None),
+        obj("orphan_nerr", "GLIBC_2.99", true, Some("_sys_nerr")),
+        obj("signgam", "GLIBC_2.2.5", true, Some("__signgam")),
+        obj("sys_nerr", "GLIBC_2.2.5", false, Some("_sys_nerr")),
+        obj("sys_nerr", "GLIBC_2.12", false, Some("_sys_nerr")),
+    ];
+    let asm = stub_asm(&exports, true, &[]);
+    // Concrete versioned definitions keep distinct storage allocations.
+    assert!(asm.contains(".size __cabi_1, 4\n__cabi_1: .fill 4, 1, 0\n"));
+    assert!(asm.contains(".size __cabi_2, 4\n__cabi_2: .fill 4, 1, 0\n"));
+    // Matching versions bind to their corresponding versioned owner, never all to the first.
+    assert!(asm.contains(".size __cabi_5, 4\n.set __cabi_5, __cabi_1\n"));
+    assert!(asm.contains(".size __cabi_6, 4\n.set __cabi_6, __cabi_2\n"));
+    // Cross-version resolution still works when the concrete owner is unique.
+    assert!(asm.contains(".size __cabi_4, 4\n.set __cabi_4, __cabi_0\n"));
+    // Multi-version owners are ambiguous across versions without an exact match.
+    assert!(asm.contains(".size __cabi_3, 4\n__cabi_3: .fill 4, 1, 0\n"));
 }
 
 fn read(data: &[u8]) -> Result<()> {

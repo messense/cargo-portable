@@ -67,6 +67,14 @@ class Contract(unittest.TestCase):
         self.assertCountEqual(differences(stub, data),
                               [('type/size', old), ('binding', old), ('stub-only', new)])
         self.assertEqual(list(differences({}, data)), [('runtime-only', old)])
+        v1_pub, v1_priv = ('sys_nerr', 'GLIBC_2.2.5'), ('_sys_nerr', 'GLIBC_2.2.5')
+        v2_pub, v2_priv = ('sys_nerr', 'GLIBC_2.12'), ('_sys_nerr', 'GLIBC_2.12')
+        nerr = {k: Export(*k, 'D', 4) for k in (v1_pub, v1_priv, v2_pub, v2_priv)}
+        real_addrs = {v1_pub: (1, 10), v1_priv: (1, 10), v2_pub: (1, 14), v2_priv: (1, 14)}
+        self.assertEqual(list(differences(nerr, nerr, real_addrs, real_addrs)), [])
+        collapsed = {v1_pub: (1, 14), v1_priv: (1, 10), v2_pub: (1, 14), v2_priv: (1, 14)}
+        self.assertCountEqual(differences(nerr, nerr, collapsed, real_addrs),
+                              [('alias', v1_pub), ('alias', v2_pub), ('alias', v2_priv)])
 
     def test_pinned_comparison_requires_exact_differences(self):
         compare = runpy.run_path(str(SCRIPTS / 'check-glibc-abi.py'))['compare']
@@ -77,7 +85,7 @@ class Contract(unittest.TestCase):
         stub, real = Path('stub/libc.so.6'), Path('real/libc.so.6')
 
         def check(export, baseline=expected):
-            files = {stub: ('libc', {key: export}, None), real: ('libc', {key: weak}, 'build')}
+            files = {stub: ('libc', {key: export}, {}, None), real: ('libc', {key: weak}, {}, 'build')}
             with patch.dict(compare.__globals__, read=files.__getitem__), redirect_stdout(StringIO()):
                 return compare([(stub, real)], False, baseline)
 
