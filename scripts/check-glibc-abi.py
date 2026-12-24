@@ -14,6 +14,35 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cabi.glibc_comparison import binding_note
 from cabi.glibc_references import expected_differences, references
+from cabi.gnu import DATA_ALIASES
+
+KNOWN_ALIASES = {alias: target for pairs in DATA_ALIASES.values() for alias, target in pairs.items()}
+
+
+def _object_addresses(elf):
+    from elftools.elf.sections import SymbolTableSection
+
+    dynsym = elf.get_section_by_name('.dynsym')
+    versym = elf.get_section_by_name('.gnu.version')
+    verdef = elf.get_section_by_name('.gnu.version_d')
+    if not isinstance(dynsym, SymbolTableSection) or not versym or not verdef:
+        return {}
+    versions = {}
+    for ver, aux in verdef.iter_versions():
+        if ver['vd_flags'] == 0:
+            versions[ver['vd_ndx']] = next(aux).name
+    addrs = {}
+    for index, sym in enumerate(dynsym.iter_symbols()):
+        shndx = sym['st_shndx']
+        if not isinstance(shndx, int) or sym['st_info']['type'] not in ('STT_OBJECT', 'STT_TLS'):
+            continue
+        if sym['st_info']['bind'] not in ('STB_GLOBAL', 'STB_WEAK') or sym['st_size'] == 0:
+            continue
+        raw = versym.get_symbol(index)['ndx']
+        version = versions.get(raw & 0x7fff, '')
+        if sym.name != version and re.fullmatch(r'GLIBC_\d+\.\d+(?:\.\d+)?', version):
+            addrs[sym.name, version] = shndx, sym['st_value']
+    return addrs
 
 
 def read(path):
@@ -34,7 +63,8 @@ def read(path):
         if len(names) != 1:
             raise ValueError(f'{path}: expected one DT_SONAME')
         identity = elf['e_machine'], elf.elfclass, elf.little_endian, names[0]
-        symbols = bsd.exports(elf, path.parent, path.name, untyped, versioned=True)
+        symbols = bsd.exports(elf, path.parent, path.name, untyped, versioned=True, metadata=False)
+        addrs = _object_addresses(elf)
         # Absolute version-node markers are not ABI definitions in .abilist.
         exports = {}
         for e in symbols:
@@ -47,11 +77,13 @@ def read(path):
         section = elf.get_section_by_name('.note.gnu.build-id')
         build_id = next((note['n_desc'] for note in section.iter_notes()
                          if note['n_type'] == 'NT_GNU_BUILD_ID'), None) if section else None
-        return identity, exports, build_id
+        return identity, exports, addrs, build_id
 
 
-def differences(stub, runtime):
+def differences(stub, runtime, stub_addrs=None, runtime_addrs=None):
     defaults = {e.name for e in runtime.values() if e.default}
+    stub_addrs = stub_addrs or {}
+    runtime_addrs = runtime_addrs or {}
     for key in sorted(stub.keys() | runtime.keys()):
         a, b = stub.get(key), runtime.get(key)
         if a is None or b is None:
@@ -63,6 +95,16 @@ def differences(stub, runtime):
             yield 'compat-only' if a.name not in defaults else 'default', key
         if a.weak != b.weak:
             yield 'binding', key
+        if key in stub_addrs and key in runtime_addrs:
+            stub_peers = {other for other, addr in stub_addrs.items()
+                          if other != key and other in runtime_addrs and addr == stub_addrs[key]}
+            target = KNOWN_ALIASES.get(key[0])
+            runtime_targets = {other for other, addr in runtime_addrs.items()
+                               if other[0] == target and other in stub_addrs and addr == runtime_addrs[key]}
+            required = {(target, key[1])} if (target, key[1]) in runtime_targets else runtime_targets
+            if (any(runtime_addrs[other] != runtime_addrs[key] for other in stub_peers)
+                    or not required <= stub_peers):
+                yield 'alias', key
 
 
 def compare(pairs, verbose, expected=None):
@@ -70,13 +112,13 @@ def compare(pairs, verbose, expected=None):
     remaining = set(expected or ())
     total = 0
     for path, reference in pairs:
-        identity, stub, _ = read(path)
-        other, runtime, build_id = read(reference)
+        identity, stub, stub_addrs, _ = read(path)
+        other, runtime, runtime_addrs, build_id = read(reference)
         if identity != other:
             raise ValueError(f'{path.name}: mismatched libraries: {identity} vs {other}')
         total += 1
         counts = Counter()
-        for issue, key in differences(stub, runtime):
+        for issue, key in differences(stub, runtime, stub_addrs, runtime_addrs):
             counts[issue] += 1
             delta = build_id, issue, stub.get(key), runtime.get(key)
             known = delta in remaining

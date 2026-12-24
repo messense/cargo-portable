@@ -4,6 +4,7 @@ Refresh the Hurd MiG inputs with build-hurd-pack.py --update-abi first when
 changing their source pins. Neither generator needs a target libc build.
 """
 
+from collections import defaultdict
 from functools import cache
 import io
 import re
@@ -11,35 +12,73 @@ import runpy
 import tarfile
 
 from . import HERE, SCRIPTS, bindings, compat, fetch, pins
-from .codec import Export
+from .codec import Export, Library
 
 HURD = runpy.run_path(str(SCRIPTS / 'build-hurd-pack.py'))
 MIRRORS = ['https://mirrors.kernel.org/gnu/glibc', 'https://ftp.gnu.org/gnu/glibc']
 
-# Each entry is an ABI, not a Rust triple. Aliases with stricter Rust floors
-# (e.g. MIPS R6 and Vega) are still checked by GnuArch::floor.
+# Each entry maps an ABI key to (sysdeps directory, canonical loader SONAME).
+# Aliases with stricter Rust floors or alternate loaders (e.g. MIPS R6 NaN2008
+# and Vega) are handled by GnuArch in cross-sysroot.
 LINUX = {
-    'x86_64-linux-gnu': 'x86_64/64',
-    'x86_64-linux-gnux32': 'x86_64/x32',
-    'x86-linux-gnu': 'i386',
-    'aarch64-linux-gnu': 'aarch64',
-    'aarch64_be-linux-gnu': 'aarch64',
-    'arm-linux-gnueabi': 'arm/le',
-    'arm-linux-gnueabihf': 'arm/le',
-    'armeb-linux-gnueabi': 'arm/be',
-    'mips-linux-gnueabihf': 'mips/mips32/fpu',
-    'mipsel-linux-gnueabihf': 'mips/mips32/fpu',
-    'mips64-linux-gnuabi64': 'mips/mips64/n64',
-    'mips64el-linux-gnuabi64': 'mips/mips64/n64',
-    'powerpc-linux-gnueabihf': 'powerpc/powerpc32/fpu',
-    'powerpc64-linux-gnu': 'powerpc/powerpc64/be',
-    'powerpc64le-linux-gnu': 'powerpc/powerpc64/le',
-    'sparc-linux-gnu': 'sparc/sparc32',
-    'sparc64-linux-gnu': 'sparc/sparc64',
-    's390x-linux-gnu': 's390/s390-64',
-    'riscv64-linux-gnu': 'riscv/rv64',
-    'riscv32-linux-gnu': 'riscv/rv32',
-    'loongarch64-linux-gnu': 'loongarch/lp64',
+    'x86_64-linux-gnu': ('x86_64/64', 'ld-linux-x86-64.so.2'),
+    'x86_64-linux-gnux32': ('x86_64/x32', 'ld-linux-x32.so.2'),
+    'x86-linux-gnu': ('i386', 'ld-linux.so.2'),
+    'aarch64-linux-gnu': ('aarch64', 'ld-linux-aarch64.so.1'),
+    'aarch64_be-linux-gnu': ('aarch64', 'ld-linux-aarch64_be.so.1'),
+    'arm-linux-gnueabi': ('arm/le', 'ld-linux.so.3'),
+    'arm-linux-gnueabihf': ('arm/le', 'ld-linux-armhf.so.3'),
+    'armeb-linux-gnueabi': ('arm/be', 'ld-linux.so.3'),
+    'mips-linux-gnueabihf': ('mips/mips32/fpu', 'ld.so.1'),
+    'mipsel-linux-gnueabihf': ('mips/mips32/fpu', 'ld.so.1'),
+    'mips64-linux-gnuabi64': ('mips/mips64/n64', 'ld.so.1'),
+    'mips64el-linux-gnuabi64': ('mips/mips64/n64', 'ld.so.1'),
+    'powerpc-linux-gnueabihf': ('powerpc/powerpc32/fpu', 'ld.so.1'),
+    'powerpc64-linux-gnu': ('powerpc/powerpc64/be', 'ld64.so.1'),
+    'powerpc64le-linux-gnu': ('powerpc/powerpc64/le', 'ld64.so.2'),
+    'sparc-linux-gnu': ('sparc/sparc32', 'ld-linux.so.2'),
+    'sparc64-linux-gnu': ('sparc/sparc64', 'ld-linux.so.2'),
+    's390x-linux-gnu': ('s390/s390-64', 'ld64.so.1'),
+    'riscv64-linux-gnu': ('riscv/rv64', 'ld-linux-riscv64-lp64d.so.1'),
+    'riscv32-linux-gnu': ('riscv/rv32', 'ld-linux-riscv32-ilp32d.so.1'),
+    'loongarch64-linux-gnu': ('loongarch/lp64', 'ld-linux-loongarch-lp64d.so.1'),
+}
+HURD_LDSO = {'i686': 'ld.so.1', 'x86_64': 'ld-x86-64.so.1'}
+SONAMES = {
+    'c': 'libc.so.6',
+    'm': 'libm.so.6',
+    'resolv': 'libresolv.so.2',
+    'pthread': 'libpthread.so.0',
+    'dl': 'libdl.so.2',
+    'rt': 'librt.so.1',
+    'util': 'libutil.so.1',
+}
+HURD_SONAMES = {
+    **SONAMES,
+    'c': 'libc.so.0.3',
+    'pthread': 'libpthread.so.0.3',
+    'machuser': 'libmachuser.so.1',
+    'hurduser': 'libhurduser.so.0.3',
+}
+# Data exports that share storage with glibc's internal definitions so a copy
+# relocation exports both names to the executable's dynamic symbol table.
+DATA_ALIASES = {
+    'c': {
+        'environ': '__environ',
+        '_environ': '__environ',
+        'program_invocation_name': '__progname_full',
+        'program_invocation_short_name': '__progname',
+        'daylight': '__daylight',
+        'timezone': '__timezone',
+        'tzname': '__tzname',
+        '___brk_addr': '__curbrk',
+        'sys_errlist': '_sys_errlist',
+        'sys_nerr': '_sys_nerr',
+        'sys_siglist': '_sys_siglist',
+    },
+    'm': {
+        'signgam': '__signgam',
+    },
 }
 FLOORS = {'riscv64-linux-gnu': 29, 'riscv32-linux-gnu': 33, 'loongarch64-linux-gnu': 36}
 CORE = ('c', 'm', 'ld', 'resolv')
@@ -133,19 +172,35 @@ def symbols(text, release, *, linux_target=None, lib=None, aliases=()):
             defaults.pop(name, None)
         for name in aliases:
             defaults.pop(name, None)
+    data_aliases = DATA_ALIASES.get(lib, {})
+    concrete = defaultdict(list)
+    for name, label, kind, size, _ in records:
+        if size and name not in data_aliases:
+            concrete[name, kind, size].append(label)
+    storage = {}
+    for name, label, kind, size, _ in records:
+        target = data_aliases.get(name)
+        candidates = concrete.get((target, kind, size))
+        if not candidates:
+            continue
+        if label not in candidates and len(candidates) != 1:
+            raise ValueError(f'ambiguous storage for {name}@{label}: {target} {candidates}')
+        owner = (target, label if label in candidates else candidates[0])
+        storage[name, label] = storage[owner] = owner
     result = []
     for name, label, kind, size, version in records:
         default = version == defaults.get(name)
         weak = linux_target is not None and bindings.weak(
             linux_target, release[1], lib, name, kind, default)
-        result.append(export(name, label, kind, size, weak=weak, default=default))
+        result.append(export(name, label, kind, size, weak=weak, default=default,
+                             storage=storage.get((name, label))))
     return result
 
 
 def linux_snapshots(files, minor):
     libraries = CORE + (('pthread', 'dl', 'rt', 'util') if minor < 34 else ())
     snapshots = {}
-    for target, directory in LINUX.items():
+    for target, (directory, ldso) in LINUX.items():
         if minor < FLOORS.get(target, 17):
             continue
         # The first ELFv2 lists shipped in 2.19 with a 2.17 baseline.
@@ -155,9 +210,16 @@ def linux_snapshots(files, minor):
         for pin in range(first, minor + 1):
             release = (2, pin, 0)
             snapshots[target, release] = {
-                lib: symbols(lookup(files, 'linux/' + directory, lib), release,
-                             linux_target=target, lib=lib,
-                             aliases=compat.libc_aliases(files, pin, target) if lib == 'c' else ())
+                lib: Library(
+                    ldso if lib == 'ld' else SONAMES[lib],
+                    symbols(
+                        lookup(files, 'linux/' + directory, lib),
+                        release,
+                        linux_target=target,
+                        lib=lib,
+                        aliases=compat.libc_aliases(files, pin, target) if lib == 'c' else (),
+                    ),
+                )
                 for lib in libraries
             }
     return snapshots
@@ -179,10 +241,16 @@ def rpc_symbols(path):
 def hurd_snapshots(files, release):
     snapshots = {}
     for arch, cpu in HURD['ARCHES'].items():
-        libs = {lib: symbols(lookup(files, 'hurd/' + cpu, lib), release)
-                for lib in CORE + ('pthread', 'rt')}
+        ldso = HURD_LDSO[arch]
+        libs = {
+            lib: Library(
+                ldso if lib == 'ld' else HURD_SONAMES[lib],
+                symbols(lookup(files, 'hurd/' + cpu, lib), release, lib=lib),
+            )
+            for lib in CORE + ('pthread', 'rt')
+        }
         for lib in ('machuser', 'hurduser'):
-            libs[lib] = list(rpc_symbols(HERE / f'{arch}-{lib}.txt'))
+            libs[lib] = Library(HURD_SONAMES[lib], list(rpc_symbols(HERE / f'{arch}-{lib}.txt')))
         snapshots[f'{arch}-hurd-gnu', release] = libs
     return snapshots
 

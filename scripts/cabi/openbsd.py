@@ -7,6 +7,7 @@ The pins in openbsd.sha256 come from each release/port's SHA256 file.
 import re
 
 from . import bsd
+from .codec import Library
 
 # OpenBSD distribution directory -> bsd::abilists_target key and ELF machine.
 PORTS = {
@@ -33,7 +34,14 @@ def untyped(port, lib, name):
 
 def snapshot(data, port):
     libs = bsd.libraries(data, NATIVE, LIBS, port, PORTS[port][1])
-    return {lib: bsd.exports(elf, port, lib, untyped) for lib, elf in libs.items()}
+    # OpenBSD bumps soname versions often; its loader resolves lib<name>.so.
+    return {
+        lib: Library(
+            'ld.so' if lib == 'ld' else f'lib{lib}.so',
+            bsd.exports(elf, port, lib, untyped),
+        )
+        for lib, elf in libs.items()
+    }
 
 
 def generate(mirrors):

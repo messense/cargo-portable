@@ -2,6 +2,23 @@ use super::*;
 use crate::cabi::{Header, Kind as AbiKind};
 
 #[test]
+fn checks_only_exposed_assembler_tokens() -> Result<()> {
+    let os = Bsd::FreeBsd;
+    let db = Header::parse(database(os), "freebsd")?.inflate()?;
+    let mut libs = db.snapshot("x86_64-freebsd-none", [14, 0, 0])?;
+    let mut local = libs["c"].exports[0].clone();
+    local.name = ".Llocal";
+    local.version = Some("FBSDprivate_1.0");
+    libs.get_mut("c").unwrap().exports.push(local.clone());
+    prepare_stubs(os, &mut libs)?;
+    assert!(!libs["c"].exports.contains(&local));
+    local.version = Some("FBSD_1.0");
+    libs.get_mut("c").unwrap().exports.push(local);
+    assert!(prepare_stubs(os, &mut libs).is_err());
+    Ok(())
+}
+
+#[test]
 fn release_sets_cover_supported_targets() -> Result<()> {
     let os = Bsd::FreeBsd;
     let header = Header::parse(database(os), "freebsd")?;
@@ -13,22 +30,44 @@ fn release_sets_cover_supported_targets() -> Result<()> {
         let word = if target.is_64_bit() { 8 } else { 4 };
         for major in [14, 15] {
             let snapshot = db.snapshot(&key, [major, 0, 0])?;
-            for lib in libs(os) {
-                assert_eq!(
-                    snapshot.get(lib.name).is_some_and(|s| !s.is_empty()),
-                    lib.name != "sys" || major == 15,
-                    "{key} {major} {}",
-                    lib.name
-                );
+            let util = if major == 14 {
+                "libutil.so.9"
+            } else {
+                "libutil.so.10"
+            };
+            for (name, soname) in [
+                ("c", "libc.so.7"),
+                ("devstat", "libdevstat.so.7"),
+                ("dl", "libdl.so.1"),
+                ("execinfo", "libexecinfo.so.1"),
+                ("geom", "libgeom.so.5"),
+                ("kvm", "libkvm.so.7"),
+                ("ld", "ld-elf.so.1"),
+                ("m", "libm.so.5"),
+                ("memstat", "libmemstat.so.3"),
+                ("procstat", "libprocstat.so.1"),
+                ("rt", "librt.so.1"),
+                ("stdthreads", "libstdthreads.so.0"),
+                ("thr", "libthr.so.3"),
+                ("util", util),
+            ] {
+                let lib = &snapshot[name];
+                assert_eq!(lib.soname, soname, "{key} {major} {name}");
+                assert!(!lib.exports.is_empty(), "{key} {major} {name}");
             }
             assert_eq!(snapshot.contains_key("sys"), major == 15);
-            for (lib, exports) in &snapshot {
-                let private: Vec<_> = exports
+            if major == 15 {
+                assert_eq!(snapshot["sys"].soname, "libsys.so.7");
+                assert!(!snapshot["sys"].exports.is_empty());
+            }
+            for (name, lib) in &snapshot {
+                let private: Vec<_> = lib
+                    .exports
                     .iter()
-                    .filter(|e| e.version == Some("FBSDprivate_1.0") && freebsd::expose(lib, e))
+                    .filter(|e| e.version == Some("FBSDprivate_1.0") && freebsd::expose(name, e))
                     .map(|e| e.name)
                     .collect();
-                if *lib == "c" {
+                if *name == "c" {
                     assert_eq!(private, ["__sys_fsync", "__sys_writev"]);
                 } else {
                     assert!(private.is_empty());
@@ -36,6 +75,7 @@ fn release_sets_cover_supported_targets() -> Result<()> {
             }
             let find = |lib: &str, name: &str, version: Option<&str>| {
                 snapshot[lib]
+                    .exports
                     .iter()
                     .find(|e| e.name == name && e.version == version)
                     .unwrap_or_else(|| panic!("{key} {major} {lib}: {name} {version:?}"))
@@ -72,7 +112,12 @@ fn release_sets_cover_supported_targets() -> Result<()> {
                 assert!(find("procstat", "procstat_get_kqueue_info", new).default);
             } else {
                 assert!(!find("util", "openpty", None).default);
-                assert!(snapshot.values().flatten().all(|e| e.version != new));
+                assert!(
+                    snapshot
+                        .values()
+                        .flat_map(|l| &l.exports)
+                        .all(|e| e.version != new)
+                );
             }
         }
     }

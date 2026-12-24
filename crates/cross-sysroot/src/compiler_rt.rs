@@ -8,8 +8,8 @@ use anyhow::{Context, Result};
 
 use crate::{Libc, Target, VERSION, android, ar, cache, clang, clang::Clang, toolchain};
 
-const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
-const TARGETS: &str = include_str!("rt/targets.txt");
+static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
+static TARGETS: &str = include_str!("rt/targets.txt");
 const ARCHIVE: &str = "libcompiler_rt.a";
 
 fn sources(target: &Target) -> Option<&'static str> {

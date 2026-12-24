@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::audit::diff::Changes;
 
-const SYMBOLS: &[(&str, &str, [u8; 5])] = include!("android_symbols.rs");
+static SYMBOLS: &[(&str, &str, [u8; 5])] = include!("android_symbols.rs");
 
 #[derive(Debug, Default)]
 pub(super) struct AndroidApi {

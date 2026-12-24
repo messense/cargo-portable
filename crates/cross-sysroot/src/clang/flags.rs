@@ -93,7 +93,7 @@ pub(super) fn target_flags_for(
         let dir = cache::entry(&format!("glibc/msan-{}", crate::VERSION), |out| {
             let include = out.join("sanitizer");
             std::fs::create_dir(&include)?;
-            const HEADERS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sanitizer.rs"));
+            static HEADERS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sanitizer.rs"));
             for &(name, bytes) in HEADERS {
                 std::fs::write(include.join(name), bytes)?;
             }

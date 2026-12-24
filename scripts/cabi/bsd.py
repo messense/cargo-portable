@@ -1,5 +1,7 @@
 """Read pinned BSD release sets without extracting files to disk."""
 
+from collections import defaultdict
+from dataclasses import replace
 import gzip
 import io
 import lzma
@@ -60,7 +62,19 @@ def libraries(data, pattern, required, port, machine):
     return {lib: elf_file(raw, port, lib, machine) for lib, raw in files.items()}
 
 
-def exports(elf, port, lib, untyped, *, versioned=False):
+def soname(elf, port, lib, loader):
+    dynamic = elf.get_section_by_name('.dynamic')
+    names = [tag.soname for tag in dynamic.iter_tags('DT_SONAME')] if dynamic else []
+    if lib == 'ld':
+        if names and names not in ([loader], [f'{loader}-o32']):
+            raise ValueError(f'{port}/ld: unexpected DT_SONAME {names}')
+        return loader
+    if len(names) != 1:
+        raise ValueError(f'{port}/{lib}: expected one DT_SONAME, found {names}')
+    return names[0]
+
+
+def exports(elf, port, lib, untyped, *, versioned=False, metadata=True):
     # NetBSD libexecinfo imports versioned libgcc symbols, but defines none.
     definitions = elf.get_section_by_name('.gnu.version_d')
     if definitions is not None and not versioned:
@@ -72,11 +86,14 @@ def exports(elf, port, lib, untyped, *, versioned=False):
             raise ValueError(f'{port}/{lib}: missing version indices')
         labels = {v['vd_ndx']: next(aux).name for v, aux in definitions.iter_versions()}
     result = []
+    co_located = defaultdict(list)
     for i, sym in enumerate(elf.get_section_by_name('.dynsym').iter_symbols()):
+        shndx = sym['st_shndx']
         bind = sym['st_info']['bind']
-        if sym['st_shndx'] == 'SHN_UNDEF' or bind not in ('STB_GLOBAL', 'STB_WEAK'):
+        if shndx == 'SHN_UNDEF' or bind not in ('STB_GLOBAL', 'STB_WEAK'):
             continue
-        if sym['st_other']['visibility'] not in ('STV_DEFAULT', 'STV_PROTECTED'):
+        vis = sym['st_other']['visibility']
+        if vis not in ('STV_DEFAULT', 'STV_PROTECTED'):
             continue
         kind = sym['st_info']['type']
         if kind == 'STT_NOTYPE':
@@ -98,7 +115,24 @@ def exports(elf, port, lib, untyped, *, versioned=False):
             code, size = ('D' if kind == 'STT_OBJECT' else 'T'), sym['st_size']
         else:
             raise ValueError(f'{port}/{lib}: review {kind} export {sym.name}')
-        result.append(Export(sym.name, label, code, size, weak=bind == 'STB_WEAK', default=default))
+        export = Export(
+            sym.name,
+            label,
+            code,
+            size,
+            weak=bind == 'STB_WEAK',
+            default=default,
+            protected=metadata and vis == 'STV_PROTECTED',
+        )
+        if metadata and code != 'F' and size > 0 and isinstance(shndx, int) and 0 < shndx < 0xff00:
+            co_located[shndx, sym['st_value'], code, size].append(len(result))
+        result.append(export)
+    for bucket in co_located.values():
+        if len(bucket) < 2:
+            continue
+        token = min((result[i].name, result[i].version or '') for i in bucket)
+        for idx in bucket:
+            result[idx] = replace(result[idx], storage=token)
     if not result:
         raise ValueError(f'{port}/{lib}: no exports')
     return result

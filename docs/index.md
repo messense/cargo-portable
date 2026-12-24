@@ -37,6 +37,7 @@ Factual lookup tables, command options, and output schemas:
 - [Compilers, hosts, and C++ runtimes](reference/compilers.md): supported release hosts, bundled Clang availability, compiler discovery precedence, `libc++`/`libstdc++`/MSVC STL matrices, linker support, and Windows tools.
 - [macOS stubs and API compatibility](reference/macos-stubs.md): deployment minimums, built-in framework and `/usr/lib` stubs, floor checks, Linux `xcrun`/`libtool` behavior, and crate compatibility matrix.
 - [Audit output and rules](reference/audit.md): per-format validation rules, JSON schemas, and regression diff rules.
+- [CABI v2 file format](reference/cabi.md): binary layout, canonical ordering, and validation rules for ELF stub snapshots.
 - [GitHub Action (`setup-cargo-portable`)](reference/github-action.md): action inputs, outputs, cache key composition, and runner requirements.
 
 ## Explanation

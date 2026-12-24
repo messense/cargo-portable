@@ -16,6 +16,7 @@ import tempfile
 import pytsk3
 
 from . import bsd, fetch, pins
+from .codec import Library
 
 PORTS = {
     'amd64/amd64': ('x86_64-freebsd-none', 'EM_X86_64'),
@@ -69,7 +70,10 @@ def snapshot(files, port):
             raise ValueError(f'{port}/{lib}: unexpected byte order')
         if port == 'arm/armv7' and not elf['e_flags'] & 0x400:
             raise ValueError(f'{port}/{lib}: expected hard float')
-        result[lib] = bsd.exports(elf, port, lib, untyped, versioned=True)
+        result[lib] = Library(
+            bsd.soname(elf, port, lib, 'ld-elf.so.1'),
+            bsd.exports(elf, port, lib, untyped, versioned=True),
+        )
     return result
 
 

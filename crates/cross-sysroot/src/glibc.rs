@@ -17,7 +17,7 @@ use crate::target::{DefaultLinker, GlibcVersion, GnuArch, Target, arm_or_thumb};
 use crate::toolchain::Toolchain;
 
 /// The Linux glibc CABI database, including big-endian PowerPC.
-const LINUX: &[u8] = include_bytes!("../data/linux-gnu.cabi");
+static LINUX: &[u8] = include_bytes!("../data/linux-gnu.cabi");
 
 fn database(target: &Target) -> (&'static [u8], &'static str) {
     if target.is_hurd() {
@@ -36,18 +36,6 @@ pub(crate) fn abi_hash(target: &Target) -> Result<String> {
 pub fn requires_mold(target: &Target) -> bool {
     target.requires_mold()
 }
-
-/// Library names and soname majors.
-const LIBS: &[(&str, u8)] = &[
-    ("m", 6),
-    ("c", 6),
-    ("ld", 2),
-    ("resolv", 2),
-    ("pthread", 0),
-    ("dl", 2),
-    ("rt", 1),
-    ("util", 1),
-];
 
 fn versions(header: &Header<'_>) -> Result<Vec<GlibcVersion>> {
     header
@@ -74,20 +62,7 @@ fn stub_asm(exports: &[Export<'_>], ptr64: bool) -> String {
     } else {
         &[]
     };
-    // A copy relocation must also export the name glibc writes to. These
-    // weak_alias pairs share storage, even when their version labels differ.
-    const DATA_ALIASES: &[(&str, &str)] = &[
-        ("environ", "__environ"),
-        ("_environ", "__environ"),
-        ("program_invocation_name", "__progname_full"),
-        ("program_invocation_short_name", "__progname"),
-        ("daylight", "__daylight"),
-        ("timezone", "__timezone"),
-        ("tzname", "__tzname"),
-        ("___brk_addr", "__curbrk"),
-        ("signgam", "__signgam"),
-    ];
-    cabi::stub_asm(exports, ptr64, refs, DATA_ALIASES)
+    cabi::stub_asm(exports, ptr64, refs)
 }
 
 pub(crate) const SANITIZER_GLIBC: GlibcVersion = GlibcVersion::new(2, 34, 0);
@@ -151,24 +126,37 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let (header, release) = selection(target)?;
     elf::check_linker(target)?;
     let db = header.inflate()?;
-    let libs = db.snapshot(arch.abilists, release)?;
+    let mut libs = db.snapshot(arch.abilists, release)?;
     let hurd = target.is_hurd();
+
+    for req in ["c", "m", "ld", "resolv"] {
+        if !libs.contains_key(req) {
+            bail!("missing glibc library {req}");
+        }
+    }
+    if hurd {
+        for req in ["pthread", "rt", "machuser", "hurduser"] {
+            if !libs.contains_key(req) {
+                bail!("missing Hurd library {req}");
+            }
+        }
+    }
 
     let work_dir = out.join("work");
     let work = work_dir.as_path();
     fs::create_dir_all(work)?;
-    let map = cabi::version_script(libs.values().flatten().filter_map(|e| e.version));
-    fs::write(work.join("all.map"), map)?;
     // i386 Hurd binaries request /lib/ld.so, a symlink to ld.so.1.
     let ldso_name = if arch.ldso == "/lib/ld.so" {
         "ld.so.1"
     } else {
         Path::new(arch.ldso).file_name().unwrap().to_str().unwrap()
     };
+    // MIPS R6 shares the MIPS ABI snapshot with a NaN2008 loader soname.
+    libs.get_mut("ld").unwrap().soname = ldso_name;
+    cabi::check_outputs(&libs, |name, _| name != "ld", &[])?;
     // Everything below is independent; run the compiler and linker jobs in parallel.
-    let libc_symbols = libs
-        .get("c")
-        .context("missing glibc libc")?
+    let libc_symbols = libs["c"]
+        .exports
         .iter()
         .filter(|e| e.kind == Kind::Function)
         .map(|e| e.name)
@@ -179,22 +167,24 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         work,
         out,
     };
-    let mut jobs: Vec<elf::Job<'_>> = vec![];
-    for &(name, sover) in LIBS {
-        let Some(exports) = libs.get(name) else {
-            if !matches!(name, "pthread" | "dl" | "rt" | "util") {
-                bail!("missing glibc library {name}");
-            }
+    for name in ["pthread", "dl", "rt", "util"] {
+        if !libs.contains_key(name) {
             // Merged into libc since 2.34, but rustc still passes -lpthread etc.
             ar::write(&out.join(format!("lib{name}.a")), &[], ar::Kind::Gnu)?;
-            continue;
+        }
+    }
+    let mut jobs: Vec<elf::Job<'_>> = vec![];
+    for (&name, lib) in &libs {
+        let asm = stub_asm(&lib.exports, arch.ptr64);
+        let script = cabi::version_script(lib.exports.iter().filter_map(|e| e.version));
+        let map = if script.is_empty() {
+            None
+        } else {
+            let file = format!("stub_{name}.map");
+            fs::write(work.join(&file), script)?;
+            Some(file)
         };
-        let asm = stub_asm(exports, arch.ptr64);
-        let soname = match name {
-            "ld" => ldso_name.to_string(),
-            "c" | "pthread" if hurd => format!("lib{name}.so.0.3"),
-            _ => format!("lib{name}.so.{sover}"),
-        };
+        let soname = lib.soname;
         if name != "c" && name != "ld" {
             // `-l<name>` looks for lib<name>.so.
             fs::write(
@@ -203,14 +193,17 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             )?;
         }
         jobs.push(Box::new(move || {
-            stubs.link(&format!("stub_{name}"), &asm, &soname, Some("all.map"))
+            stubs.link(&format!("stub_{name}"), &asm, soname, map.as_deref())
         }));
     }
+    let libc_soname = libs["c"].soname;
     let group = if hurd {
-        jobs.push(Box::new(|| hurd::rpc_stubs(stubs, &libs)));
-        "libc.so.0.3 AS_NEEDED ( libmachuser.so.1 libhurduser.so.0.3 )"
+        format!(
+            "{libc_soname} AS_NEEDED ( {} {} )",
+            libs["machuser"].soname, libs["hurduser"].soname
+        )
     } else {
-        "libc.so.6"
+        libc_soname.to_owned()
     };
     fs::write(
         out.join("libc.so"),
@@ -641,7 +634,7 @@ mod tests {
         let libs = db
             .snapshot(arch, [v.major, v.minor, v.patch].map(u64::from))
             .unwrap();
-        stub_asm(&libs["c"], true)
+        stub_asm(&libs["c"].exports, true)
     }
 
     #[test]
@@ -661,7 +654,7 @@ mod tests {
             .unwrap();
         for minor in [19, 20, 21, 22, 33, 41] {
             let libs = db.snapshot("s390x-linux-gnu", [2, minor, 0]).unwrap();
-            let libc = stub_asm(&libs["c"], true);
+            let libc = stub_asm(&libs["c"].exports, true);
             for name in [
                 "setjmp",
                 "_setjmp",
@@ -678,7 +671,7 @@ mod tests {
                 assert!(libc.contains(&format!(", {name}@GLIBC_2.{compat},")));
             }
             if minor < 34 {
-                let pthread = stub_asm(&libs["pthread"], true);
+                let pthread = stub_asm(&libs["pthread"].exports, true);
                 for name in ["longjmp", "siglongjmp"] {
                     assert_eq!(
                         pthread.contains(&format!(", {name}@@GLIBC_2.19,")),
@@ -716,7 +709,7 @@ mod tests {
                 .snapshot(target.gnu_arch().unwrap().abilists, release)
                 .unwrap();
             assert!(
-                stub_asm(&libs["pthread"], target.is_64_bit())
+                stub_asm(&libs["pthread"].exports, target.is_64_bit())
                     .contains(&format!("pthread_create@@GLIBC_{version},"))
             );
             for pin in ["2.40", "2.42"] {

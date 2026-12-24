@@ -1,29 +1,22 @@
 //! illumos and Solaris sysroots: stub shared libraries generated from the
-//! illumos dynamic symbols or ARM64 source mapfiles, plus `crt1.o` and
-//! `crtbegin.o`. Solaris 11.4 runs binaries linked against them, as it does
-//! older Solaris builds: both descend from OpenSolaris. As for the other
-//! ELF targets, `rustc` assembles the stubs. Only SPARC requires mold.
+//! illumos CABI v2 database (amd64 sysroot exports, SPARC V9 libc mapfile
+//! differences, and ARM64 Braich mapfiles), plus `crt1.o` and `crtbegin.o`.
+//! Solaris 11.4 runs binaries linked against them, as it does older Solaris
+//! builds: both descend from OpenSolaris. As for the other ELF targets,
+//! `rustc` assembles the stubs. Only SPARC requires mold.
 
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
+use crate::cabi::{self, Export, Header, Kind};
 use crate::elf::{self, Stubs};
 use crate::target::{Libc, Solarish, Target};
 use crate::toolchain::Toolchain;
 
-/// Each library's exported functions and objects, from
-/// `scripts/update-illumos-stubs.py`.
-pub static SYMBOLS: &str = include_str!("../data/illumos.symbols");
-
-pub(crate) fn symbols(arch: &str) -> &'static str {
-    match arch {
-        "aarch64" => include_str!("../data/illumos-arm64.symbols"),
-        _ => SYMBOLS,
-    }
-}
+/// The illumos CABI v2 database covering `aarch64`, `amd64`, and `sparcv9`.
+pub(crate) static ABI: &[u8] = include_bytes!("../data/illumos.cabi");
 
 /// XPG7 names that Rust's libc crate links on Solaris 11.4 but illumos lacks.
 const SOLARIS_LIBC: &[&str] = &[
@@ -50,69 +43,45 @@ pub fn ldso(target: &Target) -> &'static str {
     }
 }
 
-/// A library's `(name, object size)` pairs, with no size for functions.
-type Symbols = Vec<(&'static str, Option<u64>)>;
-
-/// The target's libraries by soname.
-fn libraries(isa: &str) -> Result<Vec<(&'static str, Symbols)>> {
-    let mut libs: Vec<(&str, Symbols)> = Vec::new();
-    for line in symbols(isa).lines().filter(|l| !l.starts_with('#')) {
-        if let Some(soname) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            libs.push((soname, Vec::new()));
-            continue;
+/// The `libc.so.1` stub assembly, referencing `CRT_OBJECTS` so `crt1.o`'s
+/// definitions land in the executable's dynamic symbol table.
+fn libc_stub(mut exports: Vec<Export<'_>>, solaris: bool) -> String {
+    exports.retain(|e| !CRT_OBJECTS.contains(&e.name));
+    if solaris {
+        for &name in SOLARIS_LIBC {
+            if !exports.iter().any(|e| e.name == name) {
+                exports.push(Export {
+                    name,
+                    version: None,
+                    kind: Kind::Function,
+                    weak: false,
+                    default: false,
+                    protected: false,
+                    storage: None,
+                });
+            }
         }
-        let line = match line.split_once(':') {
-            Some((arch, symbol)) if arch == isa => symbol,
-            Some(_) => continue,
-            None => line,
-        };
-        let (_, syms) = libs.last_mut().context("illumos.symbols: no library")?;
-        syms.push(match line.split_once(' ') {
-            Some((name, size)) => (name, Some(size.parse()?)),
-            None => (line, None),
-        });
+        exports.sort_by_key(|e| e.name);
     }
-    Ok(libs)
-}
-
-/// The stub assembly for one library.
-fn stub_asm(syms: &[(&str, Option<u64>)], is_libc: bool, solaris: bool) -> String {
-    let mut s = String::from(".text\n");
-    let extra = if is_libc && solaris {
-        SOLARIS_LIBC
-    } else {
-        &[]
-    };
-    for name in syms
-        .iter()
-        .filter(|s| s.1.is_none())
-        .map(|s| s.0)
-        .chain(extra.iter().copied())
-    {
-        elf::function(&mut s, name);
-    }
-    s.push_str(".data\n");
-    if is_libc {
-        // Referring to them puts crt1.o's definitions in the executable's
-        // dynamic symbol table, so libc and libm see them.
-        for name in CRT_OBJECTS {
-            let _ = writeln!(s, ".balign 8\n.globl {name}\n.quad {name}");
-        }
-    }
-    for &(name, size) in syms {
-        let Some(size) = size else { continue };
-        if CRT_OBJECTS.contains(&name) {
-            continue;
-        }
-        elf::object(&mut s, name, size, size.max(1));
-    }
-    s.push_str(".section .note.GNU-stack,\"\",%progbits\n");
-    s
+    cabi::stub_asm(&exports, true, CRT_OBJECTS)
 }
 
 /// Build a complete sysroot for an illumos or Solaris `target` into `out`.
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let solaris = target.libc == Libc::Solarish(Solarish::Solaris);
+    let isa = match target.arch() {
+        "x86_64" => "amd64",
+        arch => arch,
+    };
+    let db = Header::parse(ABI, "illumos")?.inflate()?;
+    let snapshot = db.snapshot(isa, [0, 0, 0])?;
+    let reserved: &[&str] = if isa == "aarch64" {
+        &["libposix4.so", "libssp.so"]
+    } else {
+        &[]
+    };
+    cabi::check_outputs(&snapshot, |_, _| true, reserved)?;
+
     let work_dir = out.join("work");
     let work = work_dir.as_path();
     fs::create_dir_all(work)?;
@@ -124,28 +93,25 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         out,
     };
     let mut jobs: Vec<elf::Job<'_>> = vec![];
-    let isa = match target.arch() {
-        "x86_64" => "amd64",
-        arch => arch,
-    };
     if isa == "aarch64" {
         // Braich's libposix4.so is a symlink to librt.so.1.
         fs::write(out.join("libposix4.so"), "INPUT ( librt.so.1 )\n")?;
         // rustc requests -lssp, but this libc exports both stack protector symbols.
         fs::write(out.join("libssp.so"), "INPUT ( libc.so.1 )\n")?;
     }
-    for (soname, syms) in libraries(isa)? {
-        let name = soname
-            .split_once(".so")
-            .context("illumos.symbols: bad soname")?
-            .0;
-        let script = if name == "libc" {
+    for (name, lib) in snapshot {
+        let soname = lib.soname;
+        let script = if name == "c" {
             format!("GROUP ( {soname} libc_nonshared.a )\n")
         } else {
             format!("INPUT ( {soname} )\n")
         };
-        fs::write(out.join(format!("{name}.so")), script)?;
-        let asm = stub_asm(&syms, name == "libc", solaris);
+        fs::write(out.join(format!("lib{name}.so")), script)?;
+        let asm = if name == "c" {
+            libc_stub(lib.exports, solaris)
+        } else {
+            cabi::stub_asm(&lib.exports, true, &[])
+        };
         jobs.push(Box::new(move || {
             stubs.link(&format!("stub_{name}"), &asm, soname, None)
         }));
@@ -287,51 +253,99 @@ mod tests {
     use super::*;
 
     #[test]
-    fn symbol_lists() {
-        let libs = libraries("amd64").unwrap();
-        let find = |soname: &str, name: &str| {
-            libs.iter()
-                .find(|l| l.0 == soname)
-                .and_then(|l| l.1.iter().find(|s| s.0 == name))
-                .map(|s| s.1)
-        };
-        assert_eq!(find("libc.so.1", "pthread_create"), Some(None));
-        assert_eq!(find("libc.so.1", "_iob"), Some(Some(2560)));
-        assert_eq!(find("libsocket.so.1", "accept4"), Some(None));
+    fn symbol_lists_and_sonames() -> Result<()> {
+        let db = Header::parse(ABI, "illumos")?.inflate()?;
+        let amd64 = db.snapshot("amd64", [0, 0, 0])?;
+        assert_eq!(amd64["c"].soname, "libc.so.1");
+        assert_eq!(amd64["m"].soname, "libm.so.2");
+        assert_eq!(amd64["posix4"].soname, "libposix4.so.1");
+        assert_eq!(amd64["ssp"].soname, "libssp.so.0");
+        fn find<'a>(
+            libs: &'a std::collections::BTreeMap<&str, cabi::Library<'a>>,
+            lib: &str,
+            name: &str,
+        ) -> Option<&'a Export<'a>> {
+            libs.get(lib)
+                .and_then(|l| l.exports.iter().find(|e| e.name == name))
+        }
+        assert_eq!(
+            find(&amd64, "c", "pthread_create").unwrap().kind,
+            Kind::Function
+        );
+        assert_eq!(find(&amd64, "c", "_iob").unwrap().kind, Kind::Object(2560));
+        cabi::assert_shared(&amd64["c"].exports, "environ", "_environ");
+        assert_eq!(
+            find(&amd64, "socket", "accept4").unwrap().kind,
+            Kind::Function
+        );
         // SUNWprivate, but <assert.h> calls it.
-        assert_eq!(find("libc.so.1", "__assert_c99"), Some(None));
-        assert_eq!(find("libc.so.1", "__flt_rounds"), Some(Some(4)));
-        assert_eq!(find("libc.so.1", "_Qp_mul"), None);
+        assert_eq!(
+            find(&amd64, "c", "__assert_c99").unwrap().kind,
+            Kind::Function
+        );
+        assert_eq!(
+            find(&amd64, "c", "__flt_rounds").unwrap().kind,
+            Kind::Object(4)
+        );
+        assert!(find(&amd64, "c", "_Qp_mul").is_none());
 
-        let libs = libraries("sparcv9").unwrap();
-        let libc = &libs.iter().find(|l| l.0 == "libc.so.1").unwrap().1;
-        assert!(libc.contains(&("_sys_fpelist", Some(64))));
-        assert!(libc.contains(&("__flt_rounds", None)));
-        assert!(libc.contains(&("_Qp_mul", None)));
-        assert!(!libc.contains(&("__fpstart", None)));
+        let sparc = db.snapshot("sparcv9", [0, 0, 0])?;
+        assert_eq!(sparc["m"].soname, "libm.so.2");
+        assert_eq!(
+            find(&sparc, "c", "_sys_fpelist").unwrap().kind,
+            Kind::Object(64)
+        );
+        assert_eq!(
+            find(&sparc, "c", "__flt_rounds").unwrap().kind,
+            Kind::Function
+        );
+        assert_eq!(find(&sparc, "c", "_Qp_mul").unwrap().kind, Kind::Function);
+        cabi::assert_shared(&sparc["c"].exports, "environ", "_environ");
+        assert!(find(&sparc, "c", "__fpstart").is_none());
 
-        let libs = libraries("aarch64").unwrap();
-        let libc = &libs.iter().find(|l| l.0 == "libc.so.1").unwrap().1;
-        assert!(libc.contains(&("__fpstart", None)));
-        assert!(libc.contains(&("__flt_rounds", None)));
-        assert!(libc.contains(&("_sys_fpelist", Some(64))));
-        assert!(!libc.contains(&("_Qp_mul", None)));
-        let libm = &libs.iter().find(|l| l.0 == "libm.so.0").unwrap().1;
-        assert!(libm.contains(&("signgam", Some(4))));
-        assert!(libm.contains(&("fmal", None)));
-        assert!(!libm.contains(&("_isnand", None)));
+        let arm64 = db.snapshot("aarch64", [0, 0, 0])?;
+        assert_eq!(arm64["m"].soname, "libm.so.0");
+        assert!(!arm64.contains_key("posix4"));
+        assert!(!arm64.contains_key("ssp"));
+        assert_eq!(find(&arm64, "c", "__fpstart").unwrap().kind, Kind::Function);
+        assert_eq!(
+            find(&arm64, "c", "__flt_rounds").unwrap().kind,
+            Kind::Function
+        );
+        assert_eq!(
+            find(&arm64, "c", "_sys_fpelist").unwrap().kind,
+            Kind::Object(64)
+        );
+        assert!(find(&arm64, "c", "_Qp_mul").is_none());
+        assert_eq!(find(&arm64, "m", "signgam").unwrap().kind, Kind::Object(4));
+        assert_eq!(find(&arm64, "m", "fmal").unwrap().kind, Kind::Function);
+        assert!(find(&arm64, "m", "_isnand").is_none());
+        Ok(())
     }
 
     #[test]
-    fn libc_stub_leaves_crt_objects_to_the_executable() {
-        let zero = stub_asm(&[("empty", Some(0))], false, false);
+    fn libc_stub_leaves_crt_objects_to_the_executable() -> Result<()> {
+        let zero = cabi::stub_asm(
+            &[Export {
+                name: "empty",
+                version: None,
+                kind: Kind::Object(0),
+                weak: false,
+                default: false,
+                protected: false,
+                storage: None,
+            }],
+            true,
+            &[],
+        );
         assert!(zero.contains(".size empty, 0\nempty: .fill 1, 1, 0"));
-        let libs = libraries("amd64").unwrap();
-        let libc = &libs.iter().find(|l| l.0 == "libc.so.1").unwrap().1;
-        let asm = stub_asm(libc, true, false);
+        let db = Header::parse(ABI, "illumos")?.inflate()?;
+        let libc = db.snapshot("amd64", [0, 0, 0])?.remove("c").unwrap();
+        let asm = libc_stub(libc.exports.clone(), false);
         assert!(asm.contains(".globl __xpg4\n.quad __xpg4\n"));
         assert!(!asm.contains("__xpg4:"));
         assert!(!asm.contains("__sysconf_xpg7"));
-        assert!(stub_asm(libc, true, true).contains("__sysconf_xpg7:"));
+        assert!(libc_stub(libc.exports, true).contains("__sysconf_xpg7:"));
+        Ok(())
     }
 }

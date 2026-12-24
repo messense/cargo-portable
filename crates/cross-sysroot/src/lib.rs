@@ -62,9 +62,9 @@ pub const VERSION: &str = concat!(
     env!("CROSS_SYSROOT_SRC_HASH")
 );
 
-pub(crate) const ATOMIC_RT: &str = include_str!("rt/atomic.rs");
-pub(crate) const ARM_SYNC_RT: &str = include_str!("rt/arm_sync.rs");
-pub(crate) const EMUTLS_RT: &str = include_str!("rt/emutls.rs");
+pub(crate) static ATOMIC_RT: &str = include_str!("rt/atomic.rs");
+pub(crate) static ARM_SYNC_RT: &str = include_str!("rt/arm_sync.rs");
+pub(crate) static EMUTLS_RT: &str = include_str!("rt/emutls.rs");
 
 /// A prepared sysroot for one target.
 #[derive(Clone, Debug)]
@@ -201,7 +201,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             let key = format!(
                 "haiku/{}-{VERSION}-{}",
                 target.triple,
-                cache::hash(haiku::SYMBOLS.as_bytes())
+                cache::hash(haiku::ABI)
             );
             Some(cache::entry(&key, |out| {
                 haiku::build(tc, target, out)?;
@@ -212,7 +212,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             let key = format!(
                 "illumos/{}-{VERSION}-{}",
                 target.triple,
-                cache::hash(solarish::symbols(target.arch()).as_bytes())
+                cache::hash(solarish::ABI)
             );
             Some(cache::entry(&key, |out| {
                 solarish::build(tc, target, out)?;

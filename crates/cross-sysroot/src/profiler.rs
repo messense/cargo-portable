@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 
 use crate::{Bsd, Libc, Target, Toolchain, VERSION, ar, cache, clang, toolchain};
 
-const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/profile.rs"));
+static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/profile.rs"));
 /// The LLVM release of `rt/profile`. Its raw profile layout must match the
 /// counters rustc's LLVM emits.
 const LLVM_MAJOR: &str = "23";

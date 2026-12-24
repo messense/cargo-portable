@@ -1,18 +1,22 @@
 //! Haiku R1/beta6, using the modern GCC ABI on both x86 architectures.
 
-use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
+use crate::cabi::{self, Header};
 use crate::elf::{self, Stubs};
 use crate::{Target, Toolchain};
 
-pub(crate) const SYMBOLS: &str = include_str!("../data/haiku.symbols");
+pub(crate) static ABI: &[u8] = include_bytes!("../data/haiku.cabi");
 
 pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
+    let ptr64 = target.arch() == "x86_64";
+    let db = Header::parse(ABI, "haiku")?.inflate()?;
+    let snapshot = db.snapshot(target.arch(), [0, 0, 0])?;
+    cabi::check_outputs(&snapshot, |_, _| false, &["haiku.map"])?;
+
     let work = out.join("work");
     fs::create_dir_all(&work)?;
     let stubs = Stubs {
@@ -22,11 +26,21 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         out,
     };
     let mut jobs: Vec<elf::Job<'_>> = vec![];
-    for section in SYMBOLS.split("\n[").skip(1) {
-        let (name, symbols) = section
-            .split_once("]\n")
-            .context("invalid haiku.symbols section")?;
-        jobs.push(Box::new(move || library(stubs, name, symbols)));
+    for (name, lib) in snapshot {
+        let stem = format!("stub_{name}");
+        let soname = lib.soname;
+        let asm = cabi::stub_asm(&lib.exports, ptr64, &[]);
+        let script = cabi::version_script(lib.exports.iter().filter_map(|e| e.version));
+        let map = if script.is_empty() {
+            None
+        } else {
+            let file = format!("{stem}.map");
+            fs::write(work.join(&file), script)?;
+            Some(file)
+        };
+        jobs.push(Box::new(move || {
+            stubs.link(&stem, &asm, soname, map.as_deref())
+        }));
     }
     // Haiku's gcc_s has the usual unwinder SONAME but no Linux version requirements.
     jobs.push(Box::new(move || {
@@ -39,7 +53,6 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         Ok(())
     }));
     jobs.push(Box::new(|| {
-        let ptr64 = target.arch() == "x86_64";
         elf::frame_crt(tc, target, &work, out, ptr64, &elf::dso_handle(ptr64))?;
         fs::write(
             out.join("haiku.map"),
@@ -62,41 +75,6 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     elf::run_jobs(jobs)?;
     fs::remove_dir_all(work)?;
     Ok(())
-}
-
-fn library(stubs: Stubs<'_>, name: &str, symbols: &str) -> Result<()> {
-    let mut asm = String::from(".text\n");
-    let mut data = String::from(".data\n");
-    let mut versions = BTreeSet::new();
-    for line in symbols.lines() {
-        let symbol = match line.split_once(':') {
-            Some((arch, symbol)) if arch == stubs.target.arch() => symbol,
-            Some(_) => continue,
-            None => line,
-        };
-        if let Some((object, size)) = symbol.split_once(' ') {
-            let size = size.parse()?;
-            elf::object(&mut data, object, size, size);
-        } else if let Some((func, version)) = symbol.split_once("@@") {
-            versions.insert(version);
-            elf::function(&mut asm, &format!("{func}_stub"));
-            writeln!(asm, ".symver {func}_stub, {symbol}, remove")?;
-        } else {
-            elf::function(&mut asm, symbol);
-        }
-    }
-    asm.push_str(&data);
-    let map = format!("{name}.map");
-    let script: String = versions.iter().map(|v| format!("{v} {{ }};\n")).collect();
-    if !script.is_empty() {
-        fs::write(stubs.work.join(&map), &script)?;
-    }
-    stubs.link(
-        name,
-        &asm,
-        &format!("lib{name}.so"),
-        (!script.is_empty()).then_some(&map),
-    )
 }
 
 // src/system/glue/start_dyn.c: runtime_loader calls the entry as a C function.
@@ -125,3 +103,46 @@ const VERSION_GLUE: &str = r#"#![no_std]
 #[unsafe(no_mangle)] pub static mut _gSharedObjectHaikuVersion: u32 = 0x00000a00;
 #[unsafe(no_mangle)] pub static mut _gSharedObjectHaikuABI: u32 = 0x00040000;
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cabi::Kind;
+
+    #[test]
+    fn haiku_snapshots_cover_both_x86_architectures() -> Result<()> {
+        let db = Header::parse(ABI, "haiku")?.inflate()?;
+        for arch in ["i686", "x86_64"] {
+            let libs = db.snapshot(arch, [0, 0, 0])?;
+            for (name, soname) in [
+                ("bsd", "libbsd.so"),
+                ("gnu", "libgnu.so"),
+                ("network", "libnetwork.so"),
+                ("root", "libroot.so"),
+            ] {
+                assert_eq!(libs[name].soname, soname);
+                assert!(!libs[name].exports.is_empty());
+            }
+            assert_eq!(
+                libs["root"]
+                    .exports
+                    .iter()
+                    .any(|e| e.name == "___tls_get_addr"),
+                arch == "i686"
+            );
+            assert!(libs["root"].exports.iter().any(|e| {
+                e.name == "pthread_sigmask" && e.version == Some("LIBROOT_1_ALPHA4") && e.default
+            }));
+            assert!(libs["bsd"].exports.iter().any(|e| {
+                e.name == "wait4" && e.version == Some("LIBBSD_1_BETA3") && e.default
+            }));
+            assert!(
+                libs["network"]
+                    .exports
+                    .iter()
+                    .any(|e| e.name == "in6addr_any" && e.kind == Kind::Object(16))
+            );
+        }
+        Ok(())
+    }
+}
