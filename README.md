@@ -78,7 +78,8 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 - **Getting started**: [Installation](docs/getting-started/installation.md), [First steps](docs/getting-started/first-steps.md)
 - **Guides**: [Building and running](docs/guides/building.md), [C and C++ dependencies](docs/guides/c-and-cpp.md), [macOS](docs/guides/macos.md), [Android and iOS](docs/guides/mobile.md), [Windows MSVC](docs/guides/windows-msvc.md), [Auditing binaries](docs/guides/auditing.md), [Offline builds and cache](docs/guides/offline-and-cache.md)
 - **Integrations**: [GitHub Actions (`setup-cargo-portable`)](docs/guides/integration/github-actions.md), [Plain Cargo, maturin, and napi-rs](docs/guides/integration/maturin-and-napi.md)
-- **Reference**: [CLI reference](docs/reference/cli.md), [Supported targets](docs/reference/targets.md), [Environment variables](docs/reference/environment.md), [Application compatibility](docs/reference/app-compatibility.md), [Architecture](ARCHITECTURE.md)
+- **Reference**: [CLI reference](docs/reference/cli.md), [Supported targets](docs/reference/targets.md), [Environment variables](docs/reference/environment.md), [Audit output and rules](docs/reference/audit.md)
+- **Development and testing**: [Packaging and releases](docs/development/packaging-and-releases.md), [Application compatibility](docs/development/app-compatibility.md), [SPARC testing with OpenIndiana](docs/development/openindiana.md), [Architecture](ARCHITECTURE.md)
 
 ## Supported targets
 

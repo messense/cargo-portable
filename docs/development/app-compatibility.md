@@ -6,7 +6,7 @@ Its GitHub Actions job summary shows each build, target audit, and smoke test re
 
 ## Running locally
 
-Reproduce the suite on x86-64 Ubuntu 24.04 with stable Rust:
+Reproduce the suite from a repository checkout on x86-64 Ubuntu 24.04 with stable Rust:
 
 ```sh
 sudo apt-get install clang-20 qemu-user libc6-arm64-cross libgcc-s1-arm64-cross
@@ -21,7 +21,7 @@ cat target/app-compatibility/report.md
 The [case list](https://github.com/messense/cargo-portable/blob/main/scripts/check-apps.py) pins crates.io versions and defines the expected outcome for each case:
 
 - Each case builds with `cargo portable install --locked --debug` using the crate's published lockfile and a fresh install root.
-- Linux smoke tests verify real runtime behavior, such as a numbered `ripgrep` match, a known BLAKE3 digest, or creating a SQLite database.
+- Linux smoke tests verify runtime behavior, such as a numbered `ripgrep` match, a known BLAKE3 digest, or creating a SQLite database.
 - Linux GNU runs audit the binary against the glibc 2.17 baseline and execute under QEMU using the installed AArch64 glibc runtime.
 - Linux musl runs execute natively without a target audit.
 - macOS cases run a cross-build and Mach-O audit only.

@@ -1,10 +1,10 @@
 # First steps
 
-This guide walks through checking your host environment, running a cross-compilation build, and auditing the binary.
+This guide walks through checking your host environment, running a cross-compilation build, and auditing the resulting binary.
 
 ## Choose a Rust target
 
-Pass the target directly to `cargo portable`. If the selected rustup toolchain publishes the target but it is not installed, `cargo-portable` runs `rustup target add` on first use. The target stays installed for that toolchain, including when you use plain Cargo. Pass `--offline`, or set `CARGO_NET_OFFLINE=true`, to prevent automatic installation.
+Pass `--target` directly to `cargo portable`. If the active `rustup` toolchain publishes that target and it is not installed yet, `cargo-portable` runs `rustup target add` automatically on first use. Pass `--offline` or set `CARGO_NET_OFFLINE=true` to disable automatic target installation.
 
 ## Check prerequisites with doctor
 
@@ -14,37 +14,26 @@ Before building, run `cargo portable doctor` for your target spec:
 cargo portable doctor --target aarch64-unknown-linux-gnu.2.17
 ```
 
-`doctor` checks `rustc`, `rust-lld`, the Rust target library, deployment baseline, SDKs, and the cache path. It exits nonzero when a blocker is found and suggests fixes. Missing `clang` or incompatible `libc++` support only affects crates with native C or C++ dependencies.
+`doctor` checks `rustc`, `rust-lld`, the Rust target library, deployment baseline, SDKs, and the cache path without downloading assets or modifying the cache. It exits nonzero when a blocker is found and suggests fixes. Missing `clang` or `libc++` support only affects crates with native C or C++ dependencies.
 
-To inspect a Cargo project's native dependencies as well, add `--project`:
+To inspect a Cargo project's native dependencies, `pkg-config` search paths, `bindgen` setup, and optional `--native-prefix` libraries as well, add `--project`:
 
 ```sh
 cargo portable doctor --target aarch64-unknown-linux-gnu.2.17 --project \
-  --native-prefix /opt/deps/aarch64 --json
+  --native-prefix /opt/deps/aarch64
 ```
 
-Add `--manifest-path path/to/Cargo.toml` with `--project` when running outside the project root.
-
-`doctor --project` runs `cargo metadata --frozen` for the target without executing build scripts. If Cargo needs a lockfile or uncached sources, `doctor` falls back to workspace declarations and warns that the results are incomplete. Run `cargo fetch` to enable the full check.
-
-With `--project`, `doctor` inspects native dependencies, checks the target's `pkg-config` search paths, and flags `bindgen` configuration problems. When you pass `--native-prefix`, it checks headers, library architectures (including ELF objects in static archives), and shared library glibc requirements. These project checks are advisory because Cargo metadata cannot determine which libraries a build script will use.
-
-With or without `--project`, `--json` prints one object with `ok` and a `checks` array. Each entry has a `check` identifier, `message`, `target` (`null` for host checks), and `level` (`ok`, `info`, `optional`, `warning`, or `blocker`). Only blockers set `ok` to `false` and cause a nonzero exit status.
+Add `--manifest-path path/to/Cargo.toml` when running outside the project root, or `--json` for machine-readable output. See [`cargo portable doctor`](../reference/cli.md#cargo-portable-doctor) for JSON fields and metadata behavior.
 
 ## Discover supported targets
 
-List all supported Rust-to-clang mappings and see which Rust standard libraries are installed:
+List all supported targets and see which Rust standard libraries are installed in your active toolchain:
 
 ```sh
 cargo portable targets
-cargo portable targets --json
 ```
 
-`targets` lists supported mappings even when the active Rust toolchain lacks the standard library. **Installed** means Rust has the target library directory, not that all SDKs or native tools are ready.
-
-JSON output returns an array of objects with `target`, `installed` (boolean, or `null` if `rustc` could not be queried), and `mappings`. Each mapping has `rust`, `clang`, and `baseline` (a string or `null`). `universal2-apple-darwin` has two mappings. Use `doctor` to see which targets cargo-portable would install. Neither command installs targets.
-
-Neither `targets` nor `doctor` builds the project, prepares a sysroot, writes to the cache, or downloads assets. The cache check inspects directory metadata without a write test. A later build can still download assets such as MinGW libraries or C headers.
+`targets` lists every supported mapping even when the active toolchain lacks its standard library. **Installed** means Rust has the target library directory, not that optional SDKs or native compilers are ready. Pass `--json` for structured output (see [`cargo portable targets`](../reference/cli.md#cargo-portable-targets)).
 
 ## Run a cross-build
 
@@ -54,7 +43,7 @@ Pass `--target` to `cargo portable build` with an optional version suffix to pin
 cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
-You can also audit the produced binary immediately after Cargo finishes:
+Add `--audit` to check the produced binary immediately after Cargo finishes:
 
 ```sh
 cargo portable build --release --audit --target aarch64-unknown-linux-gnu.2.17

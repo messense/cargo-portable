@@ -73,7 +73,7 @@ jobs:
           version=$(rustc +beta -vV)
           echo "$version"
           if ! grep -q '^LLVM version: 23\.1\.' <<< "$version"; then
-            echo '::error::Rust beta no longer uses LLVM 23.1. Prepare a new Clang bundle and cargo-portable release. See docs/guides/c-and-cpp.md.'
+            echo '::error::Rust beta no longer uses LLVM 23.1. Prepare a new Clang bundle and cargo-portable release. See docs/development/packaging-and-releases.md.'
             exit 1
           fi
 

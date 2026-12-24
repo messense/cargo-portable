@@ -29,7 +29,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/messense/cargo-por
 
 Windows MSI installers are also attached to each GitHub release.
 
-For releases that include build attestations, verify a downloaded archive or MSI with the GitHub CLI before extracting or installing it. For example:
+To verify a downloaded archive or MSI against GitHub build attestations before extracting it:
 
 ```sh
 gh attestation verify cargo-portable-x86_64-unknown-linux-gnu.tar.xz \
@@ -40,22 +40,20 @@ gh attestation verify cargo-portable-x86_64-unknown-linux-gnu.tar.xz \
 
 ## Updating cargo-portable
 
-If you used the shell or PowerShell installer above, install a recent [GitHub CLI](https://cli.github.com/) and run `gh auth login` to verify release attestations. A dry run only checks availability and does not need `gh`.
+If you installed `cargo-portable` with the shell or PowerShell installer, update in place with `self update`. Installing an update requires a recent [GitHub CLI](https://cli.github.com/) signed in with `gh auth login` to verify the release attestation; `--dry-run` does not need `gh`.
 
 ```sh
 cargo portable self update --dry-run  # Check for a newer stable release
-cargo portable self update            # Install it
+cargo portable self update            # Verify and install it
 ```
 
-Use `cargo portable self update --version <version>` to select a specific attested release, including a downgrade. Older archives such as the 0.6.0 x86-64 GNU/Linux release lack attestations and cannot be installed this way. If you're running 0.6.0 or earlier, rerun the installer above to upgrade.
+Pass `--version <version>` to install a specific attested release, including a downgrade. `cargo portable update` still runs `cargo update` for your project dependencies.
 
-If an interrupted Windows update leaves `cargo-portable.exe` missing, rename `cargo-portable.previous.exe` in the same directory back to `cargo-portable.exe`. If the executable and receipt versions disagree, rerun the installer.
+The updater verifies the archive's SHA-256 checksum, checks its GitHub build attestation for the requested tag, and runs the new binary with `--version` before replacing the executable. It leaves `PATH` unchanged.
 
-`cargo-portable self update` works without Cargo. It checks the install receipt against the running executable's path and version. A receipt cannot distinguish a same-version replacement at the same path.
-
-Before extraction, the updater checks the published SHA-256 checksum and uses `gh attestation verify` to confirm that the project's release workflow attested the archive for the requested tag on a GitHub-hosted runner. The same signed entry must match both the archive name for your platform and the SHA-256 of the downloaded bytes. If verification fails or the release has no attestation, the update stops without running the candidate or changing the installation. Otherwise, the updater runs the verified binary with `--version` before replacing the old one. It leaves `PATH` unchanged.
-
-For a manually unpacked archive, an MSI, or a package manager install, update using the original installation method. Source builds omit the `self-update` feature by default. `cargo portable update` still runs `cargo update` for your project dependencies.
+- For manual archives, MSIs, package managers, or `cargo install` (which omits the `self-update` feature by default), update using your original installation method.
+- Releases at or before 0.6.0 lack attestations; rerun the shell or PowerShell installer to upgrade from them.
+- If an interrupted Windows update leaves `cargo-portable.exe` missing, rename `cargo-portable.previous.exe` in the same directory back to `cargo-portable.exe`. If the executable and install receipt disagree, rerun the installer.
 
 ## With cargo-binstall
 
@@ -90,12 +88,12 @@ See the [GitHub Actions guide](../guides/integration/github-actions.md) for full
 
 ## Prerequisites
 
-- **Pure Rust builds** for most published Linux targets, macOS (using built-in framework stubs), Windows GNU and gnullvm, FreeBSD, NetBSD, x86-64 illumos and Solaris, WASI, and iOS static libraries need only a rustup toolchain. SPARC64 targets including Solaris and ELFv1 PowerPC64 glibc also require [mold](../guides/building.md#faster-linking-with-mold-or-wild). Cargo-portable fetches missing target libraries automatically. [ARM64 illumos and unpublished Linux and BSD targets](../reference/targets.md#targets-without-prebuilt-std) require nightly and `rust-src`.
-- **C dependencies** can use [bundled Clang](../guides/c-and-cpp.md#bundled-clang) on `x86_64` and `aarch64` GNU/Linux, macOS, and Windows releases. Other hosts and source builds require a stock `clang` binary or `zig` (`zig clang`).
-- **C++ dependencies** using `libc++` require Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
-- **Windows MSVC targets** require Microsoft's Visual C++ runtime and Windows SDK. Run `cargo portable fetch-msvc-sdk` or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See the [Windows MSVC guide](../guides/windows-msvc.md).
-- **Android targets** use a local Android NDK r28 or newer pointed to by `ANDROID_NDK_HOME` by default. On Linux you can also [build a portable Android sysroot](../reference/targets.md#experimental-android-builds-without-an-ndk).
-- **macOS frameworks outside the built-in stubs** require an Apple SDK pointed to by `SDKROOT` or downloaded with `cargo portable fetch-macos-sdk`. See the [macOS guide](../guides/macos.md).
+- **Pure Rust builds** for standard published targets need only a `rustup` toolchain, and `cargo-portable` installs missing target libraries automatically. Targets without prebuilt `std` need nightly Rust with `rust-src`, and a few architectures require [mold or GNU `ld`](../guides/building.md#targets-that-require-mold-or-gnu-ld). See [Supported targets](../reference/targets.md).
+- **C dependencies** use [bundled Clang](../guides/c-and-cpp.md#bundled-clang) on `x86_64` and `aarch64` GNU/Linux, macOS, and Windows releases. Other hosts and source builds need `clang` or `zig` (`zig clang`).
+- **C++ dependencies** using `libc++` need Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
+- **Windows MSVC targets** need Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See the [Windows MSVC guide](../guides/windows-msvc.md).
+- **Android targets** use Android NDK r28 or newer (`ANDROID_NDK_HOME`) by default, or the [experimental portable backend](../reference/targets.md#experimental-android-builds-without-an-ndk) on Linux.
+- **macOS frameworks outside the built-in stubs** need a full Apple SDK via `SDKROOT` or `cargo portable fetch-macos-sdk`. See the [macOS guide](../guides/macos.md).
 
 ## Verify the installation
 

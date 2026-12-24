@@ -1,0 +1,100 @@
+# Packaging and releases
+
+This page covers building `cargo-portable` from a repository checkout with embedded assets, updating release compilers, and regenerating pinned target assets. End users installing prebuilt releases do not need these steps.
+
+## Embedding header packs from source
+
+GitHub release binaries embed the Linux (glibc, musl, and Linux UAPI) and macOS C header packs. Source builds download all packs on demand by default.
+
+To embed both packs from a checkout:
+
+1. Install the GitHub CLI (`gh`) and download the pinned packs:
+
+```sh
+python3 scripts/download-headers.py
+```
+
+2. Point `CARGO_PORTABLE_HEADER_DIR` at the absolute path of `.cache/headers` and build with `embedded-headers`:
+
+```sh
+CARGO_PORTABLE_HEADER_DIR="$PWD/.cache/headers" \
+  cargo build --release --features embedded-headers
+```
+
+This feature is independent of `embedded-clang`.
+
+## Embedding Clang from source
+
+Source builds omit Clang by default. To build a bundled Clang archive from a checkout, run [`scripts/build-clang.sh`](https://github.com/messense/cargo-portable/blob/main/scripts/build-clang.sh) in an empty directory with the host triple as its argument:
+
+```sh
+mkdir /tmp/build-clang && cd /tmp/build-clang
+bash /path/to/cargo-portable/scripts/build-clang.sh x86_64-unknown-linux-gnu
+```
+
+Host build requirements:
+
+- **Unix**: CMake, Ninja, Python, and a C++ compiler. Shared-LLVM hosts also need `rustup`.
+- **GNU/Linux**: Clang, `patchelf`, `unzip`, and `zstd`. The script first builds `cargo-portable` without embedded Clang, then uses its compiler wrappers targeting glibc 2.17 with checksum-pinned GCC 13.4.0 headers and static `libstdc++` from conda-forge (no Conda installation required). Release builds on GNU/Linux use the same glibc pin with `cargo-dist`, audit the ELF output, and verify execution with the CentOS 7 loader.
+- **Windows**: Git Bash and 7-Zip.
+
+On Unix, Ninja compiles one translation unit per available CPU in parallel and runs one link at a time. Set `CMAKE_BUILD_PARALLEL_LEVEL` to a positive integer to override the compile job limit.
+
+Set `CARGO_PORTABLE_CLANG_ARCHIVE` to the absolute path of the resulting `clang.tar.xz` and build with `embedded-clang`:
+
+```sh
+CARGO_PORTABLE_CLANG_ARCHIVE="/tmp/build-clang/clang.tar.xz" \
+  cargo build --release --features embedded-clang
+```
+
+The archive must contain `bin/clang` (`bin/clang.exe` on Windows) and `lib/clang/<major>/include`.
+
+## Updating the release compilers
+
+For hosts that bundle Clang, the Release workflow downloads the archive pinned in [`scripts/clang-manifest.json`](https://github.com/messense/cargo-portable/blob/main/scripts/clang-manifest.json) for both pull requests and tags. It verifies the SHA-256 digest and GitHub build attestation before embedding the archive. Missing or unverified compilers fail packaging.
+
+The [Nightly workflow](https://github.com/messense/cargo-portable/blob/main/.github/workflows/nightly.yml) checks `rustc +beta -vV` daily. When beta changes LLVM major or minor version, update these files together:
+
+- Rust fork and toolchain pins in `scripts/build-clang.sh`
+- Shared library checks in `crates/cross-sysroot/src/clang.rs`
+- The Clang, Release, and Nightly workflows
+
+Test the new driver with beta on GNU/Linux and macOS, and plan the application release around the Rust stable transition. Older toolchains fall back to system Clang or Zig once the bundle switches.
+
+To publish a new bundled compiler revision:
+
+1. Land the build recipe on `main` and trigger the [Clang workflow](https://github.com/messense/cargo-portable/blob/main/.github/workflows/clang.yml) on `main` with a new positive revision number. It builds each host from scratch and publishes `clang-<revision>` as a prerelease without changing the latest application release.
+2. Download `clang-manifest.json` from that prerelease into `scripts/`. Verify its `source` commit against the workflow run and review the target list and hashes.
+3. Submit the manifest change for review. Packaging verifies each archive against the pinned commit, `refs/heads/main`, and `.github/workflows/clang.yml` on GitHub-hosted runners.
+
+To reproduce the download and attestation check locally, run with an authenticated GitHub CLI and `jq`:
+
+```sh
+bash scripts/download-clang.sh <host-triple>
+```
+
+## Portable Android sysroot and audit table
+
+To build an unpacked portable Android sysroot from a checkout:
+
+```sh
+rustup component add llvm-tools
+CLANG=clang-20 bash scripts/build-android-sysroot.sh /path/to/new-directory
+```
+
+Point `CARGO_PORTABLE_ANDROID_SYSROOT` at the resulting absolute path. Use a new directory when rebuilding so Cargo detects the change.
+
+When updating the portable Android pack, regenerate the offline Android audit symbol table from the unpacked sysroot:
+
+```sh
+python3 scripts/android-api.py <unpacked-sysroot> > crates/cargo-portable/src/audit/elf/android_symbols.rs
+```
+
+## Build-time environment variables
+
+These variables apply only when building `cargo-portable` itself from source with optional Cargo features.
+
+| Variable | Feature | Effect |
+| --- | --- | --- |
+| `CARGO_PORTABLE_CLANG_ARCHIVE` | `embedded-clang` | Absolute path to `clang.tar.xz` embedded into the binary. |
+| `CARGO_PORTABLE_HEADER_DIR` | `embedded-headers` | Absolute path to the directory of pinned Linux and macOS header `.tar.xz` parts embedded into the binary. |

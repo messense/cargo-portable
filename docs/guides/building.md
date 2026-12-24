@@ -21,11 +21,11 @@ Other Cargo subcommands, including installed ones such as `cargo nextest`, recei
 cargo portable nextest run --target x86_64-unknown-linux-gnu.2.17
 ```
 
-Without an explicit `--target`, Cargo subcommands pass through to Cargo without preparing wrappers or a sysroot. Cargo's own target configuration still applies. For `cargo portable metadata --filter-platform`, `cargo-portable` strips supported glibc and BSD version suffixes before Cargo queries `rustc`. Arguments after `--` pass through unchanged.
+Without an explicit `--target`, Cargo subcommands pass through to Cargo without preparing wrappers or a sysroot. For `cargo portable metadata --filter-platform`, `cargo-portable` strips supported glibc and BSD version suffixes before Cargo queries `rustc`. Arguments after `--` pass through unchanged.
 
 ### Selecting a toolchain
 
-Put the rustup toolchain selector before `portable`:
+Put the `rustup` toolchain selector before `portable`:
 
 ```sh
 cargo +nightly portable build --target aarch64-unknown-linux-gnu.2.17
@@ -44,29 +44,29 @@ cargo portable install --target x86_64-unknown-linux-musl ripgrep
 Append a version suffix to `--target` to set the minimum OS runtime version:
 
 - **Linux glibc**: `--target aarch64-unknown-linux-gnu.2.17` pins glibc 2.17 (`manylinux2014`). Without a suffix, glibc targets default to the oldest version Rust supports on that architecture (2.17 on most targets, 2.29 on `riscv64gc`, 2.36 on `loongarch64`, and 2.39 on `riscv64a23`).
-- **FreeBSD, NetBSD and OpenBSD**: `--target x86_64-unknown-freebsd.15`, `--target x86_64-unknown-netbsd.10.1` or `--target x86_64-unknown-openbsd.7.8` pins the minimum OS release.
+- **FreeBSD, NetBSD, and OpenBSD**: `--target x86_64-unknown-freebsd.15`, `--target x86_64-unknown-netbsd.10.1`, or `--target x86_64-unknown-openbsd.7.8` pins the minimum OS release.
 - **macOS**: `--target aarch64-apple-darwin.13.0` or `--target universal2-apple-darwin.12.0` sets the deployment target. See the [macOS guide](macos.md) for defaults and rules.
 
 ## Keeping versioned builds isolated
 
-By default, Cargo places every version of a target under `target/<triple>/`, so building `.2.17` after `.2.28` overwrites previous artifacts. Pass `--isolated` to separate outputs by target spec, and pass `--audit` to check the produced binaries right after Cargo succeeds. The flags work independently:
+By default, Cargo places every version of a target under `target/<triple>/`, so building `.2.17` after `.2.28` overwrites previous artifacts. Pass `--isolated` to separate outputs by target spec, and pass `--audit` to check the produced binaries right after Cargo succeeds. Both flags work independently:
 
 ```sh
 cargo portable build --isolated --audit --target x86_64-unknown-linux-gnu.2.17
 cargo portable build --isolated --audit --target x86_64-unknown-linux-gnu.2.34
 ```
 
-`--isolated` puts the first build under `target/cargo-portable/isolated/x86_64-unknown-linux-gnu.2.17/x86_64-unknown-linux-gnu/debug/`. `--target-dir` or Cargo's configured target directory replaces the leading `target/`. When you pass multiple targets in one command, they share a directory keyed by the sorted set of deployment targets. Run separate commands for different version pins of the same triple.
+`--isolated` places the first build under `target/cargo-portable/isolated/x86_64-unknown-linux-gnu.2.17/x86_64-unknown-linux-gnu/debug/`. `--target-dir` or `CARGO_TARGET_DIR` replaces the leading `target/`. When you pass multiple targets in one command, they share a directory keyed by the sorted set of deployment targets. Run separate commands for different version pins of the same triple.
 
 ## Auditing during builds
 
-When you pass `--audit` to a build command, `cargo-portable` checks every executable and shared library that Cargo reported after the build succeeds, including cached outputs and merged `universal2` images. It skips host build scripts, proc macros, and static archives except for [iOS static libraries](auditing.md#auditing-ios-static-archives).
+When you pass `--audit` to a build command, `cargo-portable` checks every executable and shared library Cargo reported after the build succeeds, including cached outputs and merged `universal2` images. It skips host build scripts, proc macros, and static archives except for [iOS static libraries](auditing.md#auditing-ios-static-archives).
 
-iOS builds always verify that the archive matches the requested platform and exact deployment version. `--audit` also reports each successful check on stderr.
+iOS builds always verify that the archive matches the requested platform and deployment version. `--audit` also reports each successful check on stderr.
 
-The checks match `cargo portable audit --target`: architecture, interpreter path and glibc requirements on Linux GNU, architecture and interpreter path on musl, [Android](auditing.md#auditing-android-binaries), the BSDs, illumos and Solaris (with warnings for FreeBSD symbol versions newer than the release), slices and explicit deployment pins on macOS, and format and architecture on Windows. Unsupported targets such as WASI, missing linked outputs, or failed checks return a nonzero exit status. Diagnostics go to stderr. With `--message-format=json`, stdout remains Cargo's JSON stream, so check the command exit status in CI even when Cargo reports `build-finished` success.
+The checks match `cargo portable audit --target` across Linux GNU, musl, [Android](auditing.md#auditing-android-binaries), BSDs, Haiku, illumos, Solaris, macOS, and Windows. Unsupported targets such as WASI, missing linked outputs, or failed checks return a nonzero exit status. Diagnostics go to stderr. With `--message-format=json`, stdout remains Cargo's JSON stream, so check the command exit status in CI even when Cargo reports `build-finished` success.
 
-See [Auditing binaries](auditing.md) for standalone and recursive auditing.
+See [Auditing binaries](auditing.md) for standalone, recursive, and diff auditing.
 
 ## Embedding Rust dependencies with cargo-auditable
 
@@ -77,7 +77,7 @@ cargo install cargo-auditable
 cargo portable auditable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
-To also check the binary's architecture and glibc requirements, run `cargo portable audit` separately. Adding `--audit` to `auditable build` forwards it to `cargo build`, which rejects it. For a binary named `hello`, run:
+Run `cargo portable audit` separately to check architecture and glibc requirements (passing `--audit` to `auditable build` forwards it to `cargo build`, which rejects it):
 
 ```sh
 cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unknown-linux-gnu/release/hello
@@ -85,13 +85,7 @@ cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unkn
 
 ## Faster linking with mold or wild
 
-`powerpc64-unknown-linux-gnu`, `powerpc64-oe-linux-gnu`, `sparc64-unknown-linux-gnu`, `sparc64-unknown-netbsd`, `sparc64-unknown-openbsd`, and `sparcv9-sun-solaris` require [mold](https://github.com/rui314/mold) on the build host's `PATH` for both sysroot generation and final linking. `cargo-portable` selects it automatically. No Rust flags or cross-GCC installation are needed. Cross-language LTO is unavailable on these targets.
-
-For SPARC64 builds with C or C++ dependencies, use **mold 2.41.0 or newer**. Older versions, including Ubuntu 24.04's mold 2.30.0, can reject `R_SPARC_UA64` relocations even in position-independent code. If the linker suggests recompiling with `-fPIC` for this relocation, upgrade mold and check the selected version with `cargo portable doctor --target sparc64-unknown-linux-gnu`.
-
-`sparc-unknown-linux-gnu` requires GNU `ld` with `elf32_sparc` emulation on `PATH` (for example `sparc-linux-gnu-ld`, `sparc64-linux-gnu-ld` from `binutils-sparc64-linux-gnu`, or multiarch `ld.bfd`) because neither `rust-lld` nor `mold` supports 32-bit SPARC. `cargo-portable` still generates the versioned glibc sysroot and compiles C/C++ with Clang without any external sysroot or cross-GCC. `-fuse-ld=bfd` uses automatic discovery. Pass `--ld-path=/path/to/ld` to select the final linker explicitly. Sysroot generation still needs a compatible linker on `PATH`.
-
-Other targets use `rust-lld` by default. For Linux targets, pass `-fuse-ld=mold` or `-fuse-ld=wild` to link with mold or [wild](https://github.com/davidlattimore/wild) while keeping the same sysroot and glibc pin:
+Most targets use `rust-lld` by default. On Linux targets, you can opt into [mold](https://github.com/rui314/mold) or [wild](https://github.com/davidlattimore/wild) while keeping the same generated sysroot and glibc version pin:
 
 ```toml
 # .cargo/config.toml
@@ -99,23 +93,23 @@ Other targets use `rust-lld` by default. For Linux targets, pass `-fuse-ld=mold`
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 ```
 
-The linker must be on `PATH`, or given as an explicit path (`-fuse-ld=/path/to/mold`). Clang's `--ld-path=/path/to/mold` also works and takes precedence over `-fuse-ld=`.
+Pass `-fuse-ld=mold`, `-fuse-ld=wild`, an explicit path (`-fuse-ld=/path/to/mold`), or Clang's `--ld-path=/path/to/mold` (which takes precedence over `-fuse-ld=`).
 
-`mold` works on Linux targets except when replacing the PowerPC profile runtime [below](#profile-guided-optimization). `wild` works on `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64`. Other targets fall back to `rust-lld` and print a note. Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
+- `mold` supports Linux targets except when replacing the PowerPC profile runtime [below](#profile-guided-optimization).
+- `wild` supports `x86_64`, `aarch64`, `riscv64gc`, and `loongarch64`.
+- Unsupported linker requests fall back to `rust-lld` with a note.
+- Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
 
-## Strict linker warnings
+### Targets that require mold or GNU ld
 
-After a successful link, rustc reports linker output through `linker_messages`. Both `RUSTFLAGS=-Dlinker-messages` and `CARGO_BUILD_WARNINGS=deny` can therefore fail a build. Leave `CARGO_PORTABLE_VERBOSE` unset and check the diagnostic before changing flags:
+A few architectures lack `rust-lld` support and automatically use an external linker from `PATH`:
 
-- On 32-bit ARM with glibc before 2.23, the wrapper replaces immediate binding (`-z now`) with lazy binding to avoid a loader crash. If you accept partial RELRO, set `-Crelro-level=partial` for that target and remove explicit `-z now` flags. If you require full RELRO, target glibc 2.23 or newer.
-- MinGW ignores ELF-only `-z nodelete`, `-z now`, `-z relro` and `-z noexecstack` flags. Scope these flags to ELF targets. Cargo's `target_env = "gnu"` also matches Windows GNU.
-- If the wrapper reports that it fell back to `rust-lld`, remove the unsupported linker request or select a supported linker for that target.
+- **Requires `mold` on `PATH`**: `powerpc64-unknown-linux-gnu`, `powerpc64-oe-linux-gnu`, `sparc64-unknown-linux-gnu`, `sparc64-unknown-netbsd`, `sparc64-unknown-openbsd`, and `sparcv9-sun-solaris`. No extra flags or cross-GCC are needed, and cross-language LTO is unavailable. For SPARC64 builds with C or C++ dependencies, use **mold 2.41.0 or newer** (older builds such as Ubuntu 24.04's mold 2.30.0 can reject `R_SPARC_UA64` relocations; check the selected version with `cargo portable doctor`).
+- **Requires GNU `ld` with `elf32_sparc` on `PATH`**: `sparc-unknown-linux-gnu` (for example `sparc-linux-gnu-ld`, `sparc64-linux-gnu-ld` from `binutils-sparc64-linux-gnu`, or multiarch `ld.bfd`). Pass `--ld-path=/path/to/ld` to choose the final linker explicitly; sysroot generation still needs a compatible linker on `PATH`.
 
 ## Profile-guided optimization
 
-`-C profile-generate` and `-C instrument-coverage` link LLVM's profile runtime, the `profiler_builtins` crate. rustup's standard library lacks it on many targets, among them `i686-unknown-linux-musl`, `armv5te-unknown-linux-gnueabi`, `thumbv7neon-unknown-linux-gnueabihf`, the soft-float ARM and `armv7-unknown-linux-musleabihf` targets, `i686-unknown-freebsd`, `x86_64-unknown-netbsd`, illumos and Solaris, so rustc fails with `can't find crate for profiler_builtins`. When the target's rustflags ask for either option and its standard library has no runtime, `cargo-portable` builds one with Clang and the selected `rustc`, caches it, and points rustc at it with `-L all=`. rustup's installation stays unchanged.
-
-On `powerpc-unknown-linux-gnu`, rustup ships a profile runtime that can crash position-independent executables at startup. For position-independent links with profile generation or coverage, `cargo-portable` uses `rust-lld` to replace that archive with the Clang-built runtime. Checks and non-PIE executables keep rustup's runtime.
+`-C profile-generate` and `-C instrument-coverage` link LLVM's profile runtime (`profiler_builtins`). When a target's `rustup` standard library omits `profiler_builtins`, `cargo-portable` builds one automatically with Clang and the selected `rustc`, caches it, and passes `-L all=` to `rustc` without modifying `rustup`.
 
 ```sh
 RUSTFLAGS="-C profile-generate=/tmp/pgo" cargo portable build --release --target armv7-unknown-linux-musleabihf
@@ -124,11 +118,22 @@ llvm-profdata merge -o /tmp/pgo.profdata /tmp/pgo
 RUSTFLAGS="-C profile-use=/tmp/pgo.profdata" cargo portable build --release --target armv7-unknown-linux-musleabihf
 ```
 
-Use the `llvm-profdata` of the same toolchain (`rustup component add llvm-tools`). The runtime supports Linux, FreeBSD, NetBSD, illumos and Solaris targets with a Rust toolchain on LLVM 23, as `rustc -vV` reports. For plain Cargo or maturin, set the rustflags before running `cargo portable env`. It adds the runtime to the target's `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` or uses `CARGO_ENCODED_RUSTFLAGS` for global flags or paths containing spaces. Scope those exports to the intended build, since encoded flags take precedence over per-target flags.
+- Use `llvm-profdata` from the same Rust toolchain (`rustup component add llvm-tools`).
+- Automatic profile runtime builds support Linux, FreeBSD, NetBSD, illumos, and Solaris targets on toolchains using LLVM 23 (check `rustc -vV`).
+- For plain Cargo or `maturin`, set `RUSTFLAGS` before running `cargo portable env`. Scope those exports to the build when `CARGO_ENCODED_RUSTFLAGS` is emitted (used for global flags or paths containing spaces), because encoded flags override per-target flags.
+- On `powerpc-unknown-linux-gnu`, `cargo-portable` replaces `rustup`'s profile runtime with a Clang-built copy via `rust-lld` for PIE binaries to avoid a startup crash.
+
+## Strict linker warnings
+
+`rustc` reports linker diagnostics through the `linker_messages` lint, so `RUSTFLAGS=-Dlinker-messages` or `CARGO_BUILD_WARNINGS=deny` can fail a build when the linker wrapper prints a note. Keep `CARGO_PORTABLE_VERBOSE` unset and resolve the underlying note:
+
+- **32-bit ARM with glibc before 2.23**: the wrapper rewrites `-z now` to lazy binding to avoid a loader crash. Either set `-Crelro-level=partial` (and remove explicit `-z now`), or target glibc 2.23 or newer for full RELRO.
+- **MinGW targets**: ELF-only flags (`-z nodelete`, `-z now`, `-z relro`, `-z noexecstack`) are ignored with a warning. Scope them to Linux ELF targets because `target_env = "gnu"` also matches Windows GNU.
+- **Linker fallback notes**: remove an unsupported `-fuse-ld=` request or select a supported linker for that target.
 
 ## Running cross-compiled programs and tests
 
-`run` and `test` use Cargo's normal execution behavior by default. To execute a single target through an emulator, install the emulator on `PATH` and pass `--runner` before `--`. Cargo forwards everything after `--` to the program or test harness:
+`run` and `test` use Cargo's normal execution behavior by default. To run a single target under an emulator, install the emulator on `PATH` and pass `--runner` before `--`. Cargo forwards everything after `--` to the program or test harness:
 
 ```sh
 cargo portable run --target aarch64-unknown-linux-gnu.2.17 \
@@ -140,8 +145,8 @@ cargo portable test --target wasm32-wasip1 --runner wasmtime
 
 ### Emulator behavior
 
-- **Linux (`qemu`)**: selects the QEMU user-mode executable for the target, such as `qemu-aarch64`. Static musl binaries need no runtime. For glibc or dynamic musl binaries, pass `--runtime <root>` pointing to a root directory containing the target loader and real shared libraries. For example, on Debian, install `qemu-user`, `libc6-arm64-cross`, and `libgcc-s1-arm64-cross` for the AArch64 command above. `--runtime` sets `QEMU_LD_PREFIX` (the equivalent of `qemu -L`). The glibc version suffix controls linking only. **The generated sysroot contains link stubs and cannot run programs.**
+- **Linux (`qemu`)**: picks the QEMU user-mode binary for the target (such as `qemu-aarch64`). Static musl binaries need no runtime. For glibc or dynamic musl binaries, pass `--runtime <root>` pointing to a root directory containing the target loader and real shared libraries (for example on Debian, `qemu-user`, `libc6-arm64-cross`, and `libgcc-s1-arm64-cross`). `--runtime` sets `QEMU_LD_PREFIX`. **The generated sysroot contains link stubs and cannot run programs.**
 - **Windows (`wine`)**: runs Windows targets supported by your Wine installation.
 - **WASI (`wasmtime`)**: runs WASI targets with Wasmtime.
 
-An existing Cargo runner in `.cargo/config.toml`, `CARGO_TARGET_<TRIPLE>_RUNNER`, or `--config` takes precedence over `--runner` and `--runtime`. Use Cargo's runner setting when you need custom commands or flags.
+An existing Cargo runner in `.cargo/config.toml`, `CARGO_TARGET_<TRIPLE>_RUNNER`, or `--config` takes precedence over `--runner` and `--runtime`.

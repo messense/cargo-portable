@@ -17,7 +17,6 @@ nav = [
     { "Building and running" = "guides/building.md" },
     { "C and C++ dependencies" = "guides/c-and-cpp.md" },
     { "macOS" = "guides/macos.md" },
-    { "SPARC testing with OpenIndiana" = "guides/openindiana.md" },
     { "Android and iOS" = "guides/mobile.md" },
     { "Windows MSVC" = "guides/windows-msvc.md" },
     { "Auditing binaries" = "guides/auditing.md" },
@@ -31,7 +30,12 @@ nav = [
     { "CLI" = "reference/cli.md" },
     { "Supported targets" = "reference/targets.md" },
     { "Environment variables" = "reference/environment.md" },
-    { "Application compatibility" = "reference/app-compatibility.md" },
+    { "Audit output and rules" = "reference/audit.md" },
+  ] },
+  { "Development and testing" = [
+    { "Packaging and releases" = "development/packaging-and-releases.md" },
+    { "Application compatibility" = "development/app-compatibility.md" },
+    { "SPARC testing with OpenIndiana" = "development/openindiana.md" },
   ] },
 ]
 
