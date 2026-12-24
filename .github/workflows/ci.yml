@@ -62,9 +62,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/linkers"
           cd "$RUNNER_TEMP/linkers"
-          curl -sSfL --retry 3 https://github.com/rui314/mold/releases/download/v3.0.0/mold-3.0.0-x86_64-linux.tar.gz | tar xz
+          curl -sSfL --retry 3 https://github.com/rui314/mold/releases/download/v3.1.0/mold-3.1.0-x86_64-linux.tar.gz | tar xz
           curl -sSfL --retry 3 https://github.com/davidlattimore/wild/releases/download/0.11.0/wild-linker-0.11.0-x86_64-unknown-linux-gnu.tar.gz | tar xz
-          echo "$PWD/mold-3.0.0-x86_64-linux/bin" >> "$GITHUB_PATH"
+          echo "$PWD/mold-3.1.0-x86_64-linux/bin" >> "$GITHUB_PATH"
           echo "$PWD/wild-linker-0.11.0-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v8
         with:

@@ -535,6 +535,9 @@ fn link<'a>(
             }
             .unwrap_or_else(|| cross_sysroot::toolchain::lld_command(&config.rust_lld))
         }
+        link::Linker::Mold(program) if config.target.libc == Libc::Darwin => {
+            link::darwin_mold(program)?
+        }
         link::Linker::Mold(program)
         | link::Linker::Wild(program, _)
         | link::Linker::Bfd(Some(program), _) => Command::new(program),

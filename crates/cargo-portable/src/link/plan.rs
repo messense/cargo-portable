@@ -45,7 +45,14 @@ impl Linker<'_> {
                 if cfg!(windows) { Windows } else { Gnu },
                 mingw::args(env, args)?,
             ),
-            Libc::Darwin => (vec!["-flavor", "darwin"], Gnu, darwin::args(env, args)?),
+            Libc::Darwin => {
+                let prefix = if matches!(self, Self::Mold(_)) {
+                    vec![]
+                } else {
+                    vec!["-flavor", "darwin"]
+                };
+                (prefix, Gnu, darwin::args(env, args)?)
+            }
             Libc::Wasi => (
                 vec!["-flavor", "wasm"],
                 ExplicitPosix,

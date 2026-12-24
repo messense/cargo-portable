@@ -109,7 +109,7 @@ See [Supported targets](docs/reference/targets.md) for the exact triples, per-ar
 | | cargo-portable | [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) | [cargo-xwin](https://github.com/rust-cross/cargo-xwin) | [cross](https://github.com/cross-rs/cross) |
 | --- | --- | --- | --- | --- |
 | Needs | `rustup` (plus [Clang or Zig](docs/guides/c-and-cpp.md) for C and C++) | `zig` | LLVM (`lld-link`, `clang-cl`) | Docker or Podman |
-| Linker | `rust-lld` (`mold` or `wild` on Linux) | zig's `lld` | `lld-link` | Each target's `gcc` |
+| Linker | `rust-lld` ([optional `mold` for Linux and macOS, `wild` for Linux](docs/guides/linkers-and-pgo.md)) | zig's `lld` | `lld-link` | Each target's `gcc` |
 | glibc version | Any from 2.17, per build | Any from 2.17, per build | Not applicable | The image's glibc |
 | C and C++ | `clang` and header packs; `libc++`, optional `libstdc++`, or MSVC STL | `zig cc`; `libc++` | `clang-cl` and MSVC SDK; MSVC STL | `gcc`; `libstdc++` |
 | Targets | Linux, macOS, Windows (`gnu`, `gnullvm`, `msvc`), BSD, Haiku, illumos, Solaris, WASI, iOS, Android | Linux, macOS, Windows (`gnu`) | Windows (`msvc`) | Most Rust targets, with `cross test` under QEMU |

@@ -20,6 +20,7 @@ mod wasi;
 use args::{LinkArg, LinkArgs, option_values};
 
 pub(crate) use args::{requested_libraries, takes_link_value, takes_target_value};
+pub(crate) use darwin::darwin_mold;
 pub use mingw::missing_libs;
 pub use msvc::{msvc_libpaths, msvc_static_crt};
 
@@ -301,8 +302,8 @@ pub(crate) fn powerpc_profiler<'a>(target: &Target, args: &'a [String]) -> Optio
 /// use. As with gcc and clang, the last `-fuse-ld=` wins, so a user's
 /// `-Clink-arg=-fuse-ld=mold` overrides the `-fuse-ld=lld` rustc passes.
 /// As with clang, the last `--ld-path=` takes precedence over any
-/// `-fuse-ld=`. mold and wild run only for Linux targets (plus BSD and Solaris targets
-/// that require mold), and wild only on the architectures it links correctly
+/// `-fuse-ld=`. macOS uses mold's ld64 driver. Linux also supports wild,
+/// but only on the architectures it links correctly
 /// (on powerpc64le it writes binaries that crash). PowerPC64 ELFv1 and SPARC64
 /// targets require mold; 32-bit SPARC Linux requires GNU ld.
 pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Option<String>) {
@@ -367,7 +368,16 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         )
     };
     match name {
-        "mold" | "wild" if !linux => fallback(format!("{name} is used only for Linux targets")),
+        "mold" | "ld64.mold"
+            if target.libc == Libc::Darwin && matches!(target.arch(), "aarch64" | "x86_64") =>
+        {
+            if LinkArgs::new(args).any(|arg| darwin::plugin_option(arg.as_str()).is_some()) {
+                return fallback("macOS linker-plugin LTO requires rust-lld".into());
+            }
+            (Linker::Mold(requested), None)
+        }
+        "mold" if !linux => fallback(format!("mold is not supported for {target}")),
+        "wild" if !linux => fallback("wild is used only for Linux targets".into()),
         "mold" if powerpc_profiler(target, args).is_some() => {
             fallback("the PowerPC profile runtime requires --remap-inputs".into())
         }
@@ -634,8 +644,25 @@ mod tests {
             pick("x86_64-unknown-freebsd", &["-fuse-ld=mold"]),
             unsupported
         );
+        for mac in ["aarch64-apple-darwin", "x86_64-apple-darwin.12.0"] {
+            assert_eq!(pick(mac, &[]), lld);
+            assert_eq!(
+                pick(mac, &["-fuse-ld=lld", "-fuse-ld=mold"]),
+                (r#"Mold("mold")"#.into(), false)
+            );
+            assert_eq!(
+                pick(mac, &["--ld-path=/my bin/ld64.mold", "-fuse-ld=lld"]),
+                (r#"Mold("/my bin/ld64.mold")"#.into(), false)
+            );
+            assert_eq!(pick(mac, &["-fuse-ld=wild"]), unsupported);
+            assert_eq!(
+                pick(mac, &["-fuse-ld=mold", "-Wl,-plugin-opt=O2"]),
+                unsupported
+            );
+        }
+        assert_eq!(pick(x86, &["-fuse-ld=ld64.mold"]), unsupported);
         assert_eq!(
-            pick("aarch64-apple-darwin", &["-fuse-ld=mold"]),
+            pick("x86_64-pc-windows-msvc", &["-fuse-ld=mold"]),
             unsupported
         );
         assert_eq!(pick(x86, &["-fuse-ld=gold"]), unsupported);

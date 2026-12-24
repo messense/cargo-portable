@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Opt into mold 3.1.0 or newer for ARM64 and x86-64 macOS targets with
+  `-fuse-ld=mold`. `rust-lld` remains the default.
+
 ## 0.11.0
 
 - Cross-compile and audit Rust and C binaries without platform SDKs for six new

@@ -686,6 +686,13 @@ build target, or be no higher than the requested standalone audit target.
 
 ### macOS
 
+For `aarch64` and `x86_64`, `-fuse-ld=mold` selects the `ld64.mold`
+driver from mold 3.1.0 or newer. `link/darwin.rs` probes the requested
+driver with `-v` at link time and preserves its name because mold selects
+Mach-O by `argv[0]`. Both linkers use the same Darwin arguments, response
+files and generated-SDK output checks. Only `rust-lld` gets `-flavor darwin`;
+it remains the default and handles linker-plugin LTO.
+
 [`crates/cross-sysroot/src/darwin.rs`](crates/cross-sysroot/src/darwin.rs) builds
 a minimal SDK from Zig's `libSystem.tbd` (with aliases for `libc`, `libm`,
 `libpthread`, `libdl`, `libinfo`, and `librpcsvc`) and `SDKSettings.json`.

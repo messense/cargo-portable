@@ -109,6 +109,47 @@ fn darwin_libtool_universal_archives_and_warnings() {
 }
 
 #[test]
+fn macos_links_with_mold() {
+    let Some(driver) = cross_sysroot::toolchain::which("ld64.mold") else {
+        eprintln!("skipping macOS mold: ld64.mold is not on PATH");
+        return;
+    };
+    let explicit = format!("--ld-path={}", driver.display());
+    for (triple, arch, selector) in [
+        (
+            "aarch64-apple-darwin",
+            Architecture::Aarch64,
+            "-fuse-ld=mold",
+        ),
+        (
+            "x86_64-apple-darwin",
+            Architecture::X86_64,
+            explicit.as_str(),
+        ),
+    ] {
+        if !target_installed(triple) {
+            eprintln!("skipping {triple}: target is not installed");
+            continue;
+        }
+        let dir = TempDir::new("darwin-mold");
+        let report = dir.path().join("link info");
+        let flags = format!(
+            "-Clink-arg={selector}\x1f-Clink-arg=-Wl,-dependency_info,{}",
+            report.display()
+        );
+        let spec = format!("{triple}.12.0");
+        let bin = build_hello(&spec, dir.path(), &[("CARGO_ENCODED_RUSTFLAGS", &flags)]);
+        assert!(fs::read(report).unwrap().starts_with(b"\0mold-macho "));
+        let bytes = fs::read(&bin).unwrap();
+        let file = MachOFile64::<Endianness>::parse(&*bytes).unwrap();
+        assert_eq!(file.architecture(), arch);
+        let (ok, stdout, stderr) = audit(&spec, &bin);
+        assert!(ok, "{stdout}{stderr}");
+        assert!(!audit(&format!("{triple}.11.0"), &bin).0);
+    }
+}
+
+#[test]
 fn macos_macho_architecture_and_build_version() {
     let cases = [
         ("aarch64-apple-darwin", Architecture::Aarch64, (11, 0, 0)),

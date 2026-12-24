@@ -1,8 +1,37 @@
 use std::path::Path;
+use std::process::Command;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
 use super::{LinkArg, LinkArgs, LinkEnv, defaults, is_driver_only, read_response};
+
+/// mold dispatches by argv[0]. Keep an explicit directory and never resolve
+/// the ld64.mold symlink to its ELF-defaulting destination.
+pub(crate) fn darwin_mold(requested: &str) -> Result<Command> {
+    let suffix = &requested[crate::strip_exe(requested).len()..];
+    let driver = Path::new(requested).with_file_name(format!("ld64.mold{suffix}"));
+    let hint = || {
+        format!(
+            "install mold 3.1.0 or newer as {} to use mold for macOS",
+            driver.display()
+        )
+    };
+    let probe = Command::new(&driver)
+        .arg("-v")
+        .output()
+        .with_context(hint)?;
+    ensure!(
+        probe.status.success() && probe.stderr.starts_with(b"mold-macho "),
+        "{}",
+        hint()
+    );
+    Ok(Command::new(driver))
+}
+
+pub(super) fn plugin_option(arg: &str) -> Option<&str> {
+    arg.strip_prefix("-plugin-opt=")
+        .or_else(|| arg.strip_prefix("--plugin-opt="))
+}
 
 /// Translate a linker flag for `rust-lld -flavor darwin`.
 ///
@@ -10,10 +39,7 @@ use super::{LinkArg, LinkArgs, LinkEnv, defaults, is_driver_only, read_response}
 /// even on macOS; `ld64.lld` rejects `-plugin-opt=` and expects its own LTO
 /// option spellings (`--lto-O<n>`, `-mcpu <cpu>`, `-mllvm <opt>`, etc.).
 fn push_darwin_arg(out: &mut Vec<String>, arg: String) {
-    let plugin_opt = arg
-        .strip_prefix("-plugin-opt=")
-        .or_else(|| arg.strip_prefix("--plugin-opt="));
-    if let Some(opt) = plugin_opt {
+    if let Some(opt) = plugin_option(&arg) {
         if matches!(opt, "O0" | "O1" | "O2" | "O3") {
             out.push(format!("--lto-{opt}"));
         } else if let Some(cpu) = opt.strip_prefix("mcpu=") {

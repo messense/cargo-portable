@@ -1,6 +1,6 @@
 # Use faster linkers and PGO
 
-Switch Linux builds from `rust-lld` to `mold` or `wild`, configure targets that require an external linker, or build with profile-guided optimization (PGO) and LLVM coverage.
+Switch Linux or macOS targets to `mold`, use `wild` on Linux, configure targets that require an external linker, or build with profile-guided optimization (PGO) and LLVM coverage.
 
 ## Opt into `mold` or `wild` on Linux
 
@@ -15,6 +15,23 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 You can pass `-fuse-ld=mold`, `-fuse-ld=wild`, an explicit linker path (`-fuse-ld=/path/to/mold`), or Clang's `--ld-path=/path/to/mold` (`--ld-path=` takes precedence over `-fuse-ld=`).
 
 Check supported architectures and LTO restrictions in [Linkers by target](../reference/compilers.md#linkers-by-target). Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
+
+## Opt into `mold` for macOS
+
+You can use mold's beta Mach-O linker even when you build on Linux. For cross-language LTO, keep the default `rust-lld`.
+
+1. Install [mold 3.1.0 or newer](https://github.com/rui314/mold/releases/tag/v3.1.0) on the build host.
+2. If you used `cargo install mold` on Unix, create the driver alias with `ln -s mold ~/.cargo/bin/ld64.mold`.
+3. Run `ld64.mold -v` and check for `mold-macho`.
+
+To select mold for both macOS architectures, add this to `.cargo/config.toml`:
+
+```toml
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+```
+
+For `cargo portable cc` or `cargo portable c++`, pass `-fuse-ld=mold` directly. To use a specific installation, pass `--ld-path=/path/to/ld64.mold` instead.
 
 ## Build targets that require `mold` or GNU `ld`
 

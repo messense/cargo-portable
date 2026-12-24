@@ -62,6 +62,10 @@ Most targets link with `rust-lld` by default.
 
 Flags accepted in `rustflags` or linker arguments: `-fuse-ld=mold`, `-fuse-ld=wild`, `-fuse-ld=/path/to/linker`, and Clang's `--ld-path=/path/to/linker` (`--ld-path=` takes precedence over `-fuse-ld=`). Unsupported linker requests fall back to `rust-lld` with a note.
 
+### Optional linker for macOS
+
+`aarch64-apple-darwin` and `x86_64-apple-darwin` support mold's beta Mach-O linker. `-fuse-ld=mold` selects `ld64.mold` from mold 3.1.0 or newer on the host's `PATH`. An explicit path to `mold` selects `ld64.mold` in the same directory. A missing or incompatible driver fails the link. Linker-plugin LTO requests fall back to `rust-lld` with a note.
+
 ### Targets requiring external linkers
 
 These targets lack `rust-lld` support and require an external linker on `PATH`:
