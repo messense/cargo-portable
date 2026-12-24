@@ -3,6 +3,7 @@ use flate2::{Compression, write::ZlibEncoder};
 use std::io::Write;
 
 static FIXTURE: &[u8] = include_bytes!("snapshot.cabi");
+static MINIMAL: &[u8] = include_bytes!("minimal.cabi");
 const OLD: [u64; 3] = [14, 0, 0];
 const NEW: [u64; 3] = [15, 0, 0];
 const PATCH: [u64; 3] = [15, 0, 1];
@@ -323,7 +324,7 @@ fn rejects_invalid_body_structure() {
 
 #[test]
 fn shared_python_vectors() -> Result<()> {
-    let minimal = Header::parse(include_bytes!("minimal.cabi"), "test")?.inflate()?;
+    let minimal = Header::parse(MINIMAL, "test")?.inflate()?;
     let libs = minimal.snapshot("x", [1, 0, 0])?;
     assert_shared(&libs["c"].exports, "aa", "ab");
     assert_eq!(libs["c"].exports[2].kind, Kind::Function);
@@ -383,11 +384,20 @@ fn validates_storage_outside_the_selected_cell() {
 
 #[test]
 fn rejects_conflicts_before_emission() -> Result<()> {
-    let db = Header::parse(include_bytes!("minimal.cabi"), "test")?.inflate()?;
+    let db = Header::parse(MINIMAL, "test")?.inflate()?;
     let mut libs = db.snapshot("x", [1, 0, 0])?;
     check_outputs(&libs, |_, _| false, &[])?;
     assert!(check_outputs(&libs, |_, _| true, &[]).is_err());
     assert!(check_outputs(&libs, |_, _| false, &["LIBC.SO"]).is_err());
+    for name in ["..", "a.b", "a$b"] {
+        let lib = Library {
+            soname: "libc.so",
+            exports: vec![],
+        };
+        assert!(check_outputs(&BTreeMap::from([(name, lib)]), |_, _| false, &[]).is_err());
+    }
+    libs.get_mut("c").unwrap().exports[0].name = ".div";
+    check_outputs(&libs, |_, _| false, &[])?;
     for name in [".", ".Llocal", "$0"] {
         libs.get_mut("c").unwrap().exports[0].name = name;
         assert!(check_outputs(&libs, |_, _| false, &[]).is_err());

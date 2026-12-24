@@ -1023,6 +1023,10 @@ exact lookups only.
   definition of a storage group covers every member with the same kind and
   size. Every covered cell needs a second member before family filtering.
   `cabi/asm.rs` allocates storage for the first surviving member of each ID.
+- Builders use `stub_<library>` for Rust crate names and temporary objects
+  so parallel jobs cannot overwrite startup or unwinder files. The generator
+  and builders restrict library keys to ASCII identifiers without `.` or `$`.
+  FreeBSD filters private definitions before checking assembler tokens.
 
 `python3 -I scripts/tests/test_cabi.py` checks the encoder against the shared
 fixtures, comparing inflated bytes across zlib versions. Regenerate them only

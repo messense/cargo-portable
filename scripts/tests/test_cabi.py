@@ -242,6 +242,22 @@ class Contract(unittest.TestCase):
         with self.assertRaises(ValueError):
             encode('Bad_Upper', snapshots())
 
+    def test_stub_names(self):
+        def image(lib, *exports):
+            return encode('freebsd', {('x', OLD): {lib: Library('libc.so', exports)}})
+
+        for lib in ('..', 'a.b', 'a$b'):
+            with self.assertRaisesRegex(ValueError, 'library'):
+                image(lib)
+        for token in ('.', '.Llocal', '$0'):
+            with self.assertRaisesRegex(ValueError, 'assembler token'):
+                image('c', Export('foo', token))
+            private = Export(token, 'FBSDprivate_1.0')
+            image('c', private)
+            with self.assertRaisesRegex(ValueError, 'assembler token'):
+                image('c', private, Export(token, 'FBSD_1.0'))
+        image('c', Export('.div'), Export('.mcount'))
+
     def test_unsigned_boundaries(self):
         self.assertEqual(leb(127), b'\x7f')
         self.assertEqual(leb(128), b'\x80\x01')

@@ -1,5 +1,8 @@
 # CABI v2 file format
 
+CABI v2 is the internal database format that `cross-sysroot` embeds in its
+binary. The `cargo-portable` CLI does not accept CABI files as input.
+
 A CABI file describes the ELF shared libraries available to a linker for one
 ABI family. Each combination of a target and a release identifies a **cell**.
 A supported cell contains a snapshot of library names, shared object names
@@ -300,10 +303,16 @@ is 67,108,864 units. In the table, `M` is `T * W`.
 | Symbol name | 64 |
 | Variant in an assigned chain | `256 + 2 * M` |
 
+The generator and stub builders require library keys to match
+`[A-Za-z_][A-Za-z0-9_]*` because `rustc` uses `stub_` followed by the key as
+a crate name. This restriction does not apply to symbols such as `.div` and
+`.mcount`. The generator and builders reject `.` and names beginning with
+`.L` or `$` as assembler tokens. FreeBSD filters private definitions before
+the builder checks the remaining tokens.
+
 The emitter allows 16 MiB of selected symbol and version text, counting each
-occurrence. It rejects unsupported assembler tokens such as `.` and names
-beginning with `.L` or `$`. It checks output names case-insensitively and
-reserves paths for linker scripts, archives, and startup objects.
+occurrence. It checks output names case-insensitively and reserves paths for
+linker scripts, archives, and startup objects.
 
 ## Example file
 

@@ -2,6 +2,23 @@ use super::*;
 use crate::cabi::{Header, Kind as AbiKind};
 
 #[test]
+fn checks_only_exposed_assembler_tokens() -> Result<()> {
+    let os = Bsd::FreeBsd;
+    let db = Header::parse(database(os), "freebsd")?.inflate()?;
+    let mut libs = db.snapshot("x86_64-freebsd-none", [14, 0, 0])?;
+    let mut local = libs["c"].exports[0].clone();
+    local.name = ".Llocal";
+    local.version = Some("FBSDprivate_1.0");
+    libs.get_mut("c").unwrap().exports.push(local.clone());
+    prepare_stubs(os, &mut libs)?;
+    assert!(!libs["c"].exports.contains(&local));
+    local.version = Some("FBSD_1.0");
+    libs.get_mut("c").unwrap().exports.push(local);
+    assert!(prepare_stubs(os, &mut libs).is_err());
+    Ok(())
+}
+
+#[test]
 fn release_sets_cover_supported_targets() -> Result<()> {
     let os = Bsd::FreeBsd;
     let header = Header::parse(database(os), "freebsd")?;

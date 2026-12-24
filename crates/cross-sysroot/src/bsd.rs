@@ -103,11 +103,29 @@ fn write_link_script(out: &Path, name: &str, soname: &str) -> Result<()> {
     Ok(())
 }
 
+fn needs_script(name: &str, soname: &str) -> bool {
+    name != "ld" && soname != format!("lib{name}.so")
+}
+
+fn prepare_stubs(
+    os: Bsd,
+    snapshot: &mut std::collections::BTreeMap<&str, cabi::Library<'_>>,
+) -> Result<()> {
+    let reserved: &[&str] = match os {
+        Bsd::FreeBsd => {
+            for (name, lib) in snapshot.iter_mut() {
+                lib.exports.retain(|e| freebsd::expose(name, e));
+            }
+            &["libpthread.so"]
+        }
+        Bsd::OpenBsd => &["libc++abi.so"],
+        _ => &[],
+    };
+    cabi::check_outputs(snapshot, needs_script, reserved)
+}
+
 /// Generate the assembly and version script from the same filtered exports.
-fn stub(os: Bsd, name: &str, mut exports: Vec<cabi::Export<'_>>, ptr64: bool) -> (String, String) {
-    if os == Bsd::FreeBsd {
-        exports.retain(|e| freebsd::expose(name, e));
-    }
+fn stub(os: Bsd, name: &str, exports: &[cabi::Export<'_>], ptr64: bool) -> (String, String) {
     let script = cabi::version_script(exports.iter().filter_map(|e| e.version));
     // Refer to Scrt1.o's definitions so they appear in the executable's dynsym.
     let refs: &[&str] = if os == Bsd::FreeBsd && name == "c" {
@@ -115,7 +133,7 @@ fn stub(os: Bsd, name: &str, mut exports: Vec<cabi::Export<'_>>, ptr64: bool) ->
     } else {
         &[]
     };
-    (cabi::stub_asm(&exports, ptr64, refs), script)
+    (cabi::stub_asm(exports, ptr64, refs), script)
 }
 
 /// Build a complete sysroot for a BSD `target` into `out`.
@@ -127,14 +145,8 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let (header, key, release) = select(target, os)?;
     elf::check_linker(target)?;
     let db = header.inflate()?;
-    let snapshot = db.snapshot(&key, release)?;
-    let needs_script = |name: &str, soname: &str| name != "ld" && soname != format!("lib{name}.so");
-    let reserved: &[&str] = match os {
-        Bsd::FreeBsd => &["libpthread.so"],
-        Bsd::OpenBsd => &["libc++abi.so"],
-        _ => &[],
-    };
-    cabi::check_outputs(&snapshot, needs_script, reserved)?;
+    let mut snapshot = db.snapshot(&key, release)?;
+    prepare_stubs(os, &mut snapshot)?;
     let ptr64 = target.is_64_bit();
 
     let work_dir = out.join("work");
@@ -154,7 +166,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let mut jobs: Vec<elf::Job<'_>> = vec![];
     for (name, lib) in snapshot {
         let soname = lib.soname;
-        let (asm, script) = stub(os, name, lib.exports, ptr64);
+        let (asm, script) = stub(os, name, &lib.exports, ptr64);
         let map = if script.is_empty() {
             None
         } else {
@@ -727,13 +739,8 @@ mod tests {
         let (header, key, release) = select(&t, os).unwrap();
         let db = header.inflate().unwrap();
         let mut snapshot = db.snapshot(&key, release).unwrap();
-        stub(
-            os,
-            "c",
-            snapshot.remove("c").unwrap().exports,
-            t.is_64_bit(),
-        )
-        .0
+        prepare_stubs(os, &mut snapshot).unwrap();
+        stub(os, "c", &snapshot["c"].exports, t.is_64_bit()).0
     }
 
     #[test]

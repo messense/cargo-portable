@@ -22,6 +22,11 @@ pub(crate) fn check_outputs(
     let mut names = BTreeSet::new();
     let mut remaining = super::MAX_BODY;
     for (&name, lib) in libs {
+        // The library key also forms part of rustc's --crate-name.
+        ensure!(
+            !name.contains(['.', '$']),
+            "unsupported CABI library name {name}"
+        );
         let soname = lib.soname.to_ascii_lowercase();
         ensure!(
             names.insert(name.to_ascii_lowercase())

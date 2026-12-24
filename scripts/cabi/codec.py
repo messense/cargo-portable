@@ -15,6 +15,7 @@ _FAMILY_RE = re.compile(r'^[a-z0-9][a-z0-9_-]*\Z', re.ASCII)
 _TARGET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*\Z', re.ASCII)
 _SONAME_RE = re.compile(r'^[A-Za-z0-9_+-][A-Za-z0-9_.+-]*\Z', re.ASCII)
 _IDENT_RE = re.compile(r'^[A-Za-z_.$][A-Za-z0-9_.$]*\Z', re.ASCII)
+_LIBRARY_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*\Z', re.ASCII)
 
 
 def leb(value: int) -> bytes:
@@ -57,6 +58,11 @@ def _check(text: str, pattern: re.Pattern[str], kind: str, *, forbid_cabi: bool 
 def _string(text: str, pattern: re.Pattern[str], kind: str) -> bytes:
     raw = _check(text, pattern, kind)
     return leb(len(raw)) + raw
+
+
+def _check_asm_token(token: str):
+    if token == '.' or token.startswith(('.L', '$')):
+        raise ValueError(f'unsupported CABI assembler token: {token!r}')
 
 
 def _prefix(prev: bytes, cur: bytes) -> int:
@@ -181,7 +187,7 @@ def encode(family: str, snapshots: dict) -> bytes:
         bit = 1 << (8 * r_width * target_ids[target] + release_ids[release])
         support |= bit
         for lib, entry in libs.items():
-            _check(lib, _IDENT_RE, 'library', forbid_cabi=True)
+            _check(lib, _LIBRARY_RE, 'library', forbid_cabi=True)
             if not isinstance(entry, Library):
                 raise ValueError(f"expected Library for {target} {release} {lib}, got {type(entry)!r}")
             sonames[lib][entry.soname] |= bit
@@ -220,6 +226,7 @@ def encode(family: str, snapshots: dict) -> bytes:
     body = bytearray(leb(len(sorted_labels)))
     prev = b''
     for name in sorted_labels:
+        _check_asm_token(name)
         cur = name.encode('ascii')
         body += _front_step(prev, cur)
         prev = cur
@@ -276,6 +283,10 @@ def encode(family: str, snapshots: dict) -> bytes:
         prev_sym = b''
         suffixes = bytearray()
         for name in sorted_names:
+            # FreeBSD keeps private definitions in the database. The only
+            # exposed exceptions are two ordinary __sys_* names.
+            if family != 'freebsd' or any(e.version != 'FBSDprivate_1.0' for e in groups[lib][name]):
+                _check_asm_token(name)
             cur_sym = name.encode('ascii')
             prefix = _prefix(prev_sym, cur_sym)
             body += leb(prefix)
