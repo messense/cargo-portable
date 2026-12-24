@@ -74,7 +74,9 @@ Check that the oldest release you support exports the listed symbols, or test on
 
 For DragonFly BSD, `audit` checks the x86-64 architecture and `/usr/libexec/ld-elf.so.2` interpreter. It does not infer minimum releases from `DF` symbol versions.
 
-musl, NetBSD, and OpenBSD do not version their C library symbols, so `audit` has no minimum C library version to check for them. illumos and Solaris binaries link against unversioned stubs, so they carry no C library versions either.
+NetBSD and OpenBSD do not version their C library symbols. If you pin a release explicitly (for example, `audit --target x86_64-unknown-netbsd.10.1 app`), `audit` warns that it cannot verify the pin. The warning does not change the exit status. A passing audit does not establish that the requested release provides every imported symbol. Test on the oldest release you support.
+
+musl also uses unversioned C library symbols. illumos and Solaris binaries link against unversioned stubs, so they carry no C library versions either.
 
 ### Rejecting absolute RPATH entries
 
@@ -183,7 +185,7 @@ Every entry includes `file`, `ok` (boolean), and `errors` (array of strings, emp
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent |
 | `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.39","symbols":["pidfd_spawnp"],"optional":true}`; glibc entries include `optional`. Imported symbols are sorted and may be empty. |
 | `android` | When detected, `declared_api` from the Android note, `min_api` from strong versioned imports above the ABI baseline (35 for RISC-V, 21 otherwise; each field is `null` if unknown), and `imports` with `symbol`, `library`, `version`, `api` and `weak`. A `null` version means the provider is uncertain. |
-| `warnings` | Optional glibc versions, Android API warnings or FreeBSD symbol versions newer than the release, as diagnostic strings. Empty without `--target`. |
+| `warnings` | Optional glibc versions, Android API warnings, FreeBSD symbol versions newer than the release, or unverifiable NetBSD and OpenBSD release pins, as diagnostic strings. Empty without `--target`. |
 | `dependencies` | Added with `--recursive`; each entry has a `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above on first parse. Later edges with missing versions get their own error entries. |
 
 In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal. A glibc 2.17 executable fails a 2.17 check if one of its libraries imports a `GLIBC_2.34` symbol.

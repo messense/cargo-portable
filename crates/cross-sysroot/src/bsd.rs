@@ -167,7 +167,7 @@ fn stub(os: Bsd, name: &str, mut exports: Vec<cabi::Export<'_>>, ptr64: bool) ->
     } else {
         &[]
     };
-    (cabi::stub_asm(&exports, ptr64, refs), script)
+    (cabi::stub_asm(&exports, ptr64, refs, &[]), script)
 }
 
 /// Build a complete sysroot for a BSD `target` into `out`.

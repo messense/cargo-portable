@@ -62,6 +62,96 @@ fn linux_preserves_aliases_and_library_moves() -> Result<()> {
 }
 
 #[test]
+fn linux_weak_bindings_follow_the_public_definition() -> Result<()> {
+    let db = Header::parse(LINUX, "linux-gnu")?.inflate()?;
+    for (minor, lib, name, weak) in [
+        (17, "c", "environ", true),
+        (17, "c", "__environ", false),
+        (21, "c", "in6addr_any", false),
+        (22, "c", "in6addr_any", true),
+        (22, "m", "signgam", false),
+        (23, "m", "signgam", true),
+        (25, "c", "read", true),
+        (26, "c", "read", false),
+        (26, "c", "write", true),
+        (28, "m", "exp", true),
+        (29, "m", "exp", false),
+        (31, "ld", "malloc", true),
+        (31, "c", "malloc", false),
+        (41, "c", "calloc", true),
+        (42, "c", "puts", true),
+        (43, "c", "puts", false),
+    ] {
+        let libs = db.snapshot("x86_64-linux-gnu", [2, minor, 0])?;
+        let export = libs[lib]
+            .iter()
+            .find(|e| e.name == name && e.default)
+            .unwrap();
+        assert_eq!(export.weak, weak, "{lib}: {name} at 2.{minor}");
+    }
+    for (target, weak) in [("x86_64-linux-gnu", true), ("aarch64-linux-gnu", false)] {
+        let libs = db.snapshot(target, [2, 17, 0])?;
+        let poll = libs["c"].iter().find(|e| e.name == "__poll").unwrap();
+        assert_eq!(poll.weak, weak, "{target}: __poll");
+    }
+    let libs = db.snapshot("s390x-linux-gnu", [2, 41, 0])?;
+    for name in ["getcontext", "longjmp", "setjmp"] {
+        let versions: Vec<_> = libs["c"].iter().filter(|e| e.name == name).collect();
+        assert_eq!(versions.len(), 2);
+        assert!(versions.iter().all(|e| e.weak == (name != "setjmp")));
+    }
+    Ok(())
+}
+
+#[test]
+fn linux_retains_retired_versions_without_exposing_them_to_new_links() -> Result<()> {
+    let db = Header::parse(LINUX, "linux-gnu")?.inflate()?;
+    for (lib, name, version, retired) in [
+        ("c", "cfree", "GLIBC_2.2.5", 26),
+        ("pthread", "pthread_self", "GLIBC_2.2.5", 27),
+        ("m", "__exp_finite", "GLIBC_2.15", 31),
+        ("c", "xdr_int", "GLIBC_2.2.5", 32),
+        ("c", "__malloc_hook", "GLIBC_2.2.5", 34),
+        ("resolv", "_res_opcodes", "GLIBC_2.2.5", 40),
+        ("c", "uimaxabs", "GLIBC_2.42", 43),
+    ] {
+        for minor in [retired - 1, retired] {
+            let libs = db.snapshot("x86_64-linux-gnu", [2, minor, 0])?;
+            let exports = &libs[lib];
+            assert!(
+                exports
+                    .iter()
+                    .any(|e| e.name == name && e.version == Some(version))
+            );
+            assert_eq!(
+                exports.iter().any(|e| e.name == name && e.default),
+                minor < retired,
+                "{lib}: {name} at 2.{minor}"
+            );
+        }
+    }
+    for (minor, default) in [(42, true), (43, false)] {
+        let libs = db.snapshot("loongarch64-linux-gnu", [2, minor, 0])?;
+        assert!(libs["c"].iter().any(|e| e.name == "__pthread_rwlock_unlock"
+            && e.version == Some("GLIBC_2.36")
+            && e.default == default));
+    }
+    for (target, lib, name, default) in [
+        ("x86_64-linux-gnu", "m", "__finite", true),
+        ("x86_64-linux-gnu", "c", "getrpcent", true),
+        ("x86_64-linux-gnu", "c", "__pthread_mutex_lock", false),
+        ("x86_64-linux-gnu", "c", "pthread_mutex_lock", true),
+        ("arm-linux-gnueabi", "c", "mcount", true),
+        ("arm-linux-gnueabihf", "c", "mcount", false),
+    ] {
+        let libs = db.snapshot(target, [2, 41, 0])?;
+        let export = libs[lib].iter().find(|e| e.name == name).unwrap();
+        assert_eq!(export.default, default, "{target}: {name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn hurd_preserves_htl_and_mig_aliases() -> Result<()> {
     let header = Header::parse(hurd::ABI, "hurd-gnu")?;
     assert_eq!(header.releases, [[2, 41, 0]]);

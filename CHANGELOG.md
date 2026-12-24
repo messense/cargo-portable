@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Restore weak function and data bindings in Linux glibc stubs so linkers can select stronger providers and executables see initialized values for `environ`, program names and time zone variables.
+- Stop new unversioned links against retired Linux glibc symbols such as `cfree` from 2.26 and `__malloc_hook` from 2.34. Explicit version references still work.
+- Warn when standalone `audit` cannot verify an explicit NetBSD or OpenBSD release pin from unversioned C library symbols.
 - Link `pthread_atfork` on i686 GNU/Hurd through the wrapper that associates handlers with their shared library.
 - Restore the original s390x symbol versions for new links to `setjmp`, `longjmp`, `getcontext` and related functions on glibc 2.20 and later.
 - Breaking change for `cross-sysroot` library users: remove `glibc::Abilists`, `bsd::Abilists`, `glibc::ABILISTS` and `bsd::abilists`. Use `glibc::check_version` or `bsd::check_target` to validate a target.

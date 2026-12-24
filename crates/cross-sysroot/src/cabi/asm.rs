@@ -14,7 +14,12 @@ pub(crate) fn version_script<'a>(labels: impl Iterator<Item = &'a str>) -> Strin
         .collect()
 }
 
-pub(crate) fn stub_asm(exports: &[Export<'_>], ptr64: bool, data_references: &[&str]) -> String {
+pub(crate) fn stub_asm(
+    exports: &[Export<'_>],
+    ptr64: bool,
+    data_references: &[&str],
+    data_aliases: &[(&str, &str)],
+) -> String {
     let (word, align) = if ptr64 { (".quad", 8) } else { (".long", 4) };
     let mut text = String::from(".text\n");
     let mut data = String::from(".data\n");
@@ -37,12 +42,27 @@ pub(crate) fn stub_asm(exports: &[Export<'_>], ptr64: bool, data_references: &[&
         } else {
             export.name
         };
+        // Linkers infer copy-relocation alignment from the stub. glibc's
+        // tzset can store both pointers in __tzname with one aligned movaps.
+        let align = match export.kind {
+            Kind::Object(16..) => 16,
+            _ => align,
+        };
         let _ = writeln!(asm, ".balign {align}\n.{bind} {name}\n.type {name}, {ty}");
         if let Some(version) = export.version {
             let at = if export.default { "@@" } else { "@" };
             let _ = writeln!(asm, ".symver {name}, {}{at}{version}, remove", export.name);
         }
-        if let Some(n) = size {
+        if export.weak
+            && export.default
+            && matches!(export.kind, Kind::Object(_))
+            && let Some((_, target)) = data_aliases.iter().find(|(alias, _)| *alias == export.name)
+            && let Some(index) = exports.iter().position(|e| {
+                e.name == *target && e.default && e.kind == export.kind && e.version.is_some()
+            })
+        {
+            let _ = writeln!(asm, ".set {name}, __cabi_{index}");
+        } else if let Some(n) = size {
             let _ = writeln!(asm, ".size {name}, {n}\n{name}: .fill {}, 1, 0", n.max(1));
         } else {
             let _ = writeln!(asm, "{name}: {word} 0");

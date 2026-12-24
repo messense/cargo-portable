@@ -1,5 +1,6 @@
 """Check the CABI wire contract shared with cross-sysroot's Rust tests."""
 
+import runpy
 import sys
 import unittest
 import zlib
@@ -32,6 +33,20 @@ def snapshots():
 
 
 class Contract(unittest.TestCase):
+    def test_glibc_comparison_distinguishes_compat_only_and_changed_default(self):
+        differences = runpy.run_path(str(SCRIPTS / 'check-glibc-abi.py'))['differences']
+        old, new = ('f', 'GLIBC_2.2'), ('f', 'GLIBC_2.19')
+        stub = {old: Export(*old), new: Export(*new, default=True)}
+        runtime = {old: Export(*old, default=True), new: Export(*new)}
+        self.assertCountEqual(differences(stub, runtime), [('default', old), ('default', new)])
+        runtime[old] = Export(*old)
+        self.assertEqual(list(differences(stub, runtime)), [('compat-only', new)])
+        self.assertEqual(list(differences(stub, stub)), [])
+        data = {old: Export(*old, 'D', 4, weak=True)}
+        self.assertCountEqual(differences(stub, data),
+                              [('type/size', old), ('binding', old), ('stub-only', new)])
+        self.assertEqual(list(differences({}, data)), [('runtime-only', old)])
+
     def test_glibc_release_formats(self):
         grouped = ('GLIBC_2.10\n GLIBC_2.10 A\n f F\n obj D 0x10\n'
                    'GLIBC_2.2.5\n f F\nGCC_3.0\n unwind F\n')

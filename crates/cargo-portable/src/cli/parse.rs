@@ -320,7 +320,10 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
         } else {
             let t = Target::parse(&spec)?;
             check_audit_target(&t)?;
-            AuditTarget::Image(t)
+            AuditTarget::Image {
+                explicit_version: spec != t.triple,
+                target: t,
+            }
         });
     }
     if diff {
@@ -344,7 +347,7 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
         bail!("audit --recursive requires --sysroot and --target");
     }
     if recursive
-        && !matches!(&target, Some(AuditTarget::Image(t)) if t.glibc().is_some() && !t.is_hurd())
+        && !matches!(&target, Some(AuditTarget::Image { target: t, .. }) if t.glibc().is_some() && !t.is_hurd())
     {
         bail!("audit --recursive requires a Linux GNU target");
     }

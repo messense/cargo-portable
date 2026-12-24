@@ -528,6 +528,54 @@ fn glibc_cc_partial_link_preserves_relocations_without_startup_files() {
     }
 }
 
+/// Copy relocations must expose the strong names glibc initializes at runtime.
+#[test]
+fn glibc_copy_relocations_share_weak_data_aliases() {
+    let spec = "x86_64-unknown-linux-gnu.2.17";
+    if !cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) || !target_installed("x86_64-unknown-linux-gnu")
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(spec).unwrap()).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("glibc-copy-relocs");
+    fs::write(
+        tmp.path().join("main.c"),
+        r#"
+        #define _GNU_SOURCE
+        #include <errno.h>
+        #include <string.h>
+        #include <time.h>
+        #include <unistd.h>
+        int main(int argc, char **argv, char **envp) {
+            tzset();
+            if (environ != envp) return 1;
+            if (program_invocation_name != argv[0]) return 2;
+            if (!program_invocation_short_name || strcmp(program_invocation_short_name, "app")) return 3;
+            if (!daylight || timezone != 5 * 3600) return 4;
+            return !tzname[0] || strcmp(tzname[0], "EST");
+        }
+        "#,
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(tmp.path())
+        .args([
+            "cc", "--target", spec, "-fno-pic", "-no-pie", "main.c", "-o", "app",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = Command::new(tmp.path().join("app"))
+        .env("TZ", "EST5EDT,M3.2.0,M11.1.0")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
 /// A second globally loaded DSO must run its own CRT callbacks, not the first one's.
 #[test]
 fn glibc_legacy_ctors_and_dtors_are_local_to_each_dso() {

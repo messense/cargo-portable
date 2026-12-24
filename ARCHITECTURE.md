@@ -24,7 +24,9 @@ The workspace has two crates:
   parser's `requires_interpreter` flag to distinguish a missing loader from
   static linking. Target checks also reject foreign libc sonames, glibc
   version requirements and Android ABI markers. Bare `libc.so` alone does
-  not identify a runtime. Diffs distinguish executables from shared libraries and
+  not identify a runtime. Standalone `audit` remembers explicit NetBSD and
+  OpenBSD release pins so it can warn that unversioned C library symbols
+  cannot establish a minimum release. Diffs distinguish executables from shared libraries and
   compare numeric runtime version floors per provider and version family.
   The text renderer names the provider and version or Android import;
   `--json` retains the structured values. When a previous Mach-O slice has
@@ -968,6 +970,8 @@ date when available. Musl separates rustup and source-built standard libraries.
 `scripts/update-cabi.py` selects a source module in `scripts/cabi/`. Each
 module reads pinned inputs and returns snapshots to the shared encoder
 in `codec.py`. Repeat `--mirror` to try alternate roots in order.
+Pass `--check` to regenerate in memory and compare the complete files,
+including the zlib stream, without replacing the checked-in snapshots.
 The encoder writes a separate database for each of `linux-gnu`,
 `hurd-gnu`, `freebsd`, `netbsd`, and `openbsd`. The sysroot cache key hashes
 the selected database. Family-specific code owns target aliases, release
@@ -1012,18 +1016,49 @@ PowerPC64 ELFv2 lists appeared in 2.19, so the 2.17 and 2.18 cells are
 inferred by filtering those lists to the requested symbol version.
 
 GNU `.abilist` files give names, versions, types and object sizes. They do
-not identify weak bindings or defaults. The generator assumes strong
-definitions and marks the newest numeric label per library and name as
-default. On Linux and Hurd, `pthread_atfork` stays compatibility-only so new
-links use the DSO-aware nonshared wrapper. On Linux, 32-bit file I/O names such as
+not identify weak bindings or defaults. The generator normally marks the
+newest numeric label per library and name as default. On Linux,
+`scripts/cabi/compat.py` clears defaults for
+aliases glibc keeps only for old binaries. It reads the pinned SunRPC version
+map and string inline definitions and scopes the other exceptions by library,
+release and ABI. Use the first release with a compatibility-only definition,
+not the symbol's original version label or a distribution backport. For
+example, `cfree@GLIBC_2.2.5` on x86-64 stops accepting unversioned references
+in 2.26. Before 2.32, treat optional obsolete SunRPC exports as available
+when upstream still allowed them.
+
+`scripts/cabi/bindings.py` restores known weak Linux definitions after
+default selection. Check the public definition in the pinned source, including
+architecture overrides, hidden aliases and version macros. For example, from
+2.26 `libc_hidden_def` makes `read` strong while `write` stays weak. Unknown
+bindings stay strong. The Linux stub also gives weak data aliases such as
+`environ` the same address as their strong definitions (`__environ`) so
+linkers copy both names when a non-PIC executable uses the variable.
+ELF stubs align objects of at least 16 bytes to 16 bytes because linkers
+infer copy alignment from the stub. On x86-64, `tzset` can write the two
+`__tzname` pointers with a single instruction requiring that alignment.
+
+On Linux and Hurd, `pthread_atfork` stays compatibility-only so new links
+use the DSO-aware nonshared wrapper. On Linux, 32-bit file I/O names such as
 `open64` keep their `GLIBC_2.1` defaults when libpthread's `GLIBC_2.2`
 aliases join libc. On s390x, glibc 2.20 reverted the 2.19 jump buffer
 change, so libc again defaults to `GLIBC_2.2` for the affected jump and
-context functions and `GLIBC_2.11` for `__longjmp_chk`. From 2.22 both
-libpthread versions of `longjmp` and `siglongjmp` are compatibility-only.
+context functions and `GLIBC_2.11` for `__longjmp_chk`. From 2.22, libpthread's
+`longjmp` and `siglongjmp` are compatibility-only except on PowerPC, where
+`pt-longjmp.c` still defines the VMX-aware defaults.
 Skip absolute markers, GCC unwinder and legacy Hurd CThreads
 entries. From 2.34 the Linux snapshots omit libpthread, libdl, librt and
 libutil, which the stub builder supplies as empty archives.
+
+`uv run scripts/check-glibc-abi.py STUB_DIR RUNTIME_LIB_DIR` compares the
+generated Linux DSOs with the same architecture and release of glibc.
+Point both directories at the files named by their sonames. The comparison
+covers numeric `GLIBC_*` definitions, treating IFUNCs as functions. It exits
+1 on differences and `--verbose` lists the affected symbols. `compat-only`
+means the stub makes a symbol available to new links while the runtime
+provides it only for old binaries. `default` flags a mismatch when the
+runtime has a default version. Binding differences are expected because
+the GNU lists omit weakness. Distribution backports can also change exports.
 
 Hurd uses the exact glibc pin and architectures from `build-hurd-pack.py`.
 It retains HTL libpthread and librt and reads the four checked-in MiG

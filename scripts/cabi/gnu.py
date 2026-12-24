@@ -10,7 +10,7 @@ import re
 import runpy
 import tarfile
 
-from . import HERE, SCRIPTS, fetch, pins
+from . import HERE, SCRIPTS, bindings, compat, fetch, pins
 from .codec import Export
 
 HURD = runpy.run_path(str(SCRIPTS / 'build-hurd-pack.py'))
@@ -46,14 +46,18 @@ CORE = ('c', 'm', 'ld', 'resolv')
 
 
 def lists(data, minor):
-    """Read only ABI lists. Before 2.20 some architectures lived in ports/."""
+    """Read ABI lists and alias sources. Before 2.20 some ports lived in ports/."""
     files = {}
     with tarfile.open(fileobj=io.BytesIO(data), mode='r|xz', bufsize=256 * 1024) as archive:
         for member in archive:
-            if not member.isfile() or not member.name.endswith('.abilist'):
+            if not member.isfile():
                 continue
             path = member.name.removeprefix(f'glibc-2.{minor}/').removeprefix('ports/')
-            if not path.startswith(('sysdeps/unix/sysv/linux/', 'sysdeps/mach/hurd/')):
+            if path in compat.SOURCES:
+                files[path] = archive.extractfile(member).read().decode()
+                continue
+            if not path.endswith('.abilist') or not path.startswith(
+                    ('sysdeps/unix/sysv/linux/', 'sysdeps/mach/hurd/')):
                 continue
             path = path.removeprefix('sysdeps/unix/sysv/').removeprefix('sysdeps/mach/')
             path = path.replace('/nptl/', '/')
@@ -81,7 +85,7 @@ def lookup(files, directory, lib):
 export = cache(Export)
 
 
-def symbols(text, release, *, linux_target=None, lib=None):
+def symbols(text, release, *, linux_target=None, lib=None, aliases=()):
     records = []
     versions = {}
     label = None
@@ -106,8 +110,8 @@ def symbols(text, release, *, linux_target=None, lib=None):
             raise ValueError(f'unexpected glibc entry: {line}')
         records.append((name, label, kind, int(size[0], 0) if size else 0, version))
         versions.setdefault(name, set()).add(version)
-    # .abilist lacks binding and default bits. Assume strong, with the
-    # newest numeric label as default except for known compatibility aliases.
+    # .abilist lacks binding and default bits. Resolve defaults before
+    # bindings: compatibility versions can have a different binding.
     defaults = {name: max(labels) for name, labels in versions.items()}
     # Both Linux and Hurd need libc_nonshared's DSO-aware wrapper for new links.
     defaults.pop('pthread_atfork', None)
@@ -119,17 +123,23 @@ def symbols(text, release, *, linux_target=None, lib=None):
             if versions.get(name) == {(2, 1), (2, 2)}:
                 defaults[name] = (2, 1)
     if linux_target == 's390x-linux-gnu' and release >= (2, 20, 0):
-        # glibc reverted the 2.19 jmp_buf extension in 2.20. From 2.22
-        # nptl/pt-longjmp.c exports only compatibility aliases in libpthread.
+        # glibc reverted the 2.19 jmp_buf extension in 2.20.
         for name in ('setjmp', '_setjmp', '__sigsetjmp', 'longjmp', '_longjmp',
                      'siglongjmp', '__longjmp_chk', 'getcontext'):
             if defaults.get(name) == (2, 19):
                 defaults[name] = (2, 11) if name == '__longjmp_chk' else (2, 2)
-        if lib == 'pthread' and release >= (2, 22, 0):
-            defaults.pop('longjmp', None)
-            defaults.pop('siglongjmp', None)
-    return [export(name, label, kind, size, default=version == defaults.get(name))
-            for name, label, kind, size, version in records]
+    if linux_target:
+        for name in compat.compatibility_only(release[1], linux_target, lib, versions):
+            defaults.pop(name, None)
+        for name in aliases:
+            defaults.pop(name, None)
+    result = []
+    for name, label, kind, size, version in records:
+        default = version == defaults.get(name)
+        weak = linux_target is not None and bindings.weak(
+            linux_target, release[1], lib, name, kind, default)
+        result.append(export(name, label, kind, size, weak=weak, default=default))
+    return result
 
 
 def linux_snapshots(files, minor):
@@ -146,7 +156,8 @@ def linux_snapshots(files, minor):
             release = (2, pin, 0)
             snapshots[target, release] = {
                 lib: symbols(lookup(files, 'linux/' + directory, lib), release,
-                             linux_target=target, lib=lib)
+                             linux_target=target, lib=lib,
+                             aliases=compat.libc_aliases(files, pin, target) if lib == 'c' else ())
                 for lib in libraries
             }
     return snapshots

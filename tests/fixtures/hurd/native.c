@@ -12,6 +12,8 @@
 
 // Exercise a call from each RPC library without explicitly linking either.
 long long probe(const char *path) {
+    if (pthread_atfork(NULL, NULL, NULL))
+        return -4;
     file_t file = file_name_lookup(path, O_READ, 0);
     if (!MACH_PORT_VALID(file))
         return -1;

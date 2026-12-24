@@ -74,7 +74,20 @@ fn stub_asm(exports: &[Export<'_>], ptr64: bool) -> String {
     } else {
         &[]
     };
-    cabi::stub_asm(exports, ptr64, refs)
+    // A copy relocation must also export the name glibc writes to. These
+    // weak_alias pairs share storage, even when their version labels differ.
+    const DATA_ALIASES: &[(&str, &str)] = &[
+        ("environ", "__environ"),
+        ("_environ", "__environ"),
+        ("program_invocation_name", "__progname_full"),
+        ("program_invocation_short_name", "__progname"),
+        ("daylight", "__daylight"),
+        ("timezone", "__timezone"),
+        ("tzname", "__tzname"),
+        ("___brk_addr", "__curbrk"),
+        ("signgam", "__signgam"),
+    ];
+    cabi::stub_asm(exports, ptr64, refs, DATA_ALIASES)
 }
 
 pub(crate) const SANITIZER_GLIBC: GlibcVersion = GlibcVersion::new(2, 34, 0);

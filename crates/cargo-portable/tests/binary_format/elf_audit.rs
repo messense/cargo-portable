@@ -571,6 +571,48 @@ fn audit_weak_glibc_loader_tables() {
 }
 
 #[test]
+fn audit_warns_only_for_explicit_unversioned_bsd_pins() {
+    let dir = TempDir::new("audit-bsd-pins");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    build("x86_64", "app.so", "int value;", &["-shared"]);
+    let app = dir.path().join("app.so");
+
+    // Explicitly requesting the default release is still a pin.
+    for (triple, release) in [
+        ("x86_64-unknown-netbsd", "10.1"),
+        ("x86_64-unknown-openbsd", "8.0"),
+    ] {
+        let (ok, text, err) = audit(triple, &app);
+        assert!(ok && !text.contains("warning:"), "{text}{err}");
+
+        let pin = format!("{triple}.{release}");
+        let (ok, text, err) = audit(&pin, &app);
+        assert!(
+            ok && text.contains("C library symbols are unversioned"),
+            "{text}{err}"
+        );
+        let out = Command::new(cargo_portable_bin())
+            .args(["audit", "--json", "--target", &pin])
+            .arg(&app)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(out.status.success(), "{report}");
+        assert_eq!(report[0]["ok"], true);
+        assert_eq!(report[0]["errors"], serde_json::json!([]));
+        let warning = report[0]["warnings"][0].as_str().unwrap();
+        assert!(warning.contains("cannot verify the release pin") && text.contains(warning));
+    }
+    let (ok, text, err) = audit("aarch64-unknown-netbsd.11", &app);
+    assert!(
+        !ok && err.contains("is aarch64") && !text.contains("warning:"),
+        "{text}{err}"
+    );
+}
+
+#[test]
 fn audit_checks_elf_loaders_and_freebsd_versions() {
     use serde_json::Value;
 

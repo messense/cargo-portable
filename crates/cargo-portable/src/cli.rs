@@ -47,7 +47,10 @@ pub(crate) enum EnvFormat {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AuditTarget {
-    Image(Target),
+    Image {
+        target: Target,
+        explicit_version: bool,
+    },
     Apple(apple::Target),
 }
 

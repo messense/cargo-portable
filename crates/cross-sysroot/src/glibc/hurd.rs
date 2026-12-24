@@ -19,7 +19,7 @@ pub(super) fn rpc_stubs(stubs: Stubs<'_>, libs: &BTreeMap<&str, Vec<Export<'_>>>
         let exports = libs
             .get(name)
             .with_context(|| format!("missing Hurd library {name}"))?;
-        let asm = cabi::stub_asm(exports, stubs.target.is_64_bit(), &[]);
+        let asm = cabi::stub_asm(exports, stubs.target.is_64_bit(), &[], &[]);
         stubs.link(name, &asm, soname, None)?;
         fs::write(
             stubs.out.join(format!("lib{name}.so")),

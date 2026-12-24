@@ -5,6 +5,7 @@ use crate::cli::AuditTarget;
 use anyhow::{Context, Result, bail};
 use cargo_portable::audit::resolver;
 use cargo_portable::{Libc, Target, apple, audit, ios, macho, pe};
+use cross_sysroot::Bsd;
 use serde_json::{Value, json};
 use std::{
     fmt,
@@ -217,10 +218,13 @@ pub fn run(
     deny_absolute_rpath: bool,
     files: Vec<PathBuf>,
 ) -> Result<ExitCode> {
-    let (target, apple_target) = match requested {
-        Some(AuditTarget::Image(t)) => (Some(t), None),
-        Some(AuditTarget::Apple(t)) => (None, Some(t)),
-        None => (None, None),
+    let (target, apple_target, explicit_version) = match requested {
+        Some(AuditTarget::Image {
+            target,
+            explicit_version,
+        }) => (Some(target), None, explicit_version),
+        Some(AuditTarget::Apple(t)) => (None, Some(t), false),
+        None => (None, None, false),
     };
     let resolver = sysroot
         .as_deref()
@@ -240,6 +244,16 @@ pub fn run(
             Err(e) => return Err(e),
         };
         let mut d = audit.check(target.as_ref(), apple_target.as_ref(), deny_absolute_rpath);
+        if explicit_version
+            && matches!(audit, Binary::Elf(_))
+            && d.incompatible.is_none()
+            && let Some(t) = &target
+            && matches!(t.bsd(), Some(Bsd::NetBsd | Bsd::OpenBsd))
+        {
+            d.warnings.push(format!(
+                "cannot verify the release pin for {t}: C library symbols are unversioned"
+            ));
+        }
         let mut report = json.then(|| audit.json(target.as_ref(), &d));
         if !json {
             if let Binary::Elf(elf) = &audit {

@@ -1,0 +1,341 @@
+"""Linux glibc weak definitions omitted by scripts/abilist.awk.
+
+Use the public definition, not just a weak_alias anywhere in the source:
+libc_hidden_def can give the public name strong binding, and architecture
+overrides and versioned_symbol can replace the generic alias.
+"""
+
+from functools import cache
+
+
+# posix/environ.c, misc/init-misc.c, time/tzset.c, Linux brk.c, and
+# weak_variable in malloc/malloc.c (malloc/hooks.c after the 2.34 move).
+DATA = frozenset('''environ _environ program_invocation_name program_invocation_short_name
+                    daylight timezone tzname ___brk_addr __malloc_hook __realloc_hook
+                    __free_hook __memalign_hook __after_morecore_hook'''.split())
+
+# Public weak_alias / libc_hidden_weak definitions. Restrict these to the
+# default in libc: e.g. open64 also has a strong libpthread compat version.
+LIBC = frozenset('''
+    aligned_alloc calloc mallinfo mallinfo2 malloc_stats malloc_trim
+    malloc_usable_size mallopt memalign posix_memalign pvalloc reallocarray valloc
+    free_sized free_aligned_sized
+    clearenv setenv unsetenv secure_getenv initstate initstate_r setstate setstate_r
+    random random_r srandom srandom_r srand erand48_r jrand48_r lcong48_r
+    nrand48_r seed48_r srand48_r arc4random arc4random_buf arc4random_uniform
+    asctime_r gmtime_r localtime_r timelocal tzset strftime_l strptime_l getdate_r
+    argz_add argz_add_sep argz_append argz_count argz_create argz_create_sep
+    argz_extract argz_insert argz_next argz_replace argz_stringify
+    argp_error argp_failure argp_help argp_parse argp_state_help argp_usage
+    backtrace backtrace_symbols backtrace_symbols_fd error error_at_line
+    bind_textdomain_codeset bindtextdomain dcgettext dcngettext dgettext dngettext
+    gettext ngettext textdomain duplocale freelocale newlocale nl_langinfo_l uselocale
+    re_comp re_compile_fastmap re_compile_pattern re_exec re_match re_match_2 re_search
+    re_search_2 re_set_registers re_set_syntax regcomp regerror regfree
+    tdelete tdestroy tfind tsearch twalk twalk_r
+    bcmp bzero index rindex memccpy stpncpy strcasecmp strcasecmp_l strcasestr
+    strchrnul strcoll_l strdup strerror_r strlcat strlcpy strncasecmp strncasecmp_l
+    strndup strsep strtok_r strverscmp strxfrm_l wcpcpy wcpncpy wcscasecmp wcscasecmp_l
+    wcschrnul wcscoll wcscoll_l wcsftime_l wcslcat wcslcpy wcslen wcsncasecmp
+    wcsncasecmp_l wcsnlen wcswcs wcsxfrm_l wmemcpy wmemmove wmempcpy
+    btowc mbrlen mbrtowc mbsinit mbsnrtowcs mbsrtowcs wcrtomb wcsnrtombs wcsrtombs
+    strtol_l strtoll_l strtoq strtoul_l strtoull_l strtouq wcstol_l wcstoll_l
+    wcstoq wcstoul_l wcstoull_l wcstouq
+    tolower_l toupper_l towctrans towctrans_l towlower_l towupper_l wctrans wctrans_l
+    wctype wctype_l isctype iswctype iswctype_l
+    _flushlbf fcloseall feof ferror fflush fgetc fgetc_unlocked fgets fgetwc
+    fgetwc_unlocked fileno_unlocked flockfile fopen64 fputs fread ftell ftrylockfile
+    funlockfile fwrite getc getc_unlocked getdelim getline gets getwc getwc_unlocked
+    putc setbuffer setvbuf register_printf_function register_printf_modifier
+    register_printf_specifier register_printf_type
+    copysign copysignf finite finitef finitel frexp frexpf isinf isinff isnan isnanf
+    ldexp ldexpf modf modff scalbn scalbnf
+    get_avphys_pages get_nprocs get_nprocs_conf get_phys_pages getauxval getcwd
+    getdtablesize gethostname getpagesize isatty pathconf fpathconf sysconf ttyname_r
+    closedir fdopendir opendir readdir readdir_r canonicalize_file_name mktemp
+    addmntent endmntent getmntent_r hasmntopt setmntent endutent getutent getutent_r
+    getutid getutid_r getutline getutline_r pututline setutent updwtmp utmpname
+    fgetgrent_r fgetpwent_r fgetsgent_r fgetspent_r sgetsgent_r sgetspent_r
+    lckpwdf ulckpwdf getnetgrent_r inet_aton ntohl ntohs
+    _Exit bsd_signal gsignal sigaction sigaltstack sigblock signal
+    sigpause sigprocmask sigqueue sigreturn sigsetmask sigsuspend sigtimedwait
+    sigwait sigwaitinfo ssignal sysv_signal sigdescr_np strerrordesc_np
+    execvpe fork group_member on_exit system vfork wait wait3 wait4 waitid waitpid
+    dl_iterate_phdr gnu_get_libc_release gnu_get_libc_version
+    __ctype_get_mb_cur_max __isascii_l __toascii_l __xpg_sigpause getpt getpw
+    glob_pattern_p hdestroy imaxabs imaxdiv makecontext moncontrol monstartup
+    ntp_adjtime posix_openpt profil ptsname_r sprofil tcdrain tcgetattr ulimit
+    wcscat wcsncpy statvfs64 fstatvfs64
+    __isoc23_strtoimax __isoc23_strtoumax __isoc23_wcstoimax __isoc23_wcstoumax
+    __fcntl_time64 __getsockopt64 __prctl_time64 __recvmsg64 __sendmmsg64
+    __sendmsg64 __setsockopt64 __ppc_get_timebase_freq
+    cfgetibaud cfgetobaud cfsetbaud cfsetibaud cfsetobaud pthread_attr_getsigmask_np
+    posix_spawn_file_actions_addclosefrom_np posix_spawn_file_actions_addtcsetpgrp_np
+    strfromf32 strfromf32x strfromf64 strfromf64x strtof32 strtof32_l strtof32x
+    strtof32x_l strtof64 strtof64_l strtof64x wcstof32 wcstof32_l wcstof32x
+    wcstof32x_l wcstof64 wcstof64_l wcstof64x
+'''.split())
+
+# Weak-name columns in sysdeps/unix/{,sysv/linux/}syscalls.list and the
+# Linux C wrappers which replace generated syscalls on newer releases.
+SYSCALLS = frozenset('''
+    __connect __fcntl __open __open64 __write access adjtime adjtimex arch_prctl brk
+    chdir chmod clone close close_range closefrom dup dup2 dup3 eaccess euidaccess
+    execve fchdir fchmod fchown fcntl64 flock fstat fstat64 fstatat fstatat64 fstatfs
+    fstatfs64 ftruncate ftruncate64 futimes getcpu getdents64 getegid geteuid getgid
+    getgroups getitimer getpeername getpgid getppid getrusage getsockopt gettid
+    gettimeofday getuid ioctl kill link lseek lseek64 lstat lstat64 madvise mkdir
+    mknod mknodat mmap64 modify_ldt mount mprotect mremap msgrcv msgsnd munmap
+    nanosleep open open64 openat openat64 pause personality pipe pipe2 poll prctl
+    pselect readahead readlink readv recvfrom recvmsg remap_file_pages renameat2
+    rmdir sbrk sched_get_priority_max sched_get_priority_min sched_getparam
+    sched_getscheduler sched_setparam sched_setscheduler sched_yield select sendmmsg
+    sendmsg sendto setgid setitimer setpgid setregid setresgid setresuid setreuid
+    setsid settimeofday setuid shutdown sleep socket socketpair stat stat64 statfs
+    statfs64 swapoff swapon symlink tgkill times umask umount umount2 uname unlink
+    utimes write writev pread pread64 __pread64 pwrite pwrite64 __pwrite64 mseal openat2
+'''.split())
+
+# The libc namespace cleanup in 2.21 added weak aliases in stdlib, libio,
+# inet and the Linux wrappers. Do not project distro backports onto 2.17.
+LIBC_21 = frozenset('''
+    malloc_info getpriority setpriority sysinfo strtol strtoul wcstol wcstoul
+    towlower towupper wcschr wcscmp wmemchr wmemset memmem addseverity basename
+    ecvt_r fcvt_r fflush_unlocked fileno fputs_unlocked fread_unlocked ftello
+    open_memstream statvfs fstatvfs freeifaddrs getifaddrs getlogin_r getttyent
+    getttynam setttyent endttyent hcreate_r hdestroy_r hsearch_r rewinddir scandirat
+    if_freenameindex if_indextoname if_nameindex if_nametoindex inet_addr inet_makeaddr
+    inet_pton qsort_r fgets_unlocked
+'''.split())
+
+# sysdeps/wordsize-64 and __OFF_T_MATCHES_OFF64_T aliases.
+LP64 = frozenset('''
+    __strtoll_l __strtoull_l __wcstoll_l __wcstoull_l __isoc23_strtoll __isoc23_strtoull
+    __isoc23_wcstoll __isoc23_wcstoull __isoc23_strtoll_l __isoc23_strtoull_l
+    __isoc23_wcstoll_l __isoc23_wcstoull_l strtoll strtoull wcstoll wcstoull
+    alphasort64 ftw64 globfree64 mkostemp64 mkostemps64 mkstemp64 mkstemps64
+    fts64_children fts64_close fts64_open fts64_read fts64_set
+    readdir64 readdir64_r scandir64 tmpfile64 versionsort64 fseeko64 ftello64
+    lockf64 truncate64 creat64 getrlimit64 setrlimit64 fcntl setrlimit
+'''.split())
+
+# stdio-common and libio ldbl_weak_alias, stdlib/strtod_l.c, and Linux
+# wrappers converted to static_weak_alias (strong in shared builds) in 2.43.
+BEFORE_43 = frozenset('''
+    _IO_fprintf __vsnprintf __vsscanf asprintf connect ffsl fwprintf mmap
+    obstack_printf obstack_vprintf puts recv send snprintf strfmon_l strtod_l
+    strtof_l strtold_l vasprintf vdprintf vfscanf vfwprintf vfwscanf vscanf
+    vsnprintf vsprintf vsscanf vswprintf wcstod_l wcstof_l wcstold_l
+    strtof128_l strtof64x_l wcstof128_l wcstof64x_l
+'''.split())
+
+# ctype/ctype_l.c, wctype/wcfuncs{,_l}.c
+CLASSES = 'alnum alpha blank cntrl digit graph lower print punct space upper xdigit'.split()
+LOCALE_CLASSES = {prefix + cls + '_l' for cls in CLASSES for prefix in ('is', 'isw')}
+WIDE_CLASSES = {'isw' + cls for cls in CLASSES}
+
+
+@cache
+def libc_aliases(target, minor):
+    lp64 = target.startswith(('aarch64', 'mips64', 'powerpc64', 'riscv64', 'loongarch64',
+                              'sparc64', 's390x')) or target == 'x86_64-linux-gnu'
+    names = set(LIBC | SYSCALLS | LOCALE_CLASSES)
+    if lp64:
+        names.update(LP64)
+        if minor < 43:
+            names.add('getrlimit')
+        if minor >= 28:
+            names.update(('alphasort', 'scandir', 'versionsort', 'getdirentries', 'fallocate'))
+    if minor < 43:
+        names.update(BEFORE_43, WIDE_CLASSES)
+    else:
+        # Only the explicit libc_hidden_weak aliases survive.
+        names.update('iswalnum iswalpha iswdigit iswlower iswspace iswxdigit'.split())
+    if minor >= 20:
+        names.add('getpid')
+    if minor >= 21:
+        names.update(LIBC_21)
+    # x86-64 gained the aliases in 2.21. PowerPC64 multiarch can
+    # define memrchr directly as an IFUNC instead of aliasing __memrchr.
+    if minor >= 21 or not target.startswith('x86_64'):
+        names.add('rawmemchr')
+        if not target.startswith('powerpc64'):
+            names.add('memrchr')
+    if minor < 26:
+        # syscalls.list, before read.c used libc_hidden_def and close.c
+        # made __close its implementation name.
+        names.update('__read read __close accept fsync msync cfree malloc_get_state malloc_set_state'.split())
+        if not target.startswith('aarch64'):  # generic/poll.c defines __poll directly
+            names.add('__poll')
+    else:
+        names.update('creat creat64 bind getsockname truncate64'.split())
+    if minor >= 27:
+        names.add('revoke')
+    if minor >= 28:
+        names.update('''fseeko fseeko64 ftello64 truncate lockf64 ferror_unlocked feof_unlocked
+            gnu_dev_major gnu_dev_minor gnu_dev_makedev putc_unlocked renameat'''.split())
+    if minor >= 29:  # posix/spawn*.c
+        names.update('''posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2
+            posix_spawn_file_actions_addopen posix_spawn_file_actions_destroy
+            posix_spawn_file_actions_init posix_spawnattr_destroy posix_spawnattr_init
+            posix_spawnattr_setflags posix_spawnattr_setsigdefault posix_spawnattr_setsigmask'''.split())
+    if minor >= 30:  # wcsmbs/ and the i686 multiarch override
+        names.add('wmemcmp')
+        if target != 'x86-linux-gnu':
+            names.add('wcscpy')
+    if minor >= 31:
+        names.update(('getrandom', 'utimensat', 'futimens', 'semtimedop'))
+    if minor >= 32:
+        names.add('strerror_l')
+    if minor >= 33:
+        names.update(('strtoimax', 'strtoumax', 'wcstoimax', 'wcstoumax', 'faccessat'))
+    if minor >= 34:  # nptl/ and stdio-common/ after the libpthread merge
+        names.update('''pthread_self pthread_exit pthread_attr_destroy pthread_setcanceltype
+            pthread_setcancelstate pthread_equal _IO_flockfile _IO_ftrylockfile _IO_funlockfile'''.split())
+    else:
+        names.add('__getdelim')
+    if minor >= 41:  # Linux syscalls.list and pkey_*.c
+        names.update(('pkey_alloc', 'pkey_free', 'pkey_mprotect'))
+        if not target.startswith('aarch64'):
+            names.update(('pkey_get', 'pkey_set'))
+    if not target.startswith('powerpc') or minor < 34:  # sysdeps/powerpc/longjmp.c
+        names.update(('longjmp', 'siglongjmp', '_longjmp'))
+    if not target.startswith(('powerpc', 's390', 'sparc')):
+        names.update(('copysignl', 'frexpl', 'ldexpl', 'modfl', 'scalbnl', 'isinfl', 'isnanl'))
+    # sysdeps/unix/sysv/linux/<arch>/*context.S
+    if target.startswith(('x86', 'aarch64', 'arm', 'mips', 'riscv', 'loongarch', 's390x')):
+        names.update(('getcontext', 'setcontext'))
+        if not target.startswith('arm'):
+            names.add('swapcontext')
+    return names
+
+
+# nptl/ and sysdeps/unix/pt-*.c before libpthread was folded into libc.
+PTHREAD = frozenset('''
+    __connect __pread64 __pwrite64 __read __write accept close connect
+    flockfile ftrylockfile funlockfile lseek lseek64 open open64 pause pread pread64
+    pthread_mutex_consistent_np pthread_mutexattr_getkind_np pthread_mutexattr_getrobust_np
+    pthread_mutexattr_setkind_np pthread_mutexattr_setrobust_np pwrite pwrite64 read recv
+    recvfrom recvmsg send sendmsg sendto sigaction sigwait tcdrain write
+'''.split())
+PTHREAD_26 = frozenset('''
+    pthread_cancel pthread_detach pthread_exit pthread_getspecific pthread_join
+    pthread_key_create pthread_key_delete pthread_mutex_destroy pthread_mutex_init
+    pthread_mutex_lock pthread_mutex_timedlock pthread_mutex_trylock pthread_mutex_unlock
+    pthread_mutexattr_init pthread_mutexattr_settype pthread_setspecific pthread_timedjoin_np
+    pthread_clockjoin_np pthread_cond_clockwait pthread_mutex_clocklock
+'''.split())
+
+# rt/aio_*.c and sysdeps/unix/sysv/linux/mq_timed*.c
+RT = frozenset('''
+    aio_cancel64 aio_error64 aio_fsync64 aio_init aio_return64 aio_suspend64
+    mq_timedreceive mq_timedsend
+'''.split())
+
+# math/Makefile call families implemented with libm_alias_* in
+# sysdeps/generic/libm-alias-*.h and the earlier per-precision weak_alias.
+MATH = '''acos acosh acospi asin asinh asinpi atan atan2 atan2pi atanh atanpi
+    cabs cacos cacosh canonicalize carg casin casinh catan catanh cbrt ccos ccosh
+    ceil cexp cimag clog clog10 conj copysign cos cosh cospi cpow cproj creal csin
+    csinh csqrt ctan ctanh drem erf erfc exp exp10 exp10m1 exp2 exp2m1 expm1 fabs
+    fdim finite floor fma fmax fmaximum fmaximum_mag fmaximum_mag_num fmaximum_num
+    fmaxmag fmin fminimum fminimum_mag fminimum_mag_num fminimum_num fminmag fmod
+    frexp fromfp fromfpx gamma getpayload hypot ilogb j0 j1 jn ldexp lgamma llogb
+    llrint llround log log10 log10p1 log1p log2 log2p1 logb logp1 lrint lround modf
+    nan nearbyint nextafter nextdown nexttoward nextup pow pow10 remainder remquo
+    rint round roundeven scalb scalbln scalbn setpayload setpayloadsig significand
+    sin sincos sinh sinpi sqrt tan tanh tanpi tgamma totalorder totalordermag trunc
+    ufromfp ufromfpx y0 y1 yn compoundn pown powr rootn rsqrt'''.split()
+
+
+@cache
+def math_aliases(minor, ldbl_opt, svid):
+    # ldbl-opt uses long_double_symbol for the historical long double ABI.
+    suffixes = ['f', '', 'f32', 'f64', 'f32x', 'f64x', 'f128']
+    if not ldbl_opt:
+        suffixes.append('l')
+    names = {base + suffix for base in MATH for suffix in suffixes}
+    names.update('lgamma' + suffix + '_r' for suffix in suffixes)
+    if ldbl_opt:
+        names.difference_update(('nexttoward', 'nexttowardf'))
+    # sysdeps/generic/math-narrow-alias*.h
+    for op in ('add', 'sub', 'mul', 'div', 'sqrt', 'fma'):
+        for src in ('f', 'd', 'f32', 'f32x', 'f64', 'f64x'):
+            for dst in ('', 'l', 'f32x', 'f64', 'f64x', 'f128'):
+                names.add(src + op + dst)
+    if minor < 27:
+        names.difference_update('atan tan j0 j0f j0l j1 j1f j1l jn jnf jnl y0 y0f y0l y1 y1f y1l yn ynf ynl'.split())
+    # w_*_compat.c and e_*.c use versioned_symbol instead of a weak alias
+    # for the new default on ports with the original SVID error handling.
+    if svid and minor >= 23:
+        names.difference_update(('lgamma', 'lgammaf', 'lgammal'))
+    if minor >= 27:
+        names.difference_update('expf exp2f logf log2f powf'.split())
+    if svid and minor >= 29:
+        names.difference_update('exp exp2 log log2 pow'.split())
+    if minor >= 31:
+        names = {n for n in names if not n.startswith('totalorder')}
+    if minor >= 32:
+        names.discard('exp10f')
+    if svid and minor >= 35:
+        names.difference_update(('hypot', 'hypotf'))
+    if svid and minor >= 38:
+        names.difference_update(('fmod', 'fmodf'))
+    if svid and minor >= 39:
+        names.discard('exp10')
+    if minor >= 43:
+        names = {n for n in names if not n.startswith(('fromfp', 'ufromfp'))}
+        if svid:
+            names.difference_update('''acosf acoshf asinf atan2f atanhf coshf j0f j1f jnf
+                lgammaf_r log10f remainder remainderf sinhf sqrtf tgammaf y0f y1f ynf'''.split())
+    if svid and minor >= 44:
+        names.difference_update(('cosh', 'sinh'))
+    return names
+
+
+def weak(target, minor, lib, name, kind, default):
+    if kind == 'D':
+        if lib == 'c':
+            return (name in DATA or (name == '__malloc_initialize_hook' and minor < 34)
+                    or (name in ('in6addr_any', 'in6addr_loopback') and minor >= 22))
+        if lib == 'm':  # sysdeps/ieee754/s_{signgam,lib_version}.c
+            return ((name == 'signgam' and minor >= 23)
+                    or (name == '_LIB_VERSION' and 18 <= minor < 27))
+        return False
+    if lib == 'ld':  # elf/dl-minimal.c, before rtld switched to function pointers
+        return ((minor < 32 and name in ('calloc', 'free', 'malloc', 'realloc'))
+                or (minor < 25 and name == '__libc_memalign'))
+    if lib == 'm' and name == 'matherr':  # sysdeps/ieee754/s_matherr.c
+        return True
+    if lib == 'c' and name in ('step', 'advance'):  # misc/regexp.c
+        return True
+    # sysdeps/s390/longjmp.c and s390-64/getcontext.S give both versions
+    # weak aliases after reverting the 2.19 jump buffer change.
+    if lib == 'c' and target == 's390x-linux-gnu' and minor >= 20 and name in (
+            'getcontext', 'longjmp', '_longjmp', 'siglongjmp'):
+        return True
+    if lib == 'pthread' and name in ('__fcntl', 'fcntl'):  # pt-fcntl.c uses weak aliases even for compat.
+        return True
+    if not default:
+        return False
+    if lib == 'm':
+        # sysdeps/<arch>/fpu: some ports use versioned symbols for the
+        # historical floating-point environment ABI instead of weak_alias.
+        if minor >= 21:
+            if name in ('fegetround', 'fesetround', 'feholdexcept'):
+                return True
+            if target.startswith(('arm', 'aarch64', 's390', 'riscv', 'loongarch', 'x86_64')):
+                if name in ('fegetenv', 'fesetenv', 'feraiseexcept'):
+                    return True
+                if name == 'feupdateenv':
+                    return not target.startswith('x86_64')
+        ldbl_opt = target.startswith(('powerpc', 's390', 'sparc'))
+        svid = not target.startswith(('riscv', 'loongarch'))
+        return name in math_aliases(minor, ldbl_opt, svid)
+    if lib == 'pthread':
+        return name in PTHREAD or (minor >= 26 and name in PTHREAD_26)
+    if lib == 'rt':
+        return name in RT
+    if lib == 'c':
+        return name in libc_aliases(target, minor)
+    return False

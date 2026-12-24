@@ -520,6 +520,8 @@ fn openbsd_source_std_elf() {
 #[ignore = "requires nightly with rust-src, clang and the hurd header part"]
 fn hurd_source_std_elf() {
     use cargo_portable::{Target, audit::Audit};
+    use object::ObjectSymbol as _;
+
     let dir = TempDir::new("hurd");
     for (triple, loader) in [
         ("x86_64-unknown-hurd-gnu", "/lib/ld-x86-64.so.1"),
@@ -537,16 +539,31 @@ fn hurd_source_std_elf() {
         let target = Target::parse(triple).unwrap();
         assert!(audit.check(&target).unwrap().is_empty());
         assert_eq!(audit.interpreter.as_deref(), Some(loader));
-        for lib in [
-            "libc.so.0.3",
-            "libpthread.so.0.3",
-            "libmachuser.so.1",
-            "libhurduser.so.0.3",
-            "libgcc_s.so.1",
-        ] {
+        let position = |lib: &str| audit.needed.iter().position(|n| n == lib).unwrap();
+        assert!(
+            position("libpthread.so.0.3") < position("libc.so.0.3"),
+            "{triple}"
+        );
+        for lib in ["libmachuser.so.1", "libhurduser.so.0.3", "libgcc_s.so.1"] {
             assert!(audit.needed.iter().any(|n| n == lib), "{triple}: {lib}");
         }
         let file = object::File::parse(&*bytes).unwrap();
+        // Even with -lpthread first, i686's compatibility symbol must not
+        // preempt the DSO-aware wrapper in libc_nonshared.a.
+        let imports = file.imports().unwrap();
+        assert!(
+            !imports.iter().any(|i| i.name() == b"pthread_atfork"),
+            "{triple}"
+        );
+        assert!(
+            imports.iter().any(|i| i.name() == b"__register_atfork"),
+            "{triple}"
+        );
+        assert!(
+            file.symbols()
+                .any(|s| s.name() == Ok("pthread_atfork") && s.is_definition() && s.is_local()),
+            "{triple}"
+        );
         let tag = file
             .section_by_name(".note.ABI-tag")
             .unwrap()
