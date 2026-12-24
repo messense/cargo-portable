@@ -100,8 +100,34 @@ RUSTFLAGS="-C profile-use=/tmp/pgo.profdata" \
   cargo portable build --release --target armv7-unknown-linux-musleabihf
 ```
 
-Notes for PGO builds:
+### Profile C and C++ dependencies
+
+`RUSTFLAGS` instruments only Rust code. The bundled Clang writes to the same profile runtime, so you can profile C and C++ dependencies in the same run. If you [set `CLANG`](c-and-cpp.md#override-the-c-and-c-compiler), pick a Clang with the LLVM major version that `rustc -vV` prints.
+
+1. Add `-fprofile-generate` to the instrumented build. For crates that use `cc-rs`, set `CFLAGS_<target>` and `CXXFLAGS_<target>`:
+
+```sh
+CFLAGS_armv7_unknown_linux_musleabihf=-fprofile-generate \
+CXXFLAGS_armv7_unknown_linux_musleabihf=-fprofile-generate \
+RUSTFLAGS="-C profile-generate=/tmp/pgo" \
+  cargo portable build --release --target armv7-unknown-linux-musleabihf
+```
+
+2. Run the binary and merge the profiles as before. One merged file covers all languages.
+3. Pass that file to Clang and `rustc` in the final build:
+
+```sh
+CFLAGS_armv7_unknown_linux_musleabihf=-fprofile-use=/tmp/pgo.profdata \
+CXXFLAGS_armv7_unknown_linux_musleabihf=-fprofile-use=/tmp/pgo.profdata \
+RUSTFLAGS="-C profile-use=/tmp/pgo.profdata" \
+  cargo portable build --release --target armv7-unknown-linux-musleabihf
+```
+
+Assembly sources stay without a profile.
+
+### Notes for PGO builds
 
 - Automatic profile runtime builds support Linux, FreeBSD, NetBSD, illumos, and Solaris targets on toolchains using LLVM 23 (check `rustc -vV`).
 - When integrating with plain Cargo or `maturin`, set `RUSTFLAGS` before calling `cargo portable env`. Scope those exports to the build when `CARGO_ENCODED_RUSTFLAGS` is emitted (used for global flags or paths with spaces), because encoded flags override per-target flags.
 - On `powerpc-unknown-linux-gnu`, `cargo-portable` replaces `rustup`'s profile runtime with a Clang-built copy via `rust-lld` for PIE binaries to prevent a startup crash (do not switch to `mold` for that build).
+- If an instrumented `powerpc-unknown-linux-gnu` binary built with `lto = "fat"` crashes at startup, add `-C relocation-model=static` to the instrumented build only. Profile counters can push its global offset table past the 64 KiB that LLVM's 32-bit PowerPC code reaches ([LLVM issue 254718](https://github.com/llvm/llvm-project/issues/254718)).
