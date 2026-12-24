@@ -254,9 +254,10 @@ build_driver() {
 # cdylib (rustc builds none for static musl), and its unit tests as built by
 # `cargo test`. Its proc macros link for the host, so PATH needs a cc.
 build_rustlib() {
-    local triple=${1%%.*} ext="" dir lib exe
+    local triple=${1%%.*} ext="" target_dir dir lib exe
     [[ $1 == *windows* ]] && ext=.exe
-    dir=$fixtures/rustlib/target/$triple/release
+    target_dir=${CARGO_TARGET_DIR:-$fixtures/rustlib/target}
+    dir=$target_dir/$triple/release
     if (cd "$fixtures/rustlib" && PATH=$2 cargo portable build -q --release --target "$1"); then
         cp "$dir/rustlib$ext" "$3/rustlib--$1$ext"
         for lib in librustlib.so librustlib.dylib rustlib.dll; do
@@ -268,7 +269,7 @@ build_rustlib() {
     fi
     # Without crt-static, musl links dynamically and rustc builds the cdylib.
     if [[ $1 == *-linux-musl* ]]; then
-        local dyn=$fixtures/rustlib/target/dynamic
+        local dyn=$target_dir/dynamic
         if (cd "$fixtures/rustlib" && PATH=$2 CARGO_TARGET_DIR=$dyn RUSTFLAGS="-Ctarget-feature=-crt-static" \
             cargo portable build -q --release --target "$1"); then
             cp "$dyn/$triple/release/rustlib" "$3/rustlibdyn--$1"
@@ -537,7 +538,7 @@ build_corpus() {
         triple=${t%%.*} ext=""
         [[ $t == *windows* ]] && ext=.exe
         if (cd "$root/tests/corpus" && PATH="$(dirname "$bin"):$PATH" cargo portable build -q --release --target "$t"); then
-            cp "$root/tests/corpus/target/$triple/release/corpus$ext" "$out/corpus--$t$ext"
+            cp "${CARGO_TARGET_DIR:-$root/tests/corpus/target}/$triple/release/corpus$ext" "$out/corpus--$t$ext"
             pass "build corpus $t"
         else
             fail "build corpus $t" "build failed"
@@ -620,7 +621,7 @@ check_probe_abi() {
     if ((minor >= 34)); then
         # libpthread, libdl and librt merged into libc.
         want+=(pthread_create@GLIBC_2.34 pthread_key_create@GLIBC_2.34 dlsym@GLIBC_2.34 timer_create@GLIBC_2.34)
-        if readelf -d "$1" | grep -Eq 'NEEDED.*\[lib(pthread|dl|rt)\.so'; then
+        if readelf -d "$1" | grep -E 'NEEDED.*\[lib(pthread|dl|rt)\.so' >/dev/null; then
             echo "still needs libpthread, libdl or librt"
             return 1
         fi
