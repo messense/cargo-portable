@@ -6,6 +6,10 @@ site_author = "messense"
 repo_url = "https://github.com/messense/cargo-portable"
 repo_name = "messense/cargo-portable"
 edit_uri = "edit/main/docs/"
+exclude_docs = """
+AGENTS.md
+CLAUDE.md
+"""
 
 nav = [
   { "Introduction" = "index.md" },
