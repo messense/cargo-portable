@@ -1036,7 +1036,11 @@ strong in libc after the 2.34 merge. For long double, check the symbol's
 first version against the port's `LONG_DOUBLE_COMPAT_VERSION` and check
 for a port-specific implementation. On s390x, for example, `acoshl` has
 a versioned strong default while the newer `canonicalizel` is weak.
-Unknown bindings stay strong.
+On powerpc64le the first version of `acoshl` is 2.17, so the same alias
+macro selects a weak definition. The IBM `asinhl` implementation calls
+`long_double_symbol` directly and stays strong. Check compatibility versions
+separately: s390x `expl@GLIBC_2.2` uses a weak intermediate alias while
+`expl@@GLIBC_2.4` stays strong. Unknown bindings stay strong.
 
 The Linux stub also gives weak data aliases such as
 `environ` the same address as their strong definitions (`__environ`) so

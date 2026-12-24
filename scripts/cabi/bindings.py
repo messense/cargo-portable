@@ -144,6 +144,13 @@ def port_aliases(target, minor):
     names = set()
     if is_lp64(target):
         names.update(LP64)
+        # wordsize-64/glob.c and the old getdirentries and scandirat wrappers.
+        if minor < 27:
+            names.add('glob64')
+        if minor < 28:
+            names.update(('getdirentries64', 'scandirat64'))
+        if minor >= 44:  # io/fts64.c and ftw64.c
+            names.update('fts_open fts_close fts_children fts_read fts_set ftw'.split())
         # wordsize-64/syscalls.list, before the Linux C wrappers.
         if minor < 35:
             names.add('prlimit64')
@@ -163,11 +170,83 @@ def port_aliases(target, minor):
             names.add('chown')
     if minor >= 25 and (is_lp64(target) or target.startswith('arm')):
         names.add('posix_fadvise64')
+    if target == 'x86_64-linux-gnu' and 21 <= minor < 25:
+        # wordsize-64/posix_f*.c before the consolidated Linux wrappers.
+        names.update(('posix_fadvise64', 'posix_fallocate64'))
+    if target == 'x86_64-linux-gnu' and 24 <= minor < 27:
+        names.update(('preadv', 'pwritev'))  # x86_64/syscalls.list: preadv64, pwritev64
+    # sysdeps/unix/Makefile generates weak _no_syscall aliases for EXTRA
+    # entries without a syscall number, until the versioned stubs in 2.23.
+    if minor < 23:
+        if target.startswith(('arm', 'aarch64')):
+            names.update(('create_module', 'get_kernel_syms', 'query_module'))
+        if target.startswith('aarch64'):
+            names.update(('bdflush', 'uselib'))
+        if target == 'x86_64-linux-gnu':
+            names.add('bdflush')
+    # Linux x86_64, arm and generic/syscalls.list. ARM supplies its own
+    # control functions; i386 and PowerPC use multiplexed IPC instead.
+    if target.startswith(('x86_64', 'arm', 'aarch64')):
+        names.update(('bind', 'getsockname'))
+        if minor < 21:
+            names.add('__waitpid')
+        if minor < 25:
+            names.update(('msgget', 'semget', 'semop', 'shmat', 'shmdt', 'shmget'))
+            if not target.startswith('arm'):
+                names.update(('msgctl', 'semctl', 'shmctl'))
+    if target.startswith('aarch64') and minor < 37:
+        names.add('listen')
     if target.startswith(('x86_64', 'arm')):
         names.add('listen')
+        if minor < 26:  # x86_64/send.c and arm/syscalls.list
+            names.add('__send')
+    if minor < 22 and target.startswith(('x86-', 'powerpc64le')):  # send.S
+        names.add('__send')
+    if target.startswith(('arm', 'x86-')):
+        # getres*32 syscalls and the QUAD instantiations of stdlib/strtol.c.
+        names.update(('getresuid', 'getresgid'))
+        if minor >= 21:
+            names.update(('strtoll', 'strtoull', 'wcstoll', 'wcstoull'))
+        if minor >= 25:
+            names.add('setrlimit64')
+        if minor < 21:
+            names.update(('fcntl', 'truncate'))
+    if target.startswith('arm'):
+        # arm-mcount.S and gcc-compat.h: hard float starts at GCC 4.5,
+        # so its GCC 4.3 entry point became a strong compat symbol in 2.19.
+        if minor < 19 or not target.endswith('hf'):
+            names.add('mcount')
+        if minor < 30:  # arm/ioperm.c
+            names.update('inb inl inw ioperm iopl outb outl outw'.split())
+        if 25 <= minor < 43:  # unlike i386, no GLIBC_2.2 rlimit transition
+            names.update(('getrlimit', 'getrlimit64', 'setrlimit'))
+    if target == 'x86-linux-gnu':
+        if minor < 20:  # i386/fpu/s_scalbn*.S
+            names.update(('scalbln', 'scalblnf', 'scalblnl'))
+        if minor < 21:
+            names.add('lchown')
+        if minor < 22:
+            names.add('accept4')
     if minor >= 34 or target.startswith(('x86_64', 'arm', 'aarch64')):
         names.add('setsockopt')
     # Multiarch string implementations and the assembly profiling entry.
+    if target == 'x86-linux-gnu' or (target.startswith('s390x') and minor >= 31):
+        names.add('memchr')
+    if target.startswith('powerpc64le'):
+        if minor < 38:
+            names.add('memrchr')
+        if minor >= 19:
+            names.update(('mempcpy', 'strnlen'))
+        if minor < 43:
+            names.add('ffsll')
+        # ldbl-128ibm/s_is{inf,nan}l.c versions the weak intermediate
+        # under the internal name. ldbl-64-128 does the reverse on s390x.
+        names.update(('__isinfl', '__isnanl'))
+        if 32 <= minor < 43:  # ldbl-128ibm-compat/
+            names.update('''__strfmon_lieee128 __strfmonieee128 __strfromieee128
+                __strtoieee128 __strtoieee128_l __wcstoieee128 __wcstoieee128_l'''.split())
+    if target.startswith(('powerpc64le', 's390x')) and 22 <= minor < 43:
+        names.add('dprintf')  # ldbl_weak_alias via math_ldbl_opt.h
     if target.startswith(('x86', 's390')):
         names.update(('mcount', 'mempcpy', 'stpcpy', 'strnlen'))
     if minor >= 31 and target.startswith(('aarch64', 'loongarch')):
@@ -175,6 +254,8 @@ def port_aliases(target, minor):
     # stdlib/strtold.c and strfroml.c: _Float128 is long double here.
     if target.startswith(('aarch64', 'riscv', 'loongarch', 's390')):
         names.update(('strtof128', 'wcstof128', 'strfromf128'))
+        if minor >= 43:  # ldbl-128/strtold_l.c retains explicit weak_alias
+            names.update(('strtof128_l', 'wcstof128_l', 'strtof64x_l', 'wcstof64x_l'))
     return names
 
 
@@ -192,6 +273,25 @@ def libc_aliases(target, minor):
     else:
         # Only the explicit libc_hidden_weak aliases survive.
         names.update('iswalnum iswalpha iswdigit iswlower iswspace iswxdigit'.split())
+        names.update(('inet_ntop', 'tcsetattr', 'umaxabs'))
+    if 40 <= minor < 43:  # string/ffsll.c
+        names.add('ffsll')
+    # rt/clock_*.c: 2.17 has strong_alias, 2.31 uses versioned_symbol.
+    if 18 <= minor < 31:
+        names.update(('clock_getcpuclockid', 'clock_getres', 'clock_gettime',
+                      'clock_nanosleep', 'clock_settime'))
+    if minor == 31:  # syscalls.list, before clock_adjtime.c
+        names.add('clock_adjtime')
+    if minor < 21:
+        names.update(('__nanosleep', 'creat', 'sigvec'))
+    if minor < 25:
+        names.add('__lseek')
+    if minor < 28:
+        names.add('llseek')
+    if minor < 31:  # Linux wait.c and nptl/forward.c
+        names.add('__wait')
+    else:
+        names.add('pthread_equal')
     if minor >= 20:
         names.add('getpid')
     if minor >= 21:
@@ -247,7 +347,7 @@ def libc_aliases(target, minor):
             names.add('time')
     if minor >= 34:  # nptl/ and stdio-common/ after the libpthread merge
         names.update('''inet_network pthread_self pthread_exit pthread_attr_destroy pthread_setcanceltype
-            pthread_setcancelstate pthread_equal _IO_flockfile _IO_ftrylockfile _IO_funlockfile'''.split())
+            pthread_setcancelstate _IO_flockfile _IO_ftrylockfile _IO_funlockfile'''.split())
     else:
         names.add('__getdelim')
     if minor >= 35:
@@ -311,6 +411,19 @@ MATH = '''acos acosh acospi asin asinh asinpi atan atan2 atan2pi atanh atanpi
 NLDBL = frozenset('''_IO_fprintf __vsnprintf asprintf fwprintf snprintf strfmon_l
                      vscanf vwscanf'''.split())
 NLDBL_29 = frozenset(('vasprintf', 'vfwprintf', 'vsprintf', 'vswprintf'))
+
+
+# On powerpc64le the first version is 2.17, after the 2.4 transition.
+# Only include implementations using libm_alias_ldouble or declare_mgen_alias:
+# e.g. ldbl-128ibm/s_asinhl.c uses long_double_symbol directly instead.
+IBM_LIBM = frozenset('''
+    acoshl acosl asinl atan2l atanhl cabsl cacoshl cacosl cargl casinhl casinl
+    catanhl catanl ccoshl ccosl cexpl cimagl clogl conjl coshl cpowl cprojl
+    creall csinhl csinl csqrtl ctanhl ctanl exp10l expl fdiml fmaxl fminl
+    fmodl hypotl ilogbl j0l j1l jnl ldexpl lgammal_r log10l log1pl log2l
+    logl nanl powl remainderl scalblnl scalbnl significandl sinhl sqrtl tgammal
+    y0l y1l ynl
+'''.split())
 
 
 @cache
@@ -384,6 +497,20 @@ def weak(target, minor, lib, name, kind, default):
         return True
     if lib == 'c' and name == '__secure_getenv':  # stdlib/secure-getenv.c
         return minor < 43
+    if lib == 'c' and target == 'x86-linux-gnu' and name == 'res_init' and not default:
+        return True  # resolv/res_libc.c: weak_extern (__res_init_weak)
+    if target == 's390x-linux-gnu':
+        # ldbl-opt/s_finite.c and ldbl-64-128/s_{finite,isinf,isnan}l.c
+        # version weak intermediates, including the old double-width ABI.
+        if lib == 'c' and name in ('finitel', 'isinfl', 'isnanl'):
+            return True
+        if lib == 'c' and not default and name in ('strtold_l', 'wcstold_l'):
+            return minor < 43  # stdlib/strtod_l.c versions the public alias
+        if lib == 'm':
+            if name == 'finitel':
+                return True
+            if not default and name in ('expl', 'logl', 'log2l', 'powl'):
+                return minor >= 29  # math/w_*_compat.c: __*_compat_alias
     if lib == 'c' and target.startswith(('powerpc', 's390', 'sparc-')):
         if name.startswith('__nldbl_') or (not default and target.startswith('s390')):
             wrapper = name.removeprefix('__nldbl_')
@@ -403,6 +530,23 @@ def weak(target, minor, lib, name, kind, default):
     if lib == 'resolv':  # res_comp.c, res_data.c and later res_{query,mkquery}.c
         return name in ('dn_expand', 'res_mkquery', 'res_query', 'res_querydomain', 'res_search')
     if lib == 'm':
+        if target.startswith(('x86', 'aarch64')) and minor < 27:
+            # math/w_{j0,j1,jn}l.c, unlike the double and float wrappers.
+            if name in ('j0l', 'j1l', 'jnl', 'y0l', 'y1l', 'ynl'):
+                return True
+        if target == 'x86-linux-gnu':
+            if name == 'atan' and minor < 27:  # i386/fpu/s_atan.S
+                return True
+            if name == 'exp10' and minor >= 39:  # w_exp10_compat.c: NO_COMPAT_NEEDED
+                return True
+        if target.startswith(('powerpc64le', 's390x')):
+            if name in ('exp2l', 'nextupl', 'nextdownl'):
+                return True
+        if target.startswith('powerpc64le'):
+            if name in ('fegetexcept', 'finitel'):  # powerpc/fpu and ldbl-128ibm
+                return True
+            if minor >= 28 and name in IBM_LIBM:
+                return True
         if target == 'x86-linux-gnu' and name in ('fmod', 'fmodf'):
             return True  # sysdeps/i386/fpu/w_fmod{,f}_compat.c
         if target.startswith('powerpc64le') and name.startswith(('__f32', '__f64')):
@@ -424,19 +568,39 @@ def weak(target, minor, lib, name, kind, default):
         svid = not target.startswith(('riscv', 'loongarch'))
         return name in math_aliases(minor, ldbl_opt, svid)
     if lib == 'pthread':
+        # pt-*.c builds the Linux wrappers outside libc, so libc_hidden_def
+        # does not make __send strong. The old generic/send.c did so directly.
+        if name == '__send':
+            return minor >= 26 or target.startswith(('x86', 'arm', 'powerpc64le'))
+        if name == '__open' and target.startswith(('arm', 'x86-')):
+            return True  # open.c, not the LP64 open64.c implementation
+        if minor < 31 and name in ('__wait', 'wait', 'waitpid', 'nanosleep'):
+            return True
+        if minor < 21 and name == '__nanosleep':
+            return True
+        if minor < 20 and name == 'vfork':
+            return target.startswith(('x86', 'arm', 'aarch64', 'powerpc64le'))  # pt-vfork.S
+        if minor < 22 and name == 'siglongjmp' and target.startswith(('x86', 'arm', 'aarch64')):
+            return True  # pt-longjmp.c, before the compatibility wrapper
+        if minor >= 26 and name == 'pthread_equal':
+            return True
         if minor < 26 and name in ('__close', '__open', '__open64', 'fsync', 'msync'):
             return True
         if name == '__lseek':
-            return minor >= 25 and is_lp64(target)
+            return minor < 25 or is_lp64(target)
         if name in ('pthread_barrier_init', 'pthread_barrier_wait'):
             return minor >= 22
         # The old x86 assembly overrides did not use NPTL's weak aliases.
         if name in ('pthread_rwlock_rdlock', 'pthread_rwlock_unlock', 'pthread_rwlock_wrlock'):
             return minor >= 20 or not target.startswith('x86')
         if name == 'pthread_once':
-            return minor >= 21 or (minor == 20 and not target.startswith('x86'))
+            return (minor >= 21 or (minor == 20 and not target.startswith('x86'))
+                    or target.startswith(('aarch64', 'arm', 'powerpc64le')))
         return name in PTHREAD or (minor >= 26 and name in PTHREAD_26)
     if lib == 'rt':
+        # Linux timer_*.c, excluding ports with timer_t version overrides.
+        if name in ('timer_gettime', 'timer_settime') and 31 <= minor < 34:
+            return target.startswith(('arm', 'x86-', 'aarch64'))
         if name in ('aio_read64', 'aio_write64'):
             return is_lp64(target)
         if name == 'mq_setattr':
