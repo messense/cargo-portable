@@ -1,38 +1,61 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
-- Check generated glibc stubs against 200 libraries from pinned Debian, Ubuntu and CentOS packages in CI. `scripts/check-glibc-abi.py --pinned` reports new, changed and missing differences.
-- Fix `EXPORTAS` name imports in the Windows GNU `dlltool` fallback and report unterminated quotes consistently in `.def` files.
-- Match glibc's weak function bindings on 32-bit PowerPC, 32-bit SPARC and both MIPS64 N64 byte orders, including version-specific long-double aliases.
-- Restore the `__sqrtl_finite` default on 32-bit SPARC, retire legacy compiler helpers and `_mcount` on 32-bit PowerPC, and correct glibc function bindings on 32-bit PowerPC and MIPS64 N64.
-- Match glibc's weak `pthread_setcancelstate` in libc through 2.22 and the x86-64 `pthread_atfork` compatibility symbol in 2.43 and 2.44. The verbose ABI checker now explains known CentOS 7 and ARMv7 binding differences without filtering them.
-- Correct port-specific glibc weak bindings for Linux syscalls, thread wrappers and long-double math functions, including PowerPC64LE and s390x.
-- Match glibc's weak function aliases across library moves, including `dlvsym` before the 2.34 merge, and distinguish long-double compatibility wrappers from strong definitions.
-- Restore weak function and data bindings in Linux glibc stubs so linkers can select stronger providers and executables see initialized values for `environ`, program names and time zone variables.
-- Stop new unversioned links against retired Linux glibc symbols such as `cfree` from 2.26 and `__malloc_hook` from 2.34. Explicit version references still work.
-- Warn when standalone `audit` cannot verify an explicit NetBSD or OpenBSD release pin from unversioned C library symbols.
-- Link `pthread_atfork` on i686 GNU/Hurd through the wrapper that associates handlers with their shared library.
-- Restore the original s390x symbol versions for new links to `setjmp`, `longjmp`, `getcontext` and related functions on glibc 2.20 and later.
-- Breaking change for `cross-sysroot` library users: remove `glibc::Abilists`, `bsd::Abilists`, `glibc::ABILISTS` and `bsd::abilists`. Use `glibc::check_version` or `bsd::check_target` to validate a target.
-- Generate glibc, Hurd, FreeBSD, NetBSD and OpenBSD stubs from upstream release snapshots, including glibc 2.44 on big-endian PowerPC and PowerPC64.
-- Prefer caller `-L` directories over system libraries on glibc and BSD and over empty fallback archives on OpenHarmony.
-- Share source-built Rust std safely between unwinding and `panic = "abort"` builds, including when `CARGO_PROFILE_RELEASE_PANIC` is set.
-- Stop linking hard-float PowerPC binaries against soft-float-only glibc exports, and prefer project libraries over empty musl archives.
-- Supply missing C arithmetic, atomic and instruction-cache helpers on BSDs, Haiku, Hurd, illumos, Solaris and OpenHarmony.
-- Reuse compiler-rt on read-only caches even when only a wrapper has compiled code with embedded Clang.
-- Keep exported portable Android compilers using their original cache when the caller changes `CARGO_PORTABLE_CACHE_DIR`. Support `cc -r` partial links and C `__int128` division on RISC-V Android.
-- Report the Android C++ limitation in `doctor` for both backends even when the NDK or Clang is missing.
-- Check required DragonFly and portable Android packs before compiling Rust's standard library from source.
-- Clarify incomplete macOS deployment comparisons in `audit --diff` and report C++ limitations, missing MSVC manifest tools and ARM64-only UCRT imports in `doctor`.
-- Include the Haiku license in release archives alongside the other notices printed by `--licenses`.
-- Build and audit experimental `riscv64-linux-android` Rust and C binaries at API 35–37 with nightly Rust and the automatically downloaded portable Android pack.
-- Cross-compile and audit Rust and C executables for `aarch64-unknown-illumos` on OmniOS Braich with nightly and `rust-src`.
-- Build Rust and C executables and shared libraries for OpenHarmony without an SDK on AArch64, ARMv7, x86-64 and experimental LoongArch64.
-- Cross-compile and audit Rust and C binaries for `x86_64-unknown-dragonfly` using DragonFly BSD 6.4.2 sources, nightly `rust-src` and Clang.
-- Cross-compile and audit Rust and C for `x86_64-unknown-hurd-gnu` and `i686-unknown-hurd-gnu`, including Mach and Hurd RPCs.
-- Cross-compile and audit Rust and C binaries for Haiku R1/beta6 on `x86_64-unknown-haiku` and modern `i686-unknown-haiku` without a Haiku SDK.
-- Cross-compile and audit Rust and C binaries for `sparcv9-sun-solaris` with mold and SPARC-specific illumos headers.
+- Cross-compile and audit Rust and C binaries without platform SDKs for six new
+  target families. Added targets are `sparcv9-sun-solaris` (with `mold` and
+  SPARC-specific illumos headers), `aarch64-unknown-illumos` on OmniOS Braich,
+  `x86_64-unknown-dragonfly` (DragonFly BSD 6.4.2), `x86_64-unknown-hurd-gnu`
+  and `i686-unknown-hurd-gnu` (including Mach and Hurd RPCs), Haiku R1/beta6 on
+  `x86_64-unknown-haiku` and modern `i686-unknown-haiku`, and OpenHarmony
+  executables and shared libraries on AArch64, ARMv7, x86-64, and experimental
+  LoongArch64.
+- Build and audit experimental `riscv64-linux-android` Rust and C binaries at
+  API 35 to 37 with nightly Rust and the automatically downloaded portable
+  Android pack. Support `cc -r` partial links and C `__int128` division on
+  RISC-V Android, and keep exported portable Android compilers on their original
+  cache when the caller changes `CARGO_PORTABLE_CACHE_DIR`.
+- Generate glibc, GNU/Hurd, FreeBSD, NetBSD, and OpenBSD stubs from upstream
+  release snapshots instead of Zig ABI tables, including glibc 2.44 on
+  big-endian PowerPC and PowerPC64.
+- Remove `glibc::Abilists`, `bsd::Abilists`, `glibc::ABILISTS`, and
+  `bsd::abilists` from `cross-sysroot` (breaking change for library users). Use
+  `glibc::check_version` or `bsd::check_target` to validate a target.
+- Match Linux glibc weak function and data bindings across library moves, ports,
+  releases, and symbol versions so linkers select stronger providers and
+  executables see initialized values for `environ`, program names, and time zone
+  variables. This covers `dlvsym` before 2.34, `pthread_setcancelstate` through
+  2.22, `pthread_atfork` in 2.43 and 2.44, long-double aliases and compatibility
+  wrappers, and port-specific syscalls and thread wrappers across PowerPC,
+  PowerPC64LE, SPARC32, MIPS64 N64, s390x, and x86-64.
+- Stop new unversioned links against retired Linux glibc symbols, such as
+  `cfree` from 2.26, `__malloc_hook` from 2.34, and legacy 32-bit PowerPC
+  compiler helpers and `_mcount`, while keeping explicit version references
+  working. Restore original s390x `setjmp`, `longjmp`, and `getcontext` defaults
+  on glibc 2.20 and later, restore the `__sqrtl_finite` default on 32-bit SPARC,
+  stop linking hard-float PowerPC binaries against soft-float-only exports, and
+  link `pthread_atfork` on i686 GNU/Hurd through its shared-library wrapper.
+- Verify generated glibc stubs against 200 libraries from pinned Debian, Ubuntu,
+  and CentOS packages in CI via `scripts/check-glibc-abi.py --pinned`, with
+  verbose explanations for known CentOS 7 and ARMv7 binding differences.
+- Prefer caller `-L` directories over system libraries on glibc and BSD and over
+  empty fallback archives on musl and OpenHarmony. Supply missing C arithmetic,
+  atomic, and instruction-cache helpers on BSDs, Haiku, Hurd, illumos, Solaris,
+  and OpenHarmony.
+- Fix `EXPORTAS` name imports in the Windows GNU `dlltool` fallback and report
+  unterminated quotes consistently in `.def` files.
+- Share source-built Rust `std` safely between unwinding and `panic = "abort"`
+  builds, including when `CARGO_PROFILE_RELEASE_PANIC` is set. Check required
+  DragonFly and portable Android packs before compiling `std` from source, and
+  reuse `compiler-rt` on read-only caches even when only a wrapper has compiled
+  code with embedded Clang.
+- Warn when standalone `audit` cannot verify an explicit NetBSD or OpenBSD
+  release pin from unversioned C library symbols, and clarify incomplete macOS
+  deployment comparisons in `audit --diff`. Report C++ limitations (including
+  Android for both backends when the NDK or Clang is missing), missing MSVC
+  manifest tools, and ARM64-only UCRT imports in `doctor`.
+- Include the Haiku license in release archives alongside the other notices
+  printed by `--licenses`.
 
 ## 0.10.3
 
