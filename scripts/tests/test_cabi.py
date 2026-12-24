@@ -1,39 +1,55 @@
-"""Check the CABI wire contract shared with cross-sysroot's Rust tests."""
+"""Check the CABI v2 wire contract shared with cross-sysroot's Rust tests."""
 
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
+from pathlib import Path
 import runpy
 import sys
 import unittest
 from unittest.mock import patch
-import zlib
-from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
-from cabi.codec import Export, encode, leb
+from cabi.codec import Export, Library, MAGIC, encode, leb, unpack
 from cabi.glibc_comparison import binding_note
 from cabi.gnu import symbols
 
 FIXTURE = SCRIPTS.parent / 'crates/cross-sysroot/src/cabi/tests/snapshot.cabi'
 OLD, NEW, PATCH = (14, 0, 0), (15, 0, 0), (15, 0, 1)
+LATE = (15, 0, 8)  # Release index 8 exercises a second target-major bitmap byte.
 
 
 def snapshots():
-    # Synthetic FreeBSD-style matrix. Target 64 exercises a ninth bitmap byte.
-    cells = {(f't{i:02}', OLD): {} for i in range(65)}
-    old = Export('timezone', 'FBSD_1.0', default=True)
-    gap = Export('gap', weak=True)
-    cells['t00', OLD] = {'c': [old, gap], 'empty': []}
-    cells['t64', OLD] = {'c': [old]}
-    cells['t00', NEW] = {'c': [
-        Export('timezone', 'FBSD_1.8', 'D', 8, default=True),
-        Export('timezone', 'FBSD_1.0'),
-        Export('legacy', 'FBSD_1.0'),
-    ]}
-    cells['t64', NEW] = {'c': [gap], 'sys': [Export('slot', kind='T', size=16384, weak=True)]}
-    cells['t00', PATCH] = {'c': [gap, Export('zero', kind='D')]}
+    # Nine releases (14.0.0, 15.0.0..15.0.7? -> index 8 is LATE) exercise a two-byte
+    # target-major row per target while keeping the fixture compact.
+    releases = [OLD, NEW, PATCH, *((15, 0, i) for i in range(2, 7)), LATE]
+    cells = {('t01', r): {} for r in releases}
+    old_tz = Export('timezone', 'FBSD_1.0', default=True)
+    gap = Export('gap', weak=True, protected=True)
+    cells['t00', OLD] = {
+        'c': Library('libc.so.7', [old_tz, gap]),
+        'empty': Library('libempty.so.0'),
+        'util': Library('libutil.so.9', [Export('openpty')]),
+    }
+    cells['t02', OLD] = {'c': Library('libc.so.7', [old_tz])}
+    cells['t00', NEW] = {
+        'c': Library('libc.so.7', [
+            Export('___brk_addr', 'FBSD_1.0', 'D', 8, weak=True, default=True, alias='__curbrk'),
+            Export('__curbrk', 'FBSD_1.0', 'D', 8, default=True),
+            Export('timezone', 'FBSD_1.8', 'D', 8, default=True),
+            Export('timezone', 'FBSD_1.0'),
+            Export('legacy', 'FBSD_1.0'),
+        ]),
+        'util': Library('libutil.so.10', [Export('openpty', 'FBSD_1.8', default=True)]),
+    }
+    cells['t02', LATE] = {
+        'c': Library('libc.so.7', [gap]),
+        'sys': Library('libsys.so.7', [Export('slot', kind='T', size=16384, weak=True)]),
+    }
+    cells['t00', PATCH] = {
+        'c': Library('libc.so.7', [gap, Export('zero', kind='D')]),
+    }
     return cells
 
 
@@ -84,7 +100,7 @@ class Contract(unittest.TestCase):
         for change in (dict(version='GLIBC_2.5'), dict(name='ffsl'), dict(kind='D', size=4)):
             self.assertIsNone(binding_note(build, replace(stub, **change), replace(runtime, **change)))
 
-    def test_glibc_release_formats(self):
+    def test_glibc_release_formats_and_data_aliases(self):
         grouped = ('GLIBC_2.10\n GLIBC_2.10 A\n f F\n obj D 0x10\n'
                    'GLIBC_2.2.5\n f F\nGCC_3.0\n unwind F\n')
         flat = 'GLIBC_2.10 f F\nGLIBC_2.10 obj D 0x10\nGLIBC_2.2.5 f F\n'
@@ -94,6 +110,14 @@ class Contract(unittest.TestCase):
         for text in (grouped, flat):
             self.assertEqual(symbols(text, (2, 17, 0)), expected)
             self.assertEqual(symbols(text, (2, 9, 0)), [Export('f', 'GLIBC_2.2.5', default=True)])
+        aliased = 'GLIBC_2.2.5 environ D 0x8\nGLIBC_2.2.5 __environ D 0x8\n'
+        self.assertEqual(
+            symbols(aliased, (2, 17, 0), linux_target='x86_64-linux-gnu', lib='c'),
+            [
+                Export('environ', 'GLIBC_2.2.5', 'D', 8, weak=True, default=True, alias='__environ'),
+                Export('__environ', 'GLIBC_2.2.5', 'D', 8, default=True),
+            ],
+        )
         for text in (' f F', 'GLIBC_2.17 f X', 'GLIBC_2.17 obj D', 'UNKNOWN_1.0 f F'):
             with self.assertRaises(ValueError):
                 symbols(text, (2, 17, 0))
@@ -110,34 +134,70 @@ class Contract(unittest.TestCase):
     def test_fixture(self):
         cells = snapshots()
         data = encode('freebsd', cells)
-        shuffled = {key: {lib: reversed(exports) for lib, exports in reversed(libs.items())}
-                    for key, libs in reversed(cells.items())}
+        shuffled = {
+            key: {lib: Library(entry.soname, list(reversed(entry.exports)))
+                  for lib, entry in reversed(libs.items())}
+            for key, libs in reversed(cells.items())
+        }
         self.assertEqual(data, encode('freebsd', shuffled))
-        # Compare the wire bytes independently of the host's zlib version.
-        header = (b'CABI\x01\x07freebsd\x41' + b''.join(b'\x03t%02d' % i for i in range(65))
-                  + b'\x03\x0e\0\0\x0f\0\0\x0f\0\x01'
-                  + b'\xff' * 8 + b'\x01' + b'\x01' + bytes(7) + b'\x01' + b'\x01' + bytes(8))
-        fixture = FIXTURE.read_bytes()
-        for source in (data, fixture):
-            self.assertTrue(source.startswith(header))
-        self.assertEqual(zlib.decompress(data[len(header):]), zlib.decompress(fixture[len(header):]))
+        # Custom family names work without hardcoding an allowlist in the wire codec.
+        custom_hdr, custom_body = unpack(encode('custom-family', cells))
+        data_hdr, data_body = unpack(data)
+        self.assertEqual(custom_body, data_body)
+        self.assertNotEqual(custom_hdr, data_hdr)
 
-    def test_conflicting_definitions(self):
+        # Target-major support bitmap: 3 targets x 9 releases -> 2 bytes per target.
+        payload = (
+            b'\x07freebsd'
+            + b'\x03\x03t00\x03t01\x03t02'
+            + b'\x09\x0e\0\0\x0f\0\0\x0f\0\x01\x0f\0\x02\x0f\0\x03\x0f\0\x04\x0f\0\x05\x0f\0\x06\x0f\0\x08'
+            + bytes([0b0000_0111, 0, 0xff, 0x01, 0b0000_0001, 0x01])
+        )
+        expected_header = MAGIC + leb(len(payload)) + payload
+        self.assertEqual(data_hdr, expected_header)
+        fix_hdr, fix_body = unpack(FIXTURE.read_bytes())
+        self.assertEqual((data_hdr, data_body), (fix_hdr, fix_body))
+
+    def test_conflicting_definitions_and_aliases(self):
         default = Export('f', 'A', default=True)
         for other in (Export('f'), Export('f', 'B', default=True), Export('f', 'A', weak=True)):
             with self.subTest(other=other), self.assertRaises(ValueError):
-                encode('linux-gnu', {('x', OLD): {'c': [default, other]}})
+                encode('linux-gnu', {('x', OLD): {'c': Library('libc.so.6', [default, other])}})
+        # Missing concrete target, mismatched size, and chained alias targets are rejected.
+        alias = Export('environ', kind='D', size=8, weak=True, alias='__environ')
+        for peers in (
+            [],
+            [Export('__environ', kind='D', size=4)],
+            [Export('__environ', kind='T', size=8)],
+            [Export('__environ', kind='D', size=8, alias='___environ'), Export('___environ', kind='D', size=8)],
+        ):
+            with self.subTest(peers=peers), self.assertRaises(ValueError):
+                encode('netbsd', {('x', OLD): {'c': Library('libc.so.12', [alias, *peers])}})
 
     def test_invalid_fields(self):
-        for fields in (dict(kind='X'), dict(size=1), dict(default=True), dict(version=''),
-                       dict(kind='D', size=-1), dict(kind='T', size=1 << 64)):
+        for fields in (
+            dict(kind='X'),
+            dict(size=1),
+            dict(default=True),
+            dict(version=''),
+            dict(kind='D', size=-1),
+            dict(kind='T', size=1 << 64),
+            dict(alias='target'),  # Function cannot alias storage.
+            dict(kind='D', size=8, alias='f'),  # Self-alias.
+            dict(name='__cabi_0'),
+            dict(version='__cabi_1'),
+            dict(name='bad name'),
+        ):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
-                Export('f', **fields)
-        for cells in ({}, {('x', (1, 2)): {}}, {('x', OLD): {'bad\0name': []}}):
+                Export(**({'name': 'f'} | fields))
+        for bad_soname in ('', '.', '..', '.hidden', '../libc.so.6', 'lib/c.so', 'libc.so\n'):
+            with self.subTest(soname=bad_soname), self.assertRaises(ValueError):
+                Library(bad_soname)
+        for cells in ({}, {('x', (1, 2)): {}}, {('x', OLD): {'bad\0name': Library('libc.so')}}):
             with self.assertRaises(ValueError):
                 encode('freebsd', cells)
         with self.assertRaises(ValueError):
-            encode('other', snapshots())
+            encode('Bad_Upper', snapshots())
 
     def test_unsigned_boundaries(self):
         self.assertEqual(leb(127), b'\x7f')

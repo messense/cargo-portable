@@ -46,61 +46,6 @@ pub fn ldso(os: Bsd) -> &'static str {
     }
 }
 
-/// A library of one OS and its soname version.
-struct Lib {
-    name: &'static str,
-    sover: u8,
-}
-
-const fn lib(name: &'static str, sover: u8) -> Lib {
-    Lib { name, sover }
-}
-
-/// OpenBSD bumps soname minor versions often. Its loader resolves
-/// `lib<name>.so` to the newest version.
-fn libs(os: Bsd) -> &'static [Lib] {
-    const FREEBSD: &[Lib] = &[
-        lib("m", 5),
-        lib("stdthreads", 0),
-        lib("thr", 3),
-        lib("c", 7),
-        lib("dl", 1),
-        lib("rt", 1),
-        lib("ld", 1),
-        lib("util", 9),
-        lib("execinfo", 1),
-        lib("sys", 7),
-        lib("geom", 5),
-        lib("kvm", 7),
-        lib("memstat", 3),
-        lib("devstat", 7),
-        lib("procstat", 1),
-    ];
-    const NETBSD: &[Lib] = &[
-        lib("m", 0),
-        lib("pthread", 1),
-        lib("c", 12),
-        lib("rt", 1),
-        lib("ld", 0),
-        lib("util", 7),
-        lib("execinfo", 0),
-    ];
-    const OPENBSD: &[Lib] = &[
-        lib("m", 0),
-        lib("pthread", 0),
-        lib("c", 0),
-        lib("ld", 0),
-        lib("util", 0),
-        lib("execinfo", 0),
-    ];
-    match os {
-        Bsd::FreeBsd => FREEBSD,
-        Bsd::NetBsd => NETBSD,
-        Bsd::OpenBsd => OPENBSD,
-        Bsd::DragonFly => &[],
-    }
-}
-
 /// FreeBSD shares the ARM hard-float snapshot; NetBSD's ARM exports differ.
 fn abilists_target(target: &Target, os: Bsd) -> String {
     let arch = match target.arch() {
@@ -167,7 +112,7 @@ fn stub(os: Bsd, name: &str, mut exports: Vec<cabi::Export<'_>>, ptr64: bool) ->
     } else {
         &[]
     };
-    (cabi::stub_asm(&exports, ptr64, refs, &[]), script)
+    (cabi::stub_asm(&exports, ptr64, refs), script)
 }
 
 /// Build a complete sysroot for a BSD `target` into `out`.
@@ -179,7 +124,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let (header, key, release) = select(target, os)?;
     elf::check_linker(target)?;
     let db = header.inflate()?;
-    let mut snapshot = db.snapshot(&key, release)?;
+    let snapshot = db.snapshot(&key, release)?;
     let ptr64 = target.is_64_bit();
 
     let work_dir = out.join("work");
@@ -192,14 +137,14 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         work,
         out,
     };
+    let thr_soname = (os == Bsd::FreeBsd)
+        .then(|| snapshot.get("thr").context("missing FreeBSD libthr"))
+        .transpose()?
+        .map(|l| l.soname);
     let mut jobs: Vec<elf::Job<'_>> = vec![];
-    for l in libs(os) {
-        let name = l.name;
-        // Library presence is release-specific (e.g. libsys from FreeBSD 15).
-        let Some(exports) = snapshot.remove(name) else {
-            continue;
-        };
-        let (asm, script) = stub(os, name, exports, ptr64);
+    for (name, lib) in snapshot {
+        let soname = lib.soname;
+        let (asm, script) = stub(os, name, lib.exports, ptr64);
         let map = if script.is_empty() {
             None
         } else {
@@ -207,28 +152,19 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             fs::write(work.join(&file), script)?;
             Some(file)
         };
-        let sover = if os == Bsd::FreeBsd && name == "util" && release[0] >= 15 {
-            10
-        } else {
-            l.sover
-        };
-        let soname = match (os, l.name) {
-            (Bsd::FreeBsd, "ld") => "ld-elf.so.1".to_string(),
-            (Bsd::NetBsd, "ld") => "ld.elf_so".to_string(),
-            (Bsd::OpenBsd, "ld") => "ld.so".to_string(),
-            (Bsd::OpenBsd, n) => format!("lib{n}.so"),
-            (_, n) => format!("lib{n}.so.{sover}"),
-        };
-        if soname != format!("lib{}.so", l.name) && l.name != "ld" {
-            write_link_script(out, l.name, &soname)?;
+        if soname != format!("lib{name}.so") && name != "ld" {
+            write_link_script(out, name, soname)?;
         }
         jobs.push(Box::new(move || {
-            stubs.link(&format!("stub_{name}"), &asm, &soname, map.as_deref())
+            stubs.link(&format!("stub_{name}"), &asm, soname, map.as_deref())
         }));
     }
     match os {
         // FreeBSD's libpthread is libthr.
-        Bsd::FreeBsd => fs::write(out.join("libpthread.so"), "INPUT ( libthr.so.3 )\n")?,
+        Bsd::FreeBsd => fs::write(
+            out.join("libpthread.so"),
+            format!("INPUT ( {} )\n", thr_soname.unwrap()),
+        )?,
         // OpenBSD has no librt or libdl: both are in libc.
         Bsd::OpenBsd => {
             for l in ["rt", "dl"] {
@@ -781,7 +717,13 @@ mod tests {
         let (header, key, release) = select(&t, os).unwrap();
         let db = header.inflate().unwrap();
         let mut snapshot = db.snapshot(&key, release).unwrap();
-        stub(os, "c", snapshot.remove("c").unwrap(), t.is_64_bit()).0
+        stub(
+            os,
+            "c",
+            snapshot.remove("c").unwrap().exports,
+            t.is_64_bit(),
+        )
+        .0
     }
 
     #[test]

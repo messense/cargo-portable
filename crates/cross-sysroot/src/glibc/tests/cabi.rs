@@ -2,7 +2,7 @@ use super::*;
 use crate::gnu_arch::GNU_ARCHES;
 
 #[test]
-fn linux_release_matrix_matches_rust_abi_floors() -> Result<()> {
+fn linux_release_matrix_matches_rust_abi_floors_and_loader_sonames() -> Result<()> {
     let header = Header::parse(LINUX, "linux-gnu")?;
     let mut floors = BTreeMap::new();
     for arch in GNU_ARCHES.iter().filter(|a| a.abilists.contains("-linux-")) {
@@ -10,7 +10,7 @@ fn linux_release_matrix_matches_rust_abi_floors() -> Result<()> {
         *floor = (*floor).min(arch.min_glibc);
     }
     assert!(header.targets.iter().eq(floors.keys()));
-    for (target, floor) in floors {
+    for (target, floor) in &floors {
         for minor in 17..=44 {
             assert_eq!(
                 header.cell(target, [2, minor, 0]).is_ok(),
@@ -18,6 +18,16 @@ fn linux_release_matrix_matches_rust_abi_floors() -> Result<()> {
                 "{target} 2.{minor}"
             );
         }
+    }
+    let db = header.inflate()?;
+    for arch in GNU_ARCHES.iter().filter(|a| a.abilists.contains("-linux-")) {
+        if arch.ldso.contains("mipsn8") {
+            continue;
+        }
+        let expected = Path::new(arch.ldso).file_name().unwrap().to_str().unwrap();
+        let libs = db.snapshot(arch.abilists, [2, u64::from(arch.min_glibc.minor), 0])?;
+        assert_eq!(libs["ld"].soname, expected, "{}", arch.abilists);
+        assert_eq!(libs["c"].soname, "libc.so.6");
     }
     Ok(())
 }
@@ -28,21 +38,61 @@ fn linux_preserves_aliases_and_library_moves() -> Result<()> {
     let snapshot = |minor| db.snapshot("x86_64-linux-gnu", [2, minor, 0]);
     let old = snapshot(17)?;
     let memcpy: Vec<_> = old["c"]
+        .exports
         .iter()
         .filter(|e| e.name == "memcpy")
         .map(|e| (e.version.unwrap(), e.default))
         .collect();
     assert_eq!(memcpy, [("GLIBC_2.14", true), ("GLIBC_2.2.5", false)]);
+    assert_eq!(
+        old["c"]
+            .exports
+            .iter()
+            .find(|e| e.name == "environ")
+            .unwrap()
+            .alias,
+        Some("__environ")
+    );
+    assert_eq!(
+        old["m"]
+            .exports
+            .iter()
+            .find(|e| e.name == "signgam")
+            .unwrap()
+            .alias,
+        None
+    );
+    assert_eq!(
+        snapshot(23)?["m"]
+            .exports
+            .iter()
+            .find(|e| e.name == "signgam")
+            .unwrap()
+            .alias,
+        Some("__signgam")
+    );
     let before = snapshot(31)?;
-    assert!(!before["c"].iter().any(|e| e.name == "pthread_sigmask"));
+    assert!(
+        !before["c"]
+            .exports
+            .iter()
+            .any(|e| e.name == "pthread_sigmask")
+    );
     assert!(
         before["pthread"]
+            .exports
             .iter()
             .any(|e| e.name == "pthread_sigmask" && e.default)
     );
     let after = snapshot(32)?;
-    assert!(!after["pthread"].iter().any(|e| e.name == "pthread_sigmask"));
+    assert!(
+        !after["pthread"]
+            .exports
+            .iter()
+            .any(|e| e.name == "pthread_sigmask")
+    );
     let versions: Vec<_> = after["c"]
+        .exports
         .iter()
         .filter(|e| e.name == "pthread_sigmask")
         .map(|e| (e.version.unwrap(), e.default))
@@ -55,6 +105,7 @@ fn linux_preserves_aliases_and_library_moves() -> Result<()> {
     );
     assert!(
         merged["c"]
+            .exports
             .iter()
             .any(|e| e.name == "pthread_create" && e.default && e.version == Some("GLIBC_2.34"))
     );
@@ -107,6 +158,7 @@ fn linux_weak_bindings_follow_the_public_definition() -> Result<()> {
     ] {
         let libs = db.snapshot("x86_64-linux-gnu", [2, minor, 0])?;
         let export = libs[lib]
+            .exports
             .iter()
             .find(|e| e.name == name && e.default)
             .unwrap();
@@ -114,12 +166,20 @@ fn linux_weak_bindings_follow_the_public_definition() -> Result<()> {
     }
     for (target, weak) in [("x86_64-linux-gnu", true), ("aarch64-linux-gnu", false)] {
         let libs = db.snapshot(target, [2, 17, 0])?;
-        let poll = libs["c"].iter().find(|e| e.name == "__poll").unwrap();
+        let poll = libs["c"]
+            .exports
+            .iter()
+            .find(|e| e.name == "__poll")
+            .unwrap();
         assert_eq!(poll.weak, weak, "{target}: __poll");
     }
     let libs = db.snapshot("s390x-linux-gnu", [2, 41, 0])?;
     for name in ["getcontext", "longjmp", "setjmp"] {
-        let versions: Vec<_> = libs["c"].iter().filter(|e| e.name == name).collect();
+        let versions: Vec<_> = libs["c"]
+            .exports
+            .iter()
+            .filter(|e| e.name == name)
+            .collect();
         assert_eq!(versions.len(), 2);
         assert!(versions.iter().all(|e| e.weak == (name != "setjmp")));
     }
@@ -220,6 +280,7 @@ fn linux_weak_bindings_distinguish_ports_and_compat_versions() -> Result<()> {
     ] {
         let libs = db.snapshot(target, [2, minor, 0])?;
         let export = libs[lib]
+            .exports
             .iter()
             .find(|e| e.name == name && e.version == Some(version))
             .unwrap();
@@ -245,7 +306,7 @@ fn linux_retains_retired_versions_without_exposing_them_to_new_links() -> Result
     ] {
         for minor in [retired - 1, retired] {
             let libs = db.snapshot("x86_64-linux-gnu", [2, minor, 0])?;
-            let exports = &libs[lib];
+            let exports = &libs[lib].exports;
             assert!(
                 exports
                     .iter()
@@ -260,9 +321,14 @@ fn linux_retains_retired_versions_without_exposing_them_to_new_links() -> Result
     }
     for (minor, default) in [(42, true), (43, false)] {
         let libs = db.snapshot("loongarch64-linux-gnu", [2, minor, 0])?;
-        assert!(libs["c"].iter().any(|e| e.name == "__pthread_rwlock_unlock"
-            && e.version == Some("GLIBC_2.36")
-            && e.default == default));
+        assert!(
+            libs["c"]
+                .exports
+                .iter()
+                .any(|e| e.name == "__pthread_rwlock_unlock"
+                    && e.version == Some("GLIBC_2.36")
+                    && e.default == default)
+        );
     }
     for (target, lib, name, default) in [
         ("x86_64-linux-gnu", "m", "__finite", true),
@@ -278,7 +344,7 @@ fn linux_retains_retired_versions_without_exposing_them_to_new_links() -> Result
         ("sparc64-linux-gnu", "m", "__sqrtl_finite", false),
     ] {
         let libs = db.snapshot(target, [2, 41, 0])?;
-        let export = libs[lib].iter().find(|e| e.name == name).unwrap();
+        let export = libs[lib].exports.iter().find(|e| e.name == name).unwrap();
         assert_eq!(export.default, default, "{target}: {name}");
     }
     Ok(())
@@ -289,17 +355,26 @@ fn hurd_preserves_htl_and_mig_aliases() -> Result<()> {
     let header = Header::parse(hurd::ABI, "hurd-gnu")?;
     assert_eq!(header.releases, [[2, 41, 0]]);
     let db = header.inflate()?;
-    for (target, size, version) in [
-        ("i686-hurd-gnu", 4, "GLIBC_2.12"),
-        ("x86_64-hurd-gnu", 8, "GLIBC_2.38"),
+    for (target, size, version, ldso) in [
+        ("i686-hurd-gnu", 4, "GLIBC_2.12", "ld.so.1"),
+        ("x86_64-hurd-gnu", 8, "GLIBC_2.38", "ld-x86-64.so.1"),
     ] {
         let libs = db.snapshot(target, [2, 41, 0])?;
+        assert_eq!(libs["c"].soname, "libc.so.0.3");
+        assert_eq!(libs["pthread"].soname, "libpthread.so.0.3");
+        assert_eq!(libs["ld"].soname, ldso);
+        assert_eq!(libs["machuser"].soname, "libmachuser.so.1");
+        assert_eq!(libs["hurduser"].soname, "libhurduser.so.0.3");
         assert!(
             libs["pthread"]
+                .exports
                 .iter()
                 .any(|e| e.name == "pthread_create" && e.default && e.version == Some(version))
         );
-        let atfork = libs["pthread"].iter().find(|e| e.name == "pthread_atfork");
+        let atfork = libs["pthread"]
+            .exports
+            .iter()
+            .find(|e| e.name == "pthread_atfork");
         if target == "i686-hurd-gnu" {
             let compat = atfork.unwrap();
             assert_eq!(compat.version, Some("GLIBC_2.12"));
@@ -309,12 +384,19 @@ fn hurd_preserves_htl_and_mig_aliases() -> Result<()> {
         }
         assert!(
             libs["c"]
+                .exports
                 .iter()
                 .any(|e| e.name == "__register_atfork" && e.default)
         );
-        assert!(!libs["rt"].is_empty());
-        assert!(!libs["hurduser"].is_empty());
-        let mach = |name| libs["machuser"].iter().find(|e| e.name == name).unwrap();
+        assert!(!libs["rt"].exports.is_empty());
+        assert!(!libs["hurduser"].exports.is_empty());
+        let mach = |name| {
+            libs["machuser"]
+                .exports
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap()
+        };
         let table = mach("_S_exc_server_routines");
         assert_eq!(table.kind, Kind::Object(size));
         assert_eq!(table.version, None);

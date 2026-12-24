@@ -1,6 +1,6 @@
 //! Link-only ELF definitions for a selected library snapshot.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::{Export, Kind};
@@ -14,20 +14,34 @@ pub(crate) fn version_script<'a>(labels: impl Iterator<Item = &'a str>) -> Strin
         .collect()
 }
 
-pub(crate) fn stub_asm(
-    exports: &[Export<'_>],
-    ptr64: bool,
-    data_references: &[&str],
-    data_aliases: &[(&str, &str)],
-) -> String {
-    let (word, align) = if ptr64 { (".quad", 8) } else { (".long", 4) };
+pub(crate) fn stub_asm(exports: &[Export<'_>], ptr64: bool, data_references: &[&str]) -> String {
+    let (word, word_align) = if ptr64 { (".quad", 8) } else { (".long", 4) };
     let mut text = String::from(".text\n");
     let mut data = String::from(".data\n");
     let mut tls = String::new();
     // References to startup definitions force executable exports without text relocations.
     for name in data_references {
-        let _ = writeln!(data, ".balign {align}\n.globl {name}\n{word} {name}");
+        let _ = writeln!(data, ".balign {word_align}\n.globl {name}\n{word} {name}");
     }
+
+    // Register concrete non-aliased data/TLS definitions first so forward
+    // aliases (such as ___brk_addr -> __curbrk or _C_tolower_ -> _C_tolower_tab_)
+    // bind to the owner's storage, and policy-filtered targets degrade cleanly.
+    let mut owners = BTreeMap::new();
+    for (i, export) in exports.iter().enumerate() {
+        if export.alias.is_none() && !matches!(export.kind, Kind::Function) {
+            owners.entry((export.name, export.kind)).or_insert(i);
+        }
+    }
+
+    let sym_name = |i: usize, export: &Export<'_>| {
+        if export.version.is_some() {
+            format!("__cabi_{i}")
+        } else {
+            export.name.to_owned()
+        }
+    };
+
     for (i, export) in exports.iter().enumerate() {
         let (asm, ty, size) = match export.kind {
             Kind::Function => (&mut text, "%function", None),
@@ -35,33 +49,30 @@ pub(crate) fn stub_asm(
             Kind::Tls(n) => (&mut tls, "%tls_object", Some(n)),
         };
         let bind = if export.weak { "weak" } else { "globl" };
-        let alias;
-        let name = if export.version.is_some() {
-            alias = format!("__cabi_{i}");
-            &alias
-        } else {
-            export.name
-        };
-        // Linkers infer copy-relocation alignment from the stub. glibc's
-        // tzset can store both pointers in __tzname with one aligned movaps.
+        let name = sym_name(i, export);
+        // Linkers infer copy-relocation alignment from the stub. Keep 8-byte
+        // alignment for 64-bit objects on 32-bit targets and 16-byte alignment
+        // for max_align_t / SIMD-width objects such as __tzname and in6addr_any.
         let align = match export.kind {
             Kind::Object(16..) => 16,
-            _ => align,
+            Kind::Object(8..) => 8,
+            _ => word_align,
         };
         let _ = writeln!(asm, ".balign {align}\n.{bind} {name}\n.type {name}, {ty}");
+        if export.protected {
+            let _ = writeln!(asm, ".protected {name}");
+        }
         if let Some(version) = export.version {
             let at = if export.default { "@@" } else { "@" };
             let _ = writeln!(asm, ".symver {name}, {}{at}{version}, remove", export.name);
         }
-        if export.weak
-            && export.default
-            && matches!(export.kind, Kind::Object(_))
-            && let Some((_, target)) = data_aliases.iter().find(|(alias, _)| *alias == export.name)
-            && let Some(index) = exports.iter().position(|e| {
-                e.name == *target && e.default && e.kind == export.kind && e.version.is_some()
-            })
-        {
-            let _ = writeln!(asm, ".set {name}, __cabi_{index}");
+        let owner = export
+            .alias
+            .map(|target| *owners.entry((target, export.kind)).or_insert(i));
+        if let Some(target_idx) = owner.filter(|&idx| idx != i) {
+            let target_sym = sym_name(target_idx, &exports[target_idx]);
+            let n = size.unwrap_or(0);
+            let _ = writeln!(asm, ".size {name}, {n}\n.set {name}, {target_sym}");
         } else if let Some(n) = size {
             let _ = writeln!(asm, ".size {name}, {n}\n{name}: .fill {}, 1, 0", n.max(1));
         } else {

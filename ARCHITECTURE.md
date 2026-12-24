@@ -283,8 +283,8 @@ and `rust-lld`. Source-built musl, Vega and OpenHarmony also need Clang. ELFv1 P
 and SPARC64 targets (Linux glibc, NetBSD, OpenBSD and Solaris) use mold, and 32-bit
 SPARC Linux glibc uses GNU `ld` (`elf32_sparc`).
 
-Within `cross-sysroot`, `cabi.rs` reads GNU and BSD snapshots and
-`cabi/asm.rs` emits ELF definitions and version scripts. The format and
+Within `cross-sysroot`, `cabi.rs` reads GNU, BSD, Haiku and illumos snapshots
+and `cabi/asm.rs` emits ELF definitions and version scripts. The format and
 embedded databases are private. `elf.rs` runs scoped jobs, assembles and links stubs, and emits
 common definitions such as `__dso_handle`. Each family chooses its linker,
 symbols, version maps, sonames and startup code.
@@ -474,10 +474,11 @@ get the same default unwinder as `c++` links.
 ### Haiku
 
 Both x86 targets build std from source. `cross-sysroot/src/haiku.rs` builds
-link-only DSOs from `data/haiku.symbols` (regenerate with
-`scripts/update-haiku-stubs.py`) and the shared unwinder list. C builds use
-the `haiku` header pack part derived from R1/beta6 sources. Neither path
-needs a Haiku installation. C++ and static executables are unsupported.
+link-only DSOs from `data/haiku.cabi` (regenerate together with
+`data/haiku.LICENSE` via `python3 -I scripts/update-cabi.py haiku`) and the
+shared unwinder list. C builds use the `haiku` header pack part derived from
+R1/beta6 sources. Neither path needs a Haiku installation. C++ and static
+executables are unsupported.
 
 Haiku's runtime_loader calls `_start(argc, argv, env)` in an `ET_DYN`
 image without `PT_INTERP`. `start_dyn.o` sets libroot's argument and thread
@@ -605,10 +606,11 @@ Zig has no illumos or Solaris libc data, and Solaris 11.4's own headers and
 libraries are not open source. The x86-64 and SPARC targets use the illumos
 project's sysroot archive `20210501-e0b4275f34-v0`, the one Rust's CI builds
 the illumos standard library against.
-[`scripts/update-illumos-stubs.py`](scripts/update-illumos-stubs.py) reads
-the functions and objects its amd64 libraries export (`libc`, `libm`,
+[`scripts/cabi/illumos.py`](scripts/cabi/illumos.py) (`python3 -I
+scripts/update-cabi.py illumos`) reads the functions, objects, weak bindings
+and co-located data aliases its amd64 libraries export (`libc`, `libm`,
 `libsocket`, `libnsl` and the others rustc and common build scripts link)
-from their dynamic symbol tables into `data/illumos.symbols`, including
+from their dynamic symbol tables into `data/illumos.cabi`, including
 `SUNWprivate` symbols, which the headers use: `assert` calls
 `__assert_c99`. The generator uses the matching illumos `libc/port/mapfile-vers`
 to distinguish amd64 and SPARC V9 exports, including the `_Qp_*` quad-precision
@@ -622,14 +624,15 @@ ARM64 illumos instead targets OmniOS Braich 151059, whose kernel identifies
 the [arm64-gate revision](https://github.com/richlowe/illumos-gate/tree/1ba5fbc24a02c87b2b4d3e8d635d5af58338826e).
 [`scripts/illumos-arm64.py`](scripts/illumos-arm64.py) selects public headers
 from `head` and `uts/common` using the package manifests, then installs the
-`uts/aarch64` machine headers into a separate `illumos-arm64` part. It also
-evaluates the LP64 ARM branches of the library mapfiles to generate
-`data/illumos-arm64.symbols`, including `libm.so.0` rather than `libm.so.2`.
-`-lposix4` resolves to `librt.so.1` and libc supplies the `-lssp` symbols.
-Neither generation nor compilation reads a guest SDK or guest libraries.
+`uts/aarch64` machine headers into a separate `illumos-arm64` part (`--pack`).
+`scripts/cabi/illumos.py` reuses its mapfile parser to evaluate the LP64 ARM
+branches into the `aarch64` target of `data/illumos.cabi`, including
+`libm.so.0` rather than `libm.so.2`. `-lposix4` resolves to `librt.so.1` and
+libc supplies the `-lssp` symbols. Neither generation nor compilation reads a
+guest SDK or guest libraries.
 
 [`crates/cross-sysroot/src/solarish.rs`](crates/cross-sysroot/src/solarish.rs)
-generates unversioned stub libraries from the selected list, plus the shared
+generates unversioned stub libraries from `data/illumos.cabi`, plus the shared
 `libgcc_s.so.1` stub and `libc_nonshared.a` with the `__atomic_*` helpers.
 `crt1.o` follows illumos' `usr/src/lib/crt`: `_start` hands argc, argv and
 `ld.so.1`'s exit handler to `_start_crt`, which sets `_environ` and
@@ -991,36 +994,47 @@ Cache management includes `rust-std`, `musl-runtime` and `sources` entries
 with matching ownership receipts. MinGW and musl keys include the Rust commit
 date when available. Musl separates rustup and source-built standard libraries.
 
-## CABI v1 snapshot format
+## CABI v2 snapshot format
 
 `scripts/update-cabi.py` selects a source module in `scripts/cabi/`. Each
 module reads pinned inputs and returns snapshots to the shared encoder
 in `codec.py`. Repeat `--mirror` to try alternate roots in order.
-Pass `--check` to regenerate in memory and compare the complete files,
-including the zlib stream, without replacing the checked-in snapshots.
-The encoder writes a separate database for each of `linux-gnu`,
-`hurd-gnu`, `freebsd`, `netbsd`, and `openbsd`. The sysroot cache key hashes
-the selected database. Family-specific code owns target aliases, release
-selection and stub policy. The codec answers exact lookups only.
+Pass `--check` to regenerate in memory and compare the unpacked header and
+inflated body bytes across zlib implementations without replacing the
+checked-in snapshots. The encoder writes a separate database for each of
+`linux-gnu`, `hurd-gnu`, `freebsd`, `netbsd`, `openbsd`, `illumos`, and
+`haiku`. The sysroot cache key hashes the selected database. Family-specific
+code owns target aliases, release selection and stub policy. The codec answers
+exact lookups only.
 
-- The uncompressed header (at most 64 KiB) contains `CABI`, byte `1`, the
-  family, sorted target keys, sorted numeric release triples, and a support
-  bitmap. This lets callers reject unsupported pairs without inflating the
-  database. Each release starts a new row of `ceil(targets / 8)` bytes,
-  starting with target zero in the low bit. Unused bits are zero.
-- One zlib stream (at most 16 MiB inflated) holds sorted ELF version labels,
-  distinct coverage bitmaps in ascending little-endian integer order, then
-  libraries sorted by name. Coverage uses the same layout as support. A
-  library has a name, presence bitmap ID, and sorted symbol groups. Presence
-  distinguishes an empty library from one missing in that release.
-- Each group stores the name once and variants sorted by `(label ID, flags,
-  size)`. Each variant stores a bitmap ID, label ID (one-based, zero means
-  unversioned), one flags byte, then size for objects and TLS only. Bits 0–1
-  encode function (0), object (1), or TLS (2); bits 2 and 3 mark weak and
-  default-version definitions. Other bits are reserved.
-- Integers, including counts and zero-based bitmap IDs, are canonical unsigned
-  LEB128 (`u64`). Tables and variant lists start with counts. Strings are
-  byte-length-prefixed nonempty UTF-8 without NULs.
+- The uncompressed header (at most 64 KiB) contains `CABI`, byte `2`, the
+  header payload byte length, the family, sorted target keys, sorted numeric
+  release triples, and a target-major support bitmap. This lets callers reject
+  unsupported pairs without inflating the database. Each target starts a new
+  row of `ceil(releases / 8)` bytes, starting with release zero in the low bit.
+  Unused bits are zero.
+- One zlib stream (at most 16 MiB inflated) holds front-coded sorted ELF
+  version labels, distinct coverage bitmaps ordered by descending reference
+  count (tie-broken by ascending little-endian integer order), then front-coded
+  libraries sorted by name. Coverage uses the same target-major layout as
+  support. Each library stores front-coded `(SONAME, coverage ID)` variants
+  (pairwise disjoint across cells, distinguishing an empty present library and
+  its SONAME from a library absent in that release) and front-coded sorted
+  symbol groups.
+- Each group stores a non-empty chain of variants sorted by `(label ID,
+  base flags, size, alias group ID)`. Each variant starts with one flags byte
+  followed by a coverage bitmap ID, an optional zero-based label ID (when bit 6
+  is set), an optional byte size (for objects and TLS), and an optional target
+  symbol group ID within the same library (when bit 5 is set). Bits 0–1 encode
+  function (0), object (1), or TLS (2); bits 2, 3 and 4 mark weak,
+  default-version, and `STV_PROTECTED` definitions; bit 7 marks that another
+  variant follows in the same group.
+- Integers, including counts and zero-based IDs, are canonical unsigned
+  LEB128 (`u64`). Header strings are byte-length-prefixed ASCII tokens; body
+  tables use canonical maximal-prefix front-coding over ASCII ELF identifiers
+  (excluding the emitter's `__cabi_` prefix) and SONAME basenames. `inflate`
+  validates every bitwise coverage, default, SONAME, and alias target invariant
+  across the entire matrix once.
 
 `python3 -I scripts/tests/test_cabi.py` checks the encoder against the shared
 fixture, comparing inflated bytes across zlib versions. Regenerate it only
@@ -1090,10 +1104,13 @@ On both ports the old `expl` and `vasprintf` versions become weak in 2.29,
 while the old `strtold_l` becomes strong in 2.43. On MIPS N64 the floating-point
 environment aliases become weak in 2.21 even though their label is `GLIBC_2.2`.
 
-The Linux stub also gives weak data aliases such as
-`environ` the same address as their strong definitions (`__environ`) so
-linkers copy both names when a non-PIC executable uses the variable.
-ELF stubs align objects of at least 16 bytes to 16 bytes because linkers
+GNU and BSD stubs give co-located data aliases such as `environ` (`__environ`),
+`sys_errlist` (`_sys_errlist`), and NetBSD's `tzname` (`_tzname`) and
+`_C_ctype_` (`_C_compat_bsdctype`) the same address as their canonical
+definitions so linkers copy both names when a non-PIC executable uses the
+variable. Each stub DSO emits a version script containing only the version
+labels its own exports define. ELF stubs align 8-byte objects to 8 bytes even
+on 32-bit targets and objects of at least 16 bytes to 16 bytes because linkers
 infer copy alignment from the stub. On x86-64, `tzset` can write the two
 `__tzname` pointers with a single instruction requiring that alignment.
 
@@ -1160,8 +1177,9 @@ The 14.0 and 15.0 snapshots use the armv7 hard-float image for the existing
 shared ARM key, not a separately verified ARMv6 build. In 15.0 the i386 and
 32-bit PowerPC libraries come from amd64 and powerpc64 `lib32` respectively,
 with `ld-elf32.so.1` from the parent base set. The shared BSD reader keeps
-ELF version labels (including private ones), compatibility aliases, default
-bits, weak bindings and TLS sizes. IFUNCs become link-only functions.
+`DT_SONAME` values, ELF version labels (including private ones), compatibility
+aliases, default bits, weak bindings, `STV_PROTECTED` visibility, co-located
+data aliases and TLS sizes. IFUNCs become link-only functions.
 Only libc's `__sys_writev` and `__sys_fsync` are exposed from the private
 namespace for snmalloc. The snapshots also supply `libgeom`, `libkvm`,
 `libmemstat`, `libprocstat`, `libdevstat` and, from 15.0, `libsys`.

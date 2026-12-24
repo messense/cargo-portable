@@ -201,7 +201,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             let key = format!(
                 "haiku/{}-{VERSION}-{}",
                 target.triple,
-                cache::hash(haiku::SYMBOLS.as_bytes())
+                cache::hash(haiku::ABI)
             );
             Some(cache::entry(&key, |out| {
                 haiku::build(tc, target, out)?;
@@ -212,7 +212,7 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
             let key = format!(
                 "illumos/{}-{VERSION}-{}",
                 target.triple,
-                cache::hash(solarish::symbols(target.arch()).as_bytes())
+                cache::hash(solarish::ABI)
             );
             Some(cache::entry(&key, |out| {
                 solarish::build(tc, target, out)?;

@@ -7,6 +7,7 @@ Verify each set against the port's SHA512 before adding its SHA256 pin.
 import re
 
 from . import bsd
+from .codec import Library
 
 ARCHIVE = 'https://archive.netbsd.org/pub/NetBSD-archive'
 CDN = 'https://cdn.netbsd.org/pub/NetBSD'
@@ -55,7 +56,10 @@ def snapshot(data, port):
             flags = elf.get_section_by_name('.MIPS.abiflags')
             if elf.elfclass != 32 or elf['e_flags'] & 0xf000 != 0x1000 or not flags or flags.data()[7] != 3:
                 raise ValueError(f'{port}/{lib}: expected O32 soft float')
-        result[lib] = bsd.exports(elf, port, lib, untyped)
+        result[lib] = Library(
+            bsd.soname(elf, port, lib, 'ld.elf_so'),
+            bsd.exports(elf, port, lib, untyped),
+        )
     return result
 
 

@@ -86,16 +86,19 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-illumos.symbols lists the names of the public functions and objects, and the
-sizes of the objects, that the amd64 libraries of the illumos sysroot
-20210501-e0b4275f34-v0 (https://github.com/illumos/sysroot/releases) export.
-scripts/update-illumos-stubs.py reads them from the libraries' dynamic symbol
-tables and derives the SPARC V9 libc differences from usr/src/lib/libc/port/mapfile-vers
-at illumos-gate commit e0b4275f346eda86b39157cd7dd3cc889a1f6988.
-illumos-arm64.symbols records ABI names and object sizes extracted by
-scripts/illumos-arm64.py from the ARM64 library mapfiles in
+illumos.cabi contains ABI facts (library SONAMEs, public function and object
+names, weak bindings, co-located object aliases, and object sizes) extracted by
+scripts/cabi/illumos.py from the amd64 libraries of the illumos sysroot
+20210501-e0b4275f34-v0 (https://github.com/illumos/sysroot/releases), SPARC V9
+libc differences from usr/src/lib/libc/port/mapfile-vers at illumos-gate commit
+e0b4275f346eda86b39157cd7dd3cc889a1f6988, and the ARM64 library mapfiles parsed
+with scripts/illumos-arm64.py from
 https://github.com/richlowe/illumos-gate/tree/1ba5fbc24a02c87b2b4d3e8d635d5af58338826e/usr/src
 including lib/libm_aarch64/src and cmd/sgs/libdl/common.
 illumos is distributed under the Common Development and Distribution
 License 1.0:
 https://github.com/illumos/illumos-gate/blob/master/usr/src/OPENSOLARIS.LICENSE
+
+haiku.cabi contains ABI facts extracted by scripts/cabi/haiku.py from Haiku
+R1/beta6 sources (see haiku.LICENSE for notices and terms). No executable code
+is included.

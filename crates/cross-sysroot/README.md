@@ -57,16 +57,12 @@ cache directory plus `cargo-portable`.
 
 ## Maintaining data and header packs
 
-- **Refreshing Haiku stubs:** run `python3 -I scripts/update-haiku-stubs.py` to
-  regenerate `data/haiku.symbols` and `data/haiku.LICENSE` from the same source
-  pin used by `scripts/build-header-pack.py --haiku-only YYYYMMDD out`.
-- **Refreshing illumos stubs:** run `scripts/update-illumos-stubs.py` to
-  regenerate `data/illumos.symbols` from the pinned illumos sysroot archive
-  and the matching libc mapfile for SPARC V9. For Braich, run
-  `python3 -I scripts/illumos-arm64.py` to regenerate `data/illumos-arm64.symbols`
-  or append `--pack YYYYMMDD dist-arm64` to build just its header part and
-  `SHA256SUMS` in a separate directory. Both accept `--archive gate.tar.gz`
-  to reuse a local copy of the checksum-pinned source archive.
+- **Refreshing illumos ARM64 header pack:** run
+  `python3 -I scripts/illumos-arm64.py --pack YYYYMMDD dist-arm64` (optionally
+  with `--archive gate.tar.gz` to reuse a local copy of the checksum-pinned
+  source archive) to build just the `illumos-arm64` header part and
+  `SHA256SUMS` in a separate directory. Link stub snapshots for Haiku and all
+  three illumos architectures go through `scripts/update-cabi.py` below.
 - **Refreshing macOS stubs:** run `scripts/update-macos-stubs.py` to copy the
   framework and `/usr/lib` stubs from the pinned osxcross Open SDK release,
   use Bash and a pinned upstream commit to generate seven new frameworks
@@ -152,10 +148,11 @@ cache directory plus `cargo-portable`.
 
   Run `cargo test -p cross-sysroot --examples` and
   `python3 -I scripts/tests/test_macos_runtime.py` after changing these tools.
-- **Refreshing ABI snapshots:** run `python3 -I scripts/update-cabi.py gnu`
-  for Linux and Hurd or `uv run scripts/update-cabi.py <os>` for
+- **Refreshing ABI snapshots:** run
+  `python3 -I scripts/update-cabi.py <gnu|illumos|haiku>` (where `haiku` also
+  refreshes `data/haiku.LICENSE`) or `uv run scripts/update-cabi.py <os>` for
   `freebsd`, `netbsd` or `openbsd`. See `ARCHITECTURE.md` for source pins,
-  release coverage and the CABI format.
+  release coverage and the CABI v2 format.
 - **Refreshing Darwin metadata:** `scripts/update-data.py <zig version>`
   copies `libSystem.tbd` and `SDKSettings.json` from a Zig release tarball
   after checking its SHA256 against `UPSTREAM_SHA256` in `scripts/build-header-pack.py`.

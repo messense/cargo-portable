@@ -34,7 +34,7 @@ def read(path):
         if len(names) != 1:
             raise ValueError(f'{path}: expected one DT_SONAME')
         identity = elf['e_machine'], elf.elfclass, elf.little_endian, names[0]
-        symbols = bsd.exports(elf, path.parent, path.name, untyped, versioned=True)
+        symbols = bsd.exports(elf, path.parent, path.name, untyped, versioned=True, metadata=False)
         # Absolute version-node markers are not ABI definitions in .abilist.
         exports = {}
         for e in symbols:

@@ -576,6 +576,59 @@ fn glibc_copy_relocations_share_weak_data_aliases() {
     assert!(out.status.success(), "{out:?}");
 }
 
+/// Unversioned BSD data aliases must also share storage so copy relocations
+/// export the internal names (`_tzname`, `_C_compat_bsdctype`) libc writes to.
+#[test]
+fn netbsd_copy_relocations_share_unversioned_data_aliases() {
+    let spec = "x86_64-unknown-netbsd";
+    if !target_installed(spec)
+        || cross_sysroot::clang::find(&cargo_portable::Target::parse(spec).unwrap()).is_err()
+    {
+        return;
+    }
+    let tmp = TempDir::new("netbsd-copy-relocs");
+    // Raw assembly avoids downloading the NetBSD C header pack in offline runs.
+    fs::write(
+        tmp.path().join("main.s"),
+        r#"
+        .text
+        .globl main
+        .type main, %function
+        main:
+            movq tzname(%rip), %rax
+            movzbq _C_ctype_(%rip), %rcx
+            xorl %eax, %eax
+            ret
+        "#,
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(tmp.path())
+        .args(["cc", "--target", spec, "-no-pie", "main.s", "-o", "app"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    use object::ObjectSymbol as _;
+    let bytes = fs::read(tmp.path().join("app")).unwrap();
+    let elf = object::File::parse(&*bytes).unwrap();
+    let dynsym = |name: &str| {
+        elf.dynamic_symbols()
+            .find(|s| s.name() == Ok(name))
+            .unwrap_or_else(|| panic!("missing dynamic symbol {name}"))
+    };
+    let tz = dynsym("tzname");
+    let internal_tz = dynsym("_tzname");
+    assert_ne!(tz.address(), 0);
+    assert_eq!(tz.address(), internal_tz.address());
+    assert_eq!(tz.size(), 16);
+
+    let ctype = dynsym("_C_ctype_");
+    let compat_ctype = dynsym("_C_compat_bsdctype");
+    assert_ne!(ctype.address(), 0);
+    assert_eq!(ctype.address(), compat_ctype.address());
+    assert_eq!(ctype.size(), 257);
+}
+
 /// A second globally loaded DSO must run its own CRT callbacks, not the first one's.
 #[test]
 fn glibc_legacy_ctors_and_dtors_are_local_to_each_dso() {

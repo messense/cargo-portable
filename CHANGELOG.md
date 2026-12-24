@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Migrate GNU, BSD, illumos, and Haiku link stub inventories to the CABI v2
+  snapshot format (removing `cross_sysroot::solarish::SYMBOLS` for library
+  callers) and preserve co-located data aliases (such as NetBSD's
+  `tzname` / `_tzname` and `_C_ctype_` / `_C_compat_bsdctype`, OpenBSD's
+  `sys_errlist` / `_sys_errlist`, illumos' `environ` / `_environ`, and GNU
+  `environ` / `__environ`), `STV_PROTECTED` visibility on BSDs, per-library ELF
+  version definitions, and 8-byte copy-relocation alignment on 32-bit targets.
 - Preserve Rust source lines in macOS `.dSYM` bundles when building with
   `-C linker-plugin-lto` and packed debug information.
 - Opt into mold 3.1.0 or newer for `x86_64-pc-windows-msvc` with
