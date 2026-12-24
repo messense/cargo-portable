@@ -79,6 +79,33 @@ jobs:
       - run: python3 -I scripts/test-macos-runtime.py
       - run: cargo test --locked -p cargo-portable --features self-update self_update
 
+  glibc-abi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # MIPS64 and SPARC32 need build-std. Keep nightly drift out of the ABI check.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-23
+          components: rust-src
+          targets: >-
+            aarch64-unknown-linux-gnu, arm-unknown-linux-gnueabi, armv7-unknown-linux-gnueabihf,
+            i686-unknown-linux-gnu, loongarch64-unknown-linux-gnu, powerpc-unknown-linux-gnu,
+            powerpc64le-unknown-linux-gnu, riscv64gc-unknown-linux-gnu, s390x-unknown-linux-gnu
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Install package readers and the SPARC linker
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rpm2cpio cpio binutils-sparc64-linux-gnu
+      - uses: actions/cache@v6
+        with:
+          path: .cache/glibc-runtimes
+          key: glibc-runtimes-${{ hashFiles('scripts/cabi/glibc-runtimes.sha256') }}
+      - run: cargo build --locked
+      - run: uv run scripts/check-glibc-abi.py --pinned target/debug/cargo-portable
+
   android:
     runs-on: ubuntu-24.04
     steps:

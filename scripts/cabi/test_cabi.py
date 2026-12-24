@@ -1,9 +1,12 @@
 """Check the CABI wire contract shared with cross-sysroot's Rust tests."""
 
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 import runpy
 import sys
 import unittest
+from unittest.mock import patch
 import zlib
 from pathlib import Path
 
@@ -48,6 +51,26 @@ class Contract(unittest.TestCase):
         self.assertCountEqual(differences(stub, data),
                               [('type/size', old), ('binding', old), ('stub-only', new)])
         self.assertEqual(list(differences({}, data)), [('runtime-only', old)])
+
+    def test_pinned_comparison_requires_exact_differences(self):
+        compare = runpy.run_path(str(SCRIPTS / 'check-glibc-abi.py'))['compare']
+        key = 'ffs', 'GLIBC_2.4'
+        strong = Export(*key, default=True)
+        weak = replace(strong, weak=True)
+        expected = {('build', 'binding', strong, weak)}
+        stub, real = Path('stub/libc.so.6'), Path('real/libc.so.6')
+
+        def check(export, baseline=expected):
+            files = {stub: ('libc', {key: export}, None), real: ('libc', {key: weak}, 'build')}
+            with patch.dict(compare.__globals__, read=files.__getitem__), redirect_stdout(StringIO()):
+                return compare([(stub, real)], False, baseline)
+
+        self.assertEqual(check(strong), 0)
+        self.assertEqual(check(strong, None), 1)  # ordinary mode remains strict
+        self.assertEqual(check(strong, set()), 1)  # new difference
+        self.assertEqual(check(weak), 1)  # stale expectation
+        self.assertEqual(check(replace(strong, default=False)), 1)
+        self.assertEqual(check(strong, {('other', 'binding', strong, weak)}), 1)
 
     def test_known_binding_requires_exact_build_and_export(self):
         build = 'ba681dc222d01269c96736ba8bb79ac5bd421a32'

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Check generated glibc stubs against 200 libraries from pinned Debian, Ubuntu and CentOS packages in CI. `scripts/check-glibc-abi.py --pinned` reports new, changed and missing differences.
 - Fix `EXPORTAS` name imports in the Windows GNU `dlltool` fallback and report unterminated quotes consistently in `.def` files.
 - Match glibc's weak function bindings on 32-bit PowerPC, 32-bit SPARC and both MIPS64 N64 byte orders, including version-specific long-double aliases.
 - Restore the `__sqrtl_finite` default on 32-bit SPARC, retire legacy compiler helpers and `_mcount` on 32-bit PowerPC, and correct glibc function bindings on 32-bit PowerPC and MIPS64 N64.

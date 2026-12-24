@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cabi.glibc_comparison import binding_note
+from cabi.glibc_references import expected_differences, references
 
 
 def read(path):
@@ -35,8 +36,14 @@ def read(path):
         identity = elf['e_machine'], elf.elfclass, elf.little_endian, names[0]
         symbols = bsd.exports(elf, path.parent, path.name, untyped, versioned=True)
         # Absolute version-node markers are not ABI definitions in .abilist.
-        exports = {(e.name, e.version): e for e in symbols
-                   if e.name != e.version and re.fullmatch(r'GLIBC_\d+\.\d+(?:\.\d+)?', e.version or '')}
+        exports = {}
+        for e in symbols:
+            if e.name == e.version or not re.fullmatch(r'GLIBC_\d+\.\d+(?:\.\d+)?', e.version or ''):
+                continue
+            key = e.name, e.version
+            if key in exports:
+                raise ValueError(f'{path}: duplicate export {key}')
+            exports[key] = e
         section = elf.get_section_by_name('.note.gnu.build-id')
         build_id = next((note['n_desc'] for note in section.iter_notes()
                          if note['n_type'] == 'NT_GNU_BUILD_ID'), None) if section else None
@@ -58,34 +65,59 @@ def differences(stub, runtime):
             yield 'binding', key
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stubs', type=Path, help='generated glibc sysroot directory')
-    parser.add_argument('runtime', type=Path, help='directory containing the corresponding real DSOs')
-    parser.add_argument('--verbose', action='store_true', help='list all differences and annotate known bindings')
-    args = parser.parse_args()
+def compare(pairs, verbose, expected=None):
     different = False
-    files = sorted(p for p in args.stubs.glob('*.so.*') if not p.name.startswith('libgcc_s.'))
-    if not (args.stubs / 'libc.so.6').is_file():
-        parser.error('expected a generated Linux glibc sysroot containing libc.so.6')
-    for path in files:
-        try:
-            identity, stub, _ = read(path)
-            other, runtime, build_id = read(args.runtime / path.name)
-        except (OSError, ValueError) as err:
-            parser.error(str(err))
+    remaining = set(expected or ())
+    total = 0
+    for path, reference in pairs:
+        identity, stub, _ = read(path)
+        other, runtime, build_id = read(reference)
         if identity != other:
-            parser.error(f'{path.name}: mismatched libraries: {identity} vs {other}')
+            raise ValueError(f'{path.name}: mismatched libraries: {identity} vs {other}')
+        total += 1
         counts = Counter()
         for issue, key in differences(stub, runtime):
             counts[issue] += 1
-            if args.verbose:
+            delta = build_id, issue, stub.get(key), runtime.get(key)
+            known = delta in remaining
+            if known:
+                remaining.remove(delta)
+            else:
+                different = True
+            if verbose or (expected is not None and not known):
                 note = binding_note(build_id, stub[key], runtime[key]) if issue == 'binding' else None
                 suffix = f' [known: {note}]' if note else ''
-                print(f'{path.name} {issue}: {stub.get(key)} -> {runtime.get(key)}{suffix}')
+                prefix = 'unexpected ' if expected is not None and not known else ''
+                print(f'{prefix}{path.name} {issue}: {stub.get(key)} -> {runtime.get(key)}{suffix}')
         print(f'{path.name}: {len(stub)} stub, {len(runtime)} runtime; {dict(counts)}')
-        different |= bool(counts)
-    return int(different)
+    if expected is not None:
+        for build, issue, a, b in sorted(remaining, key=str):
+            print(f'no longer observed: {build} {issue}: {a} -> {b}')
+        print(f'{total} libraries, {len(expected) - len(remaining)} expected differences observed')
+    return int(different or bool(remaining))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('stubs', nargs='?', type=Path, help='generated glibc sysroot directory')
+    parser.add_argument('runtime', nargs='?', type=Path, help='directory containing the corresponding real DSOs')
+    parser.add_argument('--pinned', type=Path, metavar='CARGO_PORTABLE',
+                        help='generate and compare the CI matrix against exact expected differences')
+    parser.add_argument('--verbose', action='store_true', help='list all differences and annotate known bindings')
+    args = parser.parse_args()
+    try:
+        if args.pinned:
+            if args.stubs or args.runtime:
+                parser.error('--pinned takes no sysroot or runtime directory')
+            return compare(references(args.pinned), args.verbose, expected_differences())
+        if not args.stubs or not args.runtime:
+            parser.error('provide both stubs and runtime, or --pinned CARGO_PORTABLE')
+        if not (args.stubs / 'libc.so.6').is_file():
+            parser.error('expected a generated Linux glibc sysroot containing libc.so.6')
+        files = sorted(p for p in args.stubs.glob('*.so.*') if not p.name.startswith('libgcc_s.'))
+        return compare(((p, args.runtime / p.name) for p in files), args.verbose)
+    except (OSError, ValueError) as err:
+        parser.error(str(err))
 
 
 if __name__ == '__main__':
