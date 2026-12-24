@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep equal-size data and TLS aliases together across versioned ELF stubs,
+  including when family policy filters out the first member of a group.
 - Migrate GNU, BSD, illumos, and Haiku link stub inventories to the CABI v2
   snapshot format (removing `cross_sysroot::solarish::SYMBOLS` for library
   callers) and preserve co-located data aliases (such as NetBSD's

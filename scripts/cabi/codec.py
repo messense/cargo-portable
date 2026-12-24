@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 import re
 import zlib
 
@@ -59,11 +59,16 @@ def _string(text: str, pattern: re.Pattern[str], kind: str) -> bytes:
     return leb(len(raw)) + raw
 
 
-def _front_step(prev: bytes, cur: bytes) -> bytes:
+def _prefix(prev: bytes, cur: bytes) -> int:
     lcp = 0
     limit = min(len(prev), len(cur))
     while lcp < limit and prev[lcp] == cur[lcp]:
         lcp += 1
+    return lcp
+
+
+def _front_step(prev: bytes, cur: bytes) -> bytes:
+    lcp = _prefix(prev, cur)
     suffix = cur[lcp:]
     return leb(lcp) + leb(len(suffix)) + suffix
 
@@ -77,7 +82,8 @@ class Export:
     weak: bool = False
     default: bool = False
     protected: bool = False
-    alias: str | None = None
+    # Local equivalence token, replaced by the minimum definition key before merging.
+    storage: tuple[str, str] | None = None
 
     def __post_init__(self):
         _check(self.name, _IDENT_RE, 'symbol', forbid_cabi=True)
@@ -90,10 +96,8 @@ class Export:
             raise ValueError(f"invalid binding or visibility: {self}")
         if self.default and self.version is None:
             raise ValueError(f"default requires a version: {self.name}")
-        if self.alias is not None:
-            _check(self.alias, _IDENT_RE, 'alias', forbid_cabi=True)
-            if self.kind == 'F' or self.alias == self.name:
-                raise ValueError(f"invalid alias on {self}")
+        if self.storage is not None and not self.size:
+            raise ValueError(f"invalid shared storage on {self}")
 
     @property
     def base_flags(self) -> int:
@@ -102,7 +106,7 @@ class Export:
             | (self.weak << 2)
             | (self.default << 3)
             | (self.protected << 4)
-            | ((self.alias is not None) << 5)
+            | ((self.storage is not None) << 5)
             | ((self.version is not None) << 6)
         )
 
@@ -177,12 +181,13 @@ def encode(family: str, snapshots: dict) -> bytes:
         bit = 1 << (8 * r_width * target_ids[target] + release_ids[release])
         support |= bit
         for lib, entry in libs.items():
-            _check(lib, _IDENT_RE, 'library')
+            _check(lib, _IDENT_RE, 'library', forbid_cabi=True)
             if not isinstance(entry, Library):
                 raise ValueError(f"expected Library for {target} {release} {lib}, got {type(entry)!r}")
             sonames[lib][entry.soname] |= bit
             exports = list(entry.exports)
-            definitions, plain, concrete = set(), set(), set()
+            definitions, plain = set(), set()
+            members = defaultdict(list)
             for export in exports:
                 key = export.name, export.version
                 if key in definitions:
@@ -192,16 +197,18 @@ def encode(family: str, snapshots: dict) -> bytes:
                     if export.name in plain:
                         raise ValueError(f"multiple default definitions in {lib}: {export.name}")
                     plain.add(export.name)
-                if export.alias is None and export.kind != 'F':
-                    concrete.add((export.name, export.kind, export.size))
+                if export.storage is not None:
+                    members[export.storage].append(export)
                 if export.version is not None:
                     labels.add(export.version)
-                groups[lib][export.name][export] |= bit
-            for export in exports:
-                if export.alias is not None and (export.alias, export.kind, export.size) not in concrete:
-                    raise ValueError(
-                        f"missing concrete alias target {export.alias} for {export.name} in {target} {release} {lib}"
-                    )
+                if export.storage is None:
+                    groups[lib][export.name][export] |= bit
+            for peers in members.values():
+                if len(peers) < 2 or len({(e.kind, e.size) for e in peers}) != 1:
+                    raise ValueError(f'invalid storage group in {target} {release} {lib}: {peers}')
+                minimum = min((e.name, e.version or '') for e in peers)
+                for export in peers:
+                    groups[lib][export.name][replace(export, storage=minimum)] |= bit
 
     payload += support.to_bytes(map_len, 'little')
     header = MAGIC + leb(len(payload)) + bytes(payload)
@@ -217,23 +224,28 @@ def encode(family: str, snapshots: dict) -> bytes:
         body += _front_step(prev, cur)
         prev = cur
 
-    mask_counts: Counter[int] = Counter()
-    for lib_sonames in sonames.values():
-        for mask in lib_sonames.values():
-            mask_counts[mask] += 1
+    masks = {mask for names in sonames.values() for mask in names.values()}
     for symbols in groups.values():
         for variants in symbols.values():
-            for mask in variants.values():
-                mask_counts[mask] += 1
-    sorted_masks = sorted(mask_counts, key=lambda m: (-mask_counts[m], m))
+            masks.update(variants.values())
+    raw = {m: m.to_bytes(map_len, 'little') for m in masks}
+
+    def mask_order(m):
+        presence = sum(1 << t for t in range(len(targets))
+                       if any(raw[m][t * r_width:(t + 1) * r_width]))
+        return presence, raw[m]
+
+    sorted_masks = sorted(masks, key=mask_order)
     coverage = {mask: i for i, mask in enumerate(sorted_masks)}
     body += leb(len(sorted_masks))
-    for mask in sorted_masks:
-        body += mask.to_bytes(map_len, 'little')
+    for start in range(0, map_len, r_width):
+        for mask in sorted_masks:
+            body += raw[mask][start:start + r_width]
 
     sorted_libs = sorted(sonames)
     body += leb(len(sorted_libs))
     prev_lib = b''
+    assignments = []
     for lib in sorted_libs:
         cur_lib = lib.encode('ascii')
         body += _front_step(prev_lib, cur_lib)
@@ -248,34 +260,49 @@ def encode(family: str, snapshots: dict) -> bytes:
             prev_sn = cur_sn
 
         sorted_names = sorted(groups[lib])
-        name_ids = {name: i for i, name in enumerate(sorted_names)}
+        minima = sorted({e.storage for variants in groups[lib].values()
+                         for e in variants if e.storage is not None})
+        storage_ids = {key: i for i, key in enumerate(minima)}
 
         def order(export: Export) -> tuple[int, int, int, int]:
             return (
                 -1 if export.version is None else version_ids[export.version],
                 export.base_flags,
                 export.size,
-                -1 if export.alias is None else name_ids[export.alias],
+                -1 if export.storage is None else storage_ids[export.storage],
             )
 
         body += leb(len(sorted_names))
         prev_sym = b''
+        suffixes = bytearray()
         for name in sorted_names:
             cur_sym = name.encode('ascii')
-            body += _front_step(prev_sym, cur_sym)
+            prefix = _prefix(prev_sym, cur_sym)
+            body += leb(prefix)
+            suffixes += cur_sym[prefix:] + b'\0'
             prev_sym = cur_sym
+        body += suffixes
+        for name in sorted_names:
+            chain = bytearray()
             variants = groups[lib][name]
             ordered = sorted(variants, key=order)
             for idx, export in enumerate(ordered):
                 more = 0x80 if idx + 1 < len(ordered) else 0
-                body.append(export.base_flags | more)
-                body += leb(coverage[variants[export]])
+                chain.append(export.base_flags | more)
+                chain += leb(coverage[variants[export]])
                 if export.version is not None:
-                    body += leb(version_ids[export.version])
+                    chain += leb(version_ids[export.version])
                 if export.kind != 'F':
-                    body += leb(export.size)
-                if export.alias is not None:
-                    body += leb(name_ids[export.alias])
+                    chain += leb(export.size)
+                if export.storage is not None:
+                    chain += leb(storage_ids[export.storage])
+            assignments.append(bytes(chain))
+
+    chains = sorted(set(assignments))
+    chain_ids = {chain: i for i, chain in enumerate(chains)}
+    body += leb(len(chains)) + b''.join(chains)
+    for chain in assignments:
+        body += leb(chain_ids[chain])
 
     if len(body) > MAX_BODY:
         raise ValueError('CABI body exceeds 16 MiB')

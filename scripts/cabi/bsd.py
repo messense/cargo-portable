@@ -124,26 +124,15 @@ def exports(elf, port, lib, untyped, *, versioned=False, metadata=True):
             default=default,
             protected=metadata and vis == 'STV_PROTECTED',
         )
-        if metadata and code != 'F' and size > 0 and isinstance(shndx, int):
+        if metadata and code != 'F' and size > 0 and isinstance(shndx, int) and 0 < shndx < 0xff00:
             co_located[shndx, sym['st_value'], code, size].append(len(result))
         result.append(export)
     for bucket in co_located.values():
         if len(bucket) < 2:
             continue
-        canonical = min(
-            bucket,
-            key=lambda idx: (
-                (result[idx].version or '').startswith('FBSDprivate_'),
-                result[idx].weak,
-                not result[idx].default,
-                result[idx].name,
-                result[idx].version or '',
-            ),
-        )
-        target_name = result[canonical].name
+        token = min((result[i].name, result[i].version or '') for i in bucket)
         for idx in bucket:
-            if result[idx].name != target_name:
-                result[idx] = replace(result[idx], alias=target_name)
+            result[idx] = replace(result[idx], storage=token)
     if not result:
         raise ValueError(f'{port}/{lib}: no exports')
     return result

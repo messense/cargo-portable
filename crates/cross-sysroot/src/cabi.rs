@@ -2,7 +2,8 @@
 //! policy before lookup. Only a sysroot cache miss needs to inflate the body.
 
 mod asm;
-pub(crate) use asm::{stub_asm, version_script};
+mod body;
+pub(crate) use asm::{check_outputs, stub_asm, version_script};
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -36,13 +37,26 @@ pub(crate) struct Export<'a> {
     pub weak: bool,
     pub default: bool,
     pub protected: bool,
-    pub alias: Option<&'a str>,
+    pub storage: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Library<'a> {
     pub soname: &'a str,
     pub exports: Vec<Export<'a>>,
+}
+
+#[cfg(test)]
+pub(crate) fn assert_shared(exports: &[Export<'_>], a: &str, b: &str) {
+    let storage = |name| {
+        exports
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .storage
+            .unwrap()
+    };
+    assert_eq!(storage(a), storage(b));
 }
 
 #[derive(Clone, Copy)]
@@ -55,7 +69,7 @@ struct VariantRecord {
     weak: bool,
     default: bool,
     protected: bool,
-    alias: Option<usize>,
+    storage: Option<usize>,
 }
 
 struct GroupRecord {
@@ -162,6 +176,16 @@ impl<'a> Reader<'a> {
         let prefix = self.index()?;
         let suffix_len = self.index()?;
         let suffix = self.take(suffix_len)?;
+        Self::append(arena, prev, valid, prefix, suffix)
+    }
+
+    fn append(
+        arena: &mut Vec<u8>,
+        prev: &mut Option<Span>,
+        valid: fn(&str) -> bool,
+        prefix: usize,
+        suffix: &[u8],
+    ) -> Result<Span> {
         let prev_bytes = match *prev {
             Some(Span(a, b)) => &arena[a..b],
             None => &[],
@@ -175,6 +199,10 @@ impl<'a> Reader<'a> {
             "invalid or unordered CABI string"
         );
         let start = arena.len();
+        ensure!(
+            start + prefix + suffix.len() <= MAX_BODY,
+            "CABI string resource limit"
+        );
         if let Some(Span(a, _)) = *prev {
             arena.extend_from_within(a..a + prefix);
         }
@@ -210,12 +238,21 @@ impl<'a> Header<'a> {
         let r_width = releases.len().div_ceil(8);
         let support = r.take(targets.len() * r_width)?;
         let padding = (r_width * 8 - releases.len()) as u32;
+        let mut used = vec![0; r_width];
         for row in support.chunks_exact(r_width) {
+            ensure!(row.iter().any(|&b| b != 0), "unused CABI target");
+            for (a, b) in used.iter_mut().zip(row) {
+                *a |= b;
+            }
             ensure!(
                 row[r_width - 1] <= u8::MAX >> padding,
                 "invalid CABI release bits"
             );
         }
+        ensure!(
+            (0..releases.len()).all(|i| used[i / 8] & (1 << (i % 8)) != 0),
+            "unused CABI release"
+        );
         ensure!(r.0.is_empty(), "trailing CABI header data");
         Ok(Self {
             targets,
@@ -272,219 +309,6 @@ impl<'a> Header<'a> {
 }
 
 impl<'a> Database<'a> {
-    fn parse(header: Header<'a>, body: &[u8]) -> Result<Self> {
-        let mut r = Reader(Bytes(body));
-        let mut arena = Vec::new();
-
-        let mut labels = Vec::new();
-        let mut prev = None;
-        for _ in 0..r.index()? {
-            labels.push(r.front_string(&mut arena, &mut prev, is_ident)?);
-        }
-
-        let map_len = header.support.len();
-        let cov_count = r.index()?;
-        let mut coverage = Vec::new();
-        for _ in 0..cov_count {
-            let map = r.take(map_len)?;
-            ensure!(
-                map.iter().any(|&b| b != 0)
-                    && map.iter().zip(header.support).all(|(m, s)| m & !s == 0),
-                "invalid CABI coverage"
-            );
-            coverage.extend_from_slice(map);
-        }
-        let mut ref_counts = vec![0usize; cov_count];
-        let mask_of = |cid: usize, counts: &mut [usize]| -> Result<&[u8]> {
-            let count = counts.get_mut(cid).context("invalid CABI coverage ID")?;
-            *count += 1;
-            Ok(&coverage[cid * map_len..(cid + 1) * map_len])
-        };
-
-        let mut libs = Vec::new();
-        let mut groups = Vec::new();
-        let mut variants = Vec::new();
-        let mut lib_mask = vec![0u8; map_len];
-        let mut label_mask = vec![0u8; map_len];
-        let mut plain_mask = vec![0u8; map_len];
-        let mut target_mask = vec![0u8; map_len];
-
-        let mut prev_lib = None;
-        for _ in 0..r.index()? {
-            let lib_name = r.front_string(&mut arena, &mut prev_lib, is_ident)?;
-            let sn_count = r.index()?;
-            ensure!(sn_count != 0, "empty CABI library sonames");
-            lib_mask.fill(0);
-            let mut sonames = Vec::new();
-            let mut prev_sn = None;
-            for _ in 0..sn_count {
-                let sn = r.front_string(&mut arena, &mut prev_sn, is_soname)?;
-                let cid = r.index()?;
-                let mask = mask_of(cid, &mut ref_counts)?;
-                ensure!(
-                    lib_mask.iter().zip(mask).all(|(a, b)| a & b == 0),
-                    "conflicting CABI sonames"
-                );
-                for (a, b) in lib_mask.iter_mut().zip(mask) {
-                    *a |= b;
-                }
-                sonames.push((sn, cid));
-            }
-
-            let group_count = r.index()?;
-            let groups_start = groups.len();
-            let mut prev_sym = None;
-            for g_idx in 0..group_count {
-                let sym_name = r.front_string(&mut arena, &mut prev_sym, is_ident)?;
-                let variants_start = variants.len();
-                plain_mask.fill(0);
-                let mut prev_key = None;
-                let mut cur_label: Option<Option<usize>> = None;
-                loop {
-                    let flags = r.take(1)?[0];
-                    let more = flags & 0x80 != 0;
-                    let versioned = flags & 0x40 != 0;
-                    let has_alias = flags & 0x20 != 0;
-                    let protected = flags & 0x10 != 0;
-                    let default = flags & 0x08 != 0;
-                    let weak = flags & 0x04 != 0;
-                    let kind_code = flags & 0x03;
-                    ensure!(
-                        kind_code != 3 && (!default || versioned) && (!has_alias || kind_code != 0),
-                        "invalid CABI flags"
-                    );
-                    let cid = r.index()?;
-                    let mask = mask_of(cid, &mut ref_counts)?;
-                    ensure!(
-                        mask.iter().zip(&lib_mask).all(|(m, l)| m & !l == 0),
-                        "CABI exports for absent library"
-                    );
-                    let label = if versioned {
-                        let l = r.index()?;
-                        ensure!(l < labels.len(), "invalid CABI label ID");
-                        Some(l)
-                    } else {
-                        None
-                    };
-                    let size = if kind_code == 0 { 0 } else { r.number()? };
-                    let kind = match kind_code {
-                        0 => Kind::Function,
-                        1 => Kind::Object(size),
-                        2 => Kind::Tls(size),
-                        _ => unreachable!(),
-                    };
-                    let alias = if has_alias {
-                        let a = r.index()?;
-                        ensure!(a < group_count && a != g_idx, "invalid CABI alias ID");
-                        Some(a)
-                    } else {
-                        None
-                    };
-                    let key = (label, flags & 0x7f, size, alias);
-                    ensure!(prev_key.is_none_or(|p| p < key), "unordered CABI variant");
-                    prev_key = Some(key);
-
-                    if cur_label != Some(label) {
-                        cur_label = Some(label);
-                        label_mask.fill(0);
-                    }
-                    ensure!(
-                        label_mask.iter().zip(mask).all(|(a, b)| a & b == 0),
-                        "duplicate CABI definition"
-                    );
-                    for (a, b) in label_mask.iter_mut().zip(mask) {
-                        *a |= b;
-                    }
-                    if !versioned || default {
-                        ensure!(
-                            plain_mask.iter().zip(mask).all(|(a, b)| a & b == 0),
-                            "conflicting CABI defaults"
-                        );
-                        for (a, b) in plain_mask.iter_mut().zip(mask) {
-                            *a |= b;
-                        }
-                    }
-
-                    variants.push(VariantRecord {
-                        coverage: cid,
-                        label,
-                        kind,
-                        weak,
-                        default,
-                        protected,
-                        alias,
-                    });
-                    if !more {
-                        break;
-                    }
-                }
-                groups.push(GroupRecord {
-                    name: sym_name,
-                    variants: variants_start..variants.len(),
-                });
-            }
-
-            // Every aliased data/TLS export must resolve in every active cell to
-            // a concrete non-aliased definition of the same kind and byte size.
-            let lib_groups = &groups[groups_start..];
-            for group in lib_groups {
-                for v in &variants[group.variants.clone()] {
-                    let Some(target_idx) = v.alias else {
-                        continue;
-                    };
-                    target_mask.fill(0);
-                    for tv in &variants[lib_groups[target_idx].variants.clone()] {
-                        if tv.alias.is_none() && tv.kind == v.kind {
-                            let t_cov =
-                                &coverage[tv.coverage * map_len..(tv.coverage + 1) * map_len];
-                            for (a, b) in target_mask.iter_mut().zip(t_cov) {
-                                *a |= b;
-                            }
-                        }
-                    }
-                    let v_cov = &coverage[v.coverage * map_len..(v.coverage + 1) * map_len];
-                    ensure!(
-                        v_cov.iter().zip(&target_mask).all(|(m, t)| m & !t == 0),
-                        "missing CABI alias target"
-                    );
-                }
-            }
-
-            libs.push(LibRecord {
-                name: lib_name,
-                sonames,
-                groups: groups_start..groups.len(),
-            });
-        }
-        ensure!(r.0.is_empty(), "trailing CABI body data");
-
-        // The encoder interns bitmaps by (ref_count DESC, little_endian_int ASC).
-        for (i, &count) in ref_counts.iter().enumerate() {
-            ensure!(count != 0, "unused CABI coverage");
-            if i > 0 {
-                let prev_map = &coverage[(i - 1) * map_len..i * map_len];
-                let cur_map = &coverage[i * map_len..(i + 1) * map_len];
-                ensure!(
-                    ref_counts[i - 1] > count
-                        || (ref_counts[i - 1] == count
-                            && prev_map.iter().rev().cmp(cur_map.iter().rev()).is_lt()),
-                    "unordered CABI coverage"
-                );
-            }
-        }
-
-        Ok(Self {
-            header,
-            strings: String::from_utf8(arena)?,
-            labels,
-            coverage,
-            map_len,
-            libs,
-            groups,
-            variants,
-        })
-    }
-
     fn str(&self, span: Span) -> &str {
         &self.strings[span.0..span.1]
     }
@@ -514,7 +338,7 @@ impl<'a> Database<'a> {
                         weak: v.weak,
                         default: v.default,
                         protected: v.protected,
-                        alias: v.alias.map(|a| self.str(lib_groups[a].name)),
+                        storage: v.storage,
                     });
                 }
             }

@@ -1,6 +1,6 @@
 """Generate illumos.cabi from the pinned illumos sysroot and source mapfiles."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import replace
 import gzip
 import io
@@ -110,10 +110,9 @@ def _elf_exports(data: bytes) -> list[Export]:
     for bucket in co_located.values():
         if len(bucket) < 2:
             continue
-        canonical = min(bucket, key=lambda n: (by_name[n].weak, n))
+        token = (min(bucket), '')
         for name in bucket:
-            if name != canonical:
-                by_name[name] = replace(by_name[name], alias=canonical)
+            by_name[name] = replace(by_name[name], storage=token)
     return [by_name[k] for k in sorted(by_name)]
 
 
@@ -151,11 +150,9 @@ def _sparc_libc(amd64: list[Export], map_source: str) -> list[Export]:
     merged = {e.name: e for e in amd64 if e.name not in excluded}
     for name, size in sparc.items():
         merged[name] = Export(name, kind='F' if size is None else 'D', size=size or 0)
-    concrete = {(e.name, e.kind, e.size) for e in merged.values() if e.kind != 'F' and e.alias is None}
+    counts = Counter(e.storage for e in merged.values())
     return [
-        replace(e, alias=None)
-        if e.alias is not None and (e.alias, e.kind, e.size) not in concrete
-        else e
+        replace(e, storage=None) if counts[e.storage] == 1 else e
         for _, e in sorted(merged.items())
     ]
 

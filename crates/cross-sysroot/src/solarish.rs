@@ -57,7 +57,7 @@ fn libc_stub(mut exports: Vec<Export<'_>>, solaris: bool) -> String {
                     weak: false,
                     default: false,
                     protected: false,
-                    alias: None,
+                    storage: None,
                 });
             }
         }
@@ -75,6 +75,12 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     };
     let db = Header::parse(ABI, "illumos")?.inflate()?;
     let snapshot = db.snapshot(isa, [0, 0, 0])?;
+    let reserved: &[&str] = if isa == "aarch64" {
+        &["libposix4.so", "libssp.so"]
+    } else {
+        &[]
+    };
+    cabi::check_outputs(&snapshot, |_, _| true, reserved)?;
 
     let work_dir = out.join("work");
     let work = work_dir.as_path();
@@ -267,10 +273,7 @@ mod tests {
             Kind::Function
         );
         assert_eq!(find(&amd64, "c", "_iob").unwrap().kind, Kind::Object(2560));
-        assert_eq!(
-            find(&amd64, "c", "environ").unwrap().alias,
-            Some("_environ")
-        );
+        cabi::assert_shared(&amd64["c"].exports, "environ", "_environ");
         assert_eq!(
             find(&amd64, "socket", "accept4").unwrap().kind,
             Kind::Function
@@ -297,10 +300,7 @@ mod tests {
             Kind::Function
         );
         assert_eq!(find(&sparc, "c", "_Qp_mul").unwrap().kind, Kind::Function);
-        assert_eq!(
-            find(&sparc, "c", "environ").unwrap().alias,
-            Some("_environ")
-        );
+        cabi::assert_shared(&sparc["c"].exports, "environ", "_environ");
         assert!(find(&sparc, "c", "__fpstart").is_none());
 
         let arm64 = db.snapshot("aarch64", [0, 0, 0])?;
@@ -333,7 +333,7 @@ mod tests {
                 weak: false,
                 default: false,
                 protected: false,
-                alias: None,
+                storage: None,
             }],
             true,
             &[],

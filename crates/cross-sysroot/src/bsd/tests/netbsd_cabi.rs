@@ -37,14 +37,8 @@ fn netbsd_release_sets_cover_supported_targets() -> Result<()> {
             assert_eq!(has("___kevent50"), release[0] == 10);
             assert_eq!(has("___kevent100"), release[0] == 11);
             // Co-located weak data aliases share storage with internal symbols.
-            assert_eq!(
-                libc.iter().find(|e| e.name == "tzname").unwrap().alias,
-                Some("_tzname")
-            );
-            assert_eq!(
-                libc.iter().find(|e| e.name == "_C_ctype_").unwrap().alias,
-                Some("_C_compat_bsdctype")
-            );
+            cabi::assert_shared(libc, "tzname", "_tzname");
+            cabi::assert_shared(libc, "_C_ctype_", "_C_compat_bsdctype");
             match target.arch() {
                 "armv6" => assert!(has("__cpu_simple_lock")),
                 "armv7" => assert!(!has("__cpu_simple_lock")),

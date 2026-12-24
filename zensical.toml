@@ -40,6 +40,7 @@ nav = [
     { "Compilers, hosts, and C++ runtimes" = "reference/compilers.md" },
     { "macOS stubs and API compatibility" = "reference/macos-stubs.md" },
     { "Audit output and rules" = "reference/audit.md" },
+    { "CABI v2 file format" = "reference/cabi.md" },
     { "GitHub Action (setup-cargo-portable)" = "reference/github-action.md" },
   ] },
   { "Explanation" = [

@@ -35,8 +35,8 @@ def snapshots():
     cells['t02', OLD] = {'c': Library('libc.so.7', [old_tz])}
     cells['t00', NEW] = {
         'c': Library('libc.so.7', [
-            Export('___brk_addr', 'FBSD_1.0', 'D', 8, weak=True, default=True, alias='__curbrk'),
-            Export('__curbrk', 'FBSD_1.0', 'D', 8, default=True),
+            Export('___brk_addr', 'FBSD_1.0', 'D', 8, weak=True, default=True, storage=('brk', '')),
+            Export('__curbrk', 'FBSD_1.0', 'D', 8, default=True, storage=('brk', '')),
             Export('timezone', 'FBSD_1.8', 'D', 8, default=True),
             Export('timezone', 'FBSD_1.0'),
             Export('legacy', 'FBSD_1.0'),
@@ -53,7 +53,44 @@ def snapshots():
     return cells
 
 
+def vectors():
+    shared = ('token', '')
+    yield 'minimal', {('x', (1, 0, 0)): {'c': Library('libc.so', [
+        Export('aa', kind='D', size=4, storage=shared),
+        Export('ab', kind='D', size=4, storage=shared), Export('ac')])}}
+    cells = {}
+    for release, size, names in [(OLD, 4, 'ab'), (NEW, 8, 'ab'), (PATCH, 8, 'bc')]:
+        cells['x', release] = {
+            'c': Library('libc.so', [Export(n, 'V', 'D', size, storage=shared) for n in names]),
+            'm': Library('libm.so', [Export('slot', v, 'T', 4, storage=shared) for v in 'AB']),
+        }
+    yield 'storage', cells
+    # 257 distinct function masks, including coverage IDs 255 and 256.
+    yield 'wide', {('x', (1, 0, i)): {'c': Library('libc.so', [
+        Export(f'f{m:03}') for m in range(1, 258) if m & (1 << i)])} for i in range(9)}
+
+
 class Contract(unittest.TestCase):
+    def test_vectors(self):
+        for name, cells in vectors():
+            expected = unpack(FIXTURE.with_name(name + '.cabi').read_bytes())
+            self.assertEqual(unpack(encode('test', cells)), expected)
+            reversed_cells = {key: {k: Library(v.soname, list(reversed(v.exports)))
+                                    for k, v in reversed(libs.items())}
+                              for key, libs in reversed(cells.items())}
+            self.assertEqual(unpack(encode('test', reversed_cells)), expected)
+            if name == 'minimal':
+                self.assertEqual(expected, (
+                    bytes.fromhex('43414249020d04746573740101780101000001'),
+                    bytes.fromhex('000101010001630100076c6962632e736f00030001016161006200630002000021000400010100')))
+            if name == 'wide':
+                self.assertIn(b'\x00\x80\x01\x00\x80\x02\x00\x81\x01', expected[1])
+
+    def test_ambiguous_storage(self):
+        text = 'GLIBC_2.2 _sys_nerr D 4\nGLIBC_2.3 _sys_nerr D 4\nGLIBC_2.4 sys_nerr D 4\n'
+        with self.assertRaisesRegex(ValueError, 'ambiguous storage'):
+            symbols(text, (2, 17, 0), lib='c')
+
     def test_glibc_comparison_distinguishes_compat_only_and_changed_default(self):
         differences = runpy.run_path(str(SCRIPTS / 'check-glibc-abi.py'))['differences']
         old, new = ('f', 'GLIBC_2.2'), ('f', 'GLIBC_2.19')
@@ -122,8 +159,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(
             symbols(aliased, (2, 17, 0), linux_target='x86_64-linux-gnu', lib='c'),
             [
-                Export('environ', 'GLIBC_2.2.5', 'D', 8, weak=True, default=True, alias='__environ'),
-                Export('__environ', 'GLIBC_2.2.5', 'D', 8, default=True),
+                Export('environ', 'GLIBC_2.2.5', 'D', 8, weak=True, default=True, storage=('__environ', 'GLIBC_2.2.5')),
+                Export('__environ', 'GLIBC_2.2.5', 'D', 8, default=True, storage=('__environ', 'GLIBC_2.2.5')),
             ],
         )
         for text in (' f F', 'GLIBC_2.17 f X', 'GLIBC_2.17 obj D', 'UNKNOWN_1.0 f F'):
@@ -171,13 +208,11 @@ class Contract(unittest.TestCase):
         for other in (Export('f'), Export('f', 'B', default=True), Export('f', 'A', weak=True)):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 encode('linux-gnu', {('x', OLD): {'c': Library('libc.so.6', [default, other])}})
-        # Missing concrete target, mismatched size, and chained alias targets are rejected.
-        alias = Export('environ', kind='D', size=8, weak=True, alias='__environ')
+        alias = Export('environ', kind='D', size=8, weak=True, storage=('env', ''))
         for peers in (
             [],
-            [Export('__environ', kind='D', size=4)],
-            [Export('__environ', kind='T', size=8)],
-            [Export('__environ', kind='D', size=8, alias='___environ'), Export('___environ', kind='D', size=8)],
+            [replace(alias, name='__environ', size=4)],
+            [replace(alias, name='__environ', kind='T')],
         ):
             with self.subTest(peers=peers), self.assertRaises(ValueError):
                 encode('netbsd', {('x', OLD): {'c': Library('libc.so.12', [alias, *peers])}})
@@ -190,8 +225,8 @@ class Contract(unittest.TestCase):
             dict(version=''),
             dict(kind='D', size=-1),
             dict(kind='T', size=1 << 64),
-            dict(alias='target'),  # Function cannot alias storage.
-            dict(kind='D', size=8, alias='f'),  # Self-alias.
+            dict(storage=('target', '')),
+            dict(kind='D', size=0, storage=('f', '')),
             dict(name='__cabi_0'),
             dict(version='__cabi_1'),
             dict(name='bad name'),
@@ -216,5 +251,7 @@ class Contract(unittest.TestCase):
 if __name__ == '__main__':
     if sys.argv[1:] == ['--write-fixture']:
         FIXTURE.write_bytes(encode('freebsd', snapshots()))
+        for name, cells in vectors():
+            FIXTURE.with_name(name + '.cabi').write_bytes(encode('test', cells))
     else:
         unittest.main()

@@ -4,6 +4,7 @@ Refresh the Hurd MiG inputs with build-hurd-pack.py --update-abi first when
 changing their source pins. Neither generator needs a target libc build.
 """
 
+from collections import defaultdict
 from functools import cache
 import io
 import re
@@ -172,19 +173,27 @@ def symbols(text, release, *, linux_target=None, lib=None, aliases=()):
         for name in aliases:
             defaults.pop(name, None)
     data_aliases = DATA_ALIASES.get(lib, {})
-    concrete = {
-        (name, kind, size)
-        for name, _, kind, size, _ in records
-        if kind != 'F' and name not in data_aliases
-    }
+    concrete = defaultdict(list)
+    for name, label, kind, size, _ in records:
+        if size and name not in data_aliases:
+            concrete[name, kind, size].append(label)
+    storage = {}
+    for name, label, kind, size, _ in records:
+        target = data_aliases.get(name)
+        candidates = concrete.get((target, kind, size))
+        if not candidates:
+            continue
+        if label not in candidates and len(candidates) != 1:
+            raise ValueError(f'ambiguous storage for {name}@{label}: {target} {candidates}')
+        owner = (target, label if label in candidates else candidates[0])
+        storage[name, label] = storage[owner] = owner
     result = []
     for name, label, kind, size, version in records:
         default = version == defaults.get(name)
         weak = linux_target is not None and bindings.weak(
             linux_target, release[1], lib, name, kind, default)
-        target = data_aliases.get(name) if kind != 'F' else None
-        alias = target if target and (target, kind, size) in concrete else None
-        result.append(export(name, label, kind, size, weak=weak, default=default, alias=alias))
+        result.append(export(name, label, kind, size, weak=weak, default=default,
+                             storage=storage.get((name, label))))
     return result
 
 

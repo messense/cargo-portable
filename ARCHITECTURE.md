@@ -1013,31 +1013,19 @@ exact lookups only.
   unsupported pairs without inflating the database. Each target starts a new
   row of `ceil(releases / 8)` bytes, starting with release zero in the low bit.
   Unused bits are zero.
-- One zlib stream (at most 16 MiB inflated) holds front-coded sorted ELF
-  version labels, distinct coverage bitmaps ordered by descending reference
-  count (tie-broken by ascending little-endian integer order), then front-coded
-  libraries sorted by name. Coverage uses the same target-major layout as
-  support. Each library stores front-coded `(SONAME, coverage ID)` variants
-  (pairwise disjoint across cells, distinguishing an empty present library and
-  its SONAME from a library absent in that release) and front-coded sorted
-  symbol groups.
-- Each group stores a non-empty chain of variants sorted by `(label ID,
-  base flags, size, alias group ID)`. Each variant starts with one flags byte
-  followed by a coverage bitmap ID, an optional zero-based label ID (when bit 6
-  is set), an optional byte size (for objects and TLS), and an optional target
-  symbol group ID within the same library (when bit 5 is set). Bits 0–1 encode
-  function (0), object (1), or TLS (2); bits 2, 3 and 4 mark weak,
-  default-version, and `STV_PROTECTED` definitions; bit 7 marks that another
-  variant follows in the same group.
-- Integers, including counts and zero-based IDs, are canonical unsigned
-  LEB128 (`u64`). Header strings are byte-length-prefixed ASCII tokens; body
-  tables use canonical maximal-prefix front-coding over ASCII ELF identifiers
-  (excluding the emitter's `__cabi_` prefix) and SONAME basenames. `inflate`
-  validates every bitwise coverage, default, SONAME, and alias target invariant
-  across the entire matrix once.
+- One zlib stream holds the [CABI v2 body](docs/reference/cabi.md). The
+  encoder sorts coverage masks by target presence and logical bytes, then
+  writes all rows for each target together. Each library lists its SONAMEs
+  and symbol names. A global dictionary stores distinct variant chains in
+  encoded byte order. One chain ID per name completes the body.
+- `cabi/body.rs` transposes coverage back to contiguous masks, decodes each
+  chain once and checks every assignment against its library. The minimum
+  definition of a storage group covers every member with the same kind and
+  size. Every covered cell needs a second member before family filtering.
+  `cabi/asm.rs` allocates storage for the first surviving member of each ID.
 
 `python3 -I scripts/tests/test_cabi.py` checks the encoder against the shared
-fixture, comparing inflated bytes across zlib versions. Regenerate it only
+fixtures, comparing inflated bytes across zlib versions. Regenerate them only
 for deliberate contract changes with `--write-fixture`, then run
 `cargo test --locked -p cross-sysroot cabi` to check Rust selection and
 malformed input handling.
@@ -1108,10 +1096,11 @@ GNU and BSD stubs give co-located data aliases such as `environ` (`__environ`),
 `sys_errlist` (`_sys_errlist`), `sys_nerr` (`_sys_nerr`), and NetBSD's `tzname`
 (`_tzname`) and `_C_ctype_` (`_C_compat_bsdctype`) the same address as their
 canonical definitions so linkers copy both names when a non-PIC executable uses
-the variable. Versioned aliases prefer a concrete owner with the matching
-version (keeping separate per-version storage for pairs such as `sys_nerr` /
-`_sys_nerr`) and fall back across versions only when the concrete owner is
-unique (`signgam` → `__signgam`). Each stub DSO emits a version script
+the variable. BSD extraction groups ordinary section definitions by section,
+address, kind and positive size. GNU ABI lists lack addresses, so `gnu.py`
+matches explicit pairs by version (`sys_nerr` / `_sys_nerr`) or a unique
+same-kind, same-size candidate (`signgam` / `__signgam`). Ambiguous mappings
+fail generation. Each stub DSO emits a version script
 containing only the version labels its own exports define. ELF stubs align
 8-byte objects to 8 bytes even on 32-bit targets and objects of at least 16
 bytes to 16 bytes because linkers infer copy alignment from the stub. On

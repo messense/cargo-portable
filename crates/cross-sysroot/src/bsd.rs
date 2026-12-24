@@ -128,6 +128,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     elf::check_linker(target)?;
     let db = header.inflate()?;
     let snapshot = db.snapshot(&key, release)?;
+    let needs_script = |name: &str, soname: &str| name != "ld" && soname != format!("lib{name}.so");
+    let reserved: &[&str] = match os {
+        Bsd::FreeBsd => &["libpthread.so"],
+        Bsd::OpenBsd => &["libc++abi.so"],
+        _ => &[],
+    };
+    cabi::check_outputs(&snapshot, needs_script, reserved)?;
     let ptr64 = target.is_64_bit();
 
     let work_dir = out.join("work");
@@ -155,7 +162,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             fs::write(work.join(&file), script)?;
             Some(file)
         };
-        if soname != format!("lib{name}.so") && name != "ld" {
+        if needs_script(name, soname) {
             write_link_script(out, name, soname)?;
         }
         jobs.push(Box::new(move || {

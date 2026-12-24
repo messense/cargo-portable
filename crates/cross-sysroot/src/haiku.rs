@@ -15,6 +15,7 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let ptr64 = target.arch() == "x86_64";
     let db = Header::parse(ABI, "haiku")?.inflate()?;
     let snapshot = db.snapshot(target.arch(), [0, 0, 0])?;
+    cabi::check_outputs(&snapshot, |_, _| false, &["haiku.map"])?;
 
     let work = out.join("work");
     fs::create_dir_all(&work)?;

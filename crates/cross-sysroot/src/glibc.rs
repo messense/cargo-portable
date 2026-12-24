@@ -126,7 +126,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let (header, release) = selection(target)?;
     elf::check_linker(target)?;
     let db = header.inflate()?;
-    let libs = db.snapshot(arch.abilists, release)?;
+    let mut libs = db.snapshot(arch.abilists, release)?;
     let hurd = target.is_hurd();
 
     for req in ["c", "m", "ld", "resolv"] {
@@ -151,6 +151,9 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     } else {
         Path::new(arch.ldso).file_name().unwrap().to_str().unwrap()
     };
+    // MIPS R6 shares the MIPS ABI snapshot with a NaN2008 loader soname.
+    libs.get_mut("ld").unwrap().soname = ldso_name;
+    cabi::check_outputs(&libs, |name, _| name != "ld", &[])?;
     // Everything below is independent; run the compiler and linker jobs in parallel.
     let libc_symbols = libs["c"]
         .exports
@@ -181,12 +184,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             fs::write(work.join(&file), script)?;
             Some(file)
         };
-        // MIPS R6 shares the MIPS ABI snapshot with a NaN2008 loader soname.
-        let soname = if name == "ld" {
-            ldso_name.to_owned()
-        } else {
-            lib.soname.to_owned()
-        };
+        let soname = lib.soname;
         if name != "c" && name != "ld" {
             // `-l<name>` looks for lib<name>.so.
             fs::write(
@@ -195,7 +193,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             )?;
         }
         jobs.push(Box::new(move || {
-            stubs.link(&format!("stub_{name}"), &asm, &soname, map.as_deref())
+            stubs.link(&format!("stub_{name}"), &asm, soname, map.as_deref())
         }));
     }
     let libc_soname = libs["c"].soname;

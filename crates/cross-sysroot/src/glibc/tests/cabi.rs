@@ -44,33 +44,17 @@ fn linux_preserves_aliases_and_library_moves() -> Result<()> {
         .map(|e| (e.version.unwrap(), e.default))
         .collect();
     assert_eq!(memcpy, [("GLIBC_2.14", true), ("GLIBC_2.2.5", false)]);
-    assert_eq!(
-        old["c"]
-            .exports
-            .iter()
-            .find(|e| e.name == "environ")
-            .unwrap()
-            .alias,
-        Some("__environ")
-    );
+    crate::cabi::assert_shared(&old["c"].exports, "environ", "__environ");
     assert_eq!(
         old["m"]
             .exports
             .iter()
             .find(|e| e.name == "signgam")
             .unwrap()
-            .alias,
+            .storage,
         None
     );
-    assert_eq!(
-        snapshot(23)?["m"]
-            .exports
-            .iter()
-            .find(|e| e.name == "signgam")
-            .unwrap()
-            .alias,
-        Some("__signgam")
-    );
+    crate::cabi::assert_shared(&snapshot(23)?["m"].exports, "signgam", "__signgam");
     let before = snapshot(31)?;
     assert!(
         !before["c"]

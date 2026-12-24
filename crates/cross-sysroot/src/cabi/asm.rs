@@ -3,7 +3,55 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use super::{Export, Kind};
+use anyhow::{Result, ensure};
+
+use super::{Export, Kind, Library};
+
+/// Check the selected outputs before starting any parallel linker jobs. Reserve
+/// archive and CRT suffixes, and use case-insensitive names on every host.
+pub(crate) fn check_outputs(
+    libs: &BTreeMap<&str, Library<'_>>,
+    script: impl Fn(&str, &str) -> bool,
+    reserved: &[&str],
+) -> Result<()> {
+    let mut paths: BTreeSet<_> = ["work", "lld", "libgcc_s.so", "libgcc_s.so.1"]
+        .into_iter()
+        .chain(reserved.iter().copied())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut names = BTreeSet::new();
+    let mut remaining = super::MAX_BODY;
+    for (&name, lib) in libs {
+        let soname = lib.soname.to_ascii_lowercase();
+        ensure!(
+            names.insert(name.to_ascii_lowercase())
+                && !soname.ends_with(['.', ' '])
+                && !soname.ends_with(".a")
+                && !soname.ends_with(".o")
+                && paths.insert(soname),
+            "invalid or conflicting CABI output for {name}: {}",
+            lib.soname
+        );
+        if script(name, lib.soname) {
+            ensure!(
+                paths.insert(format!("lib{}.so", name.to_ascii_lowercase())),
+                "conflicting CABI script for {name}"
+            );
+        }
+        for e in &lib.exports {
+            for token in [Some(e.name), e.version].into_iter().flatten() {
+                ensure!(
+                    token != "." && !token.starts_with(".L") && !token.starts_with('$'),
+                    "unsupported CABI assembler token {token}"
+                );
+                remaining = remaining
+                    .checked_sub(token.len())
+                    .ok_or_else(|| anyhow::anyhow!("CABI emission resource limit"))?;
+            }
+        }
+    }
+    Ok(())
+}
 
 /// ELF labels include historical versions older than the first snapshot.
 pub(crate) fn version_script<'a>(labels: impl Iterator<Item = &'a str>) -> String {
@@ -24,26 +72,8 @@ pub(crate) fn stub_asm(exports: &[Export<'_>], ptr64: bool, data_references: &[&
         let _ = writeln!(data, ".balign {word_align}\n.globl {name}\n{word} {name}");
     }
 
-    // Register concrete non-aliased data/TLS definitions first so forward
-    // aliases bind to the owner's storage, versioned aliases with multiple
-    // same-sized definitions (such as sys_nerr -> _sys_nerr) bind to their
-    // matching version, cross-version aliases (such as signgam -> __signgam)
-    // resolve only when the owner is unambiguous, and policy-filtered targets
-    // degrade cleanly.
-    let mut exact_owners = BTreeMap::new();
-    let mut any_owners = BTreeMap::new();
-    for (i, export) in exports.iter().enumerate() {
-        if export.alias.is_none() && !matches!(export.kind, Kind::Function) {
-            exact_owners
-                .entry((export.name, export.kind, export.version))
-                .or_insert(i);
-            any_owners
-                .entry((export.name, export.kind))
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(i));
-        }
-    }
-
+    // Family policy may remove even the minimum definition of a group.
+    let mut owners = BTreeMap::new();
     let sym_name = |i: usize, export: &Export<'_>| {
         if export.version.is_some() {
             format!("__cabi_{i}")
@@ -76,17 +106,7 @@ pub(crate) fn stub_asm(exports: &[Export<'_>], ptr64: bool, data_references: &[&
             let at = if export.default { "@@" } else { "@" };
             let _ = writeln!(asm, ".symver {name}, {}{at}{version}, remove", export.name);
         }
-        let owner = export.alias.map(|target| {
-            exact_owners
-                .get(&(target, export.kind, export.version))
-                .copied()
-                .or_else(|| any_owners.get(&(target, export.kind)).copied().flatten())
-                .unwrap_or_else(|| {
-                    *exact_owners
-                        .entry((target, export.kind, export.version))
-                        .or_insert(i)
-                })
-        });
+        let owner = export.storage.map(|id| *owners.entry(id).or_insert(i));
         if let Some(target_idx) = owner.filter(|&idx| idx != i) {
             let target_sym = sym_name(target_idx, &exports[target_idx]);
             let n = size.unwrap_or(0);

@@ -65,15 +65,7 @@ fn release_sets_cover_supported_targets() -> Result<()> {
                 .iter()
                 .any(|e| e.name == "memcpy" && e.protected)
         );
-        assert_eq!(
-            latest["c"]
-                .exports
-                .iter()
-                .find(|e| e.name == "sys_errlist")
-                .unwrap()
-                .alias,
-            Some("_sys_errlist")
-        );
+        cabi::assert_shared(&latest["c"].exports, "sys_errlist", "_sys_errlist");
         assert!(
             !latest["c"]
                 .exports
