@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Match glibc's weak `pthread_setcancelstate` in libc through 2.22 and the x86-64 `pthread_atfork` compatibility symbol in 2.43 and 2.44. The verbose ABI checker now explains known CentOS 7 and ARMv7 binding differences without filtering them.
 - Correct port-specific glibc weak bindings for Linux syscalls, thread wrappers and long-double math functions, including PowerPC64LE and s390x.
 - Match glibc's weak function aliases across library moves, including `dlvsym` before the 2.34 merge, and distinguish long-double compatibility wrappers from strong definitions.
 - Restore weak function and data bindings in Linux glibc stubs so linkers can select stronger providers and executables see initialized values for `environ`, program names and time zone variables.

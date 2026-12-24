@@ -1042,6 +1042,12 @@ macro selects a weak definition. The IBM `asinhl` implementation calls
 separately: s390x `expl@GLIBC_2.2` uses a weak intermediate alias while
 `expl@@GLIBC_2.4` stays strong. Unknown bindings stay strong.
 
+Check included headers too. In libc, `libc-lockP.h` weakens the public
+`pthread_setcancelstate` through 2.22. In 2.23 it weakens the internal name
+instead. On x86-64 in 2.43 and 2.44, `stackinfo.h` pulls in `link.h` while
+`pthread_atfork_compat.c` renames `__pthread_atfork` to `__dyn_pthread_atfork`.
+The weak pragma reaches the compatibility symbol without making it a default.
+
 The Linux stub also gives weak data aliases such as
 `environ` the same address as their strong definitions (`__environ`) so
 linkers copy both names when a non-PIC executable uses the variable.
@@ -1068,8 +1074,15 @@ covers numeric `GLIBC_*` definitions, treating IFUNCs as functions. It exits
 1 on differences and `--verbose` lists the affected symbols. `compat-only`
 means the stub makes a symbol available to new links while the runtime
 provides it only for old binaries. `default` flags a mismatch when the
-runtime has a default version. Binding differences are expected because
-the GNU lists omit weakness. Distribution backports can also change exports.
+runtime has a default version. `--verbose` marks known binding differences
+with `[known: …]`. These still count as differences and still cause exit 1.
+
+`scripts/cabi/glibc_comparison.py` records 87 CentOS 7 backports (17 libc
+exports on each of five ports plus `pthread_once` in both x86 libpthread
+builds) and three Debian ARMv7 assembly choices (`stpcpy` in 2.31 and 2.41,
+`ffs` in 2.31). A note requires the exact runtime GNU build ID and a strong
+stub paired with an otherwise identical weak export, including symbol version,
+default status, kind and size. Recheck the source before adding a new build.
 
 Hurd uses the exact glibc pin and architectures from `build-hurd-pack.py`.
 It retains HTL libpthread and librt and reads the four checked-in MiG

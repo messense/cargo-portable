@@ -284,6 +284,10 @@ def libc_aliases(target, minor):
         names.add('clock_adjtime')
     if minor < 21:
         names.update(('__nanosleep', 'creat', 'sigvec'))
+    # nptl/forward.c includes libc-lockP.h through link.h. In 2.23 the
+    # weak pragma moved to the internal name and the public alias became strong.
+    if minor < 23:
+        names.add('pthread_setcancelstate')
     if minor < 25:
         names.add('__lseek')
     if minor < 28:
@@ -497,6 +501,10 @@ def weak(target, minor, lib, name, kind, default):
         return True
     if lib == 'c' and name == '__secure_getenv':  # stdlib/secure-getenv.c
         return minor < 43
+    if lib == 'c' and name == 'pthread_atfork' and not default:
+        # In pthread_atfork_compat.c, stackinfo.h now includes link.h while
+        # __pthread_atfork is mapped to __dyn_pthread_atfork (libc-lockP.h).
+        return target == 'x86_64-linux-gnu' and 43 <= minor <= 44
     if lib == 'c' and target == 'x86-linux-gnu' and name == 'res_init' and not default:
         return True  # resolv/res_libc.c: weak_extern (__res_init_weak)
     if target == 's390x-linux-gnu':

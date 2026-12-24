@@ -1,5 +1,6 @@
 """Check the CABI wire contract shared with cross-sysroot's Rust tests."""
 
+from dataclasses import replace
 import runpy
 import sys
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 from cabi.codec import Export, encode, leb
+from cabi.glibc_comparison import binding_note
 from cabi.gnu import symbols
 
 FIXTURE = SCRIPTS.parent / 'crates/cross-sysroot/src/cabi/tests/snapshot.cabi'
@@ -46,6 +48,18 @@ class Contract(unittest.TestCase):
         self.assertCountEqual(differences(stub, data),
                               [('type/size', old), ('binding', old), ('stub-only', new)])
         self.assertEqual(list(differences({}, data)), [('runtime-only', old)])
+
+    def test_known_binding_requires_exact_build_and_export(self):
+        build = 'ba681dc222d01269c96736ba8bb79ac5bd421a32'
+        stub = Export('ffs', 'GLIBC_2.4', default=True)
+        runtime = replace(stub, weak=True)
+        self.assertIn('ARMv7', binding_note(build, stub, runtime))
+        self.assertIsNone(binding_note('bffc073a9e076da2ab76e687bf4762e7f8e26835', stub, runtime))
+        self.assertIsNone(binding_note(None, stub, runtime))
+        self.assertIsNone(binding_note(build, runtime, stub))
+        self.assertIsNone(binding_note(build, stub, replace(runtime, default=False)))
+        for change in (dict(version='GLIBC_2.5'), dict(name='ffsl'), dict(kind='D', size=4)):
+            self.assertIsNone(binding_note(build, replace(stub, **change), replace(runtime, **change)))
 
     def test_glibc_release_formats(self):
         grouped = ('GLIBC_2.10\n GLIBC_2.10 A\n f F\n obj D 0x10\n'

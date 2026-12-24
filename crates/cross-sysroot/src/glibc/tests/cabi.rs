@@ -80,6 +80,10 @@ fn linux_weak_bindings_follow_the_public_definition() -> Result<()> {
         (31, "c", "clock_gettime", false),
         (31, "c", "__send", false),
         (31, "pthread", "__send", true),
+        (17, "c", "pthread_setcancelstate", true),
+        (22, "c", "pthread_setcancelstate", true),
+        (22, "pthread", "pthread_setcancelstate", false),
+        (23, "c", "pthread_setcancelstate", false),
         (24, "c", "msgget", true),
         (25, "c", "msgget", false),
         (42, "c", "ffsll", true),
@@ -132,6 +136,9 @@ fn linux_weak_bindings_distinguish_ports_and_compat_versions() -> Result<()> {
     for (target, minor, lib, name, version, weak) in [
         (x86, 17, "c", "msgget", "GLIBC_2.0", false),
         (x86, 41, "c", "res_init", "GLIBC_2.0", true),
+        (x64, 42, "c", "pthread_atfork", "GLIBC_2.2.5", false),
+        (x64, 43, "c", "pthread_atfork", "GLIBC_2.2.5", true),
+        (x64, 44, "c", "pthread_atfork", "GLIBC_2.2.5", true),
         (x64, 17, "pthread", "pthread_once", "GLIBC_2.2.5", false),
         (
             "aarch64-linux-gnu",
