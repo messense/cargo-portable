@@ -1030,8 +1030,15 @@ when upstream still allowed them.
 `scripts/cabi/bindings.py` restores known weak Linux definitions after
 default selection. Check the public definition in the pinned source, including
 architecture overrides, hidden aliases and version macros. For example, from
-2.26 `libc_hidden_def` makes `read` strong while `write` stays weak. Unknown
-bindings stay strong. The Linux stub also gives weak data aliases such as
+2.26 `libc_hidden_def` makes `read` strong while `write` stays weak.
+Keep rules scoped to the defining library: `dlvsym` is weak in libdl but
+strong in libc after the 2.34 merge. For long double, check the symbol's
+first version against the port's `LONG_DOUBLE_COMPAT_VERSION` and check
+for a port-specific implementation. On s390x, for example, `acoshl` has
+a versioned strong default while the newer `canonicalizel` is weak.
+Unknown bindings stay strong.
+
+The Linux stub also gives weak data aliases such as
 `environ` the same address as their strong definitions (`__environ`) so
 linkers copy both names when a non-PIC executable uses the variable.
 ELF stubs align objects of at least 16 bytes to 16 bytes because linkers

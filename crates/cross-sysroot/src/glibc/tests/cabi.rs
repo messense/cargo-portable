@@ -78,6 +78,15 @@ fn linux_weak_bindings_follow_the_public_definition() -> Result<()> {
         (29, "m", "exp", false),
         (31, "ld", "malloc", true),
         (31, "c", "malloc", false),
+        (21, "rt", "mq_setattr", true),
+        (22, "rt", "mq_setattr", false),
+        (20, "pthread", "pthread_once", false),
+        (21, "pthread", "pthread_once", true),
+        (33, "dl", "dlvsym", true),
+        (34, "c", "dlvsym", false),
+        (30, "c", "vswscanf", false),
+        (31, "c", "vswscanf", true),
+        (43, "c", "vswscanf", false),
         (41, "c", "calloc", true),
         (42, "c", "puts", true),
         (43, "c", "puts", false),
@@ -99,6 +108,36 @@ fn linux_weak_bindings_follow_the_public_definition() -> Result<()> {
         let versions: Vec<_> = libs["c"].iter().filter(|e| e.name == name).collect();
         assert_eq!(versions.len(), 2);
         assert!(versions.iter().all(|e| e.weak == (name != "setjmp")));
+    }
+    Ok(())
+}
+
+#[test]
+fn linux_weak_bindings_distinguish_ports_and_compat_versions() -> Result<()> {
+    let db = Header::parse(LINUX, "linux-gnu")?.inflate()?;
+    let x64 = "x86_64-linux-gnu";
+    let x86 = "x86-linux-gnu";
+    let s390 = "s390x-linux-gnu";
+    for (target, minor, lib, name, version, weak) in [
+        (x64, 42, "c", "__secure_getenv", "GLIBC_2.2.5", true),
+        (x64, 43, "c", "__secure_getenv", "GLIBC_2.2.5", false),
+        (x86, 31, "resolv", "res_query", "GLIBC_2.0", true),
+        (x86, 41, "c", "chown", "GLIBC_2.1", false),
+        (x64, 41, "c", "chown", "GLIBC_2.2.5", true),
+        (s390, 41, "m", "canonicalizel", "GLIBC_2.25", true),
+        (s390, 41, "m", "acoshl", "GLIBC_2.4", false),
+        (s390, 41, "c", "__nldbl_snprintf", "GLIBC_2.4", true),
+        (s390, 41, "c", "__nldbl_printf", "GLIBC_2.4", false),
+    ] {
+        let libs = db.snapshot(target, [2, minor, 0])?;
+        let export = libs[lib]
+            .iter()
+            .find(|e| e.name == name && e.version == Some(version))
+            .unwrap();
+        assert_eq!(
+            export.weak, weak,
+            "{target}: {lib} {name}@{version} at 2.{minor}"
+        );
     }
     Ok(())
 }
