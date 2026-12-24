@@ -93,6 +93,11 @@ def compatibility_only(minor, target, lib, names):
         if lib == 'c':
             yield from ('__isinfl', '__isnanl')
     if lib == 'c':
+        if arch == 'powerpc':
+            # powerpc32/libgcc-compat.S and compat-ppc-mcount.S predate 2.17.
+            yield from ('__ashldi3', '__ashrdi3', '__lshrdi3', '__cmpdi2', '__ucmpdi2',
+                        '__fixdfdi', '__fixsfdi', '__fixunsdfdi', '__fixunssfdi',
+                        '__floatdidf', '__floatdisf', '_mcount')
         if arch == 'x86' and minor >= 20:
             yield from ('scalbln', 'scalblnf', 'scalblnl')
         # sysdeps/arm/gcc-compat.h: only hard float switched to __gnu_mcount_nc.
@@ -130,4 +135,9 @@ def compatibility_only(minor, target, lib, names):
         if minor >= 27:
             yield from ('_LIB_VERSION', 'matherr', 'pow10', 'pow10f', 'pow10l')
         if minor >= 31:  # sysdeps/ieee754/libm-alias-finite.h
-            yield from (name for name in names if re.fullmatch(r'__\w+_finite', name))
+            for name in names:
+                # sparc32/fpu/e_sqrtl.c still uses versioned_symbol directly.
+                if arch == 'sparc' and name == '__sqrtl_finite':
+                    continue
+                if re.fullmatch(r'__\w+_finite', name):
+                    yield name

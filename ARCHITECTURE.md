@@ -1048,6 +1048,22 @@ instead. On x86-64 in 2.43 and 2.44, `stackinfo.h` pulls in `link.h` while
 `pthread_atfork_compat.c` renames `__pthread_atfork` to `__dyn_pthread_atfork`.
 The weak pragma reaches the compatibility symbol without making it a default.
 
+Port overrides matter even at the same word size. SPARC32 keeps the default
+`__sqrtl_finite` in `e_sqrtl.c`. PowerPC32 retains the `libgcc-compat.S`
+helpers and `_mcount` only for old binaries, and versions `makecontext` and
+`chown` directly. Its `lchown` stops being weak in 2.21. MIPS N64 uses
+separate `stat64` implementations for `globfree64` from 2.27 and for `ftw64`
+and `fts64_*` through 2.43. In 2.44 the tree walkers use weak aliases based
+on matching file offset types instead. N64 versions `posix_fadvise64` directly.
+
+For release boundaries, build the shared `.os` objects with the port's
+glibc Makefiles and inspect the versioned aliases, not just the C names.
+For example, PowerPC32 and SPARC32 both have weak `isinfl@GLIBC_2.0`,
+but at `GLIBC_2.4` PowerPC32 weakens `__isinfl` and SPARC32 weakens `isinfl`.
+On both ports the old `expl` and `vasprintf` versions become weak in 2.29,
+while the old `strtold_l` becomes strong in 2.43. On MIPS N64 the floating-point
+environment aliases become weak in 2.21 even though their label is `GLIBC_2.2`.
+
 The Linux stub also gives weak data aliases such as
 `environ` the same address as their strong definitions (`__environ`) so
 linkers copy both names when a non-PIC executable uses the variable.
