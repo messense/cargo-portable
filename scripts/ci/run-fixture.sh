@@ -19,18 +19,26 @@ expected() {
     esac
 }
 
-# run_fixture <fixture> <command>...: run the command and check its output.
+# run_fixture <fixture> <command>...: the command must exit 0 and print the
+# fixture's expected output. A crash after printing is a failure too.
 # Prints what went wrong, so call it in a command substitution, which also
 # keeps its variables from the caller (POSIX sh has no `local`).
 run_fixture() {
-    want=$(expected "$1")
+    fixture=$1 want=$(expected "$1")
     shift
-    out=$("$@" 2>/dev/null) || true
+    [ -n "$want" ] || { echo "no expected output for $fixture"; return 1; }
+    log=$(mktemp) || return 1
+    status=0
+    out=$("$@" 2>"$log") || status=$?
+    err=$(tail -n 20 "$log")
+    rm -f "$log"
+    problem=
+    [ "$status" -eq 0 ] || problem="exit status $status; "
     case $out in
-    *"$want"*) ;;
-    *)
-        echo "unexpected output: $out"
-        return 1
-        ;;
+    *"$want"*) [ -n "$problem" ] || return 0 ;;
+    *) problem="${problem}unexpected output; " ;;
     esac
+    echo "${problem}stdout: $out"
+    [ -z "$err" ] || echo "stderr: $err"
+    return 1
 }

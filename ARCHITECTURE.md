@@ -1193,7 +1193,9 @@ checks the snapshot matrix offline.
 ## Testing
 
 [`scripts/ci-test.sh`](scripts/ci-test.sh) builds and runs the fixtures in
-`tests/fixtures` and `tests/corpus`:
+`tests/fixtures` and `tests/corpus`. Each binary it runs must exit 0 and print
+the output listed in [`scripts/ci/run-fixture.sh`](scripts/ci/run-fixture.sh),
+which `scripts/ci/bsd-run.sh` shares:
 
 - `hello`: pure Rust built with no C toolchain on `PATH`.
 - `rustlib`: `linkme` and `inventory` registries, a `cdylib` loaded via
