@@ -15,6 +15,7 @@ Task-focused guides for real-world cross-compilation workflows:
 - [Install and update cargo-portable](getting-started/installation.md): install with standalone installers, `cargo-binstall`, Cargo from source, or GitHub Actions, and update in place with `self update`.
 - [Build and pin targets](guides/building.md): run Cargo subcommands, pin glibc/BSD/macOS versions, isolate builds with `--isolated`, audit during builds, embed dependencies with `cargo-auditable`, and resolve strict linker warnings.
 - [Use faster linkers and PGO](guides/linkers-and-pgo.md): link with `mold` or `wild`, configure targets requiring external linkers, and build with profile-guided optimization.
+- [Use cross-language LTO and rebuild `std`](guides/cross-language-lto.md): optimize across Rust, C and C++ calls, rebuild the standard library with nightly Cargo, and check macOS debug symbols.
 - [Run and test under emulators](guides/emulators.md): execute cross-compiled binaries and test suites with QEMU, Wine, or Wasmtime.
 - [Build C and C++ dependencies](guides/c-and-cpp.md): override Clang, switch to GCC `libstdc++`, link prebuilt libraries with `--native-prefix`, configure CMake/`bindgen`/Autotools, compile standalone C/C++, and troubleshoot native errors.
 - [Cross-compile for macOS](guides/macos.md): pin deployment targets, build `universal2` binaries, fetch or configure a full Apple SDK, and use the Linux `libtool` fallback.

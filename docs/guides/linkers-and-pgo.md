@@ -14,7 +14,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
 You can pass `-fuse-ld=mold`, `-fuse-ld=wild`, an explicit linker path (`-fuse-ld=/path/to/mold`), or Clang's `--ld-path=/path/to/mold` (`--ld-path=` takes precedence over `-fuse-ld=`).
 
-Check supported architectures and LTO restrictions in [Linkers by target](../reference/compilers.md#linkers-by-target). Neither `mold` nor `wild` links LLVM bitcode, so cross-language LTO (`-Clinker-plugin-lto`) requires `rust-lld`.
+Check supported architectures and LTO restrictions in [Linkers by target](../reference/compilers.md#linkers-by-target). Neither `mold` nor `wild` links LLVM bitcode, so [cross-language LTO](cross-language-lto.md) (`-Clinker-plugin-lto`) requires `rust-lld`.
 
 ## Opt into `mold` for macOS
 
