@@ -99,5 +99,3 @@ If lines are missing, remove explicit linker stripping (`-s`) and check any cust
 - If the build runs out of memory, try ThinLTO on both sides before you drop cross-language optimization. Compare size and runtime with a non-LTO build on the same target.
 
 The Linux examples ran under QEMU with Rust calling both C and C++ functions. The builds used Clang 20 with Rust 1.100.1 and nightly 2026-12-24, both on LLVM 23. Older Clang versions can work, but this pairing produced warnings about ignored CPU features on Apple Silicon.
-
-For a larger release check, Linux cross-builds of [cargo-binstall 1.31.0](https://github.com/cargo-bins/cargo-binstall/tree/084e279bc06bd1ba266eb0ccc07bc04de1cf58e3) used `cargo-portable` in place of the project's macOS linker wrapper. With full LTO and rebuilt `std`, the packaged Intel and Apple Silicon binaries both matched their dSYM UUIDs and resolved an address to `main_impl.rs:15`. This check covered packaging and symbolization, not execution on macOS.
