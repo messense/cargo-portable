@@ -42,6 +42,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 fixtures=$root/tests/fixtures
+# shellcheck source=scripts/ci/run-fixture.sh
+. "$root/scripts/ci/run-fixture.sh"
 failures=0
 
 case $(uname -s) in
@@ -85,23 +87,6 @@ PGO_TARGETS=(
     armv7-unknown-linux-musleabihf x86_64-unknown-linux-gnux32
     i686-unknown-freebsd x86_64-unknown-netbsd x86_64-unknown-illumos x86_64-pc-solaris
 )
-
-expected() {
-    case $1 in
-    hello | hellopgo) echo "hello args=1 map=3 unwind_ok=true t=true" ;;
-    ctest) echo "sha256(abc)=[ba, 78, 16, bf] sqlite=3" ;;
-    cpptest) echo "from C++: map=2 caught=1 thread_tls=3 rt=1" ;;
-    onestep | cmake) echo "cdriver add=5" ;;
-    rustlib | rustlibdyn) echo "rustlib linkme=3 inventory=2 add=5" ;;
-    rustlibtest) echo "test result: ok. 1 passed" ;;
-    cdylib) echo "cdylib add=5" ;;
-    sysdeps) echo "sysdeps jemalloc=true zng=true zlib=2" ;;
-    wasic | wasionestep) echo "wasic add=5" ;;
-    wasicpp) echo "wasicpp add=5" ;;
-    bindgen) echo "bindgen sum=5" ;;
-    corpus) echo "corpus aws_lc=true openssl=true zstd=true bzip2=true git2=true probe=true" ;;
-    esac
-}
 
 pass() { echo "ok   $1"; }
 fail() {
@@ -699,7 +684,7 @@ musl_runner() {
 }
 
 run() {
-    local dir path file fixture target how out err name ran=0
+    local dir path file fixture target how err name ran=0
     (($# > 0)) || { echo "usage: $0 run <dir>..." >&2; exit 2; }
     [[ $host != linux ]] || bin=$(cd "$root" && realpath "${CARGO_PORTABLE_BIN:-target/release/cargo-portable}")
     for dir in "$@"; do
@@ -741,18 +726,16 @@ run() {
                 patchelf --set-interpreter "$libdir/ld-2.17.so" --set-rpath "$libdir" "$path.c7"
                 path=$path.c7
             fi
-            if [[ $how == cdylib_run ]]; then
-                out=$(cdylib_run "$path" "$target" 2>/dev/null) || true
-            else
-                # shellcheck disable=SC2086 # $how is a command prefix
-                out=$($how "$path" 2>/dev/null) || true
-            fi
-            [[ $path != *.c7 ]] || rm -f "$path"
-            if [[ $out == *"$(expected "$fixture")"* ]]; then
+            # cdylib_run also needs the target; the other prefixes take only the path.
+            local cmd=("$path")
+            [[ $how != cdylib_run ]] || cmd+=("$target")
+            # shellcheck disable=SC2086 # $how is a command prefix
+            if err=$(run_fixture "$fixture" $how "${cmd[@]}"); then
                 pass "$name"
             else
-                fail "$name" "unexpected output: $out"
+                fail "$name" "$err"
             fi
+            [[ $path != *.c7 ]] || rm -f "$path"
         done
     done
     ((ran > 0)) || fail "run $*" "found nothing this host can run"
