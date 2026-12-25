@@ -994,6 +994,13 @@ Cache management includes `rust-std`, `musl-runtime` and `sources` entries
 with matching ownership receipts. MinGW and musl keys include the Rust commit
 date when available. Musl separates rustup and source-built standard libraries.
 
+[`cache/prune.rs`](crates/cross-sysroot/src/cache/prune.rs) recognizes a single
+`VERSION` pair in generator-keyed namespaces and older dated `data` parts.
+It keeps newer releases and opaque keys. `Entry::try_prune` takes the sibling
+publication lock without waiting and rechecks the receipt before measuring or
+deleting the tree. Readers take no lock on cache hits, so run maintenance
+between builds, especially when sharing the root across versions.
+
 ## CABI v2 snapshot format
 
 `scripts/update-cabi.py` selects a source module in `scripts/cabi/`. Each

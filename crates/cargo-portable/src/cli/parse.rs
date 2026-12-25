@@ -60,6 +60,10 @@ pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
             [op] if op == "dir" => Ok(CliAction::Cache(CacheCommand::Dir)),
             [op] if op == "list" => Ok(CliAction::Cache(CacheCommand::List)),
             [op] if op == "verify" => Ok(CliAction::Cache(CacheCommand::Verify)),
+            [op] if op == "prune" => Ok(CliAction::Cache(CacheCommand::Prune { dry_run: false })),
+            [op, flag] if op == "prune" && flag == "--dry-run" => {
+                Ok(CliAction::Cache(CacheCommand::Prune { dry_run: true }))
+            }
             [op] if op == "clean" => Ok(CliAction::Cache(CacheCommand::Clean)),
             _ => bail!("expected one cache command\n\n{CACHE_USAGE}"),
         },
@@ -1172,6 +1176,7 @@ mod tests {
         assert!(parse_cli(os(&["prepare", "--cxx"])).is_err());
         assert!(parse_cli(os(&["prepare", "--accept-license"])).is_err());
         assert!(parse_cli(os(&["cache", "clean", "/"])).is_err());
+        assert!(parse_cli(os(&["cache", "prune", "/"])).is_err());
         assert!(parse_cli(os(&["cache", "unknown"])).is_err());
     }
 

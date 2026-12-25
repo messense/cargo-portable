@@ -11,6 +11,9 @@ use sha2::{Digest, Sha256};
 
 use crate::env_vars;
 
+mod prune;
+pub use prune::PruneOutcome;
+
 const RECEIPT: &str = ".cargo-portable-v1";
 
 /// `$CARGO_PORTABLE_CACHE_DIR`, or the platform cache dir + `cargo-portable`.
@@ -151,16 +154,32 @@ impl Entry {
     }
 
     pub fn remove(&self) -> Result<()> {
-        let lock = File::options()
-            .write(true)
-            .open(sibling(&self.dir, ".lock"))?;
+        let lock = self.open_lock()?;
         lock.lock()?;
+        self.check_receipt()?;
+        fs::remove_dir_all(&self.dir)?;
+        Ok(())
+    }
+
+    fn open_lock(&self) -> Result<File> {
+        let path = sibling(&self.dir, ".lock");
         ensure!(
-            fs::read_to_string(self.dir.join(RECEIPT))? == format!("{}\n{}", self.key, self.digest),
+            path.symlink_metadata()?.is_file(),
+            "invalid lock for {}",
+            self.key
+        );
+        Ok(File::options().write(true).open(path)?)
+    }
+
+    fn check_receipt(&self) -> Result<()> {
+        let receipt = self.dir.join(RECEIPT);
+        ensure!(
+            self.dir.symlink_metadata()?.is_dir()
+                && receipt.symlink_metadata()?.is_file()
+                && fs::read_to_string(receipt)? == format!("{}\n{}", self.key, self.digest),
             "cache entry changed: {}",
             self.key
         );
-        fs::remove_dir_all(&self.dir)?;
         Ok(())
     }
 }
@@ -235,10 +254,17 @@ pub fn entries() -> Result<Vec<Entry>> {
                 continue;
             }
             let receipt = item.path().join(RECEIPT);
-            if !receipt.try_exists()? || !receipt.symlink_metadata()?.is_file() {
-                continue;
+            // Another prune may remove the entry at any point in the scan.
+            match receipt.symlink_metadata() {
+                Ok(meta) if !meta.is_file() => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+                Ok(_) => (),
             }
-            let text = fs::read_to_string(receipt)?;
+            let text = match fs::read_to_string(receipt) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                result => result?,
+            };
             if let Some((owner, digest)) = text.split_once('\n')
                 && owner == key
             {

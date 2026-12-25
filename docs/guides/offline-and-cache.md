@@ -53,17 +53,20 @@ To warm a cache without internet access using `cargo portable prepare --offline`
 
 ## Inspect, verify, and clean the cache
 
-All sysroots, unpacked Clang, header packs, compiled `libc++` libraries, and fetched SDKs live under one cache root (the platform cache directory by default, or `CARGO_PORTABLE_CACHE_DIR`):
+All sysroots, unpacked Clang, header packs, compiled `libc++` libraries, and fetched SDKs live under one cache root (the platform cache directory by default, or `CARGO_PORTABLE_CACHE_DIR`).
+
+Wait for all builds using the cache to finish before deleting entries. After an upgrade, preview what `prune` would remove. If you still use older versions offline, keep the packs they need.
 
 ```sh
 cargo portable cache dir      # print the cache root directory
 cargo portable cache list     # list managed cache entries
 cargo portable cache verify   # check SHA-256 fingerprints against local metadata
-cargo portable cache clean    # remove managed entries, including fetched SDKs
+cargo portable cache prune --dry-run  # preview obsolete entries and file sizes
 ```
 
-Guidelines for managing the cache:
+Run `cargo portable cache prune` to delete the [obsolete entries](../reference/cli.md#cargo-portable-cache) without confirmation. Run it again later if it skipped locked entries. Use `cargo portable cache clean` only to remove all managed entries, including fetched SDKs.
 
-- Run `cargo portable cache clean` **between builds**, never while a build is running. It leaves lock files, unmarked directories, unrelated files, Cargo outputs, and `rustup` toolchains untouched.
+When sharing a cache, follow these guidelines:
+
 - Set `CARGO_PORTABLE_CACHE_DIR` to isolate or share a cache in CI.
 - If you relocate or restore a cache at a different path while using `cargo portable env`, rerun `cargo portable env` in a fresh shell because exported wrappers embed absolute cache paths.

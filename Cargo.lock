@@ -256,6 +256,7 @@ dependencies = [
  "miniz_oxide",
  "msi",
  "object",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

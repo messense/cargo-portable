@@ -26,7 +26,7 @@ self-update = ["dep:dirs", "dep:semver", "dep:ureq", "dep:tar", "dep:lzma-rust2"
 [dependencies]
 anyhow.workspace = true
 dirs = { workspace = true, optional = true }
-semver = { version = "1", optional = true }
+semver = { workspace = true, optional = true }
 tempfile.workspace = true
 sha2.workspace = true
 ureq = { workspace = true, optional = true }

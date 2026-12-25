@@ -12,7 +12,7 @@ usage:
   cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
-  cargo portable cache <dir|list|verify|clean>
+  cargo portable cache <dir|list|verify|prune|clean>
   cargo portable self update [--dry-run] [--version <version>]
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
@@ -80,7 +80,12 @@ usage:
   cargo portable cache dir      Print the cache directory
   cargo portable cache list     List managed entries
   cargo portable cache verify   Check cached contents without downloading
+  cargo portable cache prune    Remove obsolete generator and header pack entries
+                                Add --dry-run to preview keys and file sizes
   cargo portable cache clean    Remove managed entries, including cached SDKs
+
+Run prune and clean between builds. Prune skips locked entries, but readers
+do not hold locks. Other cargo-portable versions may need to rebuild or download.
 ";
 
 pub(crate) const TARGETS_USAGE: &str =

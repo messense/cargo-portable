@@ -131,7 +131,8 @@ cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--
 Inspect, verify, and clean `cargo-portable`'s managed cache without modifying Cargo outputs or `rustup` toolchains.
 
 ```text
-cargo portable cache <dir|list|verify|clean>
+cargo portable cache <dir|list|verify|prune|clean>
+cargo portable cache prune [--dry-run]
 ```
 
 | Subcommand | Description |
@@ -139,7 +140,14 @@ cargo portable cache <dir|list|verify|clean>
 | `dir` | Print the managed cache root directory. |
 | `list` | List managed cache entries. |
 | `verify` | Verify SHA-256 fingerprints of managed entries against recorded local metadata without network access. Mutable wrapper directories receive an ownership check only. |
+| `prune` | Delete obsolete managed entries without prompting. `--dry-run` lists the same candidates and sizes without deleting anything. |
 | `clean` | Remove managed cache entries, including fetched macOS and MSVC SDKs. Leaves lock files, unmarked directories, unrelated files, Cargo outputs, and `rustup` toolchains untouched. |
+
+`prune` selects generated entries whose keys identify an older `cross-sysroot` release or the same release with a different generator source hash. It also selects recognized header pack parts with an older pack date. It keeps newer releases, current variants across targets and toolchains, fetched SDKs, wrappers, undated local packs and entries without a recognizable generation. File age and fingerprint mismatches do not trigger pruning.
+
+`prune` reports each key and size, then totals the entry count and regular file bytes, including ownership receipts. It excludes symbolic links and skips locked entries. The total can differ from the disk space you recover because of hard links, sparse files and filesystem allocation.
+
+Run `prune` and `clean` between builds. Readers do not hold cache locks. Other versions that share this cache may need to regenerate files or download packs after pruning.
 
 ## `cargo portable self update`
 

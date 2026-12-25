@@ -59,6 +59,7 @@ pub(crate) enum CacheCommand {
     Dir,
     List,
     Verify,
+    Prune { dry_run: bool },
     Clean,
 }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `cargo portable cache prune` to remove obsolete generated entries and
+  older header packs. Use `--dry-run` to preview entries and file sizes.
+
 ## 0.11.1
 
 - Migrate GNU, BSD, illumos, and Haiku link stub inventories to the CABI v2

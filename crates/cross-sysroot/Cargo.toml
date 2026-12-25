@@ -28,6 +28,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 lzma-rust2.workspace = true
 msi = "0.10"
 miniz_oxide = "0.9"
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
