@@ -817,6 +817,11 @@ spellings objects name. The result uses `xwin splat`'s layout under
 the fetch command atomically replaces `cache/msvc-sdk/current` so builds read
 either the previous or the new version pair. `CARGO_PORTABLE_MSVC_SDK` overrides it.
 
+`prepare` checks MSVC targets before warming any sysroots. Only online
+`prepare` with explicit `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true` and no
+SDK override can fetch a missing SDK. It fetches all requested MSVC
+architectures together because `current` selects one version pair for all.
+
 - `arm64ec-pc-windows-msvc` shares the `aarch64` SDK cache and requires
   hybrid libraries. `discovery/msvc.rs` warns when `ucrt.lib` has native
   ARM64 imports but no EC or x64 imports. It also reports a missing manifest

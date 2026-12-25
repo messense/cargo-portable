@@ -126,6 +126,8 @@ cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--
 | `--cxx` | Download `libc++` sources and compile `libc++` and `libc++abi` for each target. Omit for Rust-only targets. |
 | `--offline` | Prepare using local inputs only without network requests. |
 
+MSVC targets require an existing SDK unless you accept Microsoft's license with [`CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true`](environment.md#common-cargo-portable-variables). If any requested MSVC architecture lacks a cached SDK, online `prepare` then fetches all requested MSVC architectures together. `--offline` and a nonempty `CARGO_PORTABLE_MSVC_SDK` each disable this fetch.
+
 ## `cargo portable cache`
 
 Inspect, verify, and clean `cargo-portable`'s managed cache without modifying Cargo outputs or `rustup` toolchains.

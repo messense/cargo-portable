@@ -17,7 +17,14 @@ cargo portable fetch-msvc-sdk --list               # list available CRT and SDK 
 cargo portable build --release --target x86_64-pc-windows-msvc
 ```
 
-Each architecture downloads about 200 MB and takes about 550 MB on disk. Pass `--crt-version <ver>` and `--sdk-version <ver>` to pin versions (default CRT is `14.51` for Clang 20+ compatibility; pass `--crt-version 14.52` or newer only when building with Clang 22). Builds use the SDK fetched most recently for each architecture.
+Each architecture downloads about 200 MB and takes about 550 MB on disk. Pass `--crt-version <ver>` and `--sdk-version <ver>` to pin versions (default CRT is `14.51` for Clang 20+ compatibility; pass `--crt-version 14.52` or newer only when building with Clang 22). Fetch all architectures you need together because they share one active version pair.
+
+If you accept Microsoft's license, you can let `prepare` fetch the SDK before it prepares your targets. In CI, [set consent on the setup step](integration/github-actions.md#prepare-windows-msvc-targets).
+
+```sh
+CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true cargo portable prepare \
+  --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
+```
 
 ## Reuse an existing `xwin` SDK
 

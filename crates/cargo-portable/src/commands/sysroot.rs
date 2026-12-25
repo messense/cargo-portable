@@ -3,13 +3,42 @@
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use cargo_portable::{Target, Toolchain, cross_sysroot};
+use cargo_portable::{Target, Toolchain, cross_sysroot, env_vars};
 
 use crate::cargo_config::CargoConfig;
 use crate::cli::CacheCommand;
 
 pub(crate) fn configured_toolchain() -> Result<Toolchain> {
     Ok(Toolchain::probe_compiler(CargoConfig::current()?.rustc()?)?.into_toolchain())
+}
+
+fn prepare_msvc_sdk(targets: &[Target]) -> Result<()> {
+    use cross_sysroot::msvc_sdk;
+    use env_vars::CARGO_PORTABLE_ACCEPT_MSVC_LICENSE;
+
+    let msvc = targets
+        .iter()
+        .filter(|t| t.libc == cross_sysroot::Libc::Msvc);
+    let Some(err) = msvc.clone().find_map(|t| msvc_sdk::locate(t).err()) else {
+        return Ok(());
+    };
+    if env_vars::is_offline() || std::env::var_os(msvc_sdk::SDK_ENV).is_some_and(|v| !v.is_empty())
+    {
+        return Err(err);
+    }
+    if !env_vars::parse_flag(std::env::var_os(CARGO_PORTABLE_ACCEPT_MSVC_LICENSE).as_deref()) {
+        return Err(err).with_context(|| format!(
+            "before preparing MSVC targets, provide an SDK or set {CARGO_PORTABLE_ACCEPT_MSVC_LICENSE}=true to accept Microsoft's license ({}) and fetch it during prepare",
+            msvc_sdk::LICENSE_URL
+        ));
+    }
+    // All architectures share one `current` version pointer. A new catalog
+    // may select a different version even for an already cached target.
+    let arches: Vec<_> = msvc.map(|t| t.arch().to_owned()).collect();
+    let packages = msvc_sdk::Packages::load()
+        .with_context(|| format!("fetching MSVC SDK for {}", arches.join(",")))?;
+    msvc_sdk::fetch(&packages, &arches, None, None)?;
+    Ok(())
 }
 
 pub(crate) fn run_prepare(
@@ -19,6 +48,7 @@ pub(crate) fn run_prepare(
     cxx: bool,
 ) -> Result<ExitCode> {
     let tc = configured_toolchain()?;
+    prepare_msvc_sdk(&targets)?;
     for triple in rust_only {
         tc.prepare_std(&triple)?;
         println!("prepared {triple}");

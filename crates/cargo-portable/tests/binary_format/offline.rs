@@ -189,6 +189,61 @@ fn self_update_requires_an_official_receipt_for_this_copy() {
 }
 
 #[test]
+fn prepare_requires_consent_before_fetching_a_shared_msvc_sdk() {
+    let tmp = TempDir::new("prepare-msvc");
+    let sdk = tmp.path().join("msvc-sdk");
+    fs::create_dir_all(sdk.join("old-x86_64")).unwrap();
+    fs::write(sdk.join("current"), "old").unwrap();
+    let consent = "CARGO_PORTABLE_ACCEPT_MSVC_LICENSE";
+    let mut cmd = Command::new(cargo_portable_bin());
+    cmd.args([
+        "portable",
+        "prepare",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--target",
+        "aarch64-pc-windows-msvc",
+    ])
+    .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+    .env("CARGO_NET_OFFLINE", "false")
+    .env_remove("CARGO_PORTABLE_MSVC_SDK")
+    .env_remove(consent)
+    // Stop at the catalog request without contacting Microsoft.
+    .env("ALL_PROXY", "http://127.0.0.1:1")
+    .env("NO_PROXY", "");
+    let error = |cmd: &mut Command| {
+        let out = cmd.output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for value in [None, Some("false"), Some("typo")] {
+        if let Some(value) = value {
+            cmd.env(consent, value);
+        }
+        let err = error(&mut cmd);
+        assert!(
+            err.contains(consent) && err.contains("fetch-msvc-sdk --arch aarch64"),
+            "{err}"
+        );
+    }
+    let err = error(cmd.env(consent, "true"));
+    assert!(
+        err.contains("fetching MSVC SDK for x86_64,aarch64")
+            && err.contains("Visual Studio catalog"),
+        "{err}"
+    );
+    let err = error(cmd.env("CARGO_PORTABLE_MSVC_SDK", tmp.path()));
+    assert!(err.contains("is not an MSVC SDK"), "{err}");
+    let err = error(cmd.env_remove("CARGO_PORTABLE_MSVC_SDK").arg("--offline"));
+    assert!(
+        err.contains("fetch-msvc-sdk --arch aarch64") && !err.contains("catalog"),
+        "{err}"
+    );
+}
+
+#[test]
 fn offline_sdk_fetches_stop_before_http_and_keep_the_license_prompt() {
     let tmp = TempDir::new("offline-sdk");
     let error = |args: &[&str]| {

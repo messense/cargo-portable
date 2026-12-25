@@ -70,7 +70,8 @@ usage:
   cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
 
 Rust-only targets prepare just the Rust libraries; omit --compiler-rt and --cxx.
-For MSVC, run fetch-msvc-sdk separately.
+For MSVC, run fetch-msvc-sdk first or set CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true
+to accept Microsoft's license and fetch missing SDKs during online preparation.
 ";
 
 pub(crate) const CACHE_USAGE: &str = "\

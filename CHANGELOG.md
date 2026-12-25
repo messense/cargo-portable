@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Set `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true` to accept Microsoft's license
+  and let `cargo portable prepare` fetch missing Windows MSVC SDKs.
 - Add `cargo portable cache prune` to remove obsolete generated entries and
   older header packs. Use `--dry-run` to preview entries and file sizes.
 

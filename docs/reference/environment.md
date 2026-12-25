@@ -7,6 +7,7 @@
 | Variable | Effect |
 | --- | --- |
 | `CARGO_PORTABLE_CACHE_DIR` | Override the managed cache directory (defaults to the platform cache directory). |
+| `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE` | `true`, `yes`, or `1` (case-insensitive) accepts the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714) and allows online `prepare` to fetch missing MSVC SDKs. Other values give no consent. No other command uses this variable. |
 | `CARGO_PORTABLE_MSVC_SDK` | Path to a Visual C++ runtime and Windows SDK in `xwin splat` layout for `*-pc-windows-msvc`, used instead of `fetch-msvc-sdk`. |
 | `CARGO_PORTABLE_GXX` | Select [GCC `libstdc++`](compilers.md#c-standard-library-selection) on GNU/Linux by pointing at the target `g++` executable. |
 | `CARGO_PORTABLE_BINDGEN` | Override automatic `bindgen` header setup in build commands: `1` always exports `BINDGEN_EXTRA_CLANG_ARGS_<target>` (including host targets), `0` never exports it. |

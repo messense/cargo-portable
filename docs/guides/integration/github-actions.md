@@ -29,6 +29,33 @@ jobs:
 
 Run `messense/setup-cargo-portable` after `actions/checkout` and Rust toolchain setup so `rust-toolchain.toml` is active when targets are added.
 
+## Prepare Windows MSVC targets
+
+The action runs `prepare` before the next workflow step. A later SDK install comes too late. If you accept the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714), set consent on the action step only. Select a CLI release whose `cargo portable prepare --help` lists `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE` (unavailable through 0.11.1).
+
+```yaml
+- uses: messense/setup-cargo-portable@6496d04d90bc36e4479ca514fd992c14ff20b345
+  env:
+    CARGO_PORTABLE_ACCEPT_MSVC_LICENSE: 'true'
+  with:
+    version: latest
+    targets: |
+      x86_64-unknown-linux-gnu.2.28
+      x86_64-pc-windows-msvc
+      aarch64-pc-windows-msvc
+    prepare: 'true'
+```
+
+For older releases or pinned SDK versions, keep all targets and set `prepare: 'false'`. If you accept the license, run these commands after setup and before building.
+
+```sh
+cargo portable fetch-msvc-sdk --accept-license --arch x86_64,aarch64
+cargo portable prepare --target x86_64-unknown-linux-gnu.2.28 \
+  --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
+```
+
+To [reuse an existing SDK](../windows-msvc.md#reuse-an-existing-xwin-sdk), set `CARGO_PORTABLE_MSVC_SDK` for both preparation and builds instead. Leave action caching off unless you can store the SDK in that cache under Microsoft's terms.
+
 ## Pin the release checksum and audit the binary
 
 Pin the action commit, `cargo-portable` version, and host archive SHA-256 separately, then build with `--frozen` and audit the resulting executable. The `sha256` digest below matches the **x86_64 GNU/Linux runner** even though the output targets ARM64; update it from the matching [GitHub release assets](https://github.com/messense/cargo-portable/releases/tag/v0.9.0) when changing runner architecture or version.
