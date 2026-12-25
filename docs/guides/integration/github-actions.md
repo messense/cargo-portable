@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - uses: messense/setup-cargo-portable@dfcc66289a2ea28690d5c7132cfdb337d13951ba
+      - uses: messense/setup-cargo-portable@6496d04d90bc36e4479ca514fd992c14ff20b345
         with:
           targets: aarch64-unknown-linux-gnu.2.17
           prepare: 'true'
@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - uses: messense/setup-cargo-portable@dfcc66289a2ea28690d5c7132cfdb337d13951ba
+      - uses: messense/setup-cargo-portable@6496d04d90bc36e4479ca514fd992c14ff20b345
         with:
           version: '0.9.0'
           sha256: 7619751bc72d26ef2bd47695336b42578dc74c053dffb33be2f4d226c5ab32a9
@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - uses: messense/setup-cargo-portable@dfcc66289a2ea28690d5c7132cfdb337d13951ba
+      - uses: messense/setup-cargo-portable@6496d04d90bc36e4479ca514fd992c14ff20b345
         with:
           targets: ${{ matrix.target }}
           clang: 'false'

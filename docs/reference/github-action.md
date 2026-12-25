@@ -6,7 +6,7 @@ Reference for inputs, outputs, environment variables, cache keys, and runner req
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `0.9.0` | Exact stable release version (with or without leading `v`), or `latest` (queries the public GitHub API and skips data packs, drafts, and prereleases). |
+| `version` | `0.11.1` | Exact stable release version (with or without leading `v`), or `latest` (queries the public GitHub API and skips data packs, drafts, and prereleases). |
 | `sha256` | empty | Optional additional trusted SHA-256 digest for the host archive. The action always checks the release `.sha256` sidecar before extraction and verifies the binary version. |
 | `attestation` | `true` | Verify provenance against the tagged release workflow using `gh attestation verify`. Releases before 0.7.0 lack attestations. |
 | `targets` | empty | Comma-, space-, or newline-separated `cargo-portable` target specs. Deployment suffixes are stripped for `rustup target add`, and `universal2-apple-darwin` installs both macOS targets. |

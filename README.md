@@ -42,7 +42,7 @@ For GitHub Actions, use [`messense/setup-cargo-portable`](https://github.com/mes
 
 ```yaml
 - uses: dtolnay/rust-toolchain@stable
-- uses: messense/setup-cargo-portable@dfcc66289a2ea28690d5c7132cfdb337d13951ba
+- uses: messense/setup-cargo-portable@6496d04d90bc36e4479ca514fd992c14ff20b345
   with:
     targets: aarch64-unknown-linux-gnu.2.17
     prepare: 'true'
