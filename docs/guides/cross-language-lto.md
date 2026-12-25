@@ -94,8 +94,9 @@ If lines are missing, remove explicit linker stripping (`-s`) and check any cust
 
 ## Diagnose a release build
 
+- If `rust-lld` ignores `+zcm` and `+zcz` on `aarch64-apple-darwin`, check for a `CLANG` override. Clang 20 writes these CPU features into Apple M1 bitcode, but LLVM 23 no longer recognizes them. With an LLVM 23 Rust toolchain and a [release that bundles Clang 23](../reference/compilers.md#compiler-discovery-order), run `unset CLANG` before the build. Otherwise, set `CLANG` to a matching compiler. Check `cargo portable doctor --target aarch64-apple-darwin` and rebuild in a fresh `--target-dir`.
 - If the linker rejects bitcode or reports an unknown LLVM attribute, align Clang with `rustc`'s LLVM version. Rebuild native dependencies in a fresh `--target-dir` to rule out stale archives.
 - If Cargo rejects `-Z`, put `+nightly` before `portable`. If Cargo cannot find the standard library sources, run `rustup component add rust-src --toolchain nightly` for that same toolchain.
 - If the build runs out of memory, try ThinLTO on both sides before you drop cross-language optimization. Compare size and runtime with a non-LTO build on the same target.
 
-The Linux examples ran under QEMU with Rust calling both C and C++ functions. The builds used Clang 20 with Rust 1.100.1 and nightly 2026-12-24, both on LLVM 23. Older Clang versions can work, but this pairing produced warnings about ignored CPU features on Apple Silicon.
+The Linux examples ran under QEMU with Rust calling both C and C++ functions. The builds used Clang 20 with Rust 1.100.1 and nightly 2026-12-24, both on LLVM 23.
