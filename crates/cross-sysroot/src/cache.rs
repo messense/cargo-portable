@@ -245,8 +245,13 @@ pub fn entries() -> Result<Vec<Entry>> {
         }
         for item in fs::read_dir(parent)? {
             let item = item?;
-            if !item.file_type()?.is_dir() {
-                continue;
+            // Some filesystems need a separate stat after enumeration. A
+            // concurrent prune can remove the entry before that lookup.
+            match item.file_type() {
+                Ok(kind) if !kind.is_dir() => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+                Ok(_) => (),
             }
             let key = format!("{namespace}/{}", item.file_name().to_string_lossy());
             if nested_namespace(&namespace, &key) {
