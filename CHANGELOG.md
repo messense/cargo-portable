@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix portable Android links for crates such as `tikv-jemalloc-sys` that
+  request `-lgcc`, while preferring caller-provided libraries.
+
 ## 0.11.2
 
 - Fix `fetch-msvc-sdk` and MSVC preparation when Microsoft's catalog hash

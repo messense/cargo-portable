@@ -17,4 +17,9 @@ fn main() {
     }
     cc::Build::new().file("native.c").compile("native");
     println!("cargo:rustc-link-lib=log");
+    // Match the legacy Android link request from tikv-jemalloc-sys.
+    println!("cargo:rerun-if-env-changed=CARGO_PORTABLE_ANDROID_BACKEND");
+    if std::env::var("CARGO_PORTABLE_ANDROID_BACKEND").as_deref() == Ok("portable") {
+        println!("cargo:rustc-link-lib=gcc");
+    }
 }

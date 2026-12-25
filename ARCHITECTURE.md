@@ -51,6 +51,9 @@ The audit ignores imports available at the ABI's baseline.
 discovery. Neither Android backend supports C++ through cargo-portable.
 
 Portable `cc -r` passes only the translated inputs and options to the linker.
+For final links the portable backend searches an empty `libgcc.a` after
+caller libraries to satisfy legacy `-lgcc` requests. Rust's `compiler_builtins`,
+compiler-rt and libunwind provide the runtime symbols.
 On final C links the driver searches a weak Rust personality after
 `compiler_builtins` for helpers such as RISC-V `__divti3`. The archive is
 cached by target outside the pack, which can be shared or read-only. Exported

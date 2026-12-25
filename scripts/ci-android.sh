@@ -95,6 +95,15 @@ apis=(24)
 if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
     apis=({21..37})
     unset ANDROID_NDK_HOME
+    # A caller's libgcc.a must take precedence over the compatibility archive.
+    gcc_dir="$CARGO_TARGET_DIR/caller-gcc"
+    mkdir -p "$gcc_dir"
+    echo 'int caller_gcc(void) { return 0; }' > "$gcc_dir/gcc.c"
+    echo 'int caller_gcc(void); int main(void) { return caller_gcc(); }' > "$gcc_dir/main.c"
+    cc=("$portable" portable cc --target aarch64-linux-android.21)
+    "${cc[@]}" -c "$gcc_dir/gcc.c" -o "$gcc_dir/gcc.o"
+    ar crs "$gcc_dir/libgcc.a" "$gcc_dir/gcc.o"
+    "${cc[@]}" "$gcc_dir/main.c" -L"$gcc_dir" -lgcc -o "$gcc_dir/main"
 fi
 for api in "${apis[@]}"; do
     TARGET_CFLAGS=-DEXPECTED_API=$api build --features configure-probe --target aarch64-linux-android.$api --target armv7-linux-androideabi.$api \

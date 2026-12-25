@@ -61,7 +61,9 @@ impl Config {
         }
         // Compiler-rt and compiler_builtins satisfy these calls. Search last so
         // a library the caller supplies still wins.
-        if matches!(self.target.libc, Libc::Glibc(_) | Libc::Musl | Libc::Ohos) {
+        if self.portable_android
+            || matches!(self.target.libc, Libc::Glibc(_) | Libc::Musl | Libc::Ohos)
+        {
             late.push(stub_libs(&[("atomic", None), ("gcc", None)])?);
         } else if self.target.is_elf() || matches!(self.target.libc, Libc::Android(_) | Libc::Mingw)
         {
