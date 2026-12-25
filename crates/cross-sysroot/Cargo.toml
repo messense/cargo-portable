@@ -19,6 +19,7 @@ embedded-headers = []
 [dependencies]
 anyhow.workspace = true
 ar_archive_writer.workspace = true
+base64 = "0.23"
 object = { workspace = true, features = ["read_core", "archive", "elf", "macho", "coff", "std", "write_core"] }
 dirs.workspace = true
 sha2.workspace = true
@@ -28,11 +29,14 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 lzma-rust2.workspace = true
 msi = "0.10"
 miniz_oxide = "0.9"
+rustls-pki-types = "1"
+rustls-webpki = { version = "0.103.17", features = ["aws-lc-rs"] }
 semver.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 toml.workspace = true
 ureq = { workspace = true, features = ["rustls", "platform-verifier"] }
+x509-cert = { version = "0.2.5", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 libc = "0.2"

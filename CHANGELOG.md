@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix `fetch-msvc-sdk` and MSVC preparation when Microsoft's catalog hash
+  differs from the channel metadata by verifying both signed manifests.
 - Set `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true` to accept Microsoft's license
   and let `cargo portable prepare` fetch missing Windows MSVC SDKs.
 - Add `cargo portable cache prune` to remove obsolete generated entries and

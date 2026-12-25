@@ -817,6 +817,16 @@ spellings objects name. The result uses `xwin splat`'s layout under
 the fetch command atomically replaces `cache/msvc-sdk/current` so builds read
 either the previous or the new version pair. `CARGO_PORTABLE_MSVC_SDK` overrides it.
 
+When the downloaded catalog differs from the channel's SHA-256,
+[`msvc_sdk/signature.rs`](crates/cross-sysroot/src/msvc_sdk/signature.rs)
+verifies both signed documents and requires matching Visual Studio 18 release
+identities. The signed digest covers the original bytes through the comma
+before the final `signature` field. The RSA signature covers the formatted
+`signInfo` and `keyInfo` contents. The verifier pins Microsoft Root CA 2011
+and requires a currently valid Microsoft Corporation code signing certificate.
+It does not use countersignatures to extend validity or check revocation online.
+This fallback never applies to VSIX, MSI, or cabinet payloads.
+
 `prepare` checks MSVC targets before warming any sysroots. Only online
 `prepare` with explicit `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true` and no
 SDK override can fetch a missing SDK. It fetches all requested MSVC

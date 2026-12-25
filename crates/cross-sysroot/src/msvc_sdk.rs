@@ -25,6 +25,8 @@ use serde::Deserialize;
 
 use crate::{Target, cache, download};
 
+mod signature;
+
 /// Visual Studio's release channel, which lists the package manifest.
 pub const CHANNEL_URL: &str = "https://aka.ms/vs/18/stable/channel";
 /// The Visual Studio Build Tools license the downloaded files come under.
@@ -124,6 +126,10 @@ struct ChannelItem {
     #[serde(rename = "type")]
     kind: String,
     #[serde(default)]
+    id: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
     payloads: Vec<Payload>,
 }
 
@@ -159,19 +165,20 @@ impl Payload {
     }
 
     fn fetch(&self) -> Result<Vec<u8>> {
-        self.fetch_with(download::fetch)
+        let data = download::fetch(&self.url)?;
+        self.verify(&data)?;
+        Ok(data)
     }
 
-    fn fetch_with(&self, get: impl FnOnce(&str) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
-        let data = get(&self.url)?;
-        let got = crate::data::hex_sha256(&data);
+    fn verify(&self, data: &[u8]) -> Result<()> {
+        let got = crate::data::hex_sha256(data);
         ensure!(
             got.eq_ignore_ascii_case(&self.sha256),
             "{} has sha256 {got}, expected {}",
             self.url,
             self.sha256
         );
-        Ok(data)
+        Ok(())
     }
 }
 
@@ -187,15 +194,27 @@ impl Packages {
     }
 
     fn load_with(get: impl Fn(&str) -> Result<Vec<u8>>) -> Result<Self> {
-        let channel: Channel = serde_json::from_slice(&get(CHANNEL_URL)?)
+        let channel_bytes = get(CHANNEL_URL)?;
+        let channel: Channel = serde_json::from_slice(&channel_bytes)
             .context("failed to parse Visual Studio's channel manifest")?;
-        let payload = channel
+        let item = channel
             .items
             .iter()
             .find(|i| i.kind == "Manifest")
-            .and_then(|i| i.payloads.first())
             .context("Visual Studio's channel lists no package manifest")?;
-        let manifest: Manifest = serde_json::from_slice(&payload.fetch_with(get)?)
+        let payload = item
+            .payloads
+            .first()
+            .context("missing package manifest URL")?;
+        let catalog = get(&payload.url)?;
+        if let Err(mismatch) = payload.verify(&catalog) {
+            signature::verify_catalog(&channel_bytes, &catalog, item).context(mismatch)?;
+            crate::reporter::status(format_args!(
+                "catalog SHA-256 differs from channel metadata; verified Microsoft's signatures for Visual Studio {}",
+                item.version
+            ));
+        }
+        let manifest: Manifest = serde_json::from_slice(&catalog)
             .context("failed to parse Visual Studio's package manifest")?;
         let mut map = HashMap::new();
         for p in manifest.packages {

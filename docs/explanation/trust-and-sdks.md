@@ -8,7 +8,7 @@
 
 - **Application releases:** Official GitHub release archives ship with `.sha256` checksum files and GitHub build attestations signed by the release workflow. `cargo portable self update` and [`messense/setup-cargo-portable`](../reference/github-action.md) verify both the SHA-256 digest and the build attestation before replacing or installing a binary.
 - **Header packs and source archives:** Pinned header packs, `musl` source tarballs, `rust-mingw` / LLVM-MinGW archives, and portable Android sysroot archives are checked against SHA-256 hashes compiled into `cargo-portable`. When `CARGO_PORTABLE_DATA_URL` lists multiple mirrors, a checksum mismatch causes `cargo-portable` to reject the file and try the next mirror.
-- **Microsoft MSVC SDKs:** `cargo portable fetch-msvc-sdk` verifies every downloaded payload against the SHA-256 digest in Microsoft's manifest.
+- **Microsoft MSVC SDKs:** Microsoft sometimes serves a catalog whose SHA-256 differs from the channel metadata. In that case, `cargo-portable` requires valid Microsoft signatures on both documents and checks that they describe the same Visual Studio release. It always checks each SDK package against the SHA-256 digest in the verified catalog.
 
 The only opt-out is `CARGO_PORTABLE_DATA_UNVERIFIED=1`, which disables SHA-256 checks for custom header packs served through `CARGO_PORTABLE_DATA_URL`. Portable Android archives always require their pinned hash.
 
