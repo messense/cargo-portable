@@ -31,7 +31,7 @@ Run `messense/setup-cargo-portable` after `actions/checkout` and Rust toolchain 
 
 ## Prepare Windows MSVC targets
 
-The action runs `prepare` before the next workflow step. A later SDK install comes too late. If you accept the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714), set consent on the action step only. Select a CLI release whose `cargo portable prepare --help` lists `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE` (unavailable through 0.11.1).
+The action runs `prepare` before the next workflow step. A later SDK install comes too late. If you accept the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714), set consent on the action step only. Use `cargo-portable` 0.11.2 or newer.
 
 ```yaml
 - uses: messense/setup-cargo-portable@6496d04d90bc36e4479ca514fd992c14ff20b345

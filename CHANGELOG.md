@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.2
 
 - Fix `fetch-msvc-sdk` and MSVC preparation when Microsoft's catalog hash
   differs from the channel metadata by verifying both signed manifests.
