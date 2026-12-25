@@ -70,7 +70,7 @@ For [targets without prebuilt `std`](../reference/targets.md#targets-without-pre
 
 ## Keep Rust source lines in macOS releases
 
-Use a `cargo-portable` build that includes the [Darwin LTO object fix](https://github.com/messense/cargo-portable/commit/772d63b2ecc6fa079654bea122eeee56eb7136a1). Version 0.11.0 predates the fix. Put `dsymutil`, `llvm-ar` and `llvm-dwarfdump` on the host's `PATH`.
+Use `cargo-portable` 0.11.1 or newer. Put `dsymutil`, `llvm-ar`, and `llvm-dwarfdump` on the host's `PATH`.
 
 For `cc-rs` archives of Darwin bitcode, use `env` with the hyphenated target name to select `llvm-ar`. This takes precedence over the underscore form that `cargo-portable` sets. Without a bitcode-aware archive index, `rust-lld` can report undefined symbols even when the archive contains the functions.
 

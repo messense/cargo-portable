@@ -1,17 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.11.1
 
 - Migrate GNU, BSD, illumos, and Haiku link stub inventories to the CABI v2
   snapshot format. ELF stubs preserve equal-size data and TLS aliases within
   each storage group, even after filtering private symbols. They also preserve
   BSD `STV_PROTECTED` visibility, per-library version definitions, and 8-byte
   copy-relocation alignment on 32-bit targets. This removes the public
-  `cross_sysroot::solarish::SYMBOLS` constant.
+  `cross_sysroot::solarish::SYMBOLS` static.
 - Preserve Rust source lines in macOS `.dSYM` bundles when building with
   `-C linker-plugin-lto` and packed debug information.
 - Opt into mold 3.1.0 or newer for `x86_64-pc-windows-msvc` with
-  `-fuse-ld=mold`. Rust, C and C++ links use `mold-link` with the MSVC SDK.
+  `-fuse-ld=mold`. Rust, C, and C++ links use `mold-link` with the MSVC SDK.
 - Opt into mold 3.1.0 or newer for ARM64 and x86-64 macOS targets with
   `-fuse-ld=mold`. `rust-lld` remains the default.
 
