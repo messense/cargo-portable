@@ -92,7 +92,8 @@ fn prune_skips_locked_entries_until_released() {
     assert!(output.contains(&format!("skipped {key}")));
     assert!(output.contains("removed 0 entries"));
     assert!(root.join(&key).is_dir());
-    drop(lock);
+    // A concurrent spawn can briefly inherit the descriptor and keep the lock alive after close.
+    lock.unlock().unwrap();
     assert!(prune(root, &[]).contains("removed 1 entry"));
     assert!(!root.join(&key).exists());
 }
