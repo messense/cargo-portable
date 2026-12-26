@@ -138,10 +138,20 @@ impl Clang {
     // Standalone invocations have no wrapper config to carry the version.
     // Keep discovery and doctor live, and never cache a failed probe.
     pub(super) fn cache_version(&self) -> Result<()> {
-        if self.exe.components().count() == 1 {
-            return self.version().map(|_| ());
-        }
-        let Some(id) = cache::compiler_id(&self.exe, "clang") else {
+        // Resolve a bare name for the cache key on every call. Keep the
+        // original command spelling for launchers and live probes.
+        let resolved = if self.exe.components().count() == 1 {
+            self.exe
+                .to_str()
+                .and_then(crate::toolchain::which)
+                .filter(|path| path.file_name() == self.exe.file_name())
+        } else {
+            Some(self.exe.clone())
+        };
+        let Some(id) = resolved
+            .as_deref()
+            .and_then(|path| cache::compiler_id(path, "clang"))
+        else {
             return self.version().map(|_| ());
         };
         let key = format!("clang/version-v2-{id}");

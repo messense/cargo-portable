@@ -424,6 +424,53 @@ fn standalone_compile_validates_abi_before_discovery() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn bare_clang_reuses_system_probe_but_follows_path_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(clang) = cross_sysroot::toolchain::which_versioned("clang") else {
+        return;
+    };
+    if cross_sysroot::cache::compiler_id(&clang, "clang").is_none() {
+        return;
+    }
+    let tmp = TempDir::new("bare-clang");
+    let root = tmp.path();
+    let cache = root.join("cache");
+    let name = clang.file_name().unwrap();
+    let mut cmd = Command::new(cargo_portable_bin());
+    cmd.current_dir(root)
+        .env("CLANG", name)
+        .env("PATH", clang.parent().unwrap())
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args([
+            "cc",
+            "-target",
+            "x86_64-linux-gnu",
+            "-c",
+            "empty.s",
+            "-o",
+            "empty.o",
+        ]);
+    fs::write(root.join("empty.s"), "").unwrap();
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(cache.join("clang").is_dir());
+    let launcher = root.join(name);
+    fs::write(
+        &launcher,
+        "#!/bin/sh\n[ \"$1\" = --version ] || exit 0\necho custom-launcher >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = cmd.env("PATH", root).output().unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("custom-launcher"),
+        "{out:?}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn standalone_compile_skips_rust_and_tracks_clang_launcher() {
