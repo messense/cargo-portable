@@ -283,6 +283,17 @@ fn is_driver_only(a: &str) -> bool {
         || a.starts_with("-I")
 }
 
+/// Forward wasm-ld inputs without adding a runtime or a library search path.
+pub(crate) fn wasm_inputs(args: &[String]) -> Vec<String> {
+    LinkArgs::new(args)
+        .filter_map(|arg| match arg {
+            LinkArg::Driver("-shared" | "-pie" | "-no-pie" | "-rdynamic") => None,
+            LinkArg::Driver(a) if is_driver_only(a) => None,
+            LinkArg::Driver(a) | LinkArg::Linker(a) => Some(a.into()),
+        })
+        .collect()
+}
+
 /// The program that performs a link.
 #[derive(Debug, PartialEq)]
 pub enum Linker<'a> {

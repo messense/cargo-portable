@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compile and link freestanding C with `cc --target=wasm32-freestanding` or
+  `cc --target=wasm32-unknown-unknown` without WASI or target `rust-std`.
 - Accept additional standalone BSD, Apple, WASI, OpenHarmony and MinGW target spellings.
 - Reuse version probes for system Clang selected by name on `PATH` in standalone compiles.
 - Translate `-u symbol` to `/include:symbol` on MSVC and keep driver operands out of linker inputs.

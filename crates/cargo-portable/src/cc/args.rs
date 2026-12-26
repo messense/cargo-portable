@@ -313,7 +313,8 @@ pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
                 out.push(a);
                 out.extend(it.by_ref().take(n));
             }
-            "-MD" | "-MMD" | "-MP" => {}
+            "-MD" | "-MMD" | "-MP" | "-nostdinc" | "-nostdinc++" | "-nobuiltininc"
+            | "-nostdlibinc" => {}
             _ if a.starts_with("-x")
                 || a.starts_with("-MJ")
                 || a.starts_with("--sysroot=")

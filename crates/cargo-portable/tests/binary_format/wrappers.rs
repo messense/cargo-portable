@@ -21,7 +21,7 @@ fn standalone_compiler_links_use_driver_target_rules() {
         assert!(String::from_utf8_lossy(&out.stdout).contains("--native-prefix"));
         // The diagnostic identifies the selected language without needing Clang.
         let out = Command::new(link)
-            .args(["-target", "wasm32-unknown-unknown"])
+            .args(["-target", "wasm32v1-none"])
             .output()
             .unwrap();
         assert!(

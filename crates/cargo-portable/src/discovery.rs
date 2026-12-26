@@ -151,7 +151,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
         let mappings: Vec<_> = if wasm::TARGETS.contains(&spec) || spec == FORTANIX_SGX {
             vec![Mapping {
                 rust: spec.to_owned(),
-                clang: None,
+                clang: (spec == cargo_portable::DriverArgs::WASM).then(|| spec.to_owned()),
                 baseline: None,
             }]
         } else if let Some(platform) = apple::Platform::find(spec) {
@@ -199,6 +199,8 @@ pub fn list(json: bool) -> Result<ExitCode> {
                 print!("{spec:<36} {status:<13} {base:<14} {clang}");
                 if spec != rust {
                     print!(" (Rust: {rust})");
+                } else if spec == cargo_portable::DriverArgs::WASM {
+                    print!(" (Rust, standalone cc)");
                 } else if cargo_portable::ios::matches_spec(spec) {
                     print!(" (Rust staticlib, standalone cc)");
                 } else if apple::Platform::find(spec).is_some() {
@@ -612,6 +614,8 @@ pub fn doctor(
         report.target = Some(spec.to_owned());
         let kind = if cargo_portable::ios::matches_spec(spec) {
             "Rust staticlib, standalone cc"
+        } else if spec == cargo_portable::DriverArgs::WASM {
+            "Rust, standalone cc"
         } else if apple::Platform::find(spec).is_some() {
             "Rust staticlib only"
         } else {

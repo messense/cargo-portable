@@ -49,6 +49,7 @@ pub(crate) enum EnvFormat {
 pub(crate) enum CcTarget {
     Native(Target),
     Ios(apple::Target),
+    FreestandingWasm,
 }
 
 #[derive(Debug, PartialEq, Eq)]

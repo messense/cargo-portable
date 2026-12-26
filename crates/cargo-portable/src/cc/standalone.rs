@@ -172,6 +172,7 @@ pub(super) fn check_hexagon_link(target: &Target, inputs: &[String], cxx: bool) 
 fn canonical(spec: &str) -> Result<String> {
     match spec {
         "native" => return Ok(env!("RELEASE_TARGET").into()),
+        "wasm32-freestanding" => return Ok(DriverArgs::WASM.into()),
         "wasm32-wasi" | "wasm32-wasi-musl" => return Ok("wasm32-wasip1".into()),
         "hexagon-linux-musl" => return Ok(cross_sysroot::musl::HEXAGON.into()),
         _ => {}

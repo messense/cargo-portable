@@ -170,8 +170,8 @@ pub fn for_driver(
     .context("missing clang")
 }
 
-/// Standalone Apple platforms without a generated sysroot or `Target`.
-pub fn for_apple_driver(
+/// Standalone platforms without a generated sysroot or `Target`.
+pub fn for_triple_driver(
     triple: &str,
     rust: Option<&Probe<'_>>,
     on_fallback: impl FnOnce(&anyhow::Error, &Path),

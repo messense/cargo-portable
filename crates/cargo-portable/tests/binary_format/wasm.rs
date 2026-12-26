@@ -50,23 +50,155 @@ fn freestanding_wasm() {
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         let module = root.join("out").join(triple).join("debug/probe.wasm");
-        assert!(fs::read(&module).unwrap().starts_with(b"\0asm\x01\0\0\0"));
-        if cross_sysroot::toolchain::which("node").is_some() {
-            let out = Command::new("node")
-                .arg("-e")
-                .arg(
-                    r#"
+        check_difference(&module);
+    }
+}
+
+fn check_difference(module: &Path) {
+    assert!(fs::read(module).unwrap().starts_with(b"\0asm\x01\0\0\0"));
+    if cross_sysroot::toolchain::which("node").is_some() {
+        let out = Command::new("node")
+            .arg("-e")
+            .arg(
+                r#"
                 const assert = require('node:assert/strict');
                 const m = new WebAssembly.Module(require('node:fs').readFileSync(process.argv[1]));
                 assert.deepEqual(WebAssembly.Module.imports(m), []);
                 assert.equal(new WebAssembly.Instance(m).exports.difference(3, 10), -7);
             "#,
-                )
-                .arg(module)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{triple}: {out:?}");
-        }
+            )
+            .arg(module)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{module:?}: {out:?}");
+    }
+}
+
+#[test]
+fn standalone_freestanding_c() {
+    let dir = TempDir::new("wasm cc");
+    let root = dir.path();
+    let triple = "wasm32-unknown-unknown";
+    let Ok(clang) = cross_sysroot::clang::for_triple_driver(triple, None, |_, _| {}) else {
+        eprintln!("skipping: no clang");
+        return;
+    };
+    if !clang
+        .command()
+        .current_dir(root)
+        .args(["-target", triple, "-c", "-x", "c", "-", "-o", "empty.o"])
+        .output()
+        .unwrap()
+        .status
+        .success()
+    {
+        eprintln!("skipping: clang lacks wasm32 backend");
+        return;
+    }
+    fs::write(
+        root.join("diff.c"),
+        r#"
+        #include <stdint.h>
+        #include <stddef.h>
+        #if __STDC_HOSTED__ || !defined(__wasm32__) || defined(__wasi__) || __has_include(<stdio.h>)
+        #error expected freestanding wasm32 without libc
+        #endif
+        int32_t difference(int32_t a, int32_t b) { return a - b; }
+    "#,
+    )
+    .unwrap();
+    fs::write(root.join("stdio.h"), "#error host header").unwrap();
+    let cc = |target: &str| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.current_dir(root)
+            .env("CPATH", root)
+            .env("C_INCLUDE_PATH", root)
+            .args(["cc", "--offline", "--target", target]);
+        cmd
+    };
+    for (mode, file) in [("-E", "diff.i"), ("-S", "diff.s"), ("-c", "diff.o")] {
+        let out = cc("wasm32-freestanding")
+            .args([mode, "diff.c", "-o", file])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(root.join(file).metadata().unwrap().len() > 0);
+    }
+    let out = cc(triple)
+        .env("CLANG", root.join("no-clang"))
+        .args(["diff.o", "-Wl,--export=difference", "-o", "object.wasm"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    check_difference(&root.join("object.wasm"));
+    let out = cc("wasm32-freestanding")
+        .args([
+            "-O2",
+            "diff.c",
+            "-nostdlib",
+            "-Wl,--no-entry",
+            "-Xlinker",
+            "--export=difference",
+            "-o",
+            "source.wasm",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    check_difference(&root.join("source.wasm"));
+    fs::write(root.join("empty.c"), "int x;").unwrap();
+    let out = cc(triple)
+        .args(["-Werror", "-nostdinc", "empty.c", "-r", "-o", "partial.o"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = cc(triple)
+        .args(["partial.o", "-o", "empty.wasm"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = cc(triple)
+        .args(["diff.o", "-Wl,--entry=missing", "-o", "bad.wasm"])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("missing"),
+        "{out:?}"
+    );
+    let out = cc(triple)
+        .args(["diff.o", "-lc", "-o", "bad.wasm"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+}
+
+#[test]
+fn freestanding_c_is_standalone_only() {
+    for flags in [["-c", "example.cpp"], ["-xc++", "example.c"]] {
+        let out = Command::new(cargo_portable_bin())
+            .args(["cc", "--target=wasm32-freestanding"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("only C and assembly"),
+            "{out:?}"
+        );
+    }
+    for (command, target) in [
+        ("build", "wasm32-freestanding"),
+        ("c++", "wasm32-freestanding"),
+        ("cc", "wasm32v1-none"),
+    ] {
+        let out = Command::new(cargo_portable_bin())
+            .args([command, "--target", target])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("wasm32"),
+            "{out:?}"
+        );
     }
 }
 

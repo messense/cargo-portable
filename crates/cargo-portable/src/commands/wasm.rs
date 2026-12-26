@@ -11,7 +11,7 @@ use super::cargo;
 use crate::cargo_config::CargoConfig;
 use crate::cli::{BuildOptions, cargo_flag_value};
 
-pub(crate) const TARGETS: [&str; 2] = ["wasm32-unknown-unknown", "wasm32v1-none"];
+pub(crate) const TARGETS: [&str; 2] = [cargo_portable::DriverArgs::WASM, "wasm32v1-none"];
 
 pub(crate) fn run(
     subcommand: &str,

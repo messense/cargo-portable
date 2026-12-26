@@ -8,6 +8,7 @@ mod msvc;
 mod query;
 mod standalone;
 mod wasi;
+mod wasm;
 
 pub use msvc::{run_clang_cl, run_lld_link};
 pub use standalone::DriverArgs;

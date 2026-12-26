@@ -16,7 +16,7 @@ use crate::{discovery, runner};
 fn native_targets(specs: &[String], command: &str) -> Result<(Vec<Target>, bool)> {
     for spec in specs {
         if discovery::rust_only(spec)?.is_some() {
-            if cargo_portable::ios::matches_spec(spec) {
+            if cargo_portable::ios::matches_spec(spec) || spec == cargo_portable::DriverArgs::WASM {
                 bail!("`{spec}` supports Rust only in Cargo and standalone `cc`, not `{command}`");
             }
             bail!("`{spec}` supports Rust only; `{command}` requires a native toolchain");
@@ -529,6 +529,13 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
         return Ok(CliAction::Help(CC_USAGE));
     }
     let (spec, driver) = cargo_portable::DriverArgs::parse(args)?;
+    if !cxx && spec == cargo_portable::DriverArgs::WASM {
+        return Ok(CliAction::Cc {
+            target: CcTarget::FreestandingWasm,
+            driver,
+            cxx,
+        });
+    }
     if !cxx && cargo_portable::ios::matches_spec(&spec) {
         return Ok(CliAction::Cc {
             target: CcTarget::Ios(apple::Target::parse(&spec)?),
@@ -1538,6 +1545,7 @@ mod tests {
             ("aarch64-linux-android24", "aarch64-linux-android.24"),
             ("armv7a-linux-androideabi24", "armv7-linux-androideabi.24"),
             ("wasm32-wasi", "wasm32-wasip1"),
+            ("wasm32-freestanding", "wasm32-unknown-unknown"),
         ] {
             let equivalent = parse_cli(os(&["cc", "--target", rust])).unwrap();
             assert_eq!(

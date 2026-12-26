@@ -170,7 +170,23 @@ Check [C++ runtime support and linker requirements](../reference/compilers.md) b
 - For macOS, use the built-in stubs where possible. [Supply a full SDK](macos.md#use-a-full-macos-sdk) for missing headers or frameworks.
 - For Windows MSVC, [fetch or select the Microsoft SDK](windows-msvc.md) for the target architecture. C++ uses the Microsoft STL.
 - For Android C++, set `ANDROID_NDK_HOME` or, on Linux, `CARGO_PORTABLE_ANDROID_BACKEND=portable`. Run `cargo portable c++ --target aarch64-linux-android.21 hello.cpp -o hello`. See [runtime packaging](../reference/targets.md#android-jni-libraries). Use the NDK's own CMake toolchain instead of `env --cmake`.
-- Freestanding WebAssembly has no standalone C or C++ driver.
+
+## Compile freestanding C for WebAssembly
+
+Use `wasm32-freestanding` or `wasm32-unknown-unknown` with `cc` to build a core WebAssembly module. For example, save this as `diff.c`:
+
+```c
+#include <stdint.h>
+int32_t difference(int32_t a, int32_t b) { return a - b; }
+```
+
+```sh
+cargo portable cc --target=wasm32-freestanding -O2 diff.c -Wl,--export=difference -o diff.wasm
+```
+
+Use Clang with a WebAssembly backend. The driver uses `-ffreestanding` and Clang's built-in headers for preprocessing (`-E`), assembly output (`-S`) and compilation (`-c`). Pass `-I` for your own headers instead of setting `CPATH` or `C_INCLUDE_PATH`.
+
+To link separately, pass an object instead of `diff.c`. The driver passes `--no-entry` to `rust-lld` by default. Export each function you need explicitly. The driver adds no startup objects, libc, compiler runtime or target `rust-std`. Supply any required helper functions yourself. For libc or C++, choose a WASI target instead.
 
 ## Compile C for iOS
 

@@ -374,6 +374,7 @@ Compiler, linker, and architecture details:
 
 ### WASI and freestanding WebAssembly
 
+- **Standalone freestanding C**: [`cc/wasm.rs`](crates/cargo-portable/src/cc/wasm.rs) handles `wasm32-unknown-unknown` and the `cc` alias `wasm32-freestanding` without preparing a sysroot or target `rust-std`. Clang uses `-ffreestanding -nostdlibinc` and its builtin headers. Source and object links forward explicit inputs and exports to `rust-lld -flavor wasm`, defaulting to `--no-entry` for final modules. There are no default libraries or startup objects.
 - **Freestanding WebAssembly**: [`commands/wasm.rs`](crates/cargo-portable/src/commands/wasm.rs) intercepts `wasm32-unknown-unknown` and `wasm32v1-none` before native target expansion, prepares `rustup` packages, and invokes Cargo with `rustc`'s default linker and target features. `wasm32v1-none` provides `core` and `alloc` without `std`. Neither target has a `Libc` entry, C wrappers, WASI imports, or an Emscripten SDK, and both must be built separately from wrapper-backed targets.
 - **WASI**: `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, and `wasm32-wasip1-threads` receive `cc`, `c++`, `ar`, `ranlib`, and `wasm-ld` wrappers using `wasi-libc` headers from the `wasi` pack part. `CARGO_TARGET_WASM32_WASIP*_LINKER` points to the `wasm-ld` wrapper in [`crates/cargo-portable/src/cc/wasi.rs`](crates/cargo-portable/src/cc/wasi.rs):
   - Pure-Rust and C-only links pass straight to `rust-lld -flavor wasm` (or sibling `wasm-component-ld` on WASIp2 and WASIp3) without invoking Clang.

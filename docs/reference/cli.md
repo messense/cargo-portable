@@ -228,6 +228,7 @@ Only the standalone drivers accept these short names alongside [Rust triples](ta
 | `aarch64-windows-gnu` | `aarch64-pc-windows-gnullvm` (UCRT) |
 | `x86_64-windows-msvc` | `x86_64-pc-windows-msvc` |
 | `wasm32-wasi`, `wasm32-wasi-musl` | `wasm32-wasip1` |
+| `wasm32-freestanding` (`cc` only) | `wasm32-unknown-unknown` |
 
 `-mcpu=baseline` leaves the compiler's target defaults in effect. On x86-64, `-mcpu=x86_64` and `-mcpu=x86_64_v2` through `-mcpu=x86_64_v4` select the corresponding Clang `-march` values. The driver does not translate Zig feature lists.
 

@@ -49,7 +49,7 @@ Targets with prebuilt standard libraries distributed by `rustup` (installed auto
 | `x86_64-pc-solaris` | Solaris 11.4 | Uses illumos libraries and headers. C functions added by illumos after the fork may be missing at runtime. No C++. |
 | `sparcv9-sun-solaris` | Solaris 11.4 | Big-endian SPARC V9. Requires [`mold` on `PATH`](compilers.md#targets-requiring-external-linkers) and a SPARC-capable Clang for C. No C++. Verified under [OpenIndiana QEMU](../development/openindiana.md); Oracle Solaris execution is unverified. |
 | `x86_64-fortanix-unknown-sgx` | Fortanix SGX | Rust `build` only, one target at a time, without `--audit`, `--isolated`, or `--native-prefix`. Produces an ELF converted with `ftxsgx-elf2sgxs` for [enclave execution](https://doc.rust-lang.org/rustc/platform-support/x86_64-fortanix-unknown-sgx.html). |
-| `wasm32-unknown-unknown`, `wasm32v1-none` | [Freestanding WebAssembly](#freestanding-webassembly) | Rust only. `wasm32v1-none` requires `#![no_std]`. |
+| `wasm32-unknown-unknown`, `wasm32v1-none` | [Freestanding WebAssembly](#freestanding-webassembly) | Rust and standalone C on `wasm32-unknown-unknown`. `wasm32v1-none` is Rust only and requires `#![no_std]`. |
 | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, `wasm32-wasip1-threads` | WASI | WASIp2 and WASIp3 commands are components. C++ uses `-fno-exceptions` and enables POSIX threads only for `wasip1-threads`. WASIp3 C/C++ needs a compiler with cooperative threading support (such as Clang 23). On macOS, Apple Clang lacks `wasm32` (use Homebrew LLVM or `zig`). |
 
 ## Targets without prebuilt std
@@ -151,7 +151,7 @@ Xcode is required for Apple headers, final linking, and runtime testing.
 
 - `wasm32-unknown-unknown` includes `std` without working OS facilities (files, threads).
 - `wasm32v1-none` targets WebAssembly 1.0 with `core` and `alloc` only (`#![no_std]` with a user-supplied panic handler and optional allocator).
-- `cargo-portable` installs missing `rustup` targets and leaves linking to `rustc`. It supplies no C/C++ toolchain, libc, or WASI runtime.
+- Cargo builds install missing `rustup` targets and leave linking to `rustc`, without native wrappers. [Standalone C](../guides/standalone-c-and-cpp.md#compile-freestanding-c-for-webassembly) needs no target `rust-std` and supplies no libc, C++ runtime or WASI runtime.
 - Build separately from other platforms. `--isolated` is supported; `--native-prefix`, `--audit`, and `--runner` do not apply. Use a WASI target for `wasi-libc` or `--runner wasmtime`.
 
 ### Dynamic musl targets

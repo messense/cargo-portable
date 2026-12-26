@@ -98,7 +98,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | illumos and Solaris | Rust and C on `x86_64`, `aarch64` illumos with nightly and `rust-src`, and `sparcv9` Solaris with mold (no C++) |
 | Haiku | Rust and C on R1/beta6 `x86_64` and modern `i686`, with std built from source on nightly |
 | Fortanix SGX | `x86_64-fortanix-unknown-sgx` (Rust `build` only, produces an enclave ELF) |
-| [Freestanding WebAssembly](docs/reference/targets.md#freestanding-webassembly) | `wasm32-unknown-unknown` and `wasm32v1-none` (Rust only) |
+| [Freestanding WebAssembly](docs/reference/targets.md#freestanding-webassembly) | `wasm32-unknown-unknown` (Rust and standalone C) and `wasm32v1-none` (Rust only) |
 | WASI | `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasip3`, and `wasm32-wasip1-threads` |
 | [Android and iOS](docs/guides/mobile.md) | Android JNI `cdylib` and SDK-free Rust `staticlib` for iOS devices and simulators |
 | [Mac Catalyst, tvOS, watchOS and visionOS](docs/reference/targets.md#other-apple-static-libraries) | Rust `staticlib` builds and archive audits only |

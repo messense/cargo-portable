@@ -1,8 +1,6 @@
 use anyhow::Result;
 
-use super::{
-    LinkArg, LinkArgs, LinkEnv, compiler_builtins, defaults, is_driver_only, is_relocatable, path,
-};
+use super::{LinkEnv, compiler_builtins, defaults, is_relocatable, path, wasm_inputs};
 
 /// A build system's own link line (`cc x.o -o x.wasm`), with rustup's
 /// self-contained wasi-libc as the C library. rustc links WASI through our
@@ -10,14 +8,7 @@ use super::{
 pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     let sc = env.rust_libdir.join("self-contained");
-    let mut user = Vec::new();
-    for arg in LinkArgs::new(args) {
-        match arg {
-            LinkArg::Driver("-shared" | "-pie" | "-no-pie" | "-rdynamic") => {}
-            LinkArg::Driver(a) if is_driver_only(a) => {}
-            LinkArg::Driver(a) | LinkArg::Linker(a) => user.push(a.into()),
-        }
-    }
+    let user = wasm_inputs(args);
     let relocatable = is_relocatable(&user);
     let mut out = Vec::new();
     // WASIp3's libc switches stacks between tasks without shared memory.

@@ -123,7 +123,9 @@ fn rust_only_targets_check_rust_without_exporting_native_tools() {
                 .any(|c| c["check"] == "clang" || c["check"] == "sdk")
         );
         for command in ["env", "sysroot", "cc", "c++"] {
-            if command == "cc" && cargo_portable::ios::matches_spec(target) {
+            if command == "cc"
+                && (cargo_portable::ios::matches_spec(target) || target == "wasm32-unknown-unknown")
+            {
                 assert!(checks.iter().any(|row| {
                     row["message"]
                         .as_str()
@@ -391,11 +393,11 @@ fn catalog_survives_missing_compiler() {
         row("wasm32-wasip3")["mappings"][0]["clang"],
         "wasm32-wasip3"
     );
-    for triple in [
-        "wasm32-unknown-unknown",
-        "wasm32v1-none",
-        "x86_64-fortanix-unknown-sgx",
-    ] {
+    assert_eq!(
+        row("wasm32-unknown-unknown")["mappings"][0]["clang"],
+        "wasm32-unknown-unknown"
+    );
+    for triple in ["wasm32v1-none", "x86_64-fortanix-unknown-sgx"] {
         assert_eq!(
             row(triple),
             &serde_json::json!({"target":triple,"installed":null,
