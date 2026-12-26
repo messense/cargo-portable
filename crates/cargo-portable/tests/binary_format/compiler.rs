@@ -232,6 +232,18 @@ fn standalone_linker_queries_use_target_paths_without_host_clang() {
     ));
     let system = run(&["-print-file-name=libSystem.tbd"]);
     assert!(Path::new(&system).is_file(), "{system}");
+    assert_eq!(
+        Path::new(&run(&["--print-sysroot"])).join("usr/lib/libSystem.tbd"),
+        Path::new(&system)
+    );
+    for tool in ["ar", "ranlib", "nm"] {
+        let path = run(&[&format!("-print-prog-name={tool}")]);
+        let out = Command::new(&path).arg("--version").output().unwrap();
+        assert!(
+            out.status.success() && path.contains("aarch64-apple-darwin.13.0-"),
+            "{path}: {out:?}"
+        );
+    }
     let paths = run(&["--print-search-dirs"]);
     assert!(
         paths.contains(Path::new(&system).parent().unwrap().to_str().unwrap()),
@@ -249,6 +261,73 @@ fn standalone_linker_queries_use_target_paths_without_host_clang() {
         run(&["-o", output.to_str().unwrap(), "-print-file-name=app"]),
         "app"
     );
+}
+
+#[test]
+fn tool_queries_reject_path_like_targets() {
+    let tmp = TempDir::new("query");
+    let root = tmp.path();
+    for spec in [
+        root.join("bad-pc-windows-msvc"),
+        "../bad-pc-windows-msvc".into(),
+        r"C:\bad-pc-windows-msvc".into(),
+    ] {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(root)
+            .env("CARGO_PORTABLE_CACHE_DIR", root.join("cache"))
+            .args(["cc", "-target"])
+            .arg(spec)
+            .arg("-print-prog-name=ar")
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+    }
+    assert!(!root.join("cache/driver-tools").exists());
+}
+
+#[test]
+fn standalone_queries_report_target_builtins_and_cxx_alias() {
+    let triple = "aarch64-unknown-linux-gnu";
+    if !target_installed(triple) {
+        return;
+    }
+    let query = |flag: &str| {
+        let out = Command::new(cargo_portable_bin())
+            .env_remove("CARGO_PORTABLE_GXX")
+            .args(["c++", "--target", triple, "--offline", flag])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
+        PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+    };
+    let builtins = query("-print-libgcc-file-name");
+    assert!(
+        builtins.is_file()
+            && builtins
+                .parent()
+                .unwrap()
+                .ends_with(format!("{triple}/lib")),
+        "{builtins:?}"
+    );
+    assert!(
+        builtins
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("libcompiler_builtins-")
+    );
+    if std::env::var_os("CARGO_PORTABLE_DATA").is_some()
+        && cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap()).is_ok()
+    {
+        let alias = query("-print-file-name=libstdc++.a");
+        assert!(alias.ends_with("libstdc++.a"));
+        assert_eq!(
+            fs::metadata(alias).unwrap().len(),
+            fs::metadata(query("-print-file-name=libc++.a"))
+                .unwrap()
+                .len()
+        );
+    }
 }
 
 #[test]

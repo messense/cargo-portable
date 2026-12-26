@@ -100,16 +100,7 @@ impl DriverArgs {
             }
         }
         if let Some(query) = super::query::Query::driver_query(&flags) {
-            return query.print_ios(sdk.as_deref(), &flags);
-        }
-        if args::groups(&flags)
-            .any(|(_, g)| matches!(g[0].as_str(), "-print-sysroot" | "--print-sysroot"))
-        {
-            #[allow(clippy::print_stdout)]
-            {
-                println!("{}", sdk.unwrap_or_default().display());
-            }
-            return Ok(ExitCode::SUCCESS);
+            return query.print_standalone(&target.to_string(), sdk.as_deref(), &flags);
         }
         ensure!(
             !cxx || sdk.is_some(),

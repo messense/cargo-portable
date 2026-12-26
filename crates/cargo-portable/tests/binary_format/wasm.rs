@@ -74,6 +74,29 @@ fn check_difference(module: &Path) {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn wasm_tool_queries_skip_unusable_candidates() {
+    let dir = TempDir::new("wasm-tools");
+    let root = dir.path();
+    std::os::unix::fs::symlink(root.join("missing"), root.join("llvm-ar-22")).unwrap();
+    fs::write(root.join("llvm-ar-21"), "not executable").unwrap();
+    let usable = root.join("llvm-ar-20");
+    std::os::unix::fs::symlink(cargo_portable_bin(), &usable).unwrap();
+    for target in ["wasm32-freestanding", "wasm32-wasip1"] {
+        let out = Command::new(cargo_portable_bin())
+            .env("PATH", root)
+            .args(["cc", "--target", target, "-print-prog-name=ar"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            Path::new(String::from_utf8(out.stdout).unwrap().trim()),
+            usable
+        );
+    }
+}
+
 #[test]
 fn standalone_freestanding_c() {
     let dir = TempDir::new("wasm cc");
@@ -123,6 +146,45 @@ fn standalone_freestanding_c() {
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         assert!(root.join(file).metadata().unwrap().len() > 0);
+    }
+    let out = cc(triple)
+        .args(["-include", "-Lnot-a-library", "-print-search-dirs"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && !String::from_utf8_lossy(&out.stdout).contains("not-a-library"),
+        "{out:?}"
+    );
+    for (tool, args) in [
+        ("ar", &["rcs", "diff.a", "diff.o"][..]),
+        ("ranlib", &["diff.a"]),
+        ("nm", &["diff.o"]),
+    ] {
+        let out = cc(triple)
+            .arg(format!("-print-prog-name={tool}"))
+            .output()
+            .unwrap();
+        if cross_sysroot::toolchain::which_versioned(&format!("llvm-{tool}")).is_none() {
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains(&format!("llvm-{tool}")),
+                "{out:?}"
+            );
+            continue;
+        }
+        assert!(out.status.success(), "{out:?}");
+        if tool == "ranlib" && !root.join("diff.a").exists() {
+            continue;
+        }
+        let out = Command::new(String::from_utf8(out.stdout).unwrap().trim())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        if tool == "nm" {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("difference"));
+        }
     }
     let out = cc(triple)
         .env("CLANG", root.join("no-clang"))

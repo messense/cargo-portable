@@ -95,7 +95,7 @@ Cargo applies `target.<host>.linker` to build scripts and proc macros because `t
 
 Standalone ARMv7 hard-float GNU and musl drivers keep their target and deployment pin when cc-rs appends the matching unversioned `arm` triple. Conflicting ABIs and pins still fail.
 
-`cc/args.rs` groups options with their operands for target parsing, probe detection and phase splitting. `cc/query.rs` shares linker selection with actual links. Linker-name queries skip target setup, while library probes use the target link plan without compiling inputs or invoking the linker. The Android NDK driver handles its own probes.
+`cc/args.rs` groups options with their operands for target parsing, probe detection and phase splitting. `cc/query.rs` shares linker selection with actual links. Program queries skip target setup, using config-free links for `ar`, `ranlib` and `nm` or LLVM tools on `PATH` for WebAssembly. Sysroot queries report the selected SDK or link directory. Library and builtins probes inspect the target link plan without compiling inputs or invoking the linker. The Android NDK driver handles its own probes.
 
 Preparation avoids unnecessary target `rust-std` downloads whenever possible:
 

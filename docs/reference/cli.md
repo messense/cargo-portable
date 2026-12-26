@@ -235,7 +235,9 @@ Only the standalone drivers accept these short names alongside [Rust triples](ta
 
 `-mcpu=baseline` leaves the compiler's target defaults in effect. On x86-64, `-mcpu=x86_64` and `-mcpu=x86_64_v2` through `-mcpu=x86_64_v4` select the corresponding Clang `-march` values. The driver does not translate Zig feature lists.
 
-`-print-prog-name=ld` reports the selected linker without preparing target libraries. `-print-search-dirs` and `-print-file-name=<name>` use the target link settings and can trigger runtime preparation. Missing files return the original name. Android NDK Clang handles its own queries.
+`-print-prog-name=ld` reports the selected linker. Replace `ld` with `ar`, `ranlib` or `nm` to get an executable tool path. WebAssembly objects require the corresponding `llvm-ar`, `llvm-ranlib` or `llvm-nm` on `PATH`. These probes skip target library setup. Android NDK Clang handles its own queries.
+
+`-print-sysroot` reports the target link directory or SDK, which may not contain headers. `-print-libgcc-file-name` reports the target builtins archive or `libgcc.a` if none is linked. These probes, `-print-search-dirs` and `-print-file-name=<name>` can prepare target libraries. Missing files return the original name. On ELF targets, `-print-file-name=libstdc++.a` follows the same C++ runtime selection as `-lstdc++`.
 
 Compile-only invocations (`-c`, `-S`, `-E`) require target headers only and skip the linker sysroot. Multiple source files in one command compile in parallel up to the available CPU count and link in argument order.
 

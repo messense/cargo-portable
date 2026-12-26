@@ -521,16 +521,30 @@ pub(crate) fn output(cmd: &mut Command) -> Result<String> {
     Ok(String::from_utf8(out.stdout)?)
 }
 
+fn executable(path: &Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+    }
+    meta.is_file()
+}
+
 /// Find an executable on `PATH`.
 pub fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path).find_map(|dir| {
         let p = dir.join(name);
-        if p.is_file() {
+        if executable(&p) {
             return Some(p);
         }
         let exe = dir.join(format!("{name}.exe"));
-        exe.is_file().then_some(exe)
+        executable(&exe).then_some(exe)
     })
 }
 
@@ -587,6 +601,7 @@ pub fn which_versioned(name: &str) -> Option<PathBuf> {
                 .strip_prefix(&prefix)
                 .and_then(|v| v.parse::<u32>().ok())
                 && best.as_ref().is_none_or(|b| v > b.0)
+                && executable(&e.path())
             {
                 best = Some((v, e.path()));
             }

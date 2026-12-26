@@ -39,7 +39,7 @@ fn ios_queries_use_only_target_paths() {
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("libSystem.tbd"), "").unwrap();
     let query = |arg: &str, with_sdk: bool| {
-        let mut cmd = cc("aarch64-apple-ios");
+        let mut cmd = cc("aarch64-apple-ios.15.2.1");
         if with_sdk {
             cmd.arg("-isysroot").arg(&sdk);
         }
@@ -51,6 +51,14 @@ fn ios_queries_use_only_target_paths() {
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     };
+    for tool in ["ar", "ranlib"] {
+        let out = Command::new(query(&format!("-print-prog-name={tool}"), false))
+            .env("IPHONEOS_DEPLOYMENT_TARGET", "bad")
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
     let ld = PathBuf::from(query("-print-prog-name=ld", false));
     assert!(
         ld.is_file()

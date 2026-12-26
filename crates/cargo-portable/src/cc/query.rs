@@ -12,6 +12,9 @@ use super::{
 
 pub(super) enum Query<'a> {
     Linker,
+    Tool(&'a str),
+    Sysroot,
+    Builtins,
     SearchDirs,
     File(&'a str),
 }
@@ -36,7 +39,12 @@ impl<'a> Query<'a> {
                 .or_else(|| group[0].strip_prefix('-'))?;
             match flag {
                 "print-prog-name=ld" => Some(Self::Linker),
+                "print-sysroot" => Some(Self::Sysroot),
+                "print-libgcc-file-name" => Some(Self::Builtins),
                 "print-search-dirs" => Some(Self::SearchDirs),
+                "print-prog-name=ar" => Some(Self::Tool("ar")),
+                "print-prog-name=ranlib" => Some(Self::Tool("ranlib")),
+                "print-prog-name=nm" => Some(Self::Tool("nm")),
                 _ => flag.strip_prefix("print-file-name=").map(Self::File),
             }
         })
@@ -61,12 +69,58 @@ impl<'a> Query<'a> {
         })
     }
 
-    pub(super) fn print_ios(self, sdk: Option<&Path>, args: &[String]) -> Result<ExitCode> {
-        self.print_paths(&query_flags(args), sdk, || {
+    pub(super) fn print_standalone(
+        self,
+        spec: &str,
+        sdk: Option<&Path>,
+        args: &[String],
+    ) -> Result<ExitCode> {
+        let wasm = spec == super::DriverArgs::WASM;
+        match self {
+            Self::Tool(tool) => return print_tool(spec, tool),
+            Self::Sysroot => return print_root(sdk),
+            _ => {}
+        }
+        self.print_paths(&query_flags(&args::link_args(args.to_vec())), sdk, || {
             let rust = cross_sysroot::Toolchain::probe_for_driver()?;
-            Ok(lld_path(&rust.toolchain().rust_lld(), &Libc::Darwin))
+            Ok(lld_path(
+                &rust.toolchain().rust_lld(),
+                if wasm { &Libc::Wasi } else { &Libc::Darwin },
+            ))
         })
     }
+}
+
+#[allow(clippy::print_stdout)]
+pub(super) fn print_tool(spec: &str, tool: &str) -> Result<ExitCode> {
+    // Target parsing recognizes some families by suffix. Never interpret a
+    // user-supplied target as a path, even on hosts with different separators.
+    anyhow::ensure!(
+        spec.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+        "invalid tool target `{spec}`"
+    );
+    if spec == super::DriverArgs::WASM || spec.starts_with("wasm32-wasip") {
+        let name = format!("llvm-{tool}");
+        let path = crate::wrapper::llvm_tool(&name)?
+            .with_context(|| format!("WebAssembly objects require {name} on PATH"))?;
+        println!("{}", path.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let exe = std::env::current_exe()?;
+    let id = cross_sysroot::cache::hash(exe.as_os_str().as_encoded_bytes());
+    let dir = cross_sysroot::cache::root()?.join("driver-tools").join(id);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{spec}-{tool}{}", std::env::consts::EXE_SUFFIX));
+    crate::wrapper::link_exe(&exe, &path)?;
+    println!("{}", path.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+#[allow(clippy::print_stdout)]
+pub(super) fn print_root(root: Option<&Path>) -> Result<ExitCode> {
+    println!("{}", root.unwrap_or(Path::new("")).display());
+    Ok(ExitCode::SUCCESS)
 }
 
 fn query_flags(args: &[String]) -> Vec<String> {
@@ -114,6 +168,14 @@ impl Query<'_> {
             dirs.push(sdk.join("usr/lib"));
         }
         match self {
+            Self::Sysroot | Self::Tool(_) => unreachable!(),
+            Self::Builtins => {
+                let path = body.iter().map(Path::new).find(|p| {
+                    (link::is_compiler_builtins(p) || p.ends_with("libcompiler_rt.a"))
+                        && p.is_file()
+                });
+                println!("{}", path.unwrap_or(Path::new("libgcc.a")).display());
+            }
             Self::File(name) => {
                 // The configured linker may inject its own version of a
                 // startup file that also exists in a search directory.

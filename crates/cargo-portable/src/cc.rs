@@ -101,10 +101,14 @@ pub fn standalone(
     let portable_android =
         matches!(target.libc, Libc::Android(_)) && cross_sysroot::android::portable_for(target)?;
     let query = query::Query::find(target, portable_android, &args);
+    if let Some(query::Query::Tool(tool)) = query {
+        return query::print_tool(&target.spec(), tool);
+    }
     let compile_only = query.is_none() && is_compile_only(&args);
     let without_runtime = compile_only
         || matches!(query, Some(query::Query::Linker))
-        || ((target.is_elf() || target.libc == Libc::Wasi || portable_android)
+        || (query.is_none()
+            && (target.is_elf() || target.libc == Libc::Wasi || portable_android)
             && args::runtime_free_link(target, &args));
     if target.triple == cross_sysroot::musl::HEXAGON
         && !compile_only
@@ -516,10 +520,24 @@ fn link<'a>(
     if matches!(query, Some(query::Query::Linker)) {
         return query::print_linker(config, &linker, link::is_relocatable(args));
     }
+    if let Some(query::Query::Tool(tool)) = query {
+        return query::print_tool(&config.target.spec(), tool);
+    }
+    if matches!(query, Some(query::Query::Sysroot)) {
+        let wasi = config.target_libdir().join("self-contained");
+        return query::print_root(
+            config
+                .sdkroot
+                .as_deref()
+                .or(config.sysroot.as_deref())
+                .or_else(|| (config.target.libc == Libc::Wasi).then_some(wasi.as_path())),
+        );
+    }
     // ELF links default to libc++ even when build scripts request -lstdc++.
     let elf = config.target.is_elf() || config.portable_android;
     let opaque_cxx = cxx && link::has_opaque_inputs(args);
-    let stdcxx = (elf && opaque_cxx) || link::requested_libraries(args).any(|lib| lib == "stdc++");
+    let stdcxx = (elf && (opaque_cxx || matches!(query, Some(query::Query::File("libstdc++.a")))))
+        || link::requested_libraries(args).any(|lib| lib == "stdc++");
     // MSVC targets link Microsoft's C++ library, which the objects name.
     let msvc = config.target.libc == Libc::Msvc;
     let libcxx = requests_libcxx(args, &config.target)
@@ -529,7 +547,9 @@ fn link<'a>(
     }
     let partial = link::is_relocatable(args);
     // An opaque input can request libc++ even when automatic linkage is off.
-    let implicit = cxx && !args::groups(args).any(|(_, group)| group[0] == "-nostdlib++");
+    let implicit = cxx
+        && !matches!(query, Some(query::Query::Builtins))
+        && !args::groups(args).any(|(_, group)| group[0] == "-nostdlib++");
     let default_cxx = if elf || config.target.libc == Libc::Wasi {
         (implicit && !partial && link::defaults(args).1) || opaque_cxx
     } else {

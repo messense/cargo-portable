@@ -17,6 +17,9 @@ impl DriverArgs {
             "freestanding WebAssembly does not support --native-prefix; pass explicit -I and -L paths"
         );
         self.normalize_cpu("wasm32");
+        if let Some(query) = super::query::Query::driver_query(&self.args) {
+            return query.print_standalone(Self::WASM, None, &self.args);
+        }
         let mut builtin_headers = true;
         let mut suppress_libc = true;
         for (_, group) in args::groups(&self.args) {
