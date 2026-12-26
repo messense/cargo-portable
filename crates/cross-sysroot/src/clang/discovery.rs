@@ -220,6 +220,22 @@ pub(super) fn fallback(
 
 fn find_system(target: &impl std::fmt::Display) -> Result<Clang> {
     if let Some(p) = crate::toolchain::which_versioned("clang") {
+        // The xcselect shim injects host include paths and a macOS SDK even
+        // for cross targets. Only unwrap automatic discovery, never $CLANG.
+        #[cfg(target_os = "macos")]
+        if p == Path::new("/usr/bin/clang") {
+            let path = crate::toolchain::output(
+                Command::new("/usr/bin/xcrun")
+                    .env_remove(crate::env_vars::SDKROOT)
+                    .args(["--find", "clang"]),
+            )?;
+            let path = PathBuf::from(path.trim_end());
+            anyhow::ensure!(
+                path != p && path.is_file(),
+                "xcrun did not locate the underlying clang"
+            );
+            return Clang::new(path);
+        }
         return Clang::new(p);
     }
     if let Some(p) = crate::toolchain::which("zig").or_else(python_ziglang) {

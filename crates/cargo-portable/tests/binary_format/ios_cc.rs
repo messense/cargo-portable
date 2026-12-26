@@ -11,6 +11,23 @@ fn cc(target: &str) -> Command {
 }
 
 #[test]
+#[cfg(all(target_os = "macos", not(feature = "embedded-clang")))]
+fn default_ios_driver_bypasses_xcselect() {
+    let out = cc("aarch64-apple-ios")
+        .env_remove("CLANG")
+        .env("PATH", "/usr/bin:/bin")
+        .args(["-E", "-v", "-x", "c", "-"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    assert!(
+        !log.contains("/usr/local/include") && !log.contains("MacOSX.sdk"),
+        "{log}"
+    );
+}
+
+#[test]
 fn requires_matching_sdk_for_links_and_valid_deployment() {
     for (target, args, expected) in [
         ("aarch64-apple-ios", vec!["probe.o"], "iPhoneOS"),

@@ -78,7 +78,7 @@ impl DriverArgs {
             .map(crate::resolve_native_prefix)
             .transpose()?;
         let compile = |clang: &clang::Clang| {
-            let mut cmd = clang.command();
+            let mut cmd = clang.isolated_command();
             cmd.arg(format!(
                 "--target={}",
                 platform.clang_triple_at(target.version)

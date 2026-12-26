@@ -322,6 +322,8 @@ Link and compile driver behavior:
 
 ### macOS
 
+Automatic Clang discovery resolves the `/usr/bin/clang` xcselect shim through `xcrun --find clang` without `SDKROOT` to avoid injected host includes and SDKs. Explicit `CLANG` overrides are left alone. Standalone iOS, like other targets, disables default Clang configuration files when supported.
+
 [`crates/cross-sysroot/src/darwin.rs`](crates/cross-sysroot/src/darwin.rs) assembles a minimal SDK from Zig's `libSystem.tbd` (aliased as `libc`, `libm`, `libpthread`, `libdl`, `libinfo`, and `librpcsvc`), `SDKSettings.json`, and vendored `.tbd` framework and library stubs:
 
 - Strips `arm64e.x1-*` entries from `targets:` lists so `rust-lld` in Rust 1.99 and older parses Xcode 27 `.tbd` files.

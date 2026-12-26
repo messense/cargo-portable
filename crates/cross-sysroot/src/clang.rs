@@ -163,12 +163,18 @@ impl Clang {
         Ok(())
     }
 
-    /// Raw assembly needs the target ABI but no preprocessor or header pack.
-    pub fn assembler_command(&self, target: &Target) -> Command {
+    /// Start a driver command without loading host configuration files.
+    pub fn isolated_command(&self) -> Command {
         let mut cmd = self.command();
         if self.supports_no_default_config() {
             cmd.arg("--no-default-config");
         }
+        cmd
+    }
+
+    /// Raw assembly needs the target ABI but no preprocessor or header pack.
+    pub fn assembler_command(&self, target: &Target) -> Command {
+        let mut cmd = self.isolated_command();
         let mut flags = vec![format!("--target={}", target.clang_triple())];
         add_abi_flags(&mut flags, target, true);
         cmd.args(flags);
