@@ -11,6 +11,35 @@ use cross_sysroot::Target;
 use super::args;
 use crate::link;
 
+fn native_target() -> String {
+    let build = env!("RELEASE_TARGET");
+    if !cfg!(all(
+        target_os = "linux",
+        target_env = "musl",
+        target_feature = "crt-static"
+    )) {
+        return build.into();
+    }
+    host_gnu_target(build, |loader| match std::fs::metadata(loader) {
+        Ok(meta) if meta.is_file() => Some(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+        _ => None,
+    })
+    .unwrap_or_else(|| build.into())
+}
+
+// A static release runs on either libc. A GNU loader alone is not sufficient
+// evidence if musl is also present (e.g. Alpine with gcompat).
+fn host_gnu_target(build: &str, loader: impl Fn(&str) -> Option<bool>) -> Option<String> {
+    let (arch, abi) = build.split_once("-unknown-linux-musl")?;
+    let musl = Target::parse(build).ok()?;
+    if loader(&cross_sysroot::musl::ldso(&musl).ok()?)? {
+        return None;
+    }
+    let gnu = Target::parse(&format!("{arch}-unknown-linux-gnu{abi}")).ok()?;
+    loader(cross_sysroot::glibc::ldso(&gnu).ok()?)?.then_some(gnu.triple)
+}
+
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct DriverArgs {
     pub offline: bool,
@@ -51,7 +80,13 @@ impl DriverArgs {
                     .or_else(|| it.next())
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
                     .context("--target needs a target")?;
-                let spec = canonical(&value)?;
+                // `canonical` is also used by archive commands, which keep
+                // the executable's own ABI for `native`.
+                let spec = if value == "native" {
+                    native_target()
+                } else {
+                    canonical(&value)?
+                };
                 if let Some(prev) = &selected {
                     // An unversioned Android triple needs its partner's API
                     // level before Target::parse can accept it.
@@ -97,10 +132,7 @@ impl DriverArgs {
                 driver.args.extend(it.by_ref().take(n));
             }
         }
-        Ok((
-            selected.unwrap_or_else(|| env!("RELEASE_TARGET").into()),
-            driver,
-        ))
+        Ok((selected.unwrap_or_else(native_target), driver))
     }
 
     pub fn run(mut self, target: &Target, cxx: bool) -> Result<ExitCode> {
@@ -269,4 +301,53 @@ pub(crate) fn canonical(spec: &str) -> Result<String> {
         "unsupported target alias `{spec}`"
     );
     Ok(normalized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_requires_only_the_matching_gnu_loader() {
+        let build = "x86_64-unknown-linux-musl";
+        for (musl, gnu) in [
+            (Some(false), Some(false)),
+            (Some(true), Some(false)),
+            (Some(true), Some(true)),
+            (None, Some(true)),
+            (Some(false), None),
+            (Some(false), Some(true)),
+        ] {
+            let found = host_gnu_target(build, |path| match path {
+                "/lib/ld-musl-x86_64.so.1" => musl,
+                "/lib64/ld-linux-x86-64.so.2" => gnu,
+                _ => panic!("unexpected loader {path}"),
+            });
+            assert_eq!(
+                found.as_deref(),
+                (musl == Some(false) && gnu == Some(true)).then_some("x86_64-unknown-linux-gnu")
+            );
+        }
+    }
+
+    #[test]
+    fn native_preserves_architecture_and_abi() {
+        let glibc = |path: &str| Some(!path.contains("ld-musl-"));
+        for arch in [
+            "aarch64",
+            "armv7",
+            "i686",
+            "loongarch64",
+            "powerpc64le",
+            "riscv64gc",
+        ] {
+            let abi = if arch == "armv7" { "eabihf" } else { "" };
+            assert_eq!(
+                host_gnu_target(&format!("{arch}-unknown-linux-musl{abi}"), glibc),
+                Some(format!("{arch}-unknown-linux-gnu{abi}"))
+            );
+        }
+        assert_eq!(host_gnu_target("hexagon-unknown-linux-musl", glibc), None);
+        assert_eq!(canonical("native").unwrap(), env!("RELEASE_TARGET"));
+    }
 }

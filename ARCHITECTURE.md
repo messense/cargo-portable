@@ -91,7 +91,9 @@ Cargo applies `target.<host>.linker` to build scripts and proc macros because `t
 
 ### Standalone `cc` and `c++` preparation
 
-`cargo portable cc` and `cargo portable c++` expand nested `@response` files before selecting the target. On Darwin, dyld paths such as `@rpath/libfoo.dylib` and bare runpaths such as `@loader_path` pass through unchanged when no matching response file exists. `cc/standalone.rs` normalizes short targets and CPU spellings only at the CLI boundary. An omitted target or `native` uses the binary's build target without probing rustc. Generated wrappers keep their configured target.
+`cargo portable cc` and `cargo portable c++` expand nested `@response` files before selecting the target. On Darwin, dyld paths such as `@rpath/libfoo.dylib` and bare runpaths such as `@loader_path` pass through unchanged when no matching response file exists. `cc/standalone.rs` normalizes short targets and CPU spellings only at the CLI boundary. Generated wrappers keep their configured target.
+
+An omitted target or `native` defaults to the binary's build target. Static Linux musl builds check the loader paths from `cross_sysroot::musl::ldso` and `cross_sysroot::glibc::ldso` without spawning subprocesses. Only an absent musl loader and a present GNU loader select the corresponding supported GNU triple, preserving the architecture and ABI suffix. This check is local to `DriverArgs::parse` because archive commands also use the shared target normalizer.
 
 Standalone ARMv7 hard-float GNU and musl drivers keep their target and deployment pin when cc-rs appends the matching unversioned `arm` triple. Conflicting ABIs and pins still fail.
 

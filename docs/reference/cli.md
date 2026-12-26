@@ -212,7 +212,9 @@ cargo portable cc [--target <target>] [--native-prefix <dir>] [clang/gcc args]
 cargo portable c++ [--target <target>] [--native-prefix <dir>] [clang/gcc args]
 ```
 
-`-target <target>`, `--target <target>` and `--target=<target>` select one target. The default and `native` use the triple of the `cargo-portable` executable. Repeating the same target preserves an explicit version over an unversioned spelling. Different targets, conflicting versions and `universal2-apple-darwin` are unsupported. The driver expands nested `@file` arguments before target selection. After `--`, arguments name inputs.
+`-target <target>`, `--target <target>` and `--target=<target>` select one target. Repeating the same target preserves an explicit version over an unversioned spelling. Different targets, conflicting versions and `universal2-apple-darwin` are unsupported. The driver expands nested `@file` arguments before target selection. After `--`, arguments name inputs.
+
+Omitting the target or passing `-target native` normally uses the triple of the `cargo-portable` executable. Static Linux musl releases select the matching glibc target when only the glibc loader is detected. If both loaders are installed or detection is inconclusive, the target stays musl. Pass an explicit triple such as `--target=x86_64-unknown-linux-musl` to bypass detection.
 
 Only the standalone drivers accept these short names alongside [Rust triples](targets.md):
 

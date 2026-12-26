@@ -195,7 +195,8 @@ headers or links, pass -isysroot or set SDKROOT to the matching iOS SDK.
 For freestanding C without libc, use wasm32-freestanding or wasm32-unknown-unknown:
   cargo portable cc --target wasm32-freestanding diff.c -Wl,--export=difference -o diff.wasm
 
-Omit the target or use -target native for the cargo-portable binary's ABI.
+Omit the target or use -target native for the cargo-portable binary's ABI,
+except that static Linux musl builds prefer glibc on detected glibc hosts.
 Accepts -target, --target and --target=, including short names such as
 aarch64-linux-gnu.2.17. Use one target per invocation, not universal2.
 Put options before -- and literal input paths after it.
