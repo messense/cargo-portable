@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Accept `-target`, common Zig and Clang target names, and an omitted host
+  target in standalone `cc` and `c++`. Fix nested response files, compiler
+  probes, `--` inputs and Darwin linker flags in one-step builds.
 - Skip Rust target installation for standalone `cc` and `c++` links on
   macOS and Windows MSVC targets and for Android C links with the NDK.
   Plain `-r` links on ELF, WASI and portable Android and standalone WASI

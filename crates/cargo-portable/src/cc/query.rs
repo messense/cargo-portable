@@ -1,0 +1,162 @@
+//! GCC toolchain probes must describe the selected target, not Clang's host.
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use anyhow::{Context, Result};
+use cross_sysroot::{Libc, Target, toolchain};
+
+use super::{
+    Config, args, component_linker,
+    link::{self, Linker},
+};
+
+pub(super) enum Query<'a> {
+    Linker,
+    SearchDirs,
+    File(&'a str),
+}
+
+impl<'a> Query<'a> {
+    pub(super) fn find(
+        target: &Target,
+        portable_android: bool,
+        args: &'a [String],
+    ) -> Option<Self> {
+        // NDK Clang owns its sysroot and linker.
+        if matches!(target.libc, Libc::Android(_)) && !portable_android {
+            return None;
+        }
+        args::groups(args).find_map(|(_, group)| {
+            let flag = group[0]
+                .strip_prefix("--")
+                .or_else(|| group[0].strip_prefix('-'))?;
+            match flag {
+                "print-prog-name=ld" => Some(Self::Linker),
+                "print-search-dirs" => Some(Self::SearchDirs),
+                _ => flag.strip_prefix("print-file-name=").map(Self::File),
+            }
+        })
+    }
+
+    #[allow(clippy::print_stdout)]
+    pub(super) fn print(
+        self,
+        config: &Config,
+        linker: &Linker,
+        env: &link::LinkEnv,
+        args: &[String],
+    ) -> Result<ExitCode> {
+        // Don't mistake user inputs or outputs for toolchain files, even
+        // when they arrive via -Wl or -Xlinker.
+        let mut flags = Vec::new();
+        for (a, value) in link::options(args) {
+            match a {
+                "-L" | "--library-path" => flags.extend(value.map(|v| format!("-L{v}"))),
+                "-shared" | "-static" | "-static-pie" | "-pie" | "-no-pie" | "-dynamiclib"
+                | "-bundle" => flags.push(a.to_owned()),
+                _ if a.starts_with("-L")
+                    || link::suppresses_link_defaults(a)
+                    || link::relocatable_flag(a) =>
+                {
+                    flags.push(a.to_owned())
+                }
+                _ => {}
+            }
+        }
+        let body = &linker.plan(env, &flags)?.body;
+        let mut dirs = Vec::new();
+        let mut it = body.iter();
+        while let Some(arg) = it.next() {
+            if arg == "-L" {
+                dirs.extend(it.next().map(PathBuf::from));
+            } else if let Some(path) = arg
+                .strip_prefix("-L")
+                .or_else(|| arg.strip_prefix("/libpath:"))
+            {
+                dirs.push(PathBuf::from(path));
+            }
+        }
+        if config.target.libc == Libc::Darwin
+            && let Some(sdk) = config.sdkroot.as_ref().or(config.sysroot.as_ref())
+        {
+            dirs.push(sdk.join("usr/lib"));
+        }
+        match self {
+            Self::File(name) => {
+                // The configured linker may inject its own version of a
+                // startup file that also exists in a search directory.
+                let path = body
+                    .iter()
+                    .map(Path::new)
+                    .find(|p| {
+                        p.is_absolute() && p.file_name().is_some_and(|n| n == name) && p.is_file()
+                    })
+                    .map(Path::to_owned)
+                    .or_else(|| dirs.iter().map(|d| d.join(name)).find(|p| p.is_file()))
+                    .unwrap_or_else(|| name.into());
+                println!("{}", path.display());
+            }
+            Self::SearchDirs => {
+                let ld = linker_path(config, linker, link::is_relocatable(body))?;
+                println!(
+                    "programs: ={}",
+                    ld.parent().unwrap_or(Path::new("")).display()
+                );
+                println!(
+                    "libraries: ={}",
+                    std::env::join_paths(dirs)?.to_string_lossy()
+                );
+            }
+            Self::Linker => unreachable!(),
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+pub(super) fn linker_command(config: &Config, linker: &Linker, partial: bool) -> Result<Command> {
+    Ok(match *linker {
+        Linker::RustLld => if config.target.libc == Libc::Wasi && !partial {
+            component_linker(config)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| toolchain::lld_command(&config.rust_lld)),
+        Linker::Mold(program) => link::mold_command(program, &config.target.libc)?,
+        Linker::Wild(program, _) | Linker::Bfd(Some(program), _) => Command::new(program),
+        Linker::Bfd(None, emulation) => Command::new(
+            toolchain::find_bfd(emulation).with_context(|| format!("{}", config.target))?,
+        ),
+    })
+}
+
+fn linker_path(config: &Config, linker: &Linker, partial: bool) -> Result<PathBuf> {
+    let cmd = linker_command(config, linker, partial)?;
+    let program = Path::new(cmd.get_program());
+    if program == config.rust_lld {
+        // rust-lld needs -flavor; the sibling gcc-ld launchers select it by name.
+        let name = match config.target.libc {
+            Libc::Darwin => "ld64.lld",
+            Libc::Msvc => "lld-link",
+            Libc::Wasi => "wasm-ld",
+            _ => "ld.lld",
+        };
+        let path = program
+            .with_file_name("gcc-ld")
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    if program.components().count() == 1
+        && let Some(path) = program.to_str().and_then(toolchain::which)
+    {
+        return Ok(path);
+    }
+    Ok(program.to_owned())
+}
+
+#[allow(clippy::print_stdout)]
+pub(super) fn print_linker(config: &Config, linker: &Linker, partial: bool) -> Result<ExitCode> {
+    println!("{}", linker_path(config, linker, partial)?.display());
+    Ok(ExitCode::SUCCESS)
+}

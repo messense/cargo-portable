@@ -85,6 +85,78 @@ fn wasi_cxx_partial_link_finds_runtime_in_linker_response_file() {
 }
 
 #[test]
+fn standalone_linker_queries_use_target_paths_without_host_clang() {
+    let tmp = TempDir::new("driver-query");
+    let run = |args: &[&str]| {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .env_remove("SDKROOT")
+            .env("CLANG", tmp.path().join("missing-clang"))
+            .args(["cc", "-target", "aarch64-macos.13.0", "--offline"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let ld = run(&["-print-prog-name=ld"]);
+    assert!(Path::new(&ld).is_file());
+    assert!(matches!(
+        Path::new(&ld)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .strip_suffix(std::env::consts::EXE_SUFFIX),
+        Some("ld64.lld" | "rust-lld")
+    ));
+    let system = run(&["-print-file-name=libSystem.tbd"]);
+    assert!(Path::new(&system).is_file(), "{system}");
+    let paths = run(&["--print-search-dirs"]);
+    assert!(
+        paths.contains(Path::new(&system).parent().unwrap().to_str().unwrap()),
+        "{paths}"
+    );
+    assert_eq!(run(&["-print-file-name=absent.a"]), "absent.a");
+    let output = tmp.path().join("app");
+    fs::write(&output, "").unwrap();
+    fs::write(tmp.path().join("absent.a"), "").unwrap();
+    assert_eq!(
+        run(&["-o", output.to_str().unwrap(), "-print-file-name=absent.a"]),
+        "absent.a"
+    );
+    assert_eq!(
+        run(&["-o", output.to_str().unwrap(), "-print-file-name=app"]),
+        "app"
+    );
+}
+
+#[test]
+fn standalone_cpu_and_verbose_probes_use_clang() {
+    let target = cargo_portable::Target::parse("x86_64-unknown-linux-gnu").unwrap();
+    if cross_sysroot::clang::find(&target).is_err()
+        || std::env::var_os("CARGO_PORTABLE_DATA").is_none()
+    {
+        return;
+    }
+    let run = |args: &[&str]| {
+        let out = Command::new(cargo_portable_bin())
+            .args(["cc", "-target", "x86_64-linux-gnu"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(&["-I", ".", "-v"]);
+    for (cpu, avx2) in [("-mcpu=baseline", false), ("-mcpu=x86_64_v3", true)] {
+        let macros = run(&[cpu, "-Werror", "-dM", "-E", "-x", "c", "-"]);
+        assert!(macros.contains("#define __x86_64__ 1"));
+        assert_eq!(macros.contains("#define __AVX2__ 1"), avx2);
+    }
+}
+
+#[test]
 fn macos_availability_checks_link_without_rust_std() {
     let tmp = TempDir::new("availability");
     for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
@@ -104,6 +176,30 @@ fn macos_availability_checks_link_without_rust_std() {
             eprintln!("skipping {triple}: unsupported clang backend");
             continue;
         }
+        fs::write(
+            tmp.path().join("-plugin.c"),
+            "extern int host(void); int plugin(void) {return host();}",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("target.rsp"),
+            format!("-target {triple}.13.0 --target={triple}"),
+        )
+        .unwrap();
+        fs::write(tmp.path().join("compile.rsp"), "@target.rsp -Werror -bundle -undefined dynamic_lookup -platform_version macos 12.0 14.0 -sectcreate __TEXT __info -plugin.c -MJ 'compile db.json' -o plugin.so -- -plugin.c").unwrap();
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .env_remove("SDKROOT")
+            .args(["cc", "@compile.rsp"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{triple}: {out:?}");
+        assert!(
+            fs::read_to_string(tmp.path().join("compile db.json"))
+                .unwrap()
+                .contains("-plugin.c")
+        );
+        assert!(tmp.path().join("plugin.so").is_file());
         for (file, check) in [
             ("check.c", "__builtin_available"),
             ("check.m", "@available"),

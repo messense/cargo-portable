@@ -59,10 +59,12 @@ fn real_main() -> Result<ExitCode> {
                 | "fetch-macos-sdk"
         )
     );
-    let offline_flag = args
-        .iter()
-        .take_while(|s| *s != "--")
-        .any(|s| s == "--offline" || (!native && s == "--frozen"));
+    let driver = matches!(args.get(cmd).and_then(|s| s.to_str()), Some("cc" | "c++"));
+    let mut offline_flag = !driver
+        && args
+            .iter()
+            .take_while(|s| *s != "--")
+            .any(|s| s == "--offline" || (!native && s == "--frozen"));
     if native && offline_flag {
         let mut options = true;
         args.retain(|arg| {
@@ -71,6 +73,9 @@ fn real_main() -> Result<ExitCode> {
         });
     }
     let action = parse_cli(args)?;
+    if let CliAction::Cc { driver, .. } = &action {
+        offline_flag = driver.offline;
+    }
     let config = match &action {
         CliAction::Cargo(args) => CargoConfig::load(&args.subcommand, &args.rest)?,
         CliAction::FreestandingWasm {
@@ -202,8 +207,7 @@ fn real_main() -> Result<ExitCode> {
         ),
         CliAction::Cc {
             target,
-            native_prefix,
-            args,
+            driver,
             cxx,
         } => {
             // Leave probing to the driver: compile-only invocations may not need Rust.
@@ -214,7 +218,7 @@ fn real_main() -> Result<ExitCode> {
             };
             // SAFETY: CLI startup is still single-threaded.
             unsafe { std::env::set_var(env_vars::RUSTC, rustc) };
-            cargo_portable::run_cc_cli(&target, args, cxx, native_prefix.as_deref())
+            driver.run(&target, cxx)
         }
         CliAction::CargoPassthrough {
             subcommand,

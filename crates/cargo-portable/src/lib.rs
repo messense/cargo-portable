@@ -29,6 +29,8 @@ mod universal2;
 pub mod wrapper;
 
 pub use audit::{apple, ios, macho, pe};
+#[doc(hidden)]
+pub use cc::DriverArgs;
 pub use libstdcxx::Libstdcxx;
 pub use pkg_config::{find_real as find_pkg_config, libdir as pkg_config_libdir};
 pub use setup::{RustTarget, Setup, expand_targets, target_env_keys};
@@ -201,6 +203,7 @@ pub fn run_cc_with_native_prefix(
     cxx: bool,
     prefix: Option<&Path>,
 ) -> Result<ExitCode> {
+    let args = link::expand_args(args, target.libc == Libc::Darwin)?;
     cc::standalone(Some(tc), target, args, cxx, prefix, false)
 }
 
@@ -211,6 +214,7 @@ pub fn run_cc_cli(
     cxx: bool,
     prefix: Option<&Path>,
 ) -> Result<ExitCode> {
+    let args = link::expand_args(args, target.libc == Libc::Darwin)?;
     cc::standalone(None, target, args, cxx, prefix, true)
 }
 

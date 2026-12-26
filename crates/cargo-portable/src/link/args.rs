@@ -11,6 +11,8 @@ pub(crate) fn takes_link_value(a: &str) -> bool {
     matches!(
         a,
         "-o" | "-Xlinker"
+            | "-F"
+            | "-arch"
             | "-u"
             | "-L"
             | "-l"
@@ -20,12 +22,46 @@ pub(crate) fn takes_link_value(a: &str) -> bool {
             | "-rpath"
             | "-dependency_info"
             | "-install_name"
+            | "-undefined"
+            | "-bundle_loader"
+            | "-current_version"
+            | "-compatibility_version"
+            | "-headerpad"
+            | "-pagezero_size"
+            | "-force_load"
+            | "-weak_library"
+            | "-reexport_library"
+            | "-filelist"
+            | "-syslibroot"
+            | "-macos_version_min"
+            | "-macosx_version_min"
             | "-e"
             | "-T"
             | "-z"
             | "-soname"
             | "-exported_symbols_list"
     )
+}
+
+pub(crate) fn link_operands(a: &str) -> usize {
+    match a {
+        "-platform_version" | "-sectcreate" | "-sectalign" | "-segprot" => 3,
+        _ => usize::from(takes_link_value(a)),
+    }
+}
+
+/// The compiler driver owns these flags, not their operands or options
+/// explicitly forwarded to the linker via -Wl or -Xlinker.
+pub(super) fn driver_flags(args: &[String]) -> impl Iterator<Item = &str> {
+    let mut it = args.iter();
+    std::iter::from_fn(move || {
+        let flag = it.next()?;
+        let count = link_operands(flag) + usize::from(takes_target_value(flag));
+        if count > 0 {
+            it.nth(count - 1);
+        }
+        Some(flag.as_str())
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,12 +148,22 @@ pub(super) fn option_values<'a, S: AsRef<str>>(
 
 /// Forwarded operands can span `-Wl`/`-Xlinker` groups. Keep them paired
 /// with their options so they aren't mistaken for flags or linker inputs.
-pub(super) fn options(args: &[String]) -> impl Iterator<Item = (&str, Option<&str>)> {
+pub(crate) fn options(args: &[String]) -> impl Iterator<Item = (&str, Option<&str>)> {
     let mut it = LinkArgs::new(args);
     std::iter::from_fn(move || {
         let arg = it.next()?;
         let flag = arg.as_str();
         let library = matches!(flag, "-l" | "--library");
+        if link_operands(flag) == 3 {
+            for _ in 0..3 {
+                if matches!(arg, LinkArg::Driver(_)) {
+                    it.value();
+                } else {
+                    it.next();
+                }
+            }
+            return Some((flag, None));
+        }
         let value = if library || takes_link_value(flag) || takes_linker_value(flag) {
             if !library && matches!(arg, LinkArg::Driver(_)) {
                 it.value()
@@ -161,7 +207,6 @@ fn takes_linker_value(flag: &str) -> bool {
             | "--library-path"
             | "--entry"
             | "--undefined"
-            | "-undefined"
             | "--undefined-glob"
             | "--init"
             | "-init"

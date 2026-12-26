@@ -519,34 +519,14 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
     if matches!(args.as_slice(), [a] if a == "-h" || a == "--help") {
         return Ok(CliAction::Help(CC_USAGE));
     }
-    let mut specs = Vec::new();
-    let mut native_prefix = None;
-    let mut rest = Vec::new();
-    let mut it = args.into_iter();
-    while let Some(a) = it.next() {
-        if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
-            continue;
-        } else if let Some(v) = raw_option_value(&a, "--target", &mut it)? {
-            specs.push(os_to_utf8(&v, "--target")?);
-        } else {
-            rest.push(a);
-        }
-    }
-    let (mut targets, universal) = native_targets(&specs, if cxx { "c++" } else { "cc" })?;
+    let (spec, driver) = cargo_portable::DriverArgs::parse(args)?;
+    let (mut targets, universal) = native_targets(&[spec], if cxx { "c++" } else { "cc" })?;
     if universal {
         bail!("{UNIVERSAL2} is not supported here; run once per macOS target");
     }
-    let target = match (targets.pop(), targets.is_empty()) {
-        (Some(t), true) => t,
-        (None, _) => bail!(
-            "pass --target, for example --target aarch64-unknown-linux-gnu.2.17\n\n{CC_USAGE}"
-        ),
-        (Some(_), false) => bail!("pass exactly one --target"),
-    };
     Ok(CliAction::Cc {
-        target,
-        native_prefix,
-        args: rest,
+        target: targets.pop().context("missing compiler target")?,
+        driver,
         cxx,
     })
 }
@@ -1461,8 +1441,12 @@ mod tests {
             .unwrap(),
             CliAction::Cc {
                 target: Target::parse("x86_64-pc-windows-gnullvm").unwrap(),
-                native_prefix: None,
-                args: os(&["hello.cpp", "-o", "hello.exe", "-O2"]),
+                driver: cargo_portable::DriverArgs {
+                    args: ["hello.cpp", "-o", "hello.exe", "-O2"]
+                        .map(String::from)
+                        .into(),
+                    ..Default::default()
+                },
                 cxx: true,
             }
         );
@@ -1477,8 +1461,10 @@ mod tests {
             .unwrap(),
             CliAction::Cc {
                 target: Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap(),
-                native_prefix: None,
-                args: os(&["-c", "x.c"]),
+                driver: cargo_portable::DriverArgs {
+                    args: vec!["-c".into(), "x.c".into()],
+                    ..Default::default()
+                },
                 cxx: false,
             }
         );
@@ -1493,9 +1479,12 @@ mod tests {
         // With a target, --help goes to clang.
         assert!(matches!(
             parse_cli(os(&["cc", "--target=x86_64-unknown-linux-musl", "--help"])).unwrap(),
-            CliAction::Cc { args, .. } if args == os(&["--help"])
+            CliAction::Cc { driver, .. } if driver.args == ["--help"]
         ));
-        assert!(parse_cli(os(&["cc", "x.c"])).is_err());
+        assert_eq!(
+            parse_cli(os(&["cc", "x.c"])).unwrap(),
+            parse_cli(os(&["cc", "-target", "native", "x.c"])).unwrap()
+        );
         assert!(parse_cli(os(&["cc", "--target"])).is_err());
         assert!(parse_cli(os(&["cc", "--target=universal2-apple-darwin", "x.c"])).is_err());
         assert!(
@@ -1507,6 +1496,87 @@ mod tests {
             ]))
             .is_err()
         );
+    }
+
+    #[test]
+    fn standalone_targets_normalize_before_pin_selection() {
+        for (alias, rust) in [
+            ("aarch64-linux-gnu.2.17", "aarch64-unknown-linux-gnu.2.17"),
+            ("x86_64-linux-musl", "x86_64-unknown-linux-musl"),
+            ("aarch64-macos.13.0", "aarch64-apple-darwin.13.0"),
+            ("arm64-apple-macos13.0", "aarch64-apple-darwin.13.0"),
+            ("x86_64-windows-gnu", "x86_64-pc-windows-gnu"),
+            ("aarch64-windows-gnu", "aarch64-pc-windows-gnullvm"),
+            ("aarch64-linux-android24", "aarch64-linux-android.24"),
+            ("armv7a-linux-androideabi24", "armv7-linux-androideabi.24"),
+            ("wasm32-wasi", "wasm32-wasip1"),
+        ] {
+            let equivalent = parse_cli(os(&["cc", "--target", rust])).unwrap();
+            assert_eq!(
+                parse_cli(os(&["cc", "-target", alias])).unwrap(),
+                equivalent
+            );
+            let base = rust.split('.').next().unwrap();
+            for (first, second) in [(base, alias), (alias, base)] {
+                assert_eq!(
+                    parse_cli(os(&["cc", "-target", first, "--target", second])).unwrap(),
+                    equivalent
+                );
+            }
+        }
+        let base = "armv7a-linux-androideabi";
+        let pinned = "armv7a-linux-androideabi24";
+        assert!(parse_cli(os(&["cc", "-target", base])).is_err());
+        for (a, b) in [(base, pinned), (pinned, base)] {
+            assert_eq!(
+                parse_cli(os(&["cc", "-target", a, "--target", b])).unwrap(),
+                parse_cli(os(&["cc", "-target", pinned])).unwrap()
+            );
+        }
+        assert!(
+            parse_cli(os(&[
+                "cc",
+                "-target",
+                "aarch64-macos.13.0",
+                "--target=aarch64-apple-darwin.13.0.1"
+            ]))
+            .is_err()
+        );
+        assert!(
+            parse_cli(os(&[
+                "cc",
+                "-target",
+                "aarch64-linux-gnu.2.17",
+                "--target=aarch64-unknown-linux-gnu.2.28"
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn driver_options_are_not_extracted_from_operands_or_literal_paths() {
+        let args = [
+            "-MT",
+            "--target=wasm32-wasi",
+            "-o",
+            "--offline",
+            "-sectcreate",
+            "SEG",
+            "SEC",
+            "--native-prefix=dir",
+            "--",
+            "-target",
+            "--offline",
+        ];
+        let mut line = os(&["cc", "-target", "x86_64-linux-musl"]);
+        line.extend(os(&args));
+        let CliAction::Cc { driver, target, .. } = parse_cli(line).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(target.triple, "x86_64-unknown-linux-musl");
+        assert_eq!(driver.args, args);
+        assert!(!driver.offline);
+        assert!(driver.native_prefix.is_none());
     }
 
     #[test]

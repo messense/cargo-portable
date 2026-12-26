@@ -20,7 +20,9 @@ mod wasi;
 
 use args::{LinkArg, LinkArgs, option_values};
 
-pub(crate) use args::{requested_libraries, takes_link_value, takes_target_value};
+pub(crate) use args::{
+    link_operands, options, requested_libraries, takes_link_value, takes_target_value,
+};
 pub use mingw::missing_libs;
 pub(crate) use mold::mold_command;
 pub use msvc::{msvc_libpaths, msvc_static_crt};
@@ -50,7 +52,7 @@ pub struct LinkEnv<'a> {
 /// unless told otherwise. rustc always passes `-nodefaultlibs`, and
 /// `-nostartfiles` when it adds crt objects itself.
 pub(crate) fn defaults(args: &[String]) -> (bool, bool) {
-    let has = |f: &str| args.iter().any(|a| a == f);
+    let has = |f: &str| args::driver_flags(args).any(|a| a == f);
     let nostdlib = has("-nostdlib");
     (
         !nostdlib && !has("-nostartfiles"),
@@ -98,15 +100,16 @@ fn path(p: PathBuf) -> String {
 /// Expand `@file` response files (gcc quoting: whitespace separates
 /// arguments, backslash escapes, single and double quotes group).
 pub fn expand_response_files(args: Vec<OsString>) -> Result<Vec<String>> {
-    expand_args(args, false)
+    expand_files(args, false, false)
 }
 
 pub(crate) fn expand_args(args: Vec<OsString>, darwin: bool) -> Result<Vec<String>> {
+    expand_files(args, darwin, true)
+}
+
+fn expand_files(args: Vec<OsString>, darwin: bool, nested: bool) -> Result<Vec<String>> {
     let mut out = Vec::new();
-    for a in args {
-        let a = a
-            .into_string()
-            .map_err(|a| anyhow::anyhow!("non-UTF-8 argument {a:?}"))?;
+    fn expand(a: String, darwin: bool, depth: usize, out: &mut Vec<String>) -> Result<()> {
         if let Some(file) = a.strip_prefix('@') {
             // Only the Darwin driver accepts dyld paths in place of @files.
             let dyld = darwin
@@ -115,11 +118,25 @@ pub(crate) fn expand_args(args: Vec<OsString>, darwin: bool) -> Result<Vec<Strin
                     Some("rpath" | "loader_path" | "executable_path")
                 );
             if !dyld || Path::new(file).try_exists()? {
-                out.extend(read_response(file)?);
-                continue;
+                anyhow::ensure!(depth < 32, "too many nested response files");
+                for arg in read_response(file)? {
+                    expand(arg, darwin, depth + 1, out)?;
+                }
+                return Ok(());
             }
         }
         out.push(a);
+        Ok(())
+    }
+    for a in args {
+        let a = a
+            .into_string()
+            .map_err(|a| anyhow::anyhow!("non-UTF-8 argument {a:?}"))?;
+        if !nested && let Some(file) = a.strip_prefix('@') {
+            out.extend(read_response(file)?);
+        } else {
+            expand(a, darwin, 0, &mut out)?;
+        }
     }
     Ok(out)
 }
@@ -317,7 +334,11 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         DefaultLinker::Bfd(emulation) => Linker::Bfd(None, emulation),
         DefaultLinker::RustLld => Linker::RustLld,
     };
-    let last = |prefix: &str| args.iter().rev().find_map(|a| a.strip_prefix(prefix));
+    let last = |prefix: &str| {
+        args::driver_flags(args)
+            .filter_map(|a| a.strip_prefix(prefix))
+            .last()
+    };
     let Some((flag, requested)) = last("--ld-path=")
         .map(|r| ("--ld-path", r))
         .or_else(|| last("-fuse-ld=").map(|r| ("-fuse-ld", r)))
@@ -409,7 +430,8 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
 /// Generic gcc → GNU ld translation shared by ELF and MinGW.
 fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
     let (mut shared, mut is_static) = (false, false);
-    for arg in LinkArgs::new(args) {
+    let mut it = LinkArgs::new(args);
+    while let Some(arg) = it.next() {
         let a = match arg {
             LinkArg::Driver(a) => a,
             LinkArg::Linker(a) => {
@@ -417,7 +439,11 @@ fn gnu_common(args: &[String], out: &mut Vec<String>) -> (bool, bool) {
                 continue;
             }
         };
-        if a == "-mwindows" || a == "-mconsole" {
+        // Like args::options, let a library name arrive via -Wl or -Xlinker.
+        if a != "-l" && takes_link_value(a) {
+            out.push(a.into());
+            out.extend(it.value().map(String::from));
+        } else if a == "-mwindows" || a == "-mconsole" {
             out.extend(["--subsystem".into(), a[2..].to_string()]);
         } else if is_driver_only(a) {
         } else if a == "-shared" {
@@ -558,6 +584,15 @@ mod tests {
         let onestep = lld_args(&env, &s(&["x.o", "-shared", "-o", "x.dll"])).unwrap();
         assert!(onestep.ends_with(&s(&["/defaultlib:msvcrt", "/defaultlib:oldnames"])));
         assert!(onestep.contains(&"/dll".into()));
+        let debug = lld_args(&env, &s(&["-g", "-e", "start", "x.o"])).unwrap();
+        assert!(debug.contains(&"/debug".into()));
+        assert!(debug.contains(&"/entry:start".into()));
+        assert!(!debug.contains(&"start".into()));
+        assert!(
+            !lld_args(&env, &s(&["-g", "-g0", "x.o"]))
+                .unwrap()
+                .contains(&"/debug".into())
+        );
         let static_crt = lld_args(&env, &s(&["x.o", "-fms-runtime-lib=static", "-o", "x.exe"]));
         assert!(static_crt.unwrap().contains(&"/defaultlib:libcmt".into()));
     }
@@ -573,6 +608,13 @@ mod tests {
         let lld = ("RustLld".to_string(), false);
         let x86 = "x86_64-unknown-linux-gnu.2.17";
         assert_eq!(pick(x86, &["x.o"]), lld);
+        assert_eq!(
+            pick(x86, &["-o", "-fuse-ld=wild", "-Xlinker", "--ld-path=mold"]),
+            lld
+        );
+        let mut user = vec![];
+        gnu_common(&s(&["x.o", "-o", "-fuse-ld=wild"]), &mut user);
+        assert_eq!(user, s(&["x.o", "-o", "-fuse-ld=wild"]));
         assert_eq!(pick(x86, &[r"--ld-path=C:\Bin\Rust-LLD.EXE"]), lld);
         assert_eq!(
             pick(x86, &["--ld-path=/Bin/LD.Mold.exe"]),
@@ -979,6 +1021,19 @@ mod tests {
         assert!(out.contains(&"-lSystem".into()));
         assert!(!out.contains(&"-l".into()));
         assert!(!out.contains(&"-fstack-protector".into()));
+        let flags = s(&[
+            "-ObjC",
+            "-filelist",
+            "objects.txt",
+            "-force_load",
+            "plugin.a",
+            "-sectcreate",
+            "__TEXT",
+            "__info",
+            "-foo",
+        ]);
+        let out = lld_args(&env_for(&t), &flags).unwrap();
+        assert!(out.windows(flags.len()).any(|w| w == flags));
     }
 
     #[test]

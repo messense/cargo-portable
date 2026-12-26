@@ -129,8 +129,7 @@ pub(crate) enum CliAction {
     },
     Cc {
         target: Target,
-        native_prefix: Option<PathBuf>,
-        args: Vec<OsString>,
+        driver: cargo_portable::DriverArgs,
         cxx: bool,
     },
     CargoPassthrough {

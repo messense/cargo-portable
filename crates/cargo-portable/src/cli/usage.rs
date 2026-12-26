@@ -16,7 +16,7 @@ usage:
   cargo portable self update [--dry-run] [--version <version>]
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
-  cargo portable <cc|c++> --target <target> [--native-prefix <dir>] [clang/gcc args]
+  cargo portable <cc|c++> [--target <target>] [--native-prefix <dir>] [clang/gcc args]
   cargo portable clang [clang args] (with the embedded-clang feature)
   cargo portable nm [options] <file>...
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
@@ -152,8 +152,8 @@ pub(crate) const CC_USAGE: &str = "\
 Compile and link C or C++ for a target, as Cargo builds do
 
 usage:
-  cargo portable cc --target <target> [--native-prefix <dir>] [clang/gcc args]
-  cargo portable c++ --target <target> [--native-prefix <dir>] [clang/gcc args]
+  cargo portable cc [--target <target>] [--native-prefix <dir>] [clang/gcc args]
+  cargo portable c++ [--target <target>] [--native-prefix <dir>] [clang/gcc args]
 
 Runs the same driver as the `cc` and `c++` wrappers that `cargo portable`
 gives Cargo, with the same sysroot, headers, and rust-lld link, for example:
@@ -163,8 +163,10 @@ gives Cargo, with the same sysroot, headers, and rust-lld link, for example:
 For GNU/Linux, use -stdlib=libstdc++ to select g++'s headers and static
 runtime, or set CARGO_PORTABLE_GXX to the target's g++ executable.
 
-Every other argument goes to the driver. Pass exactly one target;
-universal2-apple-darwin is not supported here.
+Omit the target or use -target native for the cargo-portable binary's ABI.
+Accepts -target, --target and --target=, including short names such as
+aarch64-linux-gnu.2.17. Use one target per invocation, not universal2.
+Put options before -- and literal input paths after it.
 ";
 
 pub(crate) const AUDIT_USAGE: &str = "\

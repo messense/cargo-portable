@@ -205,11 +205,30 @@ cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version 
 Compile and link C or C++ files directly with `cargo-portable`'s driver, sysroot, headers, `libc++`, and `rust-lld`.
 
 ```text
-cargo portable cc --target <target> [--native-prefix <dir>] [clang/gcc args]
-cargo portable c++ --target <target> [--native-prefix <dir>] [clang/gcc args]
+cargo portable cc [--target <target>] [--native-prefix <dir>] [clang/gcc args]
+cargo portable c++ [--target <target>] [--native-prefix <dir>] [clang/gcc args]
 ```
 
-Accepts a single `--target` (`universal2-apple-darwin` is unsupported). All other arguments pass through to the driver. Compile-only invocations (`-c`, `-S`, `-E`) require target headers only and skip the linker sysroot. Multiple source files in one command compile in parallel up to the available CPU count and link in argument order.
+`-target <target>`, `--target <target>` and `--target=<target>` select one target. The default and `native` use the triple of the `cargo-portable` executable. Repeating the same target preserves an explicit version over an unversioned spelling. Different targets, conflicting versions and `universal2-apple-darwin` are unsupported. The driver expands nested `@file` arguments before target selection. After `--`, arguments name inputs.
+
+Only the standalone drivers accept these short names alongside [Rust triples](targets.md):
+
+| Example | Rust target |
+| --- | --- |
+| `aarch64-linux-gnu.2.17` | `aarch64-unknown-linux-gnu.2.17` |
+| `x86_64-linux-musl` | `x86_64-unknown-linux-musl` |
+| `aarch64-macos.13.0`, `arm64-apple-macos13.0` | `aarch64-apple-darwin.13.0` |
+| `aarch64-linux-android24` | `aarch64-linux-android.24` |
+| `x86_64-windows-gnu` | `x86_64-pc-windows-gnu` (MSVCRT, as on i686) |
+| `aarch64-windows-gnu` | `aarch64-pc-windows-gnullvm` (UCRT) |
+| `x86_64-windows-msvc` | `x86_64-pc-windows-msvc` |
+| `wasm32-wasi` | `wasm32-wasip1` |
+
+`-mcpu=baseline` leaves the compiler's target defaults in effect. On x86-64, `-mcpu=x86_64` and `-mcpu=x86_64_v2` through `-mcpu=x86_64_v4` select the corresponding Clang `-march` values. The driver does not translate Zig feature lists.
+
+`-print-prog-name=ld` reports the selected linker without preparing target libraries. `-print-search-dirs` and `-print-file-name=<name>` use the target link settings and can trigger runtime preparation. Missing files return the original name. Android NDK Clang handles its own queries.
+
+Compile-only invocations (`-c`, `-S`, `-E`) require target headers only and skip the linker sysroot. Multiple source files in one command compile in parallel up to the available CPU count and link in argument order.
 
 Standalone links require a host Rust toolchain. They skip target `rust-std` setup for macOS, Windows MSVC, and Android with the NDK.
 

@@ -106,6 +106,17 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             }
         } else if a == "-dynamiclib" || a == "-shared" {
             user.push("-dylib".into());
+        } else if a == "-ObjC" {
+            user.push(a.into());
+        } else if super::link_operands(a) > 0 {
+            user.push(a.into());
+            for _ in 0..super::link_operands(a) {
+                user.push(
+                    it.value()
+                        .with_context(|| format!("missing operand for {a}"))?
+                        .into(),
+                );
+            }
         } else if a == "-pie" || a == "-no-pie" || is_driver_only(a) {
         } else {
             push_darwin_arg(&mut user, a.into());
@@ -118,20 +129,21 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         // ld64 uses the last platform version. Drop overrides after unpacking
         // -Wl and -Xlinker so only the pinned -platform_version reaches lld.
         let mut skip = 0;
+        let mut keep = true;
         user.retain(|arg| {
             if skip > 0 {
                 skip -= 1;
-                return false;
+                return keep;
             }
-            skip = match arg.as_str() {
-                "-platform_version" => 3,
-                "-macos_version_min" | "-macosx_version_min" => 1,
-                _ => return true,
-            };
-            false
+            skip = super::link_operands(arg);
+            keep = !matches!(
+                arg.as_str(),
+                "-platform_version" | "-macos_version_min" | "-macosx_version_min"
+            );
+            keep
         });
     }
-    let relocatable = user.iter().any(|a| a == "-r");
+    let relocatable = super::is_relocatable(&user);
     let sdk = env
         .sdkroot
         .or(env.sysroot)

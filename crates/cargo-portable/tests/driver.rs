@@ -87,6 +87,38 @@ fn long_link_preserves_paths_through_both_response_files() {
 }
 
 #[test]
+fn file_probe_matches_linker_specific_glibc_startup_object() {
+    if Toolchain::detect()
+        .unwrap()
+        .check_target_installed(TARGET)
+        .is_err()
+    {
+        return;
+    }
+    let probe = |linker: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
+            .args([
+                "cc",
+                "-target",
+                "x86_64-linux-gnu",
+                linker,
+                "-print-file-name=crtbeginS.o",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let path = std::path::PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+        assert!(path.is_file(), "{path:?}");
+        path
+    };
+    let ordinary = probe("-fuse-ld=mold");
+    assert_eq!(
+        probe("-fuse-ld=lld"),
+        ordinary.with_file_name("lld").join("crtbeginS.o")
+    );
+}
+
+#[test]
 fn compiler_and_linker_flags_stay_in_their_phase() {
     with_driver("phases", |dir| {
         fs::write(dir.join("main.c"), "int main(void) { return 0; }").unwrap();
@@ -103,6 +135,7 @@ fn compiler_and_linker_flags_stay_in_their_phase() {
             ],
         );
         cc(dir, &["-isysroot", ".", "main.o", "-o", "app"]);
+        cc(dir, &["main.o", "-l", "-Wl,m", "-o", "forwarded"]);
         cc(dir, &["-isysroot", ".", "main.c", "-o", "one-step"]);
     });
 }

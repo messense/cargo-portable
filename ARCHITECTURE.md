@@ -88,7 +88,9 @@ Cargo applies `target.<host>.linker` to build scripts and proc macros because `t
 
 ### Standalone `cc` and `c++` preparation
 
-`cargo portable cc` and `cargo portable c++` expand `@response` files before deciding whether to prepare a linker sysroot. On Darwin, dyld paths such as `@rpath/libfoo.dylib` and bare runpaths such as `@loader_path` pass through unchanged when no matching response file exists.
+`cargo portable cc` and `cargo portable c++` expand nested `@response` files before selecting the target. On Darwin, dyld paths such as `@rpath/libfoo.dylib` and bare runpaths such as `@loader_path` pass through unchanged when no matching response file exists. `cc/standalone.rs` normalizes short targets and CPU spellings only at the CLI boundary. An omitted target or `native` uses the binary's build target without probing rustc. Generated wrappers keep their configured target.
+
+`cc/args.rs` groups options with their operands for target parsing, probe detection and phase splitting. `cc/query.rs` shares linker selection with actual links. Linker-name queries skip target setup, while library probes use the target link plan without compiling inputs or invoking the linker. The Android NDK driver handles its own probes.
 
 Preparation avoids unnecessary target `rust-std` downloads whenever possible:
 

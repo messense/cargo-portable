@@ -1,0 +1,175 @@
+//! Standalone command-line compatibility. Generated wrappers already have a
+//! pinned target and must never reinterpret the build system's target flags.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context, Result, bail, ensure};
+use cross_sysroot::Target;
+
+use super::args;
+use crate::link;
+
+#[derive(Debug, PartialEq, Eq, Default)]
+pub struct DriverArgs {
+    pub offline: bool,
+    pub native_prefix: Option<PathBuf>,
+    pub args: Vec<String>,
+}
+
+impl DriverArgs {
+    pub fn parse(raw: Vec<OsString>) -> Result<(String, Self)> {
+        // The target may itself be inside a response file. Preserve Darwin
+        // dyld tokens until we know the target and never read a pipe twice.
+        let args = link::expand_args(raw, true)?;
+        let mut driver = Self::default();
+        let mut selected: Option<String> = None;
+        let mut it = args.into_iter();
+        while let Some(arg) = it.next() {
+            if arg == "--" {
+                driver.args.push(arg);
+                driver.args.extend(it);
+                break;
+            } else if arg == "--offline" {
+                driver.offline = true;
+            } else if arg == "--native-prefix" || arg.starts_with("--native-prefix=") {
+                let value = arg
+                    .strip_prefix("--native-prefix=")
+                    .map(str::to_owned)
+                    .or_else(|| it.next())
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .context("--native-prefix needs a directory")?;
+                ensure!(
+                    driver.native_prefix.replace(value.into()).is_none(),
+                    "pass --native-prefix only once"
+                );
+            } else if link::takes_target_value(&arg) || arg.starts_with("--target=") {
+                let value = arg
+                    .strip_prefix("--target=")
+                    .map(str::to_owned)
+                    .or_else(|| it.next())
+                    .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                    .context("--target needs a target")?;
+                let spec = canonical(&value)?;
+                if let Some(prev) = &selected {
+                    // An unversioned Android triple needs its partner's API
+                    // level before Target::parse can accept it.
+                    fn base(s: &str) -> &str {
+                        let arch = s.split('-').next().unwrap();
+                        s[arch.len()..]
+                            .find('.')
+                            .map_or(s, |i| &s[..arch.len() + i])
+                    }
+                    if prev == &spec || base(prev) == spec {
+                        continue;
+                    }
+                    if base(&spec) != prev && Target::parse(prev)? != Target::parse(&spec)? {
+                        bail!("conflicting deployment targets `{prev}` and `{spec}`");
+                    }
+                }
+                selected = Some(spec);
+            } else {
+                let n = args::operands(&arg);
+                driver.args.push(arg);
+                driver.args.extend(it.by_ref().take(n));
+            }
+        }
+        Ok((
+            selected.unwrap_or_else(|| env!("RELEASE_TARGET").into()),
+            driver,
+        ))
+    }
+
+    pub fn run(mut self, target: &Target, cxx: bool) -> Result<ExitCode> {
+        args::end_options(&mut self.args);
+        args::retain_flags(&mut self.args, |arg| {
+            if arg == "-mcpu=baseline" {
+                return false;
+            }
+            if target.arch() == "x86_64" {
+                if let Some(v @ ("2" | "3" | "4")) = arg.strip_prefix("-mcpu=x86_64_v") {
+                    *arg = format!("-march=x86-64-v{v}");
+                } else if arg == "-mcpu=x86_64" {
+                    *arg = "-march=x86-64".into();
+                }
+            }
+            true
+        });
+        super::standalone(
+            None,
+            target,
+            self.args,
+            cxx,
+            self.native_prefix.as_deref(),
+            true,
+        )
+    }
+}
+
+fn canonical(spec: &str) -> Result<String> {
+    match spec {
+        "native" => return Ok(env!("RELEASE_TARGET").into()),
+        "wasm32-wasi" => return Ok("wasm32-wasip1".into()),
+        _ => {}
+    }
+    let Some((original, rest)) = spec.split_once('-') else {
+        return Ok(spec.into());
+    };
+    let arch = match original {
+        "arm64" => "aarch64",
+        "x86" => "i686",
+        "armv7a" => "armv7",
+        "riscv64" if rest.starts_with("linux-gnu") || rest.starts_with("linux-musl") => "riscv64gc",
+        "riscv32" if rest.starts_with("linux-gnu") || rest.starts_with("linux-musl") => "riscv32gc",
+        a => a,
+    };
+    let rest = rest
+        .strip_prefix("unknown-linux-android")
+        .map_or_else(|| rest.to_owned(), |s| format!("linux-android{s}"));
+    for abi in ["linux-androideabi", "linux-android"] {
+        if rest == abi || rest.starts_with(&format!("{abi}.")) {
+            return Ok(format!("{arch}-{rest}"));
+        }
+        if let Some(api) = rest.strip_prefix(abi)
+            && !api.is_empty()
+            && api.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Ok(format!("{arch}-{abi}.{api}"));
+        }
+    }
+    let normalized = if let Some(version) = rest
+        .strip_prefix("apple-macosx")
+        .or_else(|| rest.strip_prefix("apple-macos"))
+        .or_else(|| rest.strip_prefix("macos"))
+    {
+        let version = version.strip_prefix('.').unwrap_or(version);
+        if version.is_empty() {
+            format!("{arch}-apple-darwin")
+        } else {
+            format!("{arch}-apple-darwin.{version}")
+        }
+    } else if rest.starts_with("linux-gnu") || rest.starts_with("linux-musl") {
+        format!("{arch}-unknown-{rest}")
+    } else if let Some(abi) = rest
+        .strip_prefix("windows-")
+        .or_else(|| rest.strip_prefix("w64-windows-"))
+    {
+        let abi = if arch == "aarch64" && abi == "gnu" {
+            "gnullvm"
+        } else {
+            abi
+        };
+        format!("{arch}-pc-windows-{abi}")
+    } else if arch != original {
+        format!("{arch}-{rest}")
+    } else {
+        return Ok(spec.into());
+    };
+    let target = Target::parse(&normalized)?;
+    ensure!(
+        Target::supported_triples().any(|t| t == target.triple),
+        "unsupported target alias `{spec}`"
+    );
+    Ok(normalized)
+}

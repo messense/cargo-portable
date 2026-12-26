@@ -6,13 +6,59 @@ use std::process::Command;
 use cross_sysroot::{Libc, Target};
 
 use crate::link::{
-    relocatable_flag, requested_libraries, selects_linker, suppresses_link_defaults,
-    takes_link_value, takes_target_value,
+    link_operands, relocatable_flag, requested_libraries, selects_linker, suppresses_link_defaults,
+    takes_target_value,
 };
 
 const SOURCE_EXTS: &[&str] = &[
-    "c", "cc", "cpp", "cxx", "c++", "C", "m", "mm", "s", "S", "asm", "i", "ii",
+    "c", "cc", "cp", "cpp", "CPP", "cxx", "c++", "C", "m", "mm", "s", "S", "sx", "asm", "i", "ii",
+    "ccm", "cppm", "cxxm", "c++m", "mi", "mii",
 ];
+
+/// Keep operands together even when they look like options or source files.
+pub(super) fn groups(args: &[String]) -> impl Iterator<Item = (usize, &[String])> {
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let start = i;
+        i = (i + 1 + operands(args.get(i)?)).min(args.len());
+        Some((start, &args[start..i]))
+    })
+}
+
+pub(super) fn operands(a: &str) -> usize {
+    if takes_target_value(a) || takes_compile_value(a) {
+        1
+    } else {
+        link_operands(a)
+    }
+}
+
+/// Rewrite individual flags without interpreting their operands as options.
+pub(super) fn retain_flags(args: &mut Vec<String>, mut keep: impl FnMut(&mut String) -> bool) {
+    let mut remaining = 0;
+    args.retain_mut(|arg| {
+        if remaining > 0 {
+            remaining -= 1;
+            return true;
+        }
+        remaining = operands(arg);
+        keep(arg)
+    });
+}
+
+/// After `--` even a leading dash denotes a filename. Escape those paths
+/// before adding our own -c, -o and linker arguments.
+pub(super) fn end_options(args: &mut Vec<String>) {
+    let end = groups(args).find(|(_, g)| g[0] == "--").map(|(i, _)| i);
+    if let Some(i) = end {
+        args.remove(i);
+        for path in &mut args[i..] {
+            if path.starts_with('-') && path != "-" {
+                path.insert_str(0, "./");
+            }
+        }
+    }
+}
 
 /// Whether this invocation only compiles, preprocesses or queries, so clang
 /// handles all of it.
@@ -22,9 +68,17 @@ pub(super) fn is_compile_only(args: &[String]) -> bool {
         return true;
     }
     // `-v` with inputs, as in CMake's ABI check, still links.
-    let inputs = args.iter().any(|a| a == "-" || !a.starts_with('-'));
-    args.iter()
-        .any(|a| a == "-c" || (!inputs && a == "-v") || no_object(a))
+    let mut verbose = false;
+    let mut inputs = false;
+    for (_, group) in groups(args) {
+        let a = group[0].as_str();
+        if a == "-c" || no_object(a) {
+            return true;
+        }
+        inputs |= a == "-" || !a.starts_with('-');
+        verbose |= a == "-v";
+    }
+    verbose && !inputs
 }
 
 pub(super) fn no_object(a: &str) -> bool {
@@ -35,6 +89,8 @@ pub(super) fn no_object(a: &str) -> bool {
             | "-MM"
             | "-fsyntax-only"
             | "--version"
+            | "--help"
+            | "-help"
             | "-###"
             | "-dumpmachine"
             | "-dumpversion"
@@ -49,6 +105,17 @@ fn takes_compile_value(a: &str) -> bool {
         "-x" | "-I"
             | "-B"
             | "-Xclang"
+            | "-MJ"
+            | "--sysroot"
+            | "-ivfsoverlay"
+            | "-mllvm"
+            | "-Xpreprocessor"
+            | "-Xassembler"
+            | "-resource-dir"
+            | "-isystem-after"
+            | "-iprefix"
+            | "-iwithprefix"
+            | "-iwithprefixbefore"
             | "-D"
             | "-U"
             | "-F"
@@ -68,24 +135,15 @@ fn takes_compile_value(a: &str) -> bool {
     )
 }
 
-/// Options whose value is the next argument.
-fn takes_value(a: &str) -> bool {
-    takes_target_value(a) || takes_compile_value(a) || takes_link_value(a)
-}
-
 /// `args` without any `--target`: ours names the target, and cc-rs's can
 /// differ (it passes `arm-unknown-linux-gnueabihf` for armv7).
 pub(super) fn clang_args(args: &[String], linking: bool) -> Vec<&str> {
     let mut out = Vec::new();
-    let mut it = args.iter().map(String::as_str);
-    while let Some(a) = it.next() {
-        if takes_target_value(a) {
-            it.next();
-        } else if !a.starts_with("--target=") && (linking || !selects_linker(a)) {
-            out.push(a);
-            if takes_value(a) {
-                out.extend(it.next());
-            }
+    for (_, group) in groups(args) {
+        let a = group[0].as_str();
+        if !takes_target_value(a) && !a.starts_with("--target=") && (linking || !selects_linker(a))
+        {
+            out.extend(group.iter().map(String::as_str));
         }
     }
     out
@@ -113,11 +171,13 @@ fn is_link_only(a: &str) -> bool {
                 | "-no-pie"
                 | "-rdynamic"
                 | "-dynamiclib"
+                | "-bundle"
+                | "-headerpad_max_install_names"
+                | "-dead_strip"
+                | "-all_load"
+                | "-noall_load"
+                | "-ObjC"
         )
-        || (!a.starts_with('-')
-            && [".o", ".obj", ".a", ".lib", ".so", ".dylib", ".tbd"]
-                .iter()
-                .any(|e| a.ends_with(e) || a.contains(".so.")))
 }
 
 #[derive(Default)]
@@ -163,29 +223,28 @@ impl Dependencies<'_> {
 pub(super) fn one_step(args: &[String]) -> OneStep<'_> {
     let mut out = OneStep::default();
     let mut language = None;
-    let mut it = args.iter().map(String::as_str).enumerate();
-    while let Some((i, a)) = it.next() {
+    for (i, group) in groups(args) {
+        let a = group[0].as_str();
         out.deps.enabled |= matches!(a, "-MD" | "-MMD");
         out.deps.explicit_file |= a.starts_with("-MF");
         out.deps.explicit_target |= a.starts_with("-MT") || a.starts_with("-MQ");
         if let Some(output) = a.strip_prefix("-o") {
             out.deps.output = if output.is_empty() {
-                it.next().map(|(_, v)| v)
+                group.get(1).map(String::as_str)
             } else {
                 Some(output)
             };
         } else if let Some(lang) = a.strip_prefix("-x") {
             language = if lang.is_empty() {
-                it.next().map(|(_, v)| v)
+                group.get(1).map(String::as_str)
             } else {
                 Some(lang)
             }
             .filter(|&v| v != "none");
-        } else if takes_target_value(a) || takes_link_value(a) {
-            it.next();
         } else if takes_compile_value(a) {
-            out.compile.push(a);
-            out.compile.extend(it.next().map(|(_, v)| v));
+            out.compile.extend(group.iter().map(String::as_str));
+        } else if operands(a) > 0 {
+            continue;
         } else if a == "-"
             || (!a.starts_with('-')
                 && (language.is_some()
@@ -195,7 +254,7 @@ pub(super) fn one_step(args: &[String]) -> OneStep<'_> {
                         .is_some_and(|e| SOURCE_EXTS.contains(&e))))
         {
             out.sources.push((i, language));
-        } else if !a.starts_with("--target=") && !is_link_only(a) {
+        } else if a.starts_with('-') && !a.starts_with("--target=") && !is_link_only(a) {
             out.compile.push(a);
         }
     }
@@ -214,8 +273,8 @@ pub(super) fn defer_host_headers(args: &mut [String]) {
             {
                 *a = "-idirafter".into();
             }
-        } else if takes_value(a) {
-            it.next();
+        } else if operands(a) > 0 {
+            it.nth(operands(a) - 1);
         } else if a
             .strip_prefix("-isystem")
             .is_some_and(|p| Path::new(p) == Path::new("/usr/include"))
@@ -244,15 +303,22 @@ pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            _ if takes_link_value(&a) => {
-                out.push(a);
-                out.extend(it.next());
-            }
-            _ if takes_compile_value(&a) && !matches!(a.as_str(), "-F" | "-arch") => {
+            _ if takes_target_value(&a)
+                || (takes_compile_value(&a) && !matches!(a.as_str(), "-F" | "-arch")) =>
+            {
                 it.next();
+            }
+            _ if operands(&a) > 0 => {
+                let n = operands(&a);
+                out.push(a);
+                out.extend(it.by_ref().take(n));
             }
             "-MD" | "-MMD" | "-MP" => {}
             _ if a.starts_with("-x")
+                || a.starts_with("-MJ")
+                || a.starts_with("--sysroot=")
+                || a.starts_with("-ivfsoverlay")
+                || a.starts_with("-resource-dir=")
                 || a.starts_with("-MF")
                 || a.starts_with("-MQ")
                 || a.starts_with("-MT")
@@ -272,13 +338,7 @@ pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
 // Clang would warn about an unused -stdlib with our explicit include paths.
 pub(super) fn take_stdlib(args: &mut Vec<String>) -> Option<String> {
     let mut stdlib = None;
-    let mut value = false;
-    args.retain(|a| {
-        if value {
-            value = false;
-            return true;
-        }
-        value = takes_value(a);
+    retain_flags(args, |a| {
         if let Some(name) = a.strip_prefix("-stdlib=") {
             stdlib = Some(name.to_owned());
             return false;

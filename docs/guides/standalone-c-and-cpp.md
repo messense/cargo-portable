@@ -4,7 +4,7 @@ icon: lucide/file-code
 
 # Cross-compile standalone C and C++ projects
 
-Use `cargo portable cc` and `cargo portable c++` from a shell, Make, or CMake. You need no `Cargo.toml` or Rust source. If you use `zig cc`, the workflow is similar, but the drivers use [supported Rust target triples](../reference/targets.md) and their own [compiler and linker options](../reference/cli.md#cargo-portable-cc-and-cargo-portable-c). Don't copy Zig-specific flags or target names verbatim.
+Use `cargo portable cc` and `cargo portable c++` from a shell, Make, or CMake. You need no `Cargo.toml` or Rust source. If your build uses `zig cc`, check the [supported short target names and CPU flags](../reference/cli.md#cargo-portable-cc-and-cargo-portable-c) before switching. Other `cargo portable` commands still use [Rust triples](../reference/targets.md).
 
 ## Choose the target and compiler
 
@@ -72,6 +72,16 @@ cargo portable audit --target aarch64-unknown-linux-gnu.2.17 hello-c hello-cxx
 ```
 
 Look for `architecture: aarch64` and `min glibc: 2.17`. The generated stubs only serve the linker. Run the binaries on an ARM64 Linux system with the loader and libraries listed by `audit`, or use QEMU with a matching runtime filesystem. Test on your oldest supported system, especially if you link [prebuilt target libraries](c-and-cpp.md#link-prebuilt-target-libraries-with-native-prefix).
+
+## Configure an Autoconf project
+
+If your project accepts compiler commands with arguments, replace `zig cc` and `zig c++` in `CC` and `CXX`. Give `configure` the unversioned host name and keep the glibc floor on both compiler commands:
+
+```sh
+CC='cargo-portable cc -target aarch64-linux-gnu.2.17' \
+CXX='cargo-portable c++ -target aarch64-linux-gnu.2.17' \
+./configure --host=aarch64-linux-gnu
+```
 
 ## Build with Make
 

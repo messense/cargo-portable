@@ -56,6 +56,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker<'_>) -> Resul
             format!("{l}.lib")
         }
     };
+    let mut debug = false;
     let mut it = LinkArgs::new(args);
     while let Some(arg) = it.next() {
         let a = match arg {
@@ -74,6 +75,13 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker<'_>) -> Resul
             ));
         } else if a == "-l" {
             out.push(lib(it.value().context("-l needs a value")?));
+        } else if a == "-e" {
+            out.push(format!(
+                "/entry:{}",
+                it.value().context("-e needs a value")?
+            ));
+        } else if matches!(a, "-g" | "-g0" | "-g1" | "-g2" | "-g3" | "-gcodeview") {
+            debug = a != "-g0";
         } else if a == "-shared" {
             out.push("/dll".into());
         } else if a == "-mwindows" || a == "-mconsole" {
@@ -88,8 +96,11 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker<'_>) -> Resul
             // Objects, archives, and import libraries such as kernel32.lib.
             out.push(a.to_string());
         }
-        // Other driver options (-O2, -g, -fuse-ld=lld-link, ...) do not
+        // Other driver options (-O2, -fuse-ld=lld-link, ...) do not
         // reach the linker.
+    }
+    if debug {
+        out.push("/debug".into());
     }
     out.extend(msvc_libpaths(env, linker)?);
     if defaults(args).1 {

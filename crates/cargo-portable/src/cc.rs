@@ -4,9 +4,12 @@
 mod args;
 mod diagnostics;
 mod msvc;
+mod query;
+mod standalone;
 mod wasi;
 
 pub use msvc::{run_clang_cl, run_lld_link};
+pub use standalone::DriverArgs;
 pub use wasi::run_wasm_ld;
 
 use std::ffi::OsString;
@@ -83,20 +86,21 @@ impl Config {
 pub fn standalone(
     tc: Option<&Toolchain>,
     target: &Target,
-    args: Vec<OsString>,
+    mut args: Vec<String>,
     cxx: bool,
     prefix: Option<&Path>,
     replace_process: bool,
 ) -> Result<ExitCode> {
-    let mut args = link::expand_args(args, target.libc == Libc::Darwin)?;
     let mut libstdcxx = crate::Libstdcxx::from_env(target)?;
     let native_prefix = prefix.map(crate::resolve_native_prefix).transpose()?;
     normalize(target, &mut args, cxx, &mut libstdcxx)?;
     let rust = tc.map(Probe::from);
-    let compile_only = is_compile_only(&args);
     let portable_android =
         matches!(target.libc, Libc::Android(_)) && cross_sysroot::android::portable_for(target)?;
+    let query = query::Query::find(target, portable_android, &args);
+    let compile_only = query.is_none() && is_compile_only(&args);
     let without_runtime = compile_only
+        || matches!(query, Some(query::Query::Linker))
         || ((target.is_elf() || target.libc == Libc::Wasi || portable_android)
             && args::runtime_free_link(target, &args));
     let mut android_root = None;
@@ -105,7 +109,9 @@ pub fn standalone(
             Libc::Glibc(_) => cross_sysroot::glibc::check_version(target)?,
             Libc::Bsd(..) => cross_sysroot::bsd::check_target(target)?,
             Libc::Android(api)
-                if portable_android && (compile_only || !one_step(&args).sources.is_empty()) =>
+                if portable_android
+                    && query.is_none()
+                    && (compile_only || !one_step(&args).sources.is_empty()) =>
             {
                 android_root = Some(cross_sysroot::android::portable_root(target, api)?);
             }
@@ -158,7 +164,9 @@ pub fn run(
 ) -> Result<ExitCode> {
     let mut args = link::expand_args(args, config.target.libc == Libc::Darwin)?;
     normalize(&config.target, &mut args, cxx, &mut config.libstdcxx)?;
-    if is_compile_only(&args) {
+    if is_compile_only(&args)
+        && query::Query::find(&config.target, config.portable_android, &args).is_none()
+    {
         return compile(
             &config.compile_settings(root),
             &config.clang()?,
@@ -176,6 +184,14 @@ fn normalize(
     cxx: bool,
     libstdcxx: &mut Option<crate::Libstdcxx>,
 ) -> Result<()> {
+    args::end_options(args);
+    for (_, group) in args::groups(args) {
+        anyhow::ensure!(
+            group.len() > args::operands(&group[0]),
+            "missing operand for {}",
+            group[0]
+        );
+    }
     if matches!(target.libc, Libc::Android(_)) {
         anyhow::ensure!(!cxx, "Android support is limited to Rust and C");
         return Ok(());
@@ -193,7 +209,7 @@ fn normalize(
     if target.libc == Libc::Darwin {
         // The target triple already includes the pin, environment or arch default.
         // cc-rs can also pass its own, conflicting default (10.7 on Intel).
-        args.retain(|a| {
+        args::retain_flags(args, |a| {
             !a.starts_with("-mmacosx-version-min=") && !a.starts_with("-mmacos-version-min=")
         });
     }
@@ -206,7 +222,7 @@ fn normalize(
     if matches!(target.libc, Libc::Solarish(_)) {
         // Solaris has no .note.GNU-stack. Older Clang assemblers crash
         // when OpenSSL asks them to emit it.
-        args.retain_mut(|arg| {
+        args::retain_flags(args, |arg| {
             if arg.starts_with("-Wa,") && arg.contains("--noexecstack") {
                 *arg = arg
                     .split(',')
@@ -254,7 +270,10 @@ fn compile(
             .iter()
             .all(|&(i, lang)| raw_assembly(settings.target, &args[i], lang));
     let mut cmd = compile_command(settings, clang, cxx, assembly)?;
-    if args.iter().any(|a| a == "-c") && !args.iter().any(|a| no_object(a)) && !sources.is_empty() {
+    if args::groups(args).any(|(_, g)| g[0] == "-c")
+        && !args::groups(args).any(|(_, g)| no_object(&g[0]))
+        && !sources.is_empty()
+    {
         prepare_runtime(settings, clang)?;
     }
     cmd.args(msvc_runtime(settings.target, args));
@@ -318,7 +337,9 @@ fn drive_link(
         compile,
         deps,
     } = one_step(&args);
-    if srcs.is_empty() {
+    if srcs.is_empty()
+        || query::Query::find(&config.target, config.portable_android, &args).is_some()
+    {
         let runtime = standalone
             .and_then(|tc| compiler_rt::cached_for_toolchain(runtime_root?, &config.target, tc));
         return link(
@@ -333,7 +354,7 @@ fn drive_link(
     // `cc x.c -o x`, as autoconf and CMake's compiler checks run it: compile
     // each source to a temporary object, then link those with our linker.
     let clang = compiler()?;
-    let runtime = if args.iter().any(|a| a == "-nostdlib") {
+    let runtime = if args::groups(&args).any(|(_, g)| g[0] == "-nostdlib") {
         None
     } else {
         prepare_runtime(&settings, clang)?
@@ -463,12 +484,18 @@ fn link<'a>(
     runtime: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let mut extra_lib_dirs = Vec::new();
+    let query = query::Query::find(&config.target, config.portable_android, args);
+    let (linker, note) = link::select_linker(&config.target, args);
+    if matches!(query, Some(query::Query::Linker)) {
+        return query::print_linker(config, &linker, link::is_relocatable(args));
+    }
     // ELF links default to libc++ even when build scripts request -lstdc++.
     let elf = config.target.is_elf();
     let stdcxx = link::requested_libraries(args).any(|lib| lib == "stdc++");
     // MSVC targets link Microsoft's C++ library, which the objects name.
     let msvc = config.target.libc == Libc::Msvc;
-    let libcxx = requests_libcxx(args, &config.target);
+    let libcxx = requests_libcxx(args, &config.target)
+        || matches!(query, Some(query::Query::File("libc++.a" | "libc++abi.a")) if !msvc && !config.portable_android);
     anyhow::ensure!(
         !config.portable_android || !(libcxx || stdcxx),
         "Android support is limited to Rust and C"
@@ -512,7 +539,9 @@ fn link<'a>(
         cxx,
         libstdcxx: config.libstdcxx.as_ref().map(|lib| lib.archive.as_path()),
     };
-    let (linker, note) = link::select_linker(&config.target, args);
+    if let Some(query) = query {
+        return query.print(config, &linker, &env, args);
+    }
     let mut plan = linker.plan(&env, args)?;
     if let Some(name) = link::powerpc_profiler(&config.target, args)
         && rust_libdir.join(name).is_file()
@@ -551,24 +580,7 @@ fn link<'a>(
     if let Some(note) = note {
         eprintln!("cargo-portable: note: {note}");
     }
-    let mut cmd = match linker {
-        link::Linker::RustLld => {
-            if config.target.libc == Libc::Wasi && !link::is_relocatable(&plan.body) {
-                component_linker(config)
-            } else {
-                None
-            }
-            .unwrap_or_else(|| cross_sysroot::toolchain::lld_command(&config.rust_lld))
-        }
-        link::Linker::Mold(program) => link::mold_command(program, &config.target.libc)?,
-        link::Linker::Wild(program, _) | link::Linker::Bfd(Some(program), _) => {
-            Command::new(program)
-        }
-        link::Linker::Bfd(None, emulation) => Command::new(
-            cross_sysroot::toolchain::find_bfd(emulation)
-                .with_context(|| format!("{}", config.target))?,
-        ),
-    };
+    let mut cmd = query::linker_command(config, &linker, link::is_relocatable(&plan.body))?;
     if crate::env_vars::is_verbose() {
         eprintln!(
             "cargo-portable: {} {}",
@@ -622,8 +634,8 @@ impl DarwinOutput {
                         .to_owned(),
                 );
                 reports.push((path, Some(original)));
-            } else if link::takes_link_value(arg) {
-                it.next();
+            } else if link::link_operands(arg) > 0 {
+                it.nth(link::link_operands(arg) - 1);
             }
         }
         Ok(Self { stdout, reports })
@@ -708,6 +720,20 @@ mod tests {
         let mut args = flags.clone();
         normalize(&target, &mut args, false, &mut None).unwrap();
         assert_eq!(args, flags);
+    }
+
+    #[test]
+    fn deployment_flags_as_operands_survive_normalization() {
+        let t = Target::parse("aarch64-apple-darwin.13.0").unwrap();
+        let mut args = s(&[
+            "-MT",
+            "-mmacosx-version-min=11.0",
+            "-mmacos-version-min=12.0",
+            "-c",
+            "x.c",
+        ]);
+        normalize(&t, &mut args, false, &mut None).unwrap();
+        assert_eq!(args, s(&["-MT", "-mmacosx-version-min=11.0", "-c", "x.c"]));
     }
 
     #[test]
