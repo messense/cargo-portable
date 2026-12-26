@@ -161,6 +161,8 @@ fn prepare_sysroot(
     };
     let dir = match target.libc {
         Libc::Glibc(v) => {
+            // Check the Rust floor even when a standalone link warmed the cache.
+            let selection = glibc::selection(target, standalone)?;
             let mut key = format!(
                 "glibc/{}-{v}-{VERSION}-{}",
                 target.native_triple(),
@@ -171,7 +173,7 @@ fn prepare_sysroot(
                 key.push_str(&format!("-{}", rust_version(tc)));
             }
             Some(cache::entry(&key, |out| {
-                glibc::build(tc, target, out)?;
+                glibc::build_selected(tc, target, out, selection)?;
                 personality(out)
             })?)
         }

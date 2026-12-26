@@ -170,6 +170,12 @@ fn build(
     if !matches!(target.libc, Libc::Mingw | Libc::Wasi) {
         common.push("-fPIC".into());
     }
+    // libc++ and libc++abi use C11 aligned_alloc (glibc 2.16) internally.
+    // GNU memalign takes the same arguments and also pairs with free. Keep
+    // the substitution private to the runtime, not user headers or stubs.
+    if matches!(target.libc, Libc::Glibc(v) if v < GlibcVersion::new(2, 16, 0)) {
+        common.push("-Daligned_alloc=memalign".into());
+    }
     let inc = |dirs: &[&str]| -> Vec<String> {
         dirs.iter()
             .flat_map(|d| ["-I".to_string(), pack.join(d).display().to_string()])

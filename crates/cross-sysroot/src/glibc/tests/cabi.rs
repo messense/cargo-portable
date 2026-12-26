@@ -2,6 +2,35 @@ use super::*;
 use crate::gnu_arch::GNU_ARCHES;
 
 #[test]
+fn legacy_glibc_is_an_exact_native_only_pin() -> Result<()> {
+    let target = Target::parse("x86_64-unknown-linux-gnu.2.12")?;
+    assert!(check_version(&target).is_err());
+    check_native_version(&target)?;
+    for spec in [
+        "x86_64-unknown-linux-gnu.2.11",
+        "x86_64-unknown-linux-gnu.2.13",
+        "x86_64-unknown-linux-gnuasan.2.12",
+        "x86_64-unknown-linux-gnux32.2.12",
+        "aarch64-unknown-linux-gnu.2.12",
+    ] {
+        assert!(
+            check_native_version(&Target::parse(spec)?).is_err(),
+            "{spec}"
+        );
+    }
+    let (header, release) = selection(&target, true)?;
+    let db = header.inflate()?;
+    let libs = db.snapshot("x86_64-linux-gnu", release)?;
+    let libc = stub_asm(&libs["c"].exports, true);
+    assert!(libc.contains("memcpy@@GLIBC_2.2.5"));
+    assert!(!libc.contains("clock_gettime@"));
+    assert!(libc.contains("__secure_getenv@@GLIBC_2.2.5"));
+    assert!(!libs["c"].exports.iter().any(|e| e.name == "secure_getenv"));
+    assert!(stub_asm(&libs["rt"].exports, true).contains("clock_gettime@@GLIBC_2.2.5"));
+    Ok(())
+}
+
+#[test]
 fn linux_release_matrix_matches_rust_abi_floors_and_loader_sonames() -> Result<()> {
     let header = Header::parse(LINUX, "linux-gnu")?;
     let mut floors = BTreeMap::new();
@@ -11,6 +40,10 @@ fn linux_release_matrix_matches_rust_abi_floors_and_loader_sonames() -> Result<(
     }
     assert!(header.targets.iter().eq(floors.keys()));
     for (target, floor) in &floors {
+        assert_eq!(
+            header.cell(target, [2, 12, 0]).is_ok(),
+            *target == "x86_64-linux-gnu"
+        );
         for minor in 17..=44 {
             assert_eq!(
                 header.cell(target, [2, minor, 0]).is_ok(),

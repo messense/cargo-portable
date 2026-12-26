@@ -35,6 +35,10 @@ scripts/cabi/gnu.py from GNU libc 2.17 through 2.44 (LGPL-2.1+
 and others, https://ftp.gnu.org/gnu/glibc/, pins in scripts/cabi/glibc.sha256).
 The Hurd data uses glibc 2.41 and the MiG inventories described above.
 
+linux-gnu.cabi also includes ABI facts extracted by
+scripts/cabi/gnu.py from CentOS 6.0 glibc-2.12-1.7.el6.x86_64
+(LGPL-2.1+ and others, https://vault.centos.org/6.0/os/x86_64/Packages/).
+
 freebsd.cabi contains ABI facts extracted by scripts/cabi/freebsd.py
 from FreeBSD 14.0 and 15.0 release sets and ARM images at
 https://archive.freebsd.org/old-releases/ (paths and SHA256 digests in

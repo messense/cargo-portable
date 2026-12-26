@@ -170,6 +170,15 @@ impl<'a> Link<'a> {
             if env.cxx || self.args.iter().any(|a| a == "-pthread") {
                 tail.push("-lpthread".into());
             }
+            // libc++'s chrono uses clock_gettime, moved into libc in 2.17.
+            if env.cxx
+                && env
+                    .target
+                    .glibc()
+                    .is_some_and(|v| v < GlibcVersion::new(2, 17, 0))
+            {
+                tail.push("-lrt".into());
+            }
             let unwind = if env.target.triple.contains("-vega-") {
                 "-lunwind"
             } else {

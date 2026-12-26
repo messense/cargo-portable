@@ -80,14 +80,25 @@ pub fn sanitizer_warning(target: &Target) -> Option<String> {
 
 /// Check the requested glibc against the embedded ABI and Rust's minimum.
 pub fn check_version(target: &Target) -> Result<()> {
-    selection(target).map(|_| ())
+    selection(target, false).map(|_| ())
 }
 
-fn selection(target: &Target) -> Result<(Header<'static>, [u64; 3])> {
+/// Validate a standalone C/C++ pin, which need not link Rust's standard library.
+pub fn check_native_version(target: &Target) -> Result<()> {
+    selection(target, true).map(|_| ())
+}
+
+pub(crate) fn selection(target: &Target, standalone: bool) -> Result<(Header<'static>, [u64; 3])> {
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;
     let floor = arch.floor(&target.triple);
-    if want < floor {
+    let supported = |version| {
+        version >= floor
+            || (standalone
+                && target.triple == "x86_64-unknown-linux-gnu"
+                && version == GlibcVersion::new(2, 12, 0))
+    };
+    if !supported(want) {
         bail!(
             "glibc {want} is older than {}, the oldest the Rust standard library supports on {}",
             floor,
@@ -98,7 +109,11 @@ fn selection(target: &Target) -> Result<(Header<'static>, [u64; 3])> {
     let header = Header::parse(data, family)?;
     let release = [want.major, want.minor, want.patch].map(u64::from);
     if !header.releases.contains(&release) {
-        let list: Vec<_> = versions(&header)?.iter().map(ToString::to_string).collect();
+        let list: Vec<_> = versions(&header)?
+            .iter()
+            .filter(|&&v| supported(v))
+            .map(ToString::to_string)
+            .collect();
         bail!(
             "unknown glibc version {want}; known versions: {}",
             list.join(", ")
@@ -112,6 +127,15 @@ fn selection(target: &Target) -> Result<(Header<'static>, [u64; 3])> {
 
 /// Build a complete glibc sysroot for `target` into `out`.
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
+    build_selected(tc, target, out, selection(target, false)?)
+}
+
+pub(crate) fn build_selected(
+    tc: &Toolchain,
+    target: &Target,
+    out: &Path,
+    (header, release): (Header<'static>, [u64; 3]),
+) -> Result<()> {
     // Instrumenting crtbeginS puts ASan redzones between constructor entries
     // and makes even a clean executable fail before main.
     let triple = target.native_triple();
@@ -119,11 +143,10 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         tc.prepare_std(triple)?;
         let mut native = target.clone();
         native.triple = triple.to_owned();
-        return build(tc, &native, out);
+        return build_selected(tc, &native, out, (header, release));
     }
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;
-    let (header, release) = selection(target)?;
     elf::check_linker(target)?;
     let db = header.inflate()?;
     let mut libs = db.snapshot(arch.abilists, release)?;
@@ -703,7 +726,7 @@ mod tests {
             assert_eq!(target.pack_part(), "hurd");
             assert_eq!(target.clang_triple(), triple);
             assert_eq!(target.glibc(), Some(GlibcVersion::new(2, 41, 0)));
-            let (header, release) = selection(&target).unwrap();
+            let (header, release) = selection(&target, false).unwrap();
             let db = header.inflate().unwrap();
             let libs = db
                 .snapshot(target.gnu_arch().unwrap().abilists, release)

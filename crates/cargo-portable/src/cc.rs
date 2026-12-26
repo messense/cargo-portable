@@ -106,7 +106,7 @@ pub fn standalone(
     let mut android_root = None;
     if without_runtime {
         match target.libc {
-            Libc::Glibc(_) => cross_sysroot::glibc::check_version(target)?,
+            Libc::Glibc(_) => cross_sysroot::glibc::check_native_version(target)?,
             Libc::Bsd(..) => cross_sysroot::bsd::check_target(target)?,
             Libc::Android(api)
                 if portable_android

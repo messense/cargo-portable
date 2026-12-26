@@ -7,9 +7,11 @@ changing their source pins. Neither generator needs a target libc build.
 from collections import defaultdict
 from functools import cache
 import io
+from pathlib import Path
 import re
 import runpy
 import tarfile
+from tempfile import TemporaryDirectory
 
 from . import HERE, SCRIPTS, bindings, compat, fetch, pins
 from .codec import Export, Library
@@ -255,8 +257,35 @@ def hurd_snapshots(files, release):
     return snapshots
 
 
+def centos6_snapshot(mirrors):
+    """The glibc 2.12 source lists are incomplete. Read the original 6.0 DSOs."""
+    from elftools.elf.elffile import ELFFile
+    from . import bsd, glibc_references
+
+    def untyped(port, lib, name):
+        raise ValueError(f'{port}/{lib}: untyped export {name}')
+
+    target = 'x86_64-linux-gnu'
+    rpm = 'glibc-2.12-1.7.el6.x86_64.rpm'
+    digest = '241678cb766384b7fe31fe0ad0ba4394ede629148084e46ec849ae613c52393a'
+    bases = mirrors or ['https://vault.centos.org/6.0/os/x86_64/Packages']
+    libs = {}
+    with TemporaryDirectory() as tmp:
+        glibc_references.unpack([f"{base.rstrip('/')}/{rpm}" for base in bases], digest, tmp)
+        for lib, soname in {**SONAMES, 'ld': LINUX[target][1]}.items():
+            path = (Path(tmp) / 'lib64' / soname).resolve(strict=True)
+            if not path.is_relative_to(Path(tmp).resolve()):
+                raise ValueError(f'{soname} resolves outside the package')
+            with path.open('rb') as stream:
+                exports = bsd.exports(ELFFile(stream), target, lib, untyped, versioned=True)
+                public = [e for e in exports if e.name != e.version
+                          and re.fullmatch(r'GLIBC_\d+\.\d+(?:\.\d+)?', e.version or '')]
+                libs[lib] = Library(soname, public)
+    return {(target, (2, 12, 0)): libs}
+
+
 def generate(mirrors):
-    linux, hurd = {}, {}
+    linux, hurd = centos6_snapshot(mirrors), {}
     seen = set()
     hurd_url, hurd_digest = HURD['SOURCES']['glibc']
     for filename, digest in pins('glibc').items():

@@ -41,17 +41,17 @@ def expected_differences():
     return expected
 
 
-def unpack(url, digest, root):
+def unpack(urls, digest, root):
     cache = Path('.cache/glibc-runtimes') / digest
     if cache.is_file():
         data = cache.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f'{cache}: cached package checksum mismatch')
     else:
-        data = fetch_any([url], digest)
+        data = fetch_any(urls, digest)
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_bytes(data)
-    if url.endswith('.rpm'):
+    if urls[0].endswith('.rpm'):
         archive = subprocess.check_output(['rpm2cpio'], input=data)
         subprocess.run(['cpio', '-idm', '--quiet'], cwd=root, input=archive, check=True)
     else:
@@ -79,7 +79,7 @@ def references(binary):
         if actual != names:
             raise ValueError(f'{target}: missing {sorted(names - actual)}, extra {sorted(actual - names)}')
         with TemporaryDirectory() as tmp:
-            unpack(url, digest, tmp)
+            unpack([url], digest, tmp)
             runtime = Path(tmp) / lib
             for name in sorted(names):
                 path = runtime / (loader if name == Path(loader).name else name)

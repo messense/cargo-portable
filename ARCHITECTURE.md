@@ -163,6 +163,8 @@ Several runtime archives supplement target libraries across families:
 
 ### Linux glibc
 
+Standalone `cc` and `c++` can explicitly select `x86_64-unknown-linux-gnu.2.12` from `data/linux-gnu.cabi`. The exception applies to that exact triple and release, not sanitizer or vendor aliases. `glibc::selection` checks the caller's floor before cache lookup so a standalone link cannot prime the cache for a Rust build. The default stays at 2.17. When building libc++ and libc++abi for this pin, `libcxx.rs` substitutes GNU `memalign` for C11 `aligned_alloc` (introduced in 2.16) without exporting it to user code.
+
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs) selects an exact target and release from `data/linux-gnu.cabi` and generates the sysroot:
 
 - Versioned stub DSOs (`libc.so.6`, `libm.so.6`, `libpthread.so.0`, `libdl.so.2`, `librt.so.1`, `libutil.so.1`, `libresolv.so.2`, and `ld-linux*.so.*`) exporting only the symbols and versions present in the requested glibc release.
@@ -448,8 +450,9 @@ Run `python3 -I scripts/tests/test_cabi.py` to test the encoder against shared f
 
 ### GNU libc and Hurd
 
-`python3 -I scripts/update-cabi.py gnu` builds `data/linux-gnu.cabi` and `data/hurd-gnu.cabi` from the release tarballs pinned in [`scripts/cabi/glibc.sha256`](scripts/cabi/glibc.sha256). Pass `--mirror file:///path/to/glibc` to read a local mirror.
+`uv run scripts/update-cabi.py gnu` builds `data/linux-gnu.cabi` and `data/hurd-gnu.cabi` from the release tarballs pinned in [`scripts/cabi/glibc.sha256`](scripts/cabi/glibc.sha256) and the CentOS 6.0 RPM below. Install `rpm2cpio` and `cpio` first. Pass `--mirror file:///path/to/glibc` for a local mirror containing both source types, or repeat `--mirror` for separate directories. Append `--check` to verify the snapshots.
 
+- The 2.12.1 source tree's combined ABI lists are incomplete. `centos6_snapshot` in [`scripts/cabi/gnu.py`](scripts/cabi/gnu.py) instead reads the numeric GLIBC definitions, defaults, bindings and alias storage from eight x86-64 DSOs in the SHA-256-pinned CentOS 6.0 RPM. No RPM code is installed, run or shipped. Filtering the 2.17 snapshot by version would miss changes such as the older default for `__secure_getenv`.
 - The Linux matrix covers all 21 ABI keys in `gnu_arch.rs` from glibc 2.17 through 2.44, subject to Rust floors (more restrictive aliases still enforce their own floors). Reading every release's own `.abilist` files (including pre-2.23 grouped files and the older `ports/` tree) preserves library moves such as `pthread_sigmask` moving from `libpthread` to `libc` in 2.32. PowerPC64 ELFv2 lists first appeared in 2.19, so 2.17 and 2.18 cells are derived by filtering those lists to the requested version.
 - Because `.abilist` files omit weak bindings and default markers, the generator defaults to marking the newest numeric version per library and symbol as default, then applies two rule modules:
   - [`scripts/cabi/compat.py`](scripts/cabi/compat.py) clears default bits on compatibility-only aliases using the pinned SunRPC version map, string inline definitions, and scoped per-library, release, and ABI overrides. Scope each rule by the first release where glibc made the definition compatibility-only, not the original version label or a distro backport. For example, `cfree@GLIBC_2.2.5` on x86-64 drops its default in 2.26, and optional obsolete SunRPC exports remain available before 2.32.

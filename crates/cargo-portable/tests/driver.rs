@@ -29,6 +29,73 @@ fn cc(dir: &Path, args: &[&str]) {
 }
 
 #[test]
+fn legacy_glibc_standalone_link_does_not_lower_rust_floor() {
+    with_driver("legacy-glibc", |dir| {
+        let run = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        fs::write(
+            dir.join("main.c"),
+            r#"
+            #define _GNU_SOURCE
+            #include <pthread.h>
+            #include <string.h>
+            #if __GLIBC_MINOR__ != 12
+            #error wrong header version
+            #endif
+            int main(void) {
+                char name[5];
+                memcpy(name, "test", 5);
+                return pthread_setname_np(pthread_self(), name);
+            }
+        "#,
+        )
+        .unwrap();
+        let pin = "x86_64-unknown-linux-gnu.2.12";
+        let compile = run(&[
+            "cc",
+            "-target",
+            "x86_64-linux-gnu.2.12",
+            "-fno-builtin",
+            "-c",
+            "main.c",
+        ]);
+        assert!(compile.status.success(), "{compile:?}");
+        let link = run(&["cc", "--target", pin, "main.o", "-lpthread", "-o", "app"]);
+        assert!(link.status.success(), "{link:?}");
+        let audit = run(&["audit", "--target", pin, "app"]);
+        assert!(audit.status.success(), "{audit:?}");
+        assert!(String::from_utf8_lossy(&audit.stdout).contains("GLIBC_2.12"));
+        let rust = run(&["sysroot", "--target", pin]);
+        assert!(!rust.status.success(), "{rust:?}");
+        assert!(String::from_utf8_lossy(&rust.stderr).contains("older than 2.17"));
+
+        // Pull in libc++'s aligned new, which normally calls glibc 2.16's aligned_alloc.
+        fs::write(
+            dir.join("aligned.cpp"),
+            "#include <chrono>\nstruct alignas(64) A {}; int main() { delete new A; return std::chrono::steady_clock::now().time_since_epoch().count() == 0; }",
+        )
+        .unwrap();
+        let cxx = run(&[
+            "c++",
+            "--target",
+            pin,
+            "-std=c++17",
+            "aligned.cpp",
+            "-o",
+            "cpp",
+        ]);
+        assert!(cxx.status.success(), "{cxx:?}");
+        let audit = run(&["audit", "--target", pin, "cpp"]);
+        assert!(audit.status.success(), "{audit:?}");
+    });
+}
+
+#[test]
 fn arm_warns_only_when_overriding_immediate_binding() {
     let triple = "armv7-unknown-linux-gnueabihf";
     if Toolchain::detect()
