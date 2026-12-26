@@ -165,6 +165,21 @@ Pass the generated toolchain file on the first configure. Use a fresh build dire
 )
 ```
 
+## Configure Meson
+
+Check [which targets support `--meson`](../reference/cli.md#cargo-portable-env). Put Meson and Ninja on `PATH`. From the directory that contains `meson.build`, pass the generated cross file to `meson setup`. Use a fresh build directory when you change targets or ABI floors.
+
+```sh
+(
+  vars=$(cargo portable env --target aarch64-unknown-linux-gnu.2.17 --meson) || exit 1
+  eval "$vars" || exit 1
+  meson setup build-arm64 --cross-file "$MESON_CROSS_FILE_aarch64_unknown_linux_gnu" || exit 1
+  meson compile -C build-arm64
+)
+```
+
+Add `--native-prefix <dir>` to `env` to search an installation of target `.pc` files. For scripts that read JSON, pass `--json` and use `env.MESON_CROSS_FILE_aarch64_unknown_linux_gnu`.
+
 ## Adapt the build to another platform
 
 Check [C++ runtime support and linker requirements](../reference/compilers.md) before changing targets. Pass one target per invocation. The standalone drivers don't accept `universal2-apple-darwin`.

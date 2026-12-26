@@ -11,6 +11,7 @@ mod elf_output;
 mod haiku;
 mod ios_cc;
 mod macho;
+mod meson;
 mod nm;
 mod offline;
 mod ohos;

@@ -9,7 +9,7 @@ usage:
   cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
   cargo portable targets [--json]
   cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
-  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
   cargo portable cache <dir|list|verify|prune|clean>
@@ -68,7 +68,7 @@ pub(crate) const ENV_USAGE: &str = "\
 Print environment variables to cross compile with plain cargo
 
 usage:
-  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--bindgen] [--manifest-path <path>]
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>]
 
 --json prints an env object without PATH and two arrays of directories:
 path_prepend goes before the caller's PATH and path_append goes after it
@@ -79,6 +79,9 @@ its headers, libraries and pkg-config files, without replacing the sysroot
 --cmake also sets CMAKE_TOOLCHAIN_FILE_<target> to a CMake toolchain file
 for the `cmake` crate, which stops CMake from finding the host's headers
 and libraries
+
+--meson also sets MESON_CROSS_FILE_<target> for meson setup --cross-file
+on supported Linux, macOS and MinGW targets
 
 --bindgen also sets BINDGEN_EXTRA_CLANG_ARGS_<target> with the target and
 header pack flags for bindgen

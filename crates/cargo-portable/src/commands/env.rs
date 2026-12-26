@@ -1,5 +1,7 @@
 //! `cargo portable env`: print shell or JSON environment setup for plain Cargo.
 
+mod meson;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -9,23 +11,27 @@ use cargo_portable::{Setup, Target, Toolchain, cross_sysroot, env_vars};
 use super::cargo::cargo_dirs;
 use super::rustflags::rustflags_env;
 use crate::cargo_config::CargoConfig;
-use crate::cli::{EnvFormat, Shell};
+use crate::cli::{EnvExtras, EnvFormat, Shell};
 
 pub(crate) fn run(
     targets: Vec<Target>,
     native_prefix: Option<PathBuf>,
     format: EnvFormat,
-    cmake: bool,
-    bindgen: bool,
+    extras: EnvExtras,
     manifest_path: Option<PathBuf>,
     config: &CargoConfig,
 ) -> Result<ExitCode> {
-    if cmake
+    if extras.cmake
         && targets
             .iter()
             .any(|t| matches!(t.libc, cross_sysroot::Libc::Android(_)))
     {
         bail!("Android does not support env --cmake; use the NDK's CMake toolchain");
+    }
+    if extras.meson {
+        for target in &targets {
+            meson::host_machine(target)?;
+        }
     }
     let loaded;
     let config = if config.has_layers() {
@@ -52,10 +58,15 @@ pub(crate) fn run(
     if env_vars::parse_flag(std::env::var_os(env_vars::CARGO_NET_OFFLINE).as_deref()) {
         vars.push((env_vars::CARGO_NET_OFFLINE.into(), "true".into()));
     }
-    if cmake {
+    if extras.cmake {
         vars.extend(s.cmake_env.iter().cloned());
     }
-    if bindgen {
+    if extras.meson {
+        for rust in &s.rust_targets {
+            vars.push(meson::write_cross_file(rust)?);
+        }
+    }
+    if extras.bindgen {
         vars.extend(s.bindgen_env()?);
     }
     let EnvFormat::Shell(shell) = format else {

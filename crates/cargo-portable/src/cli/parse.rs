@@ -8,8 +8,8 @@ use cargo_portable::{Target, UNIVERSAL2, apple};
 
 use super::usage::*;
 use super::{
-    AuditTarget, BuildOptions, CacheCommand, CargoArgs, CcTarget, CliAction, EnvFormat, Shell,
-    os_to_utf8, strip_os_prefix,
+    AuditTarget, BuildOptions, CacheCommand, CargoArgs, CcTarget, CliAction, EnvExtras, EnvFormat,
+    Shell, os_to_utf8, strip_os_prefix,
 };
 use crate::{discovery, runner};
 
@@ -476,8 +476,7 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     let mut native_prefix = None;
     let mut shell = None;
     let mut json = false;
-    let mut cmake = false;
-    let mut bindgen = false;
+    let mut extras = EnvExtras::default();
     let mut manifest_path = None;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -492,9 +491,11 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
         } else if let Some(v) = raw_option_value(&a, "--shell", &mut it)? {
             shell = Some(Shell::parse(&os_to_utf8(&v, "--shell")?)?);
         } else if a == "--cmake" {
-            cmake = true;
+            extras.cmake = true;
+        } else if a == "--meson" {
+            extras.meson = true;
         } else if a == "--bindgen" {
-            bindgen = true;
+            extras.bindgen = true;
         } else if let Some(v) = raw_option_value(&a, "--manifest-path", &mut it)? {
             manifest_path = Some(PathBuf::from(v));
         } else {
@@ -517,8 +518,7 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
         targets,
         native_prefix,
         format,
-        cmake,
-        bindgen,
+        extras,
         manifest_path,
     })
 }
@@ -1237,8 +1237,10 @@ mod tests {
                 CliAction::Env {
                     targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                     format: EnvFormat::Shell(expected),
-                    cmake: true,
-                    bindgen: false,
+                    extras: EnvExtras {
+                        cmake: true,
+                        ..Default::default()
+                    },
                     native_prefix: None,
                     manifest_path: Some(PathBuf::from("/tmp/Cargo.toml")),
                 }
@@ -1257,8 +1259,10 @@ mod tests {
             CliAction::Env {
                 targets: vec![Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap()],
                 format: EnvFormat::Shell(Shell::Sh),
-                cmake: false,
-                bindgen: true,
+                extras: EnvExtras {
+                    bindgen: true,
+                    ..Default::default()
+                },
                 native_prefix: None,
                 manifest_path: None,
             }
@@ -1268,6 +1272,7 @@ mod tests {
             "env",
             "--target=aarch64-apple-darwin",
             "--cmake",
+            "--meson",
             "--bindgen",
         ]))
         .unwrap();
@@ -1276,8 +1281,11 @@ mod tests {
             CliAction::Env {
                 targets: vec![Target::parse("aarch64-apple-darwin").unwrap()],
                 format: EnvFormat::Shell(Shell::Sh),
-                cmake: true,
-                bindgen: true,
+                extras: EnvExtras {
+                    cmake: true,
+                    meson: true,
+                    bindgen: true
+                },
                 native_prefix: None,
                 manifest_path: None,
             }
@@ -1415,8 +1423,7 @@ mod tests {
             CliAction::Env {
                 targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
                 format: EnvFormat::Shell(Shell::Sh),
-                cmake: false,
-                bindgen: false,
+                extras: EnvExtras::default(),
                 native_prefix: None,
                 manifest_path: Some(PathBuf::from(&raw_path)),
             }

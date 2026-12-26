@@ -45,6 +45,13 @@ pub(crate) enum EnvFormat {
     Json,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct EnvExtras {
+    pub cmake: bool,
+    pub meson: bool,
+    pub bindgen: bool,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CcTarget {
     Native(Target),
@@ -131,8 +138,7 @@ pub(crate) enum CliAction {
         targets: Vec<Target>,
         native_prefix: Option<PathBuf>,
         format: EnvFormat,
-        cmake: bool,
-        bindgen: bool,
+        extras: EnvExtras,
         manifest_path: Option<PathBuf>,
     },
     Cc {

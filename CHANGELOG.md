@@ -10,6 +10,8 @@
 - Preserve standalone ARMv7 hard-float targets when cc-rs appends an unversioned ARM triple.
 - Use `portable-` and target-prefixed links for standalone `ar`, `ranlib`, `nm`, `clang` and `clang++`.
 - Answer Meson's `ar` and `ranlib` version and help probes without advertising thin archives.
+- Generate Meson cross files with `cargo portable env --meson` for common
+  Linux, macOS, and MinGW targets.
 - Compile and link C++ with the Android NDK's Clang and libc++.
 - Build C++ without an NDK using the portable Android backend's static libc++.
 - Compile and link OpenHarmony C++ executables and shared libraries without an SDK.
