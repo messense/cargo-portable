@@ -50,7 +50,8 @@ usage:
 ar: r replace, q append, d delete, t list, x extract, s index (e.g. rcs).
 ranlib: rebuild each archive's symbol index.
 Formats: gnu (ELF or MinGW), darwin (Mach-O), coff (MSVC).
-Specify --format for new empty archives or COFF objects. Use llvm-ar for bitcode.
+COFF objects default to GNU indexes. Use --format=coff for MSVC.
+Specify --format for new empty archives. Use llvm-ar for bitcode.
 lib: combine COFF objects and libraries into an MSVC library.
 dlltool machines: i386, i386:x86-64, arm, arm64, aarch64.
 ";

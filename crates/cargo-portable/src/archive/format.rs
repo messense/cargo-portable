@@ -108,12 +108,9 @@ impl Format {
         let kind = match (format, requested) {
             (None, Some(kind)) => kind,
             (None, None) => bail!("empty archive: specify --format=gnu, darwin or coff"),
-            (Some(BinaryFormat::Elf), None | Some(Kind::Gnu)) => Kind::Gnu,
+            (Some(BinaryFormat::Elf | BinaryFormat::Coff), None | Some(Kind::Gnu)) => Kind::Gnu,
             (Some(BinaryFormat::MachO), None | Some(Kind::Darwin)) => Kind::Darwin,
-            (Some(BinaryFormat::Coff), Some(kind @ (Kind::Gnu | Kind::Coff))) => kind,
-            (Some(BinaryFormat::Coff), None) => {
-                bail!("COFF object: use --format=gnu for MinGW or --format=coff for MSVC")
-            }
+            (Some(BinaryFormat::Coff), Some(Kind::Coff)) => Kind::Coff,
             (Some(other), _) => {
                 bail!("{other:?} objects are incompatible with this archive format")
             }

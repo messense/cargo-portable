@@ -67,7 +67,12 @@ fn standalone_tool_links_use_archive_prefix_without_rustc() {
                 .args(["rcs", "win.a", "win.o"])
                 .output()
                 .unwrap();
-            assert!(String::from_utf8_lossy(&out.stderr).contains("--format"));
+            assert!(out.status.success(), "{out:?}");
+            let bytes = fs::read(dir.path().join("win.a")).unwrap();
+            assert_eq!(
+                ArchiveFile::parse(bytes.as_slice()).unwrap().kind(),
+                ArchiveKind::Gnu
+            );
         }
         let out = link("ranlib").arg("lib.a").output().unwrap();
         assert!(out.status.success(), "{out:?}");
@@ -96,7 +101,9 @@ fn standalone_archives_preserve_indexes_across_formats() {
     fs::write(dir.path().join("build.rsp"), "rcs 'my lib.a' elf").unwrap();
     ok(&["portable", "ar", "@build.rsp"]);
     ok(&["ar", "cr", "apple.a", "apple"]);
-    ok(&["ar", "--format=gnu", "rcs", "mingw.a", "win"]);
+    ok(&["ar", "rcs", "mingw.a", "win"]);
+    ok(&["ar", "--format=coff", "rcs", "msvc.a", "win"]);
+    ok(&["ar", "r", "msvc.a", "win"]);
     ok(&["lib", "/NOLOGO", "/OUT:win.lib", "win"]);
     ok(&["lib", "-out:combined.lib", "win.lib"]);
     ok(&["ranlib", "my lib.a", "apple.a", "mingw.a", "combined.lib"]);
@@ -104,6 +111,7 @@ fn standalone_archives_preserve_indexes_across_formats() {
         ("my lib.a", ArchiveKind::Gnu, "elf"),
         ("apple.a", ArchiveKind::Bsd, "_apple"),
         ("mingw.a", ArchiveKind::Gnu, "win"),
+        ("msvc.a", ArchiveKind::Coff, "win"),
         ("combined.lib", ArchiveKind::Coff, "win"),
     ] {
         let data = fs::read(dir.path().join(path)).unwrap();
@@ -137,13 +145,8 @@ fn standalone_archives_preserve_indexes_across_formats() {
 fn ambiguous_or_unsupported_inputs_do_not_overwrite_archives() {
     let dir = TempDir::new("ambiguous");
     fs::write(dir.path().join("win.o"), object(BinaryFormat::Coff, "win")).unwrap();
-    for args in [
-        &["ar", "rcs", "lib.a"][..],
-        &["ar", "rcs", "lib.a", "win.o"],
-    ] {
-        assert!(run(&dir, args, false).contains("--format"));
-        assert!(!dir.path().join("lib.a").exists());
-    }
+    assert!(run(&dir, &["ar", "rcs", "lib.a"], false).contains("--format"));
+    assert!(!dir.path().join("lib.a").exists());
     run(&dir, &["ar", "--format=gnu", "rcs", "lib.a"], true);
     run(&dir, &["ranlib", "lib.a"], true);
     fs::write(dir.path().join("a.o"), object(BinaryFormat::Elf, "a")).unwrap();

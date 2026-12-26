@@ -269,7 +269,7 @@ cargo portable ranlib [--format=<format>] <archive>...
 
 `ar` supports replace (`r`), append (`q`), delete (`d`), list (`t`), extract (`x`) and rebuild the index (`s`). Writes include a symbol index when the objects define symbols. `rcs` creates or updates a library. Extraction writes plain member names to the current directory and refuses to overwrite files. `ranlib` rebuilds each archive's index independently.
 
-The tools preserve an existing archive's recognized format. For a new archive, ELF objects select `gnu` and Mach-O objects select `darwin`. New empty archives require `--format`. For COFF objects without a recognized archive index, use `--format=gnu` for MinGW or `--format=coff` for MSVC.
+The tools preserve an existing archive's recognized format. Without a recognized index, ELF and COFF objects default to `gnu` and Mach-O objects select `darwin`. For MSVC, use `ar --format=coff` or `lib`. New empty archives require `--format`.
 
 The tools reject conflicting formats, thin archives and non-UTF-8 member names. GNU and COFF writers require ASCII for member names shorter than 16 bytes. Use `llvm-ar` and `llvm-ranlib` to index LLVM bitcode or WebAssembly objects.
 
