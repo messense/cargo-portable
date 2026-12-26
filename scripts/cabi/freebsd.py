@@ -85,10 +85,12 @@ def generate(mirrors):
         return fetch(mirrors, path, remaining.pop(path))
 
     cells = {}
-    for major in (14, 15):
+    for major in (13, 14, 15):
         release = (major, 0, 0)
-        required = LIBS if major == 14 else LIBS | {'sys'}
+        required = LIBS if major < 15 else LIBS | {'sys'}
         for port, (key, _) in PORTS.items():
+            if major == 13 and port != 'amd64/amd64':
+                continue
             if major >= 15 and port in COMPAT.values():
                 continue
             prefix = f'{port}/{major}.0-RELEASE'

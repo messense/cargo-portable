@@ -43,7 +43,7 @@ Targets with prebuilt standard libraries distributed by `rustup` (installed auto
 | `aarch64-apple-visionos[-sim][.<version>]` | visionOS 1.0 | [Rust static libraries only](#other-apple-static-libraries). |
 | `{x86_64,i686}-pc-windows-gnu`, `{x86_64,i686,aarch64}-pc-windows-gnullvm` | MinGW | `i686-pc-windows-gnullvm` downloads the [LLVM-MinGW UCRT archive](environment.md#pinned-offline-assets) once (84 MB). Other targets use `static.rust-lang.org`. `windows-gnu` raw-dylib imports (`windows-sys` 0.60+) use a built-in `dlltool`. |
 | `{x86_64,aarch64,arm64ec,i686}-pc-windows-msvc` | MSVC SDK | Requires Microsoft's Visual C++ runtime and Windows SDK via `cargo portable fetch-msvc-sdk` or `CARGO_PORTABLE_MSVC_SDK`. See [Cross-compile for Windows MSVC](../guides/windows-msvc.md). |
-| `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. |
+| `{x86_64,aarch64,i686}-unknown-freebsd[.<release>]` | FreeBSD 14 | Supports FreeBSD 14 or later. Standalone C also supports `cargo portable cc --target=x86_64-unknown-freebsd.13 main.c -o app`. All 13.x pins use the 13.0 ABI snapshot. |
 | `x86_64-unknown-netbsd[.<release>]` | NetBSD 10.1 | Supports NetBSD 10.1 or later. |
 | `x86_64-unknown-illumos` | illumos sysroot 20210501 | Links against the illumos sysroot libraries used by Rust's illumos builds. C only (`libc++` does not support illumos). |
 | `x86_64-pc-solaris` | Solaris 11.4 | Uses illumos libraries and headers. C functions added by illumos after the fork may be missing at runtime. No C++. |

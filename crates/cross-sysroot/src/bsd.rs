@@ -69,9 +69,6 @@ fn select(target: &Target, os: Bsd) -> Result<(Header<'static>, String, [u64; 3]
     let header = Header::parse(database(os), family(os))?;
     let key = abilists_target(target, os);
     let (major, minor) = target.bsd_version().context("not a BSD target")?;
-    if os == Bsd::FreeBsd && major < 14 {
-        bail!("{target} requires FreeBSD 14 or newer for __libc_start1 (FBSD_1.7)");
-    }
     let want = [u64::from(major), u64::from(minor), 0];
     let release = header
         .releases
@@ -83,8 +80,21 @@ fn select(target: &Target, os: Bsd) -> Result<(Header<'static>, String, [u64; 3]
     Ok((header, key, release))
 }
 
-/// Validate the architecture and release without building linker stubs.
+/// Validate the Rust target without building linker stubs.
 pub fn check_target(target: &Target) -> Result<()> {
+    check_rust_version(target)?;
+    check_native_target(target)
+}
+
+pub(crate) fn check_rust_version(target: &Target) -> Result<()> {
+    if matches!(target.libc, crate::Libc::Bsd(Bsd::FreeBsd, ..14, _)) {
+        bail!("{target} requires FreeBSD 14 or newer for __libc_start1 (FBSD_1.7)");
+    }
+    Ok(())
+}
+
+/// Validate a standalone native target, including FreeBSD 13 on amd64.
+pub fn check_native_target(target: &Target) -> Result<()> {
     let os = target.bsd().context("not a BSD target")?;
     if os == Bsd::DragonFly {
         // Target::parse admits only the single release and architecture.
@@ -138,6 +148,11 @@ fn stub(os: Bsd, name: &str, exports: &[cabi::Export<'_>], ptr64: bool) -> (Stri
 
 /// Build a complete sysroot for a BSD `target` into `out`.
 pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
+    check_rust_version(target)?;
+    build_native(tc, target, out)
+}
+
+pub(crate) fn build_native(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let os = target.bsd().context("not a BSD target")?;
     if os == Bsd::DragonFly {
         return dragonfly::build(tc, target, out);
@@ -285,8 +300,9 @@ fn build_crt(
     out: &Path,
 ) -> Result<()> {
     let (word, size) = if ptr64 { (".quad", 8) } else { (".long", 4) };
-    let start = start_asm(target, os)?;
     let (major, minor) = target.bsd_version().unwrap();
+    let legacy = os == Bsd::FreeBsd && major == 13 && target.arch() == "x86_64";
+    let start = if legacy { "" } else { start_asm(target, os)? };
     let note = match os {
         // NT_FREEBSD_ABI_TAG with __FreeBSD_version, as crtbrand.S, and
         // NT_FREEBSD_NOINIT_TAG: _start does not run the init arrays,
@@ -294,7 +310,8 @@ fn build_crt(
         Bsd::FreeBsd => format!(
             ".section .note.tag,\"a\",%note\n.p2align 2\n.long 8, 4, 1\n.asciz \"FreeBSD\"\n.long {}\n\
              .long 8, 4, 2\n.asciz \"FreeBSD\"\n.long 0\n",
-            u32::from(major) * 100_000 + 500
+            // releng/13.0 lib/csu/common/crtbrand.S pins the release ABI.
+            if major == 13 { 1_300_139 } else { u32::from(major) * 100_000 + 500 }
         ),
         // NetBSD's sysident.S: the OS version and the PaX notes.
         Bsd::NetBsd => format!(
@@ -325,6 +342,7 @@ fn build_crt(
     let src = match (os, target.arch()) {
         (Bsd::NetBsd, _) => format!("{NETBSD_START}{asm}"),
         (Bsd::OpenBsd, _) => format!("{OPENBSD_START}{asm}"),
+        (Bsd::FreeBsd, _) if legacy => format!("{}{asm}", freebsd::AMD64_13_START),
         (Bsd::FreeBsd, "powerpc" | "powerpc64" | "powerpc64le" | "armv6" | "armv7") => {
             format!("{FREEBSD_REGISTER_START}{asm}")
         }

@@ -40,7 +40,7 @@ scripts/cabi/gnu.py from CentOS 6.0 glibc-2.12-1.7.el6.x86_64
 (LGPL-2.1+ and others, https://vault.centos.org/6.0/os/x86_64/Packages/).
 
 freebsd.cabi contains ABI facts extracted by scripts/cabi/freebsd.py
-from FreeBSD 14.0 and 15.0 release sets and ARM images at
+from FreeBSD 13.0 (amd64), 14.0 and 15.0 release sets and ARM images at
 https://archive.freebsd.org/old-releases/ (paths and SHA256 digests in
 scripts/cabi/freebsd.sha256). No executable code is included. FreeBSD licensing:
 https://www.freebsd.org/copyright/

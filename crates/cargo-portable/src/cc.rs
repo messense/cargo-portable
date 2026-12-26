@@ -104,10 +104,13 @@ pub fn standalone(
         || ((target.is_elf() || target.libc == Libc::Wasi || portable_android)
             && args::runtime_free_link(target, &args));
     let mut android_root = None;
+    if cxx && matches!(target.libc, Libc::Bsd(..)) {
+        cross_sysroot::bsd::check_target(target)?;
+    }
     if without_runtime {
         match target.libc {
             Libc::Glibc(_) => cross_sysroot::glibc::check_native_version(target)?,
-            Libc::Bsd(..) => cross_sysroot::bsd::check_target(target)?,
+            Libc::Bsd(..) if !cxx => cross_sysroot::bsd::check_native_target(target)?,
             Libc::Android(api)
                 if portable_android
                     && query.is_none()

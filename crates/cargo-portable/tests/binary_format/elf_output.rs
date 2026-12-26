@@ -19,6 +19,79 @@ fn elf_interp(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<String> {
 }
 
 #[test]
+fn standalone_freebsd_13_uses_legacy_startup_only_for_c() {
+    let triple = "x86_64-unknown-freebsd";
+    let spec = "x86_64-unknown-freebsd.13";
+    if !target_installed(triple) || std::env::var_os("CARGO_PORTABLE_DATA").is_none() {
+        return;
+    }
+    let target = cargo_portable::Target::parse(spec).unwrap();
+    let Ok(cc) = cross_sysroot::clang::find(&target) else {
+        return;
+    };
+    let dir = TempDir::new("freebsd13");
+    if !cc
+        .assembler_command(&target)
+        .current_dir(dir.path())
+        .args(["-x", "c", "-c", "-", "-o", "probe.o"])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+    {
+        eprintln!("skipping {triple}: unsupported clang backend");
+        return;
+    }
+    fs::write(
+        dir.path().join("main.c"),
+        "#include <stdlib.h>\nint main(void) { return rand(); }\n",
+    )
+    .unwrap();
+    let run = |driver: &str, args: &[&str]| {
+        Command::new(cargo_portable_bin())
+            .current_dir(dir.path())
+            .args([driver, "--target", spec])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        ["-c", "main.c", "-o", "main.o"].as_slice(),
+        &["main.o", "-o", "app"],
+    ] {
+        let out = run("cc", args);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let app = dir.path().join("app");
+    let bytes = fs::read(&app).unwrap();
+    let elf = goblin::elf::Elf::parse(&bytes).unwrap();
+    assert_eq!(elf.interpreter, Some("/libexec/ld-elf.so.1"));
+    let has = |name: &str| {
+        elf.dynsyms
+            .iter()
+            .any(|s| elf.dynstrtab.get_at(s.st_name) == Some(name))
+    };
+    assert!(has("atexit") && has("exit") && !has("__libc_start1"));
+    assert!(has("environ") && has("__progname"));
+    let (ok, text, err) = audit(spec, &app);
+    assert!(
+        ok && text.contains("FBSD_1.6 from libc.so.7") && !text.contains("FBSD_1.7"),
+        "{text}{err}"
+    );
+    // Warming the native cache must not bypass Rust or C++ validation.
+    for out in [
+        run("sysroot", &[]),
+        run("c++", &["main.o", "-o", "app-cxx"]),
+    ] {
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("requires FreeBSD 14"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn fortanix_sgx_links_enclave_without_host_loader() {
     let triple = "x86_64-fortanix-unknown-sgx";
     if !target_installed(triple) {

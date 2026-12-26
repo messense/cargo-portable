@@ -22,15 +22,19 @@ fn checks_only_exposed_assembler_tokens() -> Result<()> {
 fn release_sets_cover_supported_targets() -> Result<()> {
     let os = Bsd::FreeBsd;
     let header = Header::parse(database(os), "freebsd")?;
-    assert_eq!(header.releases, [[14, 0, 0], [15, 0, 0]]);
+    assert_eq!(header.releases, [[13, 0, 0], [14, 0, 0], [15, 0, 0]]);
     let db = header.inflate()?;
     for triple in Target::supported_triples().filter(|t| t.ends_with("-freebsd")) {
         let target = Target::parse(triple)?;
         let key = abilists_target(&target, os);
         let word = if target.is_64_bit() { 8 } else { 4 };
-        for major in [14, 15] {
+        for major in [13, 14, 15] {
+            if major == 13 && target.arch() != "x86_64" {
+                assert!(db.snapshot(&key, [major, 0, 0]).is_err());
+                continue;
+            }
             let snapshot = db.snapshot(&key, [major, 0, 0])?;
-            let util = if major == 14 {
+            let util = if major < 15 {
                 "libutil.so.9"
             } else {
                 "libutil.so.10"
@@ -83,7 +87,17 @@ fn release_sets_cover_supported_targets() -> Result<()> {
             let base = Some("FBSD_1.0");
             let new = Some("FBSD_1.8");
             assert!(find("ld", "dlopen", base).default);
-            assert!(find("c", "__libc_start1", Some("FBSD_1.7")).default);
+            if major == 13 {
+                assert!(find("c", "rand", Some("FBSD_1.6")).default);
+                assert!(
+                    snapshot
+                        .values()
+                        .flat_map(|l| &l.exports)
+                        .all(|e| { e.name != "__libc_start1" && e.version != Some("FBSD_1.7") })
+                );
+            } else {
+                assert!(find("c", "__libc_start1", Some("FBSD_1.7")).default);
+            }
             for name in ["__sys_writev", "__sys_fsync"] {
                 assert!(find("c", name, Some("FBSDprivate_1.0")).default);
             }
@@ -103,7 +117,7 @@ fn release_sets_cover_supported_targets() -> Result<()> {
             // The old function remains linkable when a data symbol becomes default.
             let function = find("c", "timezone", base);
             assert_eq!(function.kind, AbiKind::Function);
-            assert_eq!(function.default, major == 14);
+            assert_eq!(function.default, major < 15);
             if major == 15 {
                 let object = find("c", "timezone", new);
                 assert!(object.default);

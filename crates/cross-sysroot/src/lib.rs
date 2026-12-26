@@ -126,6 +126,9 @@ fn prepare_sysroot(
     let portable_android =
         matches!(target.libc, Libc::Android(_)) && android::portable_for(target)?;
     match target.libc {
+        // Check before cache lookup: standalone C may have populated a
+        // FreeBSD 13 sysroot that is not supported for Rust builds.
+        Libc::Bsd(Bsd::FreeBsd, ..) if !standalone => bsd::check_rust_version(target)?,
         Libc::Bsd(Bsd::DragonFly, ..) if tc.needs_build_std(target)? => {
             data::part_for(target, target.pack_part())?;
         }
@@ -214,7 +217,7 @@ fn prepare_sysroot(
                 target.spec()
             );
             Some(cache::entry(&key, |out| {
-                bsd::build(tc, target, out)?;
+                bsd::build_native(tc, target, out)?;
                 personality(out)
             })?)
         }

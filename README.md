@@ -91,7 +91,7 @@ Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.
 | [OpenHarmony](docs/reference/targets.md#openharmony) | Rust, C and C++ executables and shared libraries without an SDK. LoongArch is experimental. |
 | [macOS](docs/guides/macos.md) | `x86_64`, `aarch64`, and `universal2` with built-in framework stubs or a full SDK |
 | Windows | `gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md) |
-| FreeBSD and NetBSD | FreeBSD 14+ and NetBSD 10.1+ with optional release pinning |
+| FreeBSD and NetBSD | FreeBSD 14+ (also 13 for standalone C on `x86_64`) and NetBSD 10.1+ with optional release pinning |
 | DragonFly BSD | Rust and C on `x86_64` (6.4.2), with nightly, `rust-src` and Clang |
 | OpenBSD | OpenBSD 8.0+ on `x86_64`, `i686`, `aarch64`, `powerpc`, `powerpc64`, and `riscv64gc`, with std built from source on nightly |
 | GNU/Hurd | Rust and C on `x86_64` and `i686` with glibc 2.41 (nightly and `rust-src` for Rust, no C++) |
