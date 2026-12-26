@@ -594,6 +594,29 @@ mod tests {
         assert!(debug.contains(&"/debug".into()));
         assert!(debug.contains(&"/entry:start".into()));
         assert!(!debug.contains(&"start".into()));
+        let grouped = lld_args(
+            &env,
+            &s(&[
+                "-u",
+                "anchor",
+                "-arch",
+                "arm64",
+                "-sectcreate",
+                "a",
+                "b",
+                "c",
+                "x.o",
+            ]),
+        )
+        .unwrap();
+        assert!(grouped.contains(&"/include:anchor".into()));
+        assert!(grouped.contains(&"x.o".into()));
+        assert!(
+            !grouped
+                .iter()
+                .any(|s| matches!(s.as_str(), "anchor" | "arm64" | "a" | "b" | "c"))
+        );
+        assert!(lld_args(&env, &s(&["x.o", "-u"])).is_err());
         assert!(
             !lld_args(&env, &s(&["-g", "-g0", "x.o"]))
                 .unwrap()

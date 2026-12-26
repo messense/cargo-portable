@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Translate `-u symbol` to `/include:symbol` on MSVC and keep driver operands out of linker inputs.
 - Preserve standalone ARMv7 hard-float targets when cc-rs appends an unversioned ARM triple.
 - Compile and link C++ with the Android NDK's Clang and libc++.
 - Build C++ without an NDK using the portable Android backend's static libc++.

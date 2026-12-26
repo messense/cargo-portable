@@ -80,6 +80,16 @@ pub(super) fn args(env: &LinkEnv, args: &[String], linker: &Linker<'_>) -> Resul
                 "/entry:{}",
                 it.value().context("-e needs a value")?
             ));
+        } else if a == "-u" {
+            out.push(format!(
+                "/include:{}",
+                it.value().context("-u needs a symbol")?
+            ));
+        } else if super::link_operands(a) > 0 {
+            // Unsupported driver options must not turn their operands into input files.
+            for _ in 0..super::link_operands(a) {
+                it.value().with_context(|| format!("{a} needs a value"))?;
+            }
         } else if matches!(a, "-g" | "-g0" | "-g1" | "-g2" | "-g3" | "-gcodeview") {
             debug = a != "-g0";
         } else if a == "-shared" {
