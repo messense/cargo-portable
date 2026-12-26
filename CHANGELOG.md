@@ -13,6 +13,8 @@
   standalone `cc` without installing target `rust-std` or Zig. Support
   variable-exponent `__builtin_powi` and reject unsupported linker modes
   and forwarded linker response files before downloading sources.
+- Compile standalone C for iOS devices and simulators without an SDK, or
+  supply the matching SDK with `-isysroot` or `SDKROOT` for headers and links.
 - Speed up standalone `cc` and `c++` on Unix by reusing rustup toolchain
   and embedded Clang probes across invocations.
 - Invoke standalone C and C++ drivers through `portable-cc`, `portable-c++`

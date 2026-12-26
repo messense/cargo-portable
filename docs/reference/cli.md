@@ -230,7 +230,7 @@ Only the standalone drivers accept these short names alongside [Rust triples](ta
 
 Compile-only invocations (`-c`, `-S`, `-E`) require target headers only and skip the linker sysroot. Multiple source files in one command compile in parallel up to the available CPU count and link in argument order.
 
-Standalone links require a host Rust toolchain. They skip target `rust-std` setup for macOS, Windows MSVC, and Android with the NDK.
+Standalone links require a host Rust toolchain. They skip target `rust-std` setup for macOS, iOS, Windows MSVC, and Android with the NDK. On [iOS](targets.md#ios-static-libraries), only `cc` is supported. Apple headers and links require an external SDK selected by `-isysroot` or `SDKROOT`.
 
 Relocatable links (`-r`) of sources and objects also skip setup on ELF, WASI, and portable Android. WASI links skip setup with `-nostdlib` or both `-nostartfiles` and `-nodefaultlibs`. In these cases, named libraries, linker scripts, and unrecognized inputs trigger normal target preparation. Preparation does not add library search paths to portable Android partial links. Other links prepare the Rust target for startup objects, compiler helpers, or runtime libraries.
 

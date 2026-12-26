@@ -220,7 +220,10 @@ fn real_main() -> Result<ExitCode> {
             };
             // SAFETY: CLI startup is still single-threaded.
             unsafe { std::env::set_var(env_vars::RUSTC, rustc) };
-            driver.run(&target, cxx)
+            match target {
+                cli::CcTarget::Native(target) => driver.run(&target, cxx),
+                cli::CcTarget::Ios(target) => driver.run_ios(&target),
+            }
         }
         CliAction::CargoPassthrough {
             subcommand,

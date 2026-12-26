@@ -17,7 +17,8 @@ use crate::{Libc, Target, cache, data, libcxx::Pack};
 
 pub(crate) use discovery::parse_version;
 pub use discovery::{
-    find, find_read_only, find_read_only_with_probe, for_driver, for_setup, for_toolchain,
+    find, find_read_only, find_read_only_with_probe, for_apple_driver, for_driver, for_setup,
+    for_toolchain,
 };
 pub use embedded::EMBEDDED_MAJOR;
 #[cfg(feature = "embedded-clang")]

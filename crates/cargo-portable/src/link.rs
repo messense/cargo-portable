@@ -9,7 +9,7 @@ use cross_sysroot::{Libc, Target, target::DefaultLinker};
 
 mod android;
 mod args;
-mod darwin;
+pub(crate) mod darwin;
 mod elf;
 mod mingw;
 mod mold;

@@ -51,11 +51,13 @@ cargo portable c++ --target aarch64-unknown-linux-gnu.2.17 hello.o -o hello-cxx
 
 Direct `-c`, `-S`, and `-E` commands need a compiler and target headers. They skip the linker sysroot and don't need the target's Rust standard library (`rust-std`). Linking uses the host Rust toolchain and usually its `rust-lld` linker.
 
-- For direct macOS, Windows MSVC, and Android NDK links, skip `rustup target add`. The SDK or built-in stubs supply the link inputs.
+- For direct macOS, Windows MSVC, Android NDK and [iOS C](#compile-c-for-ios) links, skip `rustup target add`. The SDK or built-in stubs supply the link inputs. [Static Hexagon C links](c-and-cpp.md#build-a-static-hexagon-linux-executable) build their own runtime instead.
 - To combine sources or objects on ELF, WASI, or portable Android targets without installing `rust-std`, use `-r` without libraries or linker scripts. Portable Android still needs its headers for source files. If you link libraries during a partial link, pass `-L` for their directories, especially on musl and portable Android.
 - For a WASI program that supplies its own startup code and runtime, use `-nostdlib` without library requests or linker scripts to skip `rust-std`.
 - For other direct links, including the Linux examples and portable Android, `cargo-portable` prepares the Rust target for startup code or runtime libraries. It installs missing published targets automatically. To install the example target yourself, run `rustup target add aarch64-unknown-linux-gnu` without `.2.17`. [Targets without prebuilt std](../reference/targets.md#targets-without-prebuilt-std) require nightly Rust and `rust-src`.
 - `cargo portable env` and `cargo portable prepare` also support Rust builds. They prepare the Rust target even when you only use the generated tools for C or C++.
+
+On x86-64, standalone drivers also support [older ABI versions](../reference/targets.md#standard-targets): `x86_64-linux-gnu.2.12` for C and C++, and `x86_64-unknown-freebsd.13` for C only. Use the version suffix on the direct compiler command. Rust builds still require glibc 2.17 or FreeBSD 14 or later.
 
 The first build can download header packs and build `libc++` and `libc++abi` in the cache. To [prepare for offline use](offline-and-cache.md) before compiling or linking prebuilt objects, run this online with the same compiler:
 
@@ -168,4 +170,20 @@ Check [C++ runtime support and linker requirements](../reference/compilers.md) b
 - For macOS, use the built-in stubs where possible. [Supply a full SDK](macos.md#use-a-full-macos-sdk) for missing headers or frameworks.
 - For Windows MSVC, [fetch or select the Microsoft SDK](windows-msvc.md) for the target architecture. C++ uses the Microsoft STL.
 - For Android C++, set `ANDROID_NDK_HOME` or, on Linux, `CARGO_PORTABLE_ANDROID_BACKEND=portable`. Run `cargo portable c++ --target aarch64-linux-android.21 hello.cpp -o hello`. See [runtime packaging](../reference/targets.md#android-jni-libraries). Use the NDK's own CMake toolchain instead of `env --cmake`.
-- Rust-only targets such as iOS and freestanding WebAssembly have no standalone C or C++ driver.
+- Freestanding WebAssembly has no standalone C or C++ driver.
+
+## Compile C for iOS
+
+For code that needs only Clang's built-in headers, use `-c`, `-S` or `-E` without an SDK. Choose the [device or simulator triple](../reference/targets.md#ios-static-libraries) and pin the minimum iOS version.
+
+```sh
+cargo portable cc --target aarch64-apple-ios.15.0 -c probe.c -o device.o
+cargo portable cc --target aarch64-apple-ios-sim.15.0 -c probe.c -o simulator.o
+```
+
+For Apple headers or linking, supply the matching SDK from Xcode. Use `iPhoneOS` for devices and `iPhoneSimulator` for simulators. Replace these paths with your SDK paths.
+
+```sh
+SDKROOT=/path/to/iPhoneOS.sdk cargo portable cc --target aarch64-apple-ios.15.0 main.c device.o -o device
+cargo portable cc --target aarch64-apple-ios-sim.15.0 -isysroot /path/to/iPhoneSimulator.sdk main.c simulator.o -o simulator
+```

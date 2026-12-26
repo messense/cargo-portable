@@ -46,6 +46,12 @@ pub(crate) enum EnvFormat {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CcTarget {
+    Native(Target),
+    Ios(apple::Target),
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AuditTarget {
     Image {
         target: Target,
@@ -129,7 +135,7 @@ pub(crate) enum CliAction {
         manifest_path: Option<PathBuf>,
     },
     Cc {
-        target: Target,
+        target: CcTarget,
         driver: cargo_portable::DriverArgs,
         cxx: bool,
     },

@@ -199,6 +199,8 @@ pub fn list(json: bool) -> Result<ExitCode> {
                 print!("{spec:<36} {status:<13} {base:<14} {clang}");
                 if spec != rust {
                     print!(" (Rust: {rust})");
+                } else if cargo_portable::ios::matches_spec(spec) {
+                    print!(" (Rust staticlib, standalone cc)");
                 } else if apple::Platform::find(spec).is_some() {
                     print!(" (Rust staticlib only)");
                 } else if spec == FORTANIX_SGX {
@@ -486,6 +488,8 @@ fn check_search_paths(t: &Target, native: bool, report: &mut Report) {
     }
 }
 
+/// Cargo setup never exports native wrappers for these targets. Standalone
+/// iOS C is dispatched separately and has no generated sysroot.
 pub(crate) fn rust_only(spec: &str) -> Result<Option<&str>> {
     if apple::Platform::find(spec).is_some() {
         return Ok(Some(apple::Target::parse(spec)?.platform.triple));
@@ -606,7 +610,9 @@ pub fn doctor(
     }
     if let Some(triple) = rust_only {
         report.target = Some(spec.to_owned());
-        let kind = if apple::Platform::find(spec).is_some() {
+        let kind = if cargo_portable::ios::matches_spec(spec) {
+            "Rust staticlib, standalone cc"
+        } else if apple::Platform::find(spec).is_some() {
             "Rust staticlib only"
         } else {
             "Rust only"

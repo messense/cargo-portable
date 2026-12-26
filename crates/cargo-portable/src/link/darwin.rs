@@ -72,13 +72,54 @@ fn expand_darwin_args(args: Vec<String>) -> Result<Vec<String>> {
 }
 
 pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
+    let sdk = env
+        .sdkroot
+        .or(env.sysroot)
+        .context("no macOS SDK: set SDKROOT")?;
+    platform_args(
+        args,
+        sdk,
+        env.target.arch(),
+        "macos",
+        env.target.macos_deployment_target(),
+        Some(env),
+    )
+}
+
+pub(crate) fn ios_args(
+    target: &crate::apple::Target,
+    sdk: &Path,
+    args: &[String],
+) -> Result<Vec<String>> {
+    let platform = if target.platform.triple == crate::ios::DEVICE {
+        "ios"
+    } else {
+        "ios-simulator"
+    };
+    platform_args(
+        args,
+        sdk,
+        target.platform.arch(),
+        platform,
+        target.version.to_string(),
+        None,
+    )
+}
+
+fn platform_args(
+    args: &[String],
+    sdk: &Path,
+    cpu: &str,
+    platform: &str,
+    mut min: String,
+    macos: Option<&LinkEnv>,
+) -> Result<Vec<String>> {
     let (_, libs) = defaults(args);
     let mut user = Vec::new();
-    let mut min = env.target.macos_deployment_target();
-    let mut arch = if env.target.arch() == "aarch64" {
+    let mut arch = if cpu == "aarch64" {
         "arm64".to_string()
     } else {
-        env.target.arch().to_string()
+        cpu.to_string()
     };
     let mut it = LinkArgs::new(args);
     while let Some(arg) = it.next() {
@@ -96,7 +137,9 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             it.value();
         } else if a.starts_with("--sysroot=") {
         } else if let Some(v) = a.strip_prefix("-mmacosx-version-min=") {
-            min = v.to_string();
+            if macos.is_some() {
+                min = v.to_string();
+            }
         } else if a == "-arch" {
             arch = it.value().map_or(arch, String::from);
         } else if a == "-l" {
@@ -122,10 +165,10 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             push_darwin_arg(&mut user, a.into());
         }
     }
-    if env.sdkroot.is_none() {
+    if macos.is_none_or(|env| env.sdkroot.is_none()) {
         user = expand_darwin_args(user)?;
     }
-    if env.target.macos_version.is_some() {
+    if macos.is_none_or(|env| env.target.macos_version.is_some()) {
         // ld64 uses the last platform version. Drop overrides after unpacking
         // -Wl and -Xlinker so only the pinned -platform_version reaches lld.
         let mut skip = 0;
@@ -138,19 +181,24 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
             skip = super::link_operands(arg);
             keep = !matches!(
                 arg.as_str(),
-                "-platform_version" | "-macos_version_min" | "-macosx_version_min"
+                "-platform_version"
+                    | "-macos_version_min"
+                    | "-macosx_version_min"
+                    | "-iphoneos_version_min"
+                    | "-ios_version_min"
+                    | "-ios_simulator_version_min"
+                    | "-ios-simulator_version_min"
             );
+            if macos.is_none() && matches!(arg.as_str(), "-syslibroot" | "-arch") {
+                keep = false;
+            }
             keep
         });
     }
     let relocatable = super::is_relocatable(&user);
-    let sdk = env
-        .sdkroot
-        .or(env.sysroot)
-        .context("no macOS SDK: set SDKROOT")?;
     // objc2 (e.g. via rfd) requests the framework even for dynamic class
     // lookup. Before Big Sur, load it if present without resolving any APIs.
-    if env.sdkroot.is_none()
+    if macos.is_some_and(|env| env.sdkroot.is_none())
         && user.iter().any(|a| a == "UniformTypeIdentifiers")
         && sdk.join(cross_sysroot::DARWIN_WEAK_UTI).is_file()
         && !user.iter().enumerate().any(|(i, arg)| {
@@ -182,7 +230,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         "-arch",
         &arch,
         "-platform_version",
-        "macos",
+        platform,
         &min,
         &sdk_version,
     ]
@@ -214,13 +262,14 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         out.push("-no_warn_duplicate_libraries".into());
     }
     out.extend(
-        env.extra_lib_dirs
-            .iter()
+        macos
+            .into_iter()
+            .flat_map(|env| &env.extra_lib_dirs)
             .map(|d| format!("-L{}", d.display())),
     );
     out.extend(user);
     if libs {
-        if env.cxx {
+        if macos.is_some_and(|env| env.cxx) {
             out.push("-lc++".into());
         }
         out.push("-lSystem".into());

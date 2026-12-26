@@ -184,6 +184,9 @@ gives Cargo, with the same sysroot, headers, and rust-lld link, for example:
 For GNU/Linux, use -stdlib=libstdc++ to select g++'s headers and static
 runtime, or set CARGO_PORTABLE_GXX to the target's g++ executable.
 
+For standalone iOS cc, -c, -S and -E work without an SDK. For Apple headers
+or links, pass -isysroot or set SDKROOT to the matching iOS SDK.
+
 Omit the target or use -target native for the cargo-portable binary's ABI.
 Accepts -target, --target and --target=, including short names such as
 aarch64-linux-gnu.2.17. Use one target per invocation, not universal2.

@@ -1,0 +1,141 @@
+//! Standalone iOS C has no generated sysroot, Cargo wrappers or target rust-std.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context, Result, ensure};
+use cross_sysroot::{Toolchain, clang};
+
+use super::{DriverArgs, args, compile_and_link};
+use crate::{apple, env_vars, ios, link, run_child};
+
+impl DriverArgs {
+    pub fn run_ios(mut self, target: &apple::Target) -> Result<ExitCode> {
+        let platform = target.platform;
+        ensure!(ios::matches_spec(platform.triple), "expected an iOS target");
+        self.normalize_cpu(platform.arch());
+        let hint = if platform.triple == ios::DEVICE {
+            "iPhoneOS"
+        } else {
+            "iPhoneSimulator"
+        };
+        let mut sdk = std::env::var_os(env_vars::SDKROOT)
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from);
+        let mut flags = Vec::new();
+        let mut builtin_headers = true;
+        for (_, group) in args::groups(&self.args) {
+            let flag = group[0].as_str();
+            // These driver options can rewrite even an explicit --target,
+            // yielding 32-bit Mach-O or a different object format entirely.
+            ensure!(
+                !matches!(
+                    flag,
+                    "-m16"
+                        | "-m32"
+                        | "-mx32"
+                        | "-maix32"
+                        | "-miamcu"
+                        | "-mbig-endian"
+                        | "-EB"
+                        | "-mabi=ilp32"
+                ),
+                "{flag} conflicts with {target}"
+            );
+            builtin_headers &= !matches!(flag, "-nostdinc" | "-nobuiltininc");
+            if matches!(flag, "-isysroot" | "--sysroot") {
+                sdk = Some(
+                    group
+                        .get(1)
+                        .with_context(|| format!("{flag} needs an SDK path"))?
+                        .into(),
+                );
+            } else if let Some(path) = flag
+                .strip_prefix("--sysroot=")
+                .or_else(|| flag.strip_prefix("-isysroot"))
+            {
+                sdk = Some(path.strip_prefix('=').unwrap_or(path).into());
+            } else if flag == "-arch" {
+                let arch = group.get(1).context("-arch needs an architecture")?;
+                ensure!(
+                    arch == platform.arch() || (arch == "arm64" && platform.arch() == "aarch64"),
+                    "-arch {arch} conflicts with {target}"
+                );
+            } else if !(flag.starts_with("-m") && flag.contains("-version-min=")) {
+                flags.extend_from_slice(group);
+            }
+        }
+        if let Some(root) = &sdk {
+            ensure!(
+                root.is_dir(),
+                "{} is not a directory; set SDKROOT or -isysroot to an {hint} SDK",
+                root.display()
+            );
+        }
+        let prefix = self
+            .native_prefix
+            .as_deref()
+            .map(crate::resolve_native_prefix)
+            .transpose()?;
+        let compile = |clang: &clang::Clang| {
+            let mut cmd = clang.command();
+            cmd.arg(format!(
+                "--target={}",
+                platform.clang_triple_at(target.version)
+            ))
+            .env_remove(env_vars::SDKROOT)
+            .env_remove(platform.deployment_env);
+            if let Some(root) = &sdk {
+                cmd.arg("-isysroot").arg(root);
+            } else {
+                // Keep Clang's builtin headers but never search host libc headers.
+                cmd.arg("-nostdlibinc");
+            }
+            if builtin_headers && let Some(dir) = &clang.zig_builtins {
+                cmd.arg("-isystem").arg(dir);
+            }
+            if let Some(dir) = &prefix {
+                cmd.arg("-isystem").arg(dir.join("include"));
+            }
+            cmd
+        };
+        if args::is_compile_only(&flags) {
+            let clang = clang::for_apple_driver(platform.triple, None, crate::warn_fallback)?;
+            return run_child(compile(&clang).args(args::clang_args(&flags, false)), true);
+        }
+        let sdk = sdk.as_deref().with_context(|| {
+            format!("linking {target} requires an {hint} SDK; set SDKROOT or pass -isysroot")
+        })?;
+        if link::defaults(&flags).1 {
+            ensure!(
+                ["libSystem.tbd", "libSystem.dylib"]
+                    .iter()
+                    .any(|file| sdk.join("usr/lib").join(file).is_file()),
+                "{} lacks usr/lib/libSystem.tbd; set SDKROOT or -isysroot to an {hint} SDK",
+                sdk.display()
+            );
+        }
+        if let Some(dir) = &prefix {
+            for sub in ["lib", "lib64"] {
+                flags.push(format!("-L{}", dir.join(sub).display()));
+            }
+        }
+        let rust = Toolchain::probe_for_driver()?;
+        let link = |objects: Vec<String>| {
+            let args = link::darwin::ios_args(target, sdk, &objects)?;
+            run_child(rust.toolchain().lld("darwin").args(args), false)
+        };
+        let step = args::one_step(&flags);
+        if step.sources.is_empty() {
+            return link(args::link_args(flags));
+        }
+        let clang = clang::for_apple_driver(platform.triple, Some(&rust), crate::warn_fallback)?;
+        compile_and_link(
+            &flags,
+            step,
+            |_, _| Ok(compile(&clang)),
+            |mut cmd| run_child(&mut cmd, false),
+            link,
+        )
+    }
+}

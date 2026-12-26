@@ -8,14 +8,17 @@ use cargo_portable::{Target, UNIVERSAL2, apple};
 
 use super::usage::*;
 use super::{
-    AuditTarget, BuildOptions, CacheCommand, CargoArgs, CliAction, EnvFormat, Shell, os_to_utf8,
-    strip_os_prefix,
+    AuditTarget, BuildOptions, CacheCommand, CargoArgs, CcTarget, CliAction, EnvFormat, Shell,
+    os_to_utf8, strip_os_prefix,
 };
 use crate::{discovery, runner};
 
 fn native_targets(specs: &[String], command: &str) -> Result<(Vec<Target>, bool)> {
     for spec in specs {
         if discovery::rust_only(spec)?.is_some() {
+            if cargo_portable::ios::matches_spec(spec) {
+                bail!("`{spec}` supports Rust only in Cargo and standalone `cc`, not `{command}`");
+            }
             bail!("`{spec}` supports Rust only; `{command}` requires a native toolchain");
         }
     }
@@ -526,12 +529,19 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
         return Ok(CliAction::Help(CC_USAGE));
     }
     let (spec, driver) = cargo_portable::DriverArgs::parse(args)?;
+    if !cxx && cargo_portable::ios::matches_spec(&spec) {
+        return Ok(CliAction::Cc {
+            target: CcTarget::Ios(apple::Target::parse(&spec)?),
+            driver,
+            cxx,
+        });
+    }
     let (mut targets, universal) = native_targets(&[spec], if cxx { "c++" } else { "cc" })?;
     if universal {
         bail!("{UNIVERSAL2} is not supported here; run once per macOS target");
     }
     Ok(CliAction::Cc {
-        target: targets.pop().context("missing compiler target")?,
+        target: CcTarget::Native(targets.pop().context("missing compiler target")?),
         driver,
         cxx,
     })
@@ -1446,7 +1456,7 @@ mod tests {
             ]))
             .unwrap(),
             CliAction::Cc {
-                target: Target::parse("x86_64-pc-windows-gnullvm").unwrap(),
+                target: CcTarget::Native(Target::parse("x86_64-pc-windows-gnullvm").unwrap()),
                 driver: cargo_portable::DriverArgs {
                     args: ["hello.cpp", "-o", "hello.exe", "-O2"]
                         .map(String::from)
@@ -1466,7 +1476,7 @@ mod tests {
             ]))
             .unwrap(),
             CliAction::Cc {
-                target: Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap(),
+                target: CcTarget::Native(Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap()),
                 driver: cargo_portable::DriverArgs {
                     args: vec!["-c".into(), "x.c".into()],
                     ..Default::default()
@@ -1576,7 +1586,12 @@ mod tests {
         ];
         let mut line = os(&["cc", "-target", "x86_64-linux-musl"]);
         line.extend(os(&args));
-        let CliAction::Cc { driver, target, .. } = parse_cli(line).unwrap() else {
+        let CliAction::Cc {
+            driver,
+            target: CcTarget::Native(target),
+            ..
+        } = parse_cli(line).unwrap()
+        else {
             unreachable!()
         };
         assert_eq!(target.triple, "x86_64-unknown-linux-musl");

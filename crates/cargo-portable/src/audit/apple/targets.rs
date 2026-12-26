@@ -107,6 +107,10 @@ impl Platform {
     }
 
     pub fn clang_triple(&self) -> String {
+        self.clang_triple_at(self.floor)
+    }
+
+    pub(crate) fn clang_triple_at(&self, version: Version) -> String {
         let arch = if self.arch() == "aarch64" {
             "arm64"
         } else {
@@ -120,7 +124,7 @@ impl Platform {
             | macho::PLATFORM_VISIONOSSIMULATOR => "-simulator",
             _ => "",
         };
-        format!("{arch}-apple-{}{}{variant}", self.clang_os, self.floor)
+        format!("{arch}-apple-{}{version}{variant}", self.clang_os)
     }
 }
 

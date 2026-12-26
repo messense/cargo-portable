@@ -3,6 +3,7 @@
 
 mod args;
 mod diagnostics;
+mod ios;
 mod msvc;
 mod query;
 mod standalone;
@@ -333,12 +334,8 @@ fn drive_link(
             .native_lib_dirs()
             .map(|p| format!("-L{}", p.display())),
     );
-    let OneStep {
-        sources: srcs,
-        compile,
-        deps,
-    } = one_step(&args);
-    if srcs.is_empty()
+    let step = one_step(&args);
+    if step.sources.is_empty()
         || query::Query::find(&config.target, config.portable_android, &args).is_some()
     {
         let runtime = standalone
@@ -360,8 +357,34 @@ fn drive_link(
     } else {
         prepare_runtime(&settings, clang)?
     };
+    compile_and_link(
+        &args,
+        step,
+        |source, language| {
+            let assembly = raw_assembly(settings.target, source, language);
+            let mut cmd = compile_command(&settings, clang, cxx, assembly)?;
+            cmd.args(msvc_runtime(settings.target, &args));
+            Ok(cmd)
+        },
+        |cmd| exec_compile(cmd, &settings, false),
+        |objects| link(config, &objects, cxx, compiler, runtime_root, runtime),
+    )
+}
+
+fn compile_and_link(
+    args: &[String],
+    step: OneStep<'_>,
+    command: impl Fn(&str, Option<&str>) -> Result<Command> + Sync,
+    execute: impl Fn(Command) -> Result<ExitCode> + Sync,
+    link_objects: impl FnOnce(Vec<String>) -> Result<ExitCode>,
+) -> Result<ExitCode> {
+    let OneStep {
+        sources: srcs,
+        compile,
+        deps,
+    } = step;
     let tmp = tempfile::tempdir()?;
-    let mut objects = args.clone();
+    let mut objects = args.to_vec();
     for (n, &(i, _)) in srcs.iter().enumerate() {
         objects[i] = tmp
             .path()
@@ -378,16 +401,14 @@ fn drive_link(
             let Some(&(i, language)) = queue.lock().unwrap().next() else {
                 break;
             };
-            let assembly = raw_assembly(settings.target, &args[i], language);
-            let result = compile_command(&settings, clang, cxx, assembly).and_then(|mut cmd| {
-                cmd.args(msvc_runtime(settings.target, &args));
+            let result = command(&args[i], language).and_then(|mut cmd| {
                 cmd.args(&compile);
                 deps.add_defaults(&mut cmd, &args[i]);
                 if let Some(lang) = language {
                     cmd.args(["-x", lang]);
                 }
                 cmd.args(["-c", &args[i], "-o", &objects[i]]);
-                exec_compile(cmd, &settings, false)
+                execute(cmd)
             });
             if !matches!(result, Ok(code) if code == ExitCode::SUCCESS) {
                 let _ = failure.set(result);
@@ -417,14 +438,7 @@ fn drive_link(
     if let Some(result) = failure.into_inner() {
         return result;
     }
-    link(
-        config,
-        &link_args(objects),
-        cxx,
-        compiler,
-        runtime_root,
-        runtime,
-    )
+    link_objects(link_args(objects))
 }
 
 /// A clang command for the target. With a macOS SDK from `SDKROOT`, the

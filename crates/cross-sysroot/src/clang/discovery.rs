@@ -74,6 +74,15 @@ fn discover(
     {
         return Clang::new(crate::android::tool(&crate::android::locate(api)?, "clang")).map(Some);
     }
+    discover_host_driver(target, mode, _rust, _warn)
+}
+
+fn discover_host_driver(
+    target: &impl std::fmt::Display,
+    mode: Discovery,
+    _rust: Option<&Probe<'_>>,
+    _warn: impl FnOnce(&anyhow::Error, &Path),
+) -> Result<Option<Clang>> {
     let cache_version = mode
         == Discovery::Execute {
             cache_version: true,
@@ -161,6 +170,23 @@ pub fn for_driver(
     .context("missing clang")
 }
 
+/// Standalone Apple platforms without a generated sysroot or `Target`.
+pub fn for_apple_driver(
+    triple: &str,
+    rust: Option<&Probe<'_>>,
+    on_fallback: impl FnOnce(&anyhow::Error, &Path),
+) -> Result<Clang> {
+    discover_host_driver(
+        &triple,
+        Discovery::Execute {
+            cache_version: true,
+        },
+        rust,
+        on_fallback,
+    )?
+    .context("missing clang")
+}
+
 /// A missing compiler is fine for Rust-only builds, but an explicit override
 /// must work. Pin the bundle without unpacking it. Check an existing driver
 /// once here so a loader failure does not surprise every compiler wrapper.
@@ -182,7 +208,7 @@ pub fn for_toolchain(
 
 #[cfg(feature = "embedded-clang")]
 pub(super) fn fallback(
-    target: &Target,
+    target: &impl std::fmt::Display,
     err: anyhow::Error,
     warn: impl FnOnce(&anyhow::Error, &Path),
 ) -> Result<Clang> {
@@ -192,7 +218,7 @@ pub(super) fn fallback(
     Ok(clang)
 }
 
-fn find_system(target: &Target) -> Result<Clang> {
+fn find_system(target: &impl std::fmt::Display) -> Result<Clang> {
     if let Some(p) = crate::toolchain::which_versioned("clang") {
         return Clang::new(p);
     }

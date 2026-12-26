@@ -64,7 +64,15 @@ impl DriverArgs {
                     if prev == &spec || base(prev) == spec {
                         continue;
                     }
-                    if base(&spec) != prev && Target::parse(prev)? != Target::parse(&spec)? {
+                    let compatible = if base(&spec) == prev {
+                        true
+                    } else if crate::ios::matches_spec(prev) || crate::ios::matches_spec(&spec) {
+                        base(prev) == base(&spec)
+                            && crate::ios::Target::parse(prev)? == crate::ios::Target::parse(&spec)?
+                    } else {
+                        Target::parse(prev)? == Target::parse(&spec)?
+                    };
+                    if !compatible {
                         bail!("conflicting deployment targets `{prev}` and `{spec}`");
                     }
                 }
@@ -82,20 +90,7 @@ impl DriverArgs {
     }
 
     pub fn run(mut self, target: &Target, cxx: bool) -> Result<ExitCode> {
-        args::end_options(&mut self.args);
-        args::retain_flags(&mut self.args, |arg| {
-            if arg == "-mcpu=baseline" {
-                return false;
-            }
-            if target.arch() == "x86_64" {
-                if let Some(v @ ("2" | "3" | "4")) = arg.strip_prefix("-mcpu=x86_64_v") {
-                    *arg = format!("-march=x86-64-v{v}");
-                } else if arg == "-mcpu=x86_64" {
-                    *arg = "-march=x86-64".into();
-                }
-            }
-            true
-        });
+        self.normalize_cpu(target.arch());
         super::standalone(
             None,
             target,
@@ -104,6 +99,23 @@ impl DriverArgs {
             self.native_prefix.as_deref(),
             true,
         )
+    }
+
+    pub(super) fn normalize_cpu(&mut self, arch: &str) {
+        args::end_options(&mut self.args);
+        args::retain_flags(&mut self.args, |arg| {
+            if arg == "-mcpu=baseline" {
+                return false;
+            }
+            if arch == "x86_64" {
+                if let Some(v @ ("2" | "3" | "4")) = arg.strip_prefix("-mcpu=x86_64_v") {
+                    *arg = format!("-march=x86-64-v{v}");
+                } else if arg == "-mcpu=x86_64" {
+                    *arg = "-march=x86-64".into();
+                }
+            }
+            true
+        });
     }
 }
 
@@ -203,6 +215,9 @@ fn canonical(spec: &str) -> Result<String> {
     } else {
         return Ok(spec.into());
     };
+    if crate::ios::matches_spec(&normalized) {
+        return Ok(normalized);
+    }
     let target = Target::parse(&normalized)?;
     ensure!(
         Target::supported_triples().any(|t| t == target.triple),
