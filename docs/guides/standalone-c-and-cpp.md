@@ -167,5 +167,5 @@ Check [C++ runtime support and linker requirements](../reference/compilers.md) b
 
 - For macOS, use the built-in stubs where possible. [Supply a full SDK](macos.md#use-a-full-macos-sdk) for missing headers or frameworks.
 - For Windows MSVC, [fetch or select the Microsoft SDK](windows-msvc.md) for the target architecture. C++ uses the Microsoft STL.
-- For Android, use the [NDK or portable backend](../reference/targets.md#experimental-android-builds-without-an-ndk) for C. Android C++ and `env --cmake` are unsupported. Use the NDK's own CMake toolchain instead.
+- For Android C++, set `ANDROID_NDK_HOME` and run `cargo portable c++ --target aarch64-linux-android.21 hello.cpp -o hello`. See [NDK runtime packaging](../reference/targets.md#android-jni-libraries). Use the NDK's own CMake toolchain instead of `env --cmake`.
 - Rust-only targets such as iOS and freestanding WebAssembly have no standalone C or C++ driver.

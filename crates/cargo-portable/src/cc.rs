@@ -193,7 +193,6 @@ fn normalize(
         );
     }
     if matches!(target.libc, Libc::Android(_)) {
-        anyhow::ensure!(!cxx, "Android support is limited to Rust and C");
         return Ok(());
     }
     match take_stdlib(args).as_deref() {
@@ -449,8 +448,12 @@ fn compile_command(
     let mut cmd = if matches!(config.target.libc, Libc::Android(_)) {
         let mut cmd = clang.command();
         if let Some(root) = config.android_root {
+            anyhow::ensure!(!cxx, "portable Android support is limited to Rust and C");
             cmd.args(cross_sysroot::android::portable_flags(config.target, root));
         } else {
+            if cxx {
+                cmd.arg("--driver-mode=g++");
+            }
             cmd.arg(format!("--target={}", config.target.clang_triple()));
         }
         cmd
@@ -497,8 +500,8 @@ fn link<'a>(
     let libcxx = requests_libcxx(args, &config.target)
         || matches!(query, Some(query::Query::File("libc++.a" | "libc++abi.a")) if !msvc && !config.portable_android);
     anyhow::ensure!(
-        !config.portable_android || !(libcxx || stdcxx),
-        "Android support is limited to Rust and C"
+        !config.portable_android || !(cxx || libcxx || stdcxx),
+        "portable Android support is limited to Rust and C"
     );
     if config.libstdcxx.is_some() && libcxx {
         anyhow::bail!("cannot mix libc++ and libstdc++ in one link");

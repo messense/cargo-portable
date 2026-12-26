@@ -297,7 +297,7 @@ fn check_sdk(t: &Target, tc: Option<&toolchain::Toolchain>, report: &mut Report)
         }
         Libc::Android(_) => {
             let c = clang::find(t)?;
-            report.add(Level::Ok, "sdk", format!("Android NDK: {} ({})", c.exe.display(), c.version()?));
+            report.add(Level::Ok, "sdk", format!("Android NDK C/C++: {} ({})", c.exe.display(), c.version()?));
         }
         Libc::Msvc => msvc::check(t, report)?,
         Libc::Darwin => match std::env::var_os(env_vars::SDKROOT).map(PathBuf::from) {
@@ -684,11 +684,13 @@ pub fn doctor(
             });
             report_std(&mut report, &t.triple, lib, installed);
         }
-        if matches!(t.libc, Libc::Android(_)) {
+        if matches!(t.libc, Libc::Android(_))
+            && cross_sysroot::android::portable_for(t).unwrap_or(false)
+        {
             report.add(
                 Level::Info,
                 "languages",
-                "cargo-portable supports Rust and C on Android; no C++",
+                "portable Android supports Rust and C; no C++",
             );
         }
         let sdk = check_sdk(t, tc.ok(), &mut report);

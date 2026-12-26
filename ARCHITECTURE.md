@@ -226,7 +226,7 @@ Use a dedicated output directory. Pass `--update-abi` after changing source pins
 
 ### Android
 
-[`crates/cross-sysroot/src/android.rs`](crates/cross-sysroot/src/android.rs) supports two backends selected by `CARGO_PORTABLE_ANDROID_BACKEND` (`ndk` by default, or `portable`). Neither backend supports C++ through `cargo-portable`. `doctor` reports Rust and C readiness independently of SDK and compiler discovery.
+[`crates/cross-sysroot/src/android.rs`](crates/cross-sysroot/src/android.rs) supports two backends selected by `CARGO_PORTABLE_ANDROID_BACKEND` (`ndk` by default, or `portable`). The NDK backend runs its Clang in `--driver-mode=g++` for C++ compilation and linking, including object-only links, so the NDK selects its own libc++.
 
 **NDK backend (default for non-RISC-V targets)**:
 

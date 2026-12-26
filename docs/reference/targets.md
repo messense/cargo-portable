@@ -100,7 +100,7 @@ For JNI build and Gradle packaging steps, see [Build Android and iOS libraries](
 - **Default backend (`ndk`):** Requires [Android NDK](https://developer.android.com/ndk/downloads) r28 or newer pointed to by `ANDROID_NDK_HOME`. Uses the NDK's Clang, archiver, headers, and runtime in place without redistributing the NDK.
 - **API suffix:** Required on `--target`; corresponds to the app's `minSdk` (at least 21 and within the NDK's supported range), not `targetSdk`. Direct imports of newer symbols fail at link time.
 - **ABI mapping:** `aarch64-linux-android` maps to `arm64-v8a`; `x86_64-linux-android` to `x86_64`; `i686-linux-android` to `x86`; `arm-linux-androideabi`, `armv7-linux-androideabi`, and `thumbv7neon-linux-androideabi` all compile C for ARMv7 and map to `armeabi-v7a`.
-- **Scope:** Rust and C shared libraries (`cdylib`) and executables. C++ runtime selection, CMake integration (`env --cmake`), and APK packaging are out of scope.
+- **Scope:** Rust and C shared libraries (`cdylib`) and executables. With the NDK, `cargo portable c++` uses the NDK's libc++. Package `libc++_shared.so` for each ABI when linking dynamically, or pass `-static-libstdc++` to link libc++ statically. `env --cmake` and APK packaging are out of scope.
 - **Page alignment:** NDK r28+ aligns 64-bit ELF load segments for [16 KB pages](https://developer.android.com/guide/practices/page-sizes) by default.
 
 #### Experimental Android builds without an NDK

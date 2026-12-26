@@ -56,15 +56,19 @@ pub(crate) fn run_prepare(
     for target in &targets {
         let sr = cross_sysroot::prepare_for_targets(&tc, target, &targets)?;
         anyhow::ensure!(
-            !cxx || !matches!(target.libc, cross_sysroot::Libc::Android(_)),
-            "Android support is limited to Rust and C"
+            !cxx || !sr.portable_android,
+            "portable Android support is limited to Rust and C"
         );
         cross_sysroot::clang::bindgen_args(target, None, sr.dir.as_deref())
             .with_context(|| format!("preparing headers for {target}"))?;
         if compiler_rt {
             cross_sysroot::compiler_rt::warm(&tc, target)?;
         }
-        let archive = if !cxx || target.libc == cross_sysroot::Libc::Msvc {
+        let archive = if !cxx
+            || matches!(
+                target.libc,
+                cross_sysroot::Libc::Msvc | cross_sysroot::Libc::Android(_)
+            ) {
             None
         } else if let Some(lib) = cargo_portable::Libstdcxx::from_env(target)? {
             Some(lib.archive)

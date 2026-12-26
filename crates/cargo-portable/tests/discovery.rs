@@ -176,7 +176,6 @@ fn android_backend_selection_never_falls_back() {
         assert!(!out.status.success());
         let report = String::from_utf8(out.stdout).unwrap();
         assert!(report.contains(expected), "{report}");
-        assert_eq!(report.matches("no C++").count(), 1, "{report}");
     }
 }
 
@@ -284,7 +283,7 @@ fn arm64ec_doctor_distinguishes_native_and_ec_imports() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn android_ndk_doctor_reports_c_only() {
+fn android_ndk_uses_cxx_driver_for_object_links() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
@@ -316,7 +315,20 @@ fn android_ndk_doctor_reports_c_only() {
         .unwrap();
     let report = String::from_utf8(out.stdout).unwrap();
     assert!(report.contains("Android clang version 20"), "{report}");
-    assert_eq!(report.matches("no C++").count(), 1, "{report}");
+    assert!(report.contains("Android NDK C/C++"), "{report}");
+    fs::write(&clang, "#!/bin/sh\necho \"$@\"\n").unwrap();
+    for driver in ["cc", "c++"] {
+        let out = portable()
+            .env("ANDROID_NDK_HOME", root)
+            .env_remove("CARGO_PORTABLE_ANDROID_BACKEND")
+            .args([driver, "--target", "aarch64-linux-android.21", "hello.o"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let args = String::from_utf8(out.stdout).unwrap();
+        assert!(args.contains("--target=aarch64-linux-android21"), "{args}");
+        assert_eq!(args.contains("--driver-mode=g++"), driver == "c++");
+    }
 }
 
 #[test]

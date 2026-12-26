@@ -104,6 +104,14 @@ if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
     "${cc[@]}" -c "$gcc_dir/gcc.c" -o "$gcc_dir/gcc.o"
     ar crs "$gcc_dir/libgcc.a" "$gcc_dir/gcc.o"
     "${cc[@]}" "$gcc_dir/main.c" -L"$gcc_dir" -lgcc -o "$gcc_dir/main"
+else
+    mkdir -p "$CARGO_TARGET_DIR"
+    app="$CARGO_TARGET_DIR/ndk-cxx"
+    cxx=("$portable" portable c++ --target aarch64-linux-android.21)
+    printf '%s\n' '#include <iostream>' 'int main() { std::cout << 42; }' > "$app.cpp"
+    "${cxx[@]}" -c "$app.cpp" -o "$app.o"
+    "${cxx[@]}" "$app.o" -o "$app"
+    readelf -d "$app" | grep -F 'Shared library: [libc++_shared.so]'
 fi
 for api in "${apis[@]}"; do
     TARGET_CFLAGS=-DEXPECTED_API=$api build --features configure-probe --target aarch64-linux-android.$api --target armv7-linux-androideabi.$api \
