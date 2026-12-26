@@ -239,12 +239,18 @@ pub fn resolve_native_prefix(p: &Path) -> Result<PathBuf> {
 /// If the current process was invoked via one of the wrapper links (`cc`,
 /// `c++`, `ar`, `ranlib`, `nm`), run that tool and return `Ok(Some(code))`.
 pub fn try_run_from_argv0() -> Result<Option<ExitCode>> {
-    dispatch_argv0(false)
+    dispatch_argv0(false, None)
 }
 
 /// CLI entry point for wrapper links. May replace the process on Unix.
 pub fn run_wrapper_cli() -> Result<Option<ExitCode>> {
-    dispatch_argv0(true)
+    dispatch_argv0(true, None)
+}
+
+/// Run a configured wrapper or supply the implicit standalone CLI arguments.
+#[doc(hidden)]
+pub fn run_wrapper_or_alias(prefix: &mut Vec<OsString>) -> Result<Option<ExitCode>> {
+    dispatch_argv0(true, Some(prefix))
 }
 
 fn strip_exe(name: &str) -> &str {
@@ -255,15 +261,20 @@ fn strip_exe(name: &str) -> &str {
 }
 
 #[allow(clippy::print_stdout)]
-fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
+fn dispatch_argv0(
+    replace_process: bool,
+    prefix: Option<&mut Vec<OsString>>,
+) -> Result<Option<ExitCode>> {
     let mut args = std::env::args_os();
     let Some(argv0) = args.next() else {
         return Ok(None);
     };
     let argv0 = PathBuf::from(argv0);
-    let Some(name) = argv0.file_stem().and_then(|s| s.to_str()) else {
+    let Some(filename) = argv0.file_name().and_then(|s| s.to_str()) else {
         return Ok(None);
     };
+    // A deployment floor such as .2.17 is part of the target, not an extension.
+    let name = strip_exe(filename);
     if let Some(tool) = Tool::from_name(name) {
         return dispatch(
             tool,
@@ -275,17 +286,18 @@ fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
     }
     // Tools in <target>/bin may be invoked by bare name through PATH.
     // Resolve the link itself, not its target (the cargo-portable binary).
-    let cross_dir = || -> Result<PathBuf> {
+    let cross_bin = || -> Result<PathBuf> {
         let link = if argv0.components().count() == 1 {
-            cross_sysroot::toolchain::which(name).context("cannot locate cross tool on PATH")?
+            cross_sysroot::toolchain::which(filename).context("cannot locate cross tool on PATH")?
         } else {
             argv0.clone()
         };
-        Ok(link
+        // A PATH entry may itself be a symlink to a generated bin directory.
+        std::path::absolute(link)?
             .parent()
-            .and_then(Path::parent)
             .context("missing cross tool directory")?
-            .to_owned())
+            .canonicalize()
+            .context("cannot resolve cross tool directory")
     };
     #[cfg(target_os = "linux")]
     if matches!(name, "xcrun" | "libtool") {
@@ -320,7 +332,8 @@ fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
         // CMake requires this even for static Darwin libraries. LLVM's
         // objcopy selects its Mach-O editor by argv[0] and needs libLLVM.
         use std::os::unix::process::CommandExt;
-        let config = wrapper::Config::read(&cross_dir()?)?;
+        let bin = cross_bin()?;
+        let config = wrapper::Config::read(bin.parent().context("missing wrapper directory")?)?;
         let mut paths = vec![config.rust_sysroot.join("lib")];
         if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
             paths.extend(std::env::split_paths(&existing));
@@ -331,12 +344,36 @@ fn dispatch_argv0(replace_process: bool) -> Result<Option<ExitCode>> {
             .args(args);
         return run_child(&mut cmd, replace_process).map(Some);
     }
-    if let Some((_, suffix)) = name.rsplit_once('-')
+    if let Some((spec, suffix)) = name.rsplit_once('-')
         && let Some(&(_, tool)) = wrapper::PREFIXED_TOOLS
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(suffix))
     {
-        return dispatch(tool, &cross_dir()?, args.collect(), replace_process).map(Some);
+        let bin = cross_bin()?;
+        let dir = bin.parent().unwrap_or(&bin);
+        if let Some(prefix) = prefix
+            && matches!(tool, Tool::Cc | Tool::Cxx)
+        {
+            // Only generated bin/ links use ../config. Never suppress a broken
+            // config, or mistake an unrelated ancestor's config for a wrapper.
+            let portable = spec.eq_ignore_ascii_case("portable");
+            if portable
+                || !bin
+                    .file_name()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("bin"))
+                || dir
+                    .join("config")
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                prefix.push(tool.as_str().into());
+                if !portable {
+                    prefix.push(format!("--target={}", spec.to_ascii_lowercase()).into());
+                }
+                return Ok(None);
+            }
+        }
+        return dispatch(tool, dir, args.collect(), replace_process).map(Some);
     }
     Ok(None)
 }

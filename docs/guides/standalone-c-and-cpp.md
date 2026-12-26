@@ -83,6 +83,27 @@ CXX='cargo-portable c++ -target aarch64-linux-gnu.2.17' \
 ./configure --host=aarch64-linux-gnu
 ```
 
+## Use a single compiler executable
+
+If a build system expects one path in `CC` or `CXX`, link directly to the installed `cargo-portable` binary. For example, from the directory containing `hello.c` and `hello.cpp`:
+
+```sh
+mkdir tools
+driver=$(command -v cargo-portable)
+ln -s "$driver" tools/aarch64-linux-gnu.2.17-cc
+ln -s "$driver" tools/aarch64-linux-gnu.2.17-c++
+export CC="$PWD/tools/aarch64-linux-gnu.2.17-cc"
+export CXX="$PWD/tools/aarch64-linux-gnu.2.17-c++"
+"$CC" hello.c -o hello-c
+"$CXX" hello.cpp -o hello-cxx
+```
+
+Use an absolute path for `driver`. On Windows, copy `cargo-portable.exe` under the same names with `.exe` appended. The prefix acts like `--target`, so a conflicting target or ABI floor is an error. The suffixes `-gcc` and `-g++` also select the C and C++ drivers.
+
+For a reusable compiler that takes `-target` at invocation time, name the links `portable-cc` and `portable-c++`. Without a target they use the host default. These links need no `cargo portable env` step, but the [usual compiler and link requirements](#prepare-only-the-tools-you-need) still apply.
+
+Keep target-prefixed links in a dedicated directory like `tools/`. In a directory named `bin/`, they treat `../config` as a generated wrapper configuration if it exists. For example, avoid `~/.cargo/bin` if you have a legacy `~/.cargo/config` file.
+
 ## Create a static library
 
 Archive the C++ object from the earlier example, inspect the member list, then link the archive with the same target and glibc floor:

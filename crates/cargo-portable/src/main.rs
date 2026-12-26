@@ -32,7 +32,8 @@ fn main() -> ExitCode {
 }
 
 fn real_main() -> Result<ExitCode> {
-    if let Some(code) = cargo_portable::run_wrapper_cli()? {
+    let mut args = Vec::<OsString>::new();
+    if let Some(code) = cargo_portable::run_wrapper_or_alias(&mut args)? {
         return Ok(code);
     }
 
@@ -44,7 +45,7 @@ fn real_main() -> Result<ExitCode> {
         // SAFETY: no threads have been started at this point.
         unsafe { std::env::set_var(env_vars::CARGO_PORTABLE_CACHE_DIR, root) };
     }
-    let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    args.extend(std::env::args_os().skip(1));
     let cmd = usize::from(args.first().is_some_and(|s| s == "portable"));
     let native = matches!(
         args.get(cmd).and_then(|s| s.to_str()),

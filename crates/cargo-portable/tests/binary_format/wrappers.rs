@@ -1,5 +1,88 @@
 use super::*;
 
+fn compiler_link(dir: &Path, name: &str) -> PathBuf {
+    let link = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(cargo_portable_bin(), &link).unwrap();
+    #[cfg(windows)]
+    fs::copy(cargo_portable_bin(), &link).unwrap();
+    link
+}
+
+#[test]
+fn standalone_compiler_links_use_driver_target_rules() {
+    let tmp = TempDir::new("compiler links");
+    let root = tmp.path();
+    fs::write(root.join("flags"), "-target aarch64-linux-gnu.2.28").unwrap();
+    for driver in ["cc", "c++"] {
+        let link = compiler_link(root, &format!("portable-{driver}"));
+        let out = Command::new(&link).arg("--help").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("--native-prefix"));
+        // The diagnostic identifies the selected language without needing Clang.
+        let out = Command::new(link)
+            .args(["-target", "wasm32-unknown-unknown"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains(&format!("`{driver}` requires a native toolchain")),
+            "{out:?}"
+        );
+    }
+    for suffix in ["cc", "c++", "gcc", "g++"] {
+        let link = compiler_link(root, &format!("aarch64-linux-gnu.2.17-{suffix}"));
+        let out = Command::new(link)
+            .current_dir(root)
+            .arg("@flags")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && err.contains("conflicting deployment targets"),
+            "{out:?}"
+        );
+        assert!(err.contains("2.17") && err.contains("2.28"), "{out:?}");
+    }
+}
+
+#[test]
+fn prefixed_compiler_on_path_respects_wrapper_config() {
+    let tmp = TempDir::new("compiler-bin");
+    let bin = tmp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let name = "aarch64-linux-gnu-cc";
+    compiler_link(&bin, name);
+    let run = |path: &Path| {
+        Command::new(name)
+            .env("PATH", path)
+            .arg("--target=x86_64-linux-gnu")
+            .output()
+            .unwrap()
+    };
+    let out = run(&bin);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("conflicting deployment targets"),
+        "{out:?}"
+    );
+    fs::write(tmp.path().join("config"), "broken").unwrap();
+    let out = run(&bin);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("config has no target"),
+        "{out:?}"
+    );
+    #[cfg(unix)]
+    {
+        let tools = tmp.path().join("tools");
+        std::os::unix::fs::symlink("bin", &tools).unwrap();
+        let out = run(&tools);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("config has no target"),
+            "{out:?}"
+        );
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn env_json_keeps_path_additions_in_search_order() {

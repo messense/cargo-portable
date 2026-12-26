@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Invoke standalone C and C++ drivers through `portable-cc`, `portable-c++`
+  or target-prefixed links such as `aarch64-linux-gnu.2.17-cc`.
 - Build and index static libraries with standalone `ar`, `ranlib` and `lib`,
   and generate Windows import libraries with `dlltool` without a target sysroot.
 - Accept `-target`, common Zig and Clang target names, and an omitted host
