@@ -218,11 +218,16 @@ Only the standalone drivers accept these short names alongside [Rust triples](ta
 | `aarch64-linux-gnu.2.17` | `aarch64-unknown-linux-gnu.2.17` |
 | `x86_64-linux-musl` | `x86_64-unknown-linux-musl` |
 | `aarch64-macos.13.0`, `arm64-apple-macos13.0` | `aarch64-apple-darwin.13.0` |
+| `aarch64-macos-none` | `aarch64-apple-darwin` |
+| `aarch64-ios`, `arm64-apple-ios17.0` | `aarch64-apple-ios`, `aarch64-apple-ios.17.0` |
+| `arm64-apple-ios17.0-simulator` | `aarch64-apple-ios-sim.17.0` |
+| `x86_64-freebsd.13`, `x86_64-netbsd`, `x86_64-openbsd` | `x86_64-unknown-freebsd.13`, `x86_64-unknown-netbsd`, `x86_64-unknown-openbsd` |
+| `aarch64-linux-ohos` | `aarch64-unknown-linux-ohos` |
 | `aarch64-linux-android24` | `aarch64-linux-android.24` |
-| `x86_64-windows-gnu` | `x86_64-pc-windows-gnu` (MSVCRT, as on i686) |
+| `x86_64-windows-gnu`, `x86_64-w64-mingw32` | `x86_64-pc-windows-gnu` (MSVCRT, as on i686) |
 | `aarch64-windows-gnu` | `aarch64-pc-windows-gnullvm` (UCRT) |
 | `x86_64-windows-msvc` | `x86_64-pc-windows-msvc` |
-| `wasm32-wasi` | `wasm32-wasip1` |
+| `wasm32-wasi`, `wasm32-wasi-musl` | `wasm32-wasip1` |
 
 `-mcpu=baseline` leaves the compiler's target defaults in effect. On x86-64, `-mcpu=x86_64` and `-mcpu=x86_64_v2` through `-mcpu=x86_64_v4` select the corresponding Clang `-march` values. The driver does not translate Zig feature lists.
 

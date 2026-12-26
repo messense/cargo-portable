@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Accept additional standalone BSD, Apple, WASI, OpenHarmony and MinGW target spellings.
 - Reuse version probes for system Clang selected by name on `PATH` in standalone compiles.
 - Translate `-u symbol` to `/include:symbol` on MSVC and keep driver operands out of linker inputs.
 - Preserve standalone ARMv7 hard-float targets when cc-rs appends an unversioned ARM triple.

@@ -172,7 +172,7 @@ pub(super) fn check_hexagon_link(target: &Target, inputs: &[String], cxx: bool) 
 fn canonical(spec: &str) -> Result<String> {
     match spec {
         "native" => return Ok(env!("RELEASE_TARGET").into()),
-        "wasm32-wasi" => return Ok("wasm32-wasip1".into()),
+        "wasm32-wasi" | "wasm32-wasi-musl" => return Ok("wasm32-wasip1".into()),
         "hexagon-linux-musl" => return Ok(cross_sysroot::musl::HEXAGON.into()),
         _ => {}
     }
@@ -201,7 +201,31 @@ fn canonical(spec: &str) -> Result<String> {
             return Ok(format!("{arch}-{abi}.{api}"));
         }
     }
-    let normalized = if let Some(version) = rest
+    let rest = match rest.as_str() {
+        "w64-mingw32" => "windows-gnu",
+        "macos-none" => "macos",
+        other => other,
+    };
+    let normalized = if let Some(ios) = rest
+        .strip_prefix("apple-")
+        .unwrap_or(rest)
+        .strip_prefix("ios")
+    {
+        let (sim, version) = if let Some(v) = ios.strip_suffix("-simulator") {
+            (true, v)
+        } else if let Some(v) = ios.strip_prefix("-sim") {
+            (true, v)
+        } else {
+            (false, ios)
+        };
+        let suffix = if sim && arch != "x86_64" { "-sim" } else { "" };
+        let sep = if version.starts_with(|c: char| c.is_ascii_digit()) {
+            "."
+        } else {
+            ""
+        };
+        format!("{arch}-apple-ios{suffix}{sep}{version}")
+    } else if let Some(version) = rest
         .strip_prefix("apple-macosx")
         .or_else(|| rest.strip_prefix("apple-macos"))
         .or_else(|| rest.strip_prefix("macos"))
@@ -212,7 +236,13 @@ fn canonical(spec: &str) -> Result<String> {
         } else {
             format!("{arch}-apple-darwin.{version}")
         }
-    } else if rest.starts_with("linux-gnu") || rest.starts_with("linux-musl") {
+    } else if rest.starts_with("linux-gnu")
+        || rest.starts_with("linux-musl")
+        || matches!(
+            rest.split('.').next(),
+            Some("linux-ohos" | "freebsd" | "netbsd" | "openbsd")
+        )
+    {
         format!("{arch}-unknown-{rest}")
     } else if let Some(abi) = rest
         .strip_prefix("windows-")
