@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Identify newer glibc symbols referenced by GCC's `libstdc++.a` after a failed link.
 - Compile and link freestanding C with `cc --target=wasm32-freestanding` or
   `cc --target=wasm32-unknown-unknown` without WASI or target `rust-std`.
 - Accept additional standalone BSD, Apple, WASI, OpenHarmony and MinGW target spellings.

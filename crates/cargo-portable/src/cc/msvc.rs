@@ -145,5 +145,5 @@ pub(super) fn exec_link(
             crate::setup::join_path_env(&[], path.as_deref(), &[alias.path().to_owned()])?,
         );
     }
-    exec_lld(cmd, config)
+    exec_lld(cmd, config, &[])
 }

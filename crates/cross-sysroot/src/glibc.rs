@@ -88,6 +88,36 @@ pub fn check_native_version(target: &Target) -> Result<()> {
     selection(target, true).map(|_| ())
 }
 
+/// First recorded default exports for symbols absent from the selected ABI.
+/// Only used after a link failure, never to reject an archive before linking.
+pub fn newer_exports<'a>(
+    target: &Target,
+    mut missing: BTreeSet<&'a str>,
+) -> Result<BTreeMap<&'a str, GlibcVersion>> {
+    let (header, selected) = selection(target, true)?;
+    let arch = target.gnu_arch()?.abilists;
+    let releases = versions(&header)?;
+    let db = header.inflate()?;
+    let mut found = BTreeMap::new();
+    for version in releases {
+        let release = [version.major, version.minor, version.patch].map(u64::from);
+        if release < selected || missing.is_empty() {
+            continue;
+        }
+        for lib in db.snapshot(arch, release)?.values() {
+            for export in &lib.exports {
+                if export.default
+                    && let Some(name) = missing.take(export.name)
+                    && release > selected
+                {
+                    found.insert(name, version);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 pub(crate) fn selection(target: &Target, standalone: bool) -> Result<(Header<'static>, [u64; 3])> {
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;

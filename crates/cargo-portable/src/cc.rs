@@ -629,7 +629,7 @@ fn link<'a>(
     if msvc {
         return msvc::exec_link(cmd, config, &linker);
     }
-    let code = exec_lld(cmd, config);
+    let code = exec_lld(cmd, config, &env.extra_lib_dirs);
     if let Some(capture) = capture {
         let replay = capture.finish(&config.target, matches!(code, Ok(ExitCode::SUCCESS)));
         return code.and_then(|code| replay.map(|()| code));

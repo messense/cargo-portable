@@ -168,6 +168,8 @@ Several runtime archives supplement target libraries across families:
 
 ### Linux glibc
 
+After an LLD failure, `cc/diagnostics.rs` matches undefined references to the selected GCC archive. `glibc::newer_exports` checks default exports in target ABI snapshots, without imposing a floor on unused archive members.
+
 Standalone `cc` and `c++` can explicitly select `x86_64-unknown-linux-gnu.2.12` from `data/linux-gnu.cabi`. The exception applies to that exact triple and release, not sanitizer or vendor aliases. `glibc::selection` checks the caller's floor before cache lookup so a standalone link cannot prime the cache for a Rust build. The default stays at 2.17. When building libc++ and libc++abi for this pin, `libcxx.rs` substitutes GNU `memalign` for C11 `aligned_alloc` (introduced in 2.16) without exporting it to user code.
 
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs) selects an exact target and release from `data/linux-gnu.cabi` and generates the sysroot:

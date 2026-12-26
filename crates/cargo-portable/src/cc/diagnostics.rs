@@ -109,14 +109,71 @@ pub(super) fn exec_compile(
     Ok(crate::child_exit_code(status.code()))
 }
 
-pub(super) fn exec_lld(cmd: Command, config: &Config) -> Result<ExitCode> {
+fn archive_symbols<'a>(
+    stderr: &'a str,
+    archive: &std::path::Path,
+    aliases: &[std::path::PathBuf],
+) -> std::collections::BTreeSet<&'a str> {
+    let mut symbols = std::collections::BTreeSet::new();
+    let mut symbol = None;
+    for line in stderr.lines() {
+        if let Some((_, name)) = line.split_once("undefined symbol: ") {
+            symbol = Some(name.trim());
+        } else if !line.starts_with(">>>") {
+            symbol = None;
+        } else if let Some(name) = symbol
+            && let Some((_, path)) = line.rsplit_once(" in archive ")
+            && (std::path::Path::new(path) == archive
+                || aliases
+                    .iter()
+                    .any(|dir| dir.join("libstdc++.a") == std::path::Path::new(path)))
+        {
+            symbols.insert(name);
+        }
+    }
+    symbols
+}
+
+#[test]
+fn glibc_hints_only_cover_newer_exports_referenced_by_the_selected_archive() {
+    let target = cross_sysroot::Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap();
+    let stderr = "rust-lld: error: undefined symbol: getentropy\n>>> referenced by main.o\n\n\
+        rust-lld: error: undefined symbol: arc4random\n>>> referenced by obj in archive other/libstdc++.a\n\n\
+        rust-lld: error: undefined symbol: malloc\n>>> referenced by obj in archive gcc 14/libstdc++.a\n\n\
+        rust-lld: error: undefined symbol: __libc_single_threaded\n>>> referenced by obj in archive gcc 14/libstdc++.a\n\n\
+        rust-lld: error: undefined symbol: __isoc23_strtoul\n>>> referenced by obj in archive cache/stub/libstdc++.a";
+    let symbols = archive_symbols(
+        stderr,
+        std::path::Path::new("gcc 14/libstdc++.a"),
+        &["cache/stub".into()],
+    );
+    let newer = cross_sysroot::glibc::newer_exports(&target, symbols).unwrap();
+    assert_eq!(newer.len(), 2);
+    assert_eq!(newer["__libc_single_threaded"].to_string(), "2.32");
+    assert_eq!(newer["__isoc23_strtoul"].to_string(), "2.38");
+}
+
+pub(super) fn exec_lld(
+    cmd: Command,
+    config: &Config,
+    aliases: &[std::path::PathBuf],
+) -> Result<ExitCode> {
     let (status, stderr) = run_capturing_stderr(cmd)?;
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr);
-        if config.libstdcxx.is_some()
-            && stderr.contains("undefined symbol")
-            && stderr.contains("libstdc++.a")
+        if let Some(lib) = &config.libstdcxx
+            && matches!(config.target.libc, Libc::Glibc(_))
+            && let missing = archive_symbols(&stderr, &lib.archive, aliases)
+            && !missing.is_empty()
         {
+            if let Ok(exports) = cross_sysroot::glibc::newer_exports(&config.target, missing) {
+                for (name, version) in exports {
+                    eprintln!(
+                        "cargo-portable: note: {} references {name}, first exported in the target ABI database at glibc {version}",
+                        lib.archive.display()
+                    );
+                }
+            }
             eprintln!(
                 "cargo-portable: note: the selected libstdc++.a may require newer glibc symbols. Set CARGO_PORTABLE_GXX to a toolchain built for {} or earlier.",
                 config.target
