@@ -26,6 +26,7 @@ pub(crate) const CLANG_INCLUDE_PATHS: &[&str] = &[
     "OBJCPLUS_INCLUDE_PATH",
 ];
 pub const SDKROOT: &str = "SDKROOT";
+pub const IPHONEOS_DEPLOYMENT_TARGET: &str = "IPHONEOS_DEPLOYMENT_TARGET";
 pub const RUSTC: &str = "RUSTC";
 #[cfg(unix)]
 pub(crate) const RUSTUP_HOME: &str = "RUSTUP_HOME";

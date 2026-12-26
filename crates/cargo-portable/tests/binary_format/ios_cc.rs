@@ -28,6 +28,53 @@ fn default_ios_driver_bypasses_xcselect() {
 }
 
 #[test]
+fn ios_queries_use_only_target_paths() {
+    let dir = TempDir::new("ios-queries");
+    let sdk = dir.path().join("My SDK");
+    let lib = sdk.join("usr/lib");
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(lib.join("libSystem.tbd"), "").unwrap();
+    let query = |arg: &str, with_sdk: bool| {
+        let mut cmd = cc("aarch64-apple-ios");
+        if with_sdk {
+            cmd.arg("-isysroot").arg(&sdk);
+        }
+        let out = cmd
+            .env("CLANG", dir.path().join("missing"))
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let ld = PathBuf::from(query("-print-prog-name=ld", false));
+    assert!(
+        ld.is_file()
+            && matches!(
+                ld.file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .strip_suffix(std::env::consts::EXE_SUFFIX),
+                Some("ld64.lld" | "rust-lld")
+            )
+    );
+    assert_eq!(query("--print-sysroot", true), sdk.to_string_lossy());
+    assert_eq!(
+        query("-print-file-name=libSystem.tbd", true),
+        lib.join("libSystem.tbd").to_string_lossy()
+    );
+    assert_eq!(
+        query("-print-file-name=libSystem.tbd", false),
+        "libSystem.tbd"
+    );
+    assert_eq!(
+        query("--print-search-dirs", true).lines().last().unwrap(),
+        format!("libraries: ={}", lib.display())
+    );
+}
+
+#[test]
 fn requires_matching_sdk_for_links_and_valid_deployment() {
     for (target, args, expected) in [
         ("aarch64-apple-ios", vec!["probe.o"], "iPhoneOS"),
@@ -99,6 +146,48 @@ fn check(path: &Path, arch: Architecture, platform: u32, linked: bool) {
         }
     }
     assert_eq!(versions, [(platform, 0x0f0201)]);
+}
+
+// Enough SDK declarations to compile the real compiler-rt availability helper.
+fn availability_headers(sdk: &Path) {
+    let include = sdk.join("usr/include");
+    fs::create_dir_all(include.join("dispatch")).unwrap();
+    for header in [
+        "TargetConditionals.h",
+        "assert.h",
+        "stdlib.h",
+        "string.h",
+        "dlfcn.h",
+        "stdio.h",
+    ] {
+        fs::write(include.join(header), "").unwrap();
+    }
+    fs::write(
+        include.join("dispatch/dispatch.h"),
+        r#"
+        #include <stddef.h>
+        #define RTLD_DEFAULT 0
+        #define SEEK_END 2
+        typedef long dispatch_once_t;
+        void dispatch_once_f(dispatch_once_t*, void*, void (*)(void*));
+        void *dlsym(void*, const char*);
+        typedef struct FILE FILE;
+        FILE *fopen(const char*, const char*);
+        int fseek(FILE*, long, int);
+        long ftell(FILE*);
+        void rewind(FILE*);
+        size_t fread(void*, size_t, size_t, FILE*);
+        int fclose(FILE*);
+        void *malloc(size_t);
+        void free(void*);
+        char *getenv(const char*);
+        size_t strlen(const char*);
+        char *strcpy(char*, const char*);
+        char *strcat(char*, const char*);
+        int sscanf(const char*, const char*, ...);
+    "#,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -212,5 +301,37 @@ fn standalone_c_device_and_simulators() {
                 "combined",
             ]));
         check(&root.join("combined"), arch, id, true);
+        availability_headers(&sdk);
+        // Even a compiler that cannot build the helper must not block plain object links.
+        let dispatch = sdk.join("usr/include/dispatch/dispatch.h");
+        fs::write(&dispatch, "#error unusable helper headers").unwrap();
+        run(cc(&spec)
+            .env("SDKROOT", &sdk)
+            .args(["main.o", "probe.o", "-o", "plain"]));
+        availability_headers(&sdk);
+        fs::write(sdk.join("usr/lib/libSystem.tbd"), format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ {tbd} ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ {tbd} ]\n    symbols: [ dyld_stub_binder, __availability_version_check, _dispatch_once_f, _dlsym, _fopen, _fseek, _ftell, _rewind, _fread, _fclose, _malloc, _free, _sscanf, _getenv, _strlen, _strcpy, _strcat, _memcpy, ___chkstk_darwin ]\n...\n")).unwrap();
+        fs::write(
+            root.join("available.c"),
+            "int main(void) { if (__builtin_available(iOS 18.0, *)) return 1; return 0; }",
+        )
+        .unwrap();
+        run(cc(&spec)
+            .env("SDKROOT", &sdk)
+            .args(["available.c", "-o", "available"]));
+        check(&root.join("available"), arch, id, true);
+        fs::write(
+            root.join("available.m"),
+            "int main(void) { if (@available(iOS 18.0, *)) return 1; return 0; }",
+        )
+        .unwrap();
+        run(cc(&spec).args(["-c", "available.m", "-o", "available.o"]));
+        fs::write(root.join("TargetConditionals.h"), "#error host header").unwrap();
+        run(cc(&spec)
+            .env("CARGO_PORTABLE_CACHE_DIR", root.join("isolated-cache"))
+            .env("CPATH", root)
+            .env("C_INCLUDE_PATH", root)
+            .env("SDKROOT", &sdk)
+            .args(["available.o", "-o", "objc"]));
+        check(&root.join("objc"), arch, id, true);
     }
 }

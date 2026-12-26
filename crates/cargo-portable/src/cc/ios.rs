@@ -77,6 +77,26 @@ impl DriverArgs {
             .as_deref()
             .map(crate::resolve_native_prefix)
             .transpose()?;
+        if let Some(dir) = &prefix
+            && (!args::is_compile_only(&flags)
+                || super::query::Query::driver_query(&flags).is_some())
+        {
+            for sub in ["lib", "lib64"] {
+                flags.push(format!("-L{}", dir.join(sub).display()));
+            }
+        }
+        if let Some(query) = super::query::Query::driver_query(&flags) {
+            return query.print_ios(sdk.as_deref(), &flags);
+        }
+        if args::groups(&flags)
+            .any(|(_, g)| matches!(g[0].as_str(), "-print-sysroot" | "--print-sysroot"))
+        {
+            #[allow(clippy::print_stdout)]
+            {
+                println!("{}", sdk.unwrap_or_default().display());
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         let compile = |clang: &clang::Clang| {
             let mut cmd = clang.isolated_command();
             cmd.arg(format!(
@@ -115,25 +135,57 @@ impl DriverArgs {
                 sdk.display()
             );
         }
-        if let Some(dir) = &prefix {
-            for sub in ["lib", "lib64"] {
-                flags.push(format!("-L{}", dir.join(sub).display()));
-            }
-        }
         let rust = Toolchain::probe_for_driver()?;
+        let step = args::one_step(&flags);
+        let driver = || clang::for_apple_driver(platform.triple, Some(&rust), crate::warn_fallback);
+        let availability = link::defaults(&flags).1
+            && !link::is_relocatable(&flags)
+            && sdk.join("usr/include/dispatch/dispatch.h").is_file();
+        // Stub-only SDKs have no dispatch headers. Object-only links can
+        // still work without a compiler if nothing needs the helper.
+        let clang = if !step.sources.is_empty() {
+            Some(driver()?)
+        } else if availability {
+            driver().ok()
+        } else {
+            None
+        };
+        let object_only = step.sources.is_empty();
         let link = |objects: Vec<String>| {
             let args = link::darwin::ios_args(target, sdk, &objects)?;
-            run_child(rust.toolchain().lld("darwin").args(args), false)
+            let mut cmd = rust.toolchain().lld("darwin");
+            cmd.args(args);
+            if availability && let Some(cc) = &clang {
+                match cross_sysroot::compiler_rt::ios_availability(
+                    cc,
+                    &platform.clang_triple_at(target.version),
+                    sdk,
+                ) {
+                    Ok(archive) => {
+                        cmd.arg(archive);
+                    }
+                    Err(err) if object_only => {
+                        let code = run_child(&mut cmd, false)?;
+                        if code != ExitCode::SUCCESS {
+                            eprintln!(
+                                "cargo-portable: note: could not prepare the iOS availability helper: {err:#}"
+                            );
+                        }
+                        return Ok(code);
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            run_child(&mut cmd, false)
         };
-        let step = args::one_step(&flags);
-        if step.sources.is_empty() {
+        if object_only {
             return link(args::link_args(flags));
         }
-        let clang = clang::for_apple_driver(platform.triple, Some(&rust), crate::warn_fallback)?;
+        let clang = clang.as_ref().context("missing clang")?;
         compile_and_link(
             &flags,
             step,
-            |_, _| Ok(compile(&clang)),
+            |_, _| Ok(compile(clang)),
             |mut cmd| run_child(&mut cmd, false),
             link,
         )

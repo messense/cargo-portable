@@ -26,6 +26,10 @@ impl<'a> Query<'a> {
         if matches!(target.libc, Libc::Android(_)) && !portable_android {
             return None;
         }
+        Self::driver_query(args)
+    }
+
+    pub(super) fn driver_query(args: &'a [String]) -> Option<Self> {
         args::groups(args).find_map(|(_, group)| {
             let flag = group[0]
                 .strip_prefix("--")
@@ -38,7 +42,6 @@ impl<'a> Query<'a> {
         })
     }
 
-    #[allow(clippy::print_stdout)]
     pub(super) fn print(
         self,
         config: &Config,
@@ -46,24 +49,55 @@ impl<'a> Query<'a> {
         env: &link::LinkEnv,
         args: &[String],
     ) -> Result<ExitCode> {
-        // Don't mistake user inputs or outputs for toolchain files, even
-        // when they arrive via -Wl or -Xlinker.
-        let mut flags = Vec::new();
-        for (a, value) in link::options(args) {
-            match a {
-                "-L" | "--library-path" => flags.extend(value.map(|v| format!("-L{v}"))),
-                "-shared" | "-static" | "-static-pie" | "-pie" | "-no-pie" | "-dynamiclib"
-                | "-bundle" => flags.push(a.to_owned()),
-                _ if a.starts_with("-L")
-                    || link::suppresses_link_defaults(a)
-                    || link::relocatable_flag(a) =>
-                {
-                    flags.push(a.to_owned())
-                }
-                _ => {}
-            }
-        }
+        let flags = query_flags(args);
         let body = &linker.plan(env, &flags)?.body;
+        let sdk = if config.target.libc == Libc::Darwin {
+            config.sdkroot.as_deref().or(config.sysroot.as_deref())
+        } else {
+            None
+        };
+        self.print_paths(body, sdk, || {
+            linker_path(config, linker, link::is_relocatable(body))
+        })
+    }
+
+    pub(super) fn print_ios(self, sdk: Option<&Path>, args: &[String]) -> Result<ExitCode> {
+        self.print_paths(&query_flags(args), sdk, || {
+            let rust = cross_sysroot::Toolchain::probe_for_driver()?;
+            Ok(lld_path(&rust.toolchain().rust_lld(), &Libc::Darwin))
+        })
+    }
+}
+
+fn query_flags(args: &[String]) -> Vec<String> {
+    // Don't mistake user inputs or outputs for toolchain files, even
+    // when they arrive via -Wl or -Xlinker.
+    let mut flags = Vec::new();
+    for (a, value) in link::options(args) {
+        match a {
+            "-L" | "--library-path" => flags.extend(value.map(|v| format!("-L{v}"))),
+            "-shared" | "-static" | "-static-pie" | "-pie" | "-no-pie" | "-dynamiclib"
+            | "-bundle" => flags.push(a.to_owned()),
+            _ if a.starts_with("-L")
+                || link::suppresses_link_defaults(a)
+                || link::relocatable_flag(a) =>
+            {
+                flags.push(a.to_owned())
+            }
+            _ => {}
+        }
+    }
+    flags
+}
+
+impl Query<'_> {
+    #[allow(clippy::print_stdout)]
+    fn print_paths(
+        self,
+        body: &[String],
+        sdk: Option<&Path>,
+        linker: impl FnOnce() -> Result<PathBuf>,
+    ) -> Result<ExitCode> {
         let mut dirs = Vec::new();
         let mut it = body.iter();
         while let Some(arg) = it.next() {
@@ -76,9 +110,7 @@ impl<'a> Query<'a> {
                 dirs.push(PathBuf::from(path));
             }
         }
-        if config.target.libc == Libc::Darwin
-            && let Some(sdk) = config.sdkroot.as_ref().or(config.sysroot.as_ref())
-        {
+        if let Some(sdk) = sdk {
             dirs.push(sdk.join("usr/lib"));
         }
         match self {
@@ -97,7 +129,7 @@ impl<'a> Query<'a> {
                 println!("{}", path.display());
             }
             Self::SearchDirs => {
-                let ld = linker_path(config, linker, link::is_relocatable(body))?;
+                let ld = linker()?;
                 println!(
                     "programs: ={}",
                     ld.parent().unwrap_or(Path::new("")).display()
@@ -107,7 +139,7 @@ impl<'a> Query<'a> {
                     std::env::join_paths(dirs)?.to_string_lossy()
                 );
             }
-            Self::Linker => unreachable!(),
+            Self::Linker => println!("{}", linker()?.display()),
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -133,19 +165,7 @@ fn linker_path(config: &Config, linker: &Linker, partial: bool) -> Result<PathBu
     let cmd = linker_command(config, linker, partial)?;
     let program = Path::new(cmd.get_program());
     if program == config.rust_lld {
-        // rust-lld needs -flavor; the sibling gcc-ld launchers select it by name.
-        let name = match config.target.libc {
-            Libc::Darwin => "ld64.lld",
-            Libc::Msvc => "lld-link",
-            Libc::Wasi => "wasm-ld",
-            _ => "ld.lld",
-        };
-        let path = program
-            .with_file_name("gcc-ld")
-            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        if path.is_file() {
-            return Ok(path);
-        }
+        return Ok(lld_path(program, &config.target.libc));
     }
     if program.components().count() == 1
         && let Some(path) = program.to_str().and_then(toolchain::which)
@@ -153,6 +173,23 @@ fn linker_path(config: &Config, linker: &Linker, partial: bool) -> Result<PathBu
         return Ok(path);
     }
     Ok(program.to_owned())
+}
+
+fn lld_path(program: &Path, libc: &Libc) -> PathBuf {
+    // rust-lld needs -flavor; the sibling gcc-ld launchers select it by name.
+    let name = match libc {
+        Libc::Darwin => "ld64.lld",
+        Libc::Msvc => "lld-link",
+        Libc::Wasi => "wasm-ld",
+        _ => "ld.lld",
+    };
+    let path = program
+        .with_file_name("gcc-ld")
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    if path.is_file() {
+        return path;
+    }
+    program.to_owned()
 }
 
 #[allow(clippy::print_stdout)]

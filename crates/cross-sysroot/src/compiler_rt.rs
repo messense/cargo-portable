@@ -12,6 +12,70 @@ static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/builtins.rs
 static TARGETS: &str = include_str!("rt/targets.txt");
 const ARCHIVE: &str = "libcompiler_rt.a";
 
+/// Build the availability helper against the selected iOS SDK, not the
+/// generated macOS headers. Archive it so only references pull it in.
+pub fn ios_availability(clang: &Clang, triple: &str, sdk: &Path) -> Result<PathBuf> {
+    let id = identity((&clang.exe, &clang.version()?));
+    let sdk_id = cache::hash_parts([
+        triple.as_bytes(),
+        b"\0",
+        sdk.canonicalize()?.as_os_str().as_encoded_bytes(),
+        b"\0",
+        crate::darwin_sdk_version(sdk)
+            .unwrap_or_default()
+            .as_bytes(),
+    ]);
+    let key = format!("compiler-rt/ios-{VERSION}-{id}-{sdk_id}");
+    let dir = cache::checked_entry(
+        &cache::root()?,
+        &key,
+        |dir| {
+            anyhow::ensure!(dir.join(ARCHIVE).is_file(), "missing {ARCHIVE}");
+            Ok(())
+        },
+        |dir| {
+            let src = dir.join("os_version_check.c");
+            let obj = dir.join("os_version_check.o");
+            fs::write(&src, include_bytes!("rt/builtins/os_version_check.c"))?;
+            let mut cmd = clang.isolated_command();
+            for var in crate::env_vars::CLANG_INCLUDE_PATHS {
+                cmd.env_remove(var);
+            }
+            cmd.env_remove(crate::env_vars::SDKROOT)
+                .env_remove(crate::env_vars::IPHONEOS_DEPLOYMENT_TARGET)
+                .arg(format!("--target={triple}"))
+                .arg("-isysroot")
+                .arg(sdk);
+            if let Some(dir) = &clang.zig_builtins {
+                cmd.arg("-isystem").arg(dir);
+            }
+            toolchain::run(
+                cmd.args(BUILTIN_FLAGS)
+                    .args(["-include", "stdbool.h", "-c"])
+                    .arg(&src)
+                    .arg("-o")
+                    .arg(&obj),
+            )?;
+            ar::write(
+                &dir.join(ARCHIVE),
+                &[("os_version_check.o".into(), fs::read(&obj)?)],
+                ar::Kind::Darwin,
+            )?;
+            fs::remove_file(src)?;
+            fs::remove_file(obj)?;
+            Ok(())
+        },
+    )?;
+    Ok(dir.join(ARCHIVE))
+}
+
+const BUILTIN_FLAGS: &[&str] = &[
+    "-O2",
+    "-fno-stack-protector",
+    "-fvisibility=hidden",
+    "-DNDEBUG",
+];
+
 fn sources(target: &Target) -> Option<&'static str> {
     // Both ELFv2 variants need the same sources, compiled for their own endianness.
     let abi = match crate::gnu_arch::linux_abi(target.native_triple()) {
@@ -214,12 +278,7 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
         if target.arch() == "riscv32gc" && matches!(name, "divtc3" | "multc3") {
             cmd.arg("-fforce-enable-int128");
         }
-        cmd.args([
-            "-O2",
-            "-fno-stack-protector",
-            "-fvisibility=hidden",
-            "-DNDEBUG",
-        ]);
+        cmd.args(BUILTIN_FLAGS);
         toolchain::run(
             cmd.arg("-c")
                 .arg(src.join(format!("{name}.c")))
