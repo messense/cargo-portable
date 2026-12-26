@@ -386,9 +386,8 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         report.add(
             Level::Ok,
             "clang",
-            format!("OpenHarmony startup, libunwind and C: {description}; no C++"),
+            format!("OpenHarmony startup, libunwind and C: {description}"),
         );
-        return Ok(());
     }
     if t.is_hurd() || t.libc == Libc::Haiku {
         report.add(
@@ -406,7 +405,9 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         );
         return Ok(());
     }
-    report.add(Level::Optional, "clang", format!("C/C++: {description}"));
+    if t.libc != Libc::Ohos {
+        report.add(Level::Optional, "clang", format!("C/C++: {description}"));
+    }
     if t.triple == "wasm32-wasip3" {
         report.add(
             Level::Optional,
@@ -424,7 +425,13 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         );
     } else if libstdcxx.is_none() {
         let pack = match compiler {
-            Some(c) => c.libcxx_pack(t)?,
+            Some(c) => match c.libcxx_pack(t) {
+                Ok(pack) => pack,
+                Err(e) => {
+                    report.add(Level::Optional, "clang", format!("{e:#}"));
+                    return Ok(());
+                }
+            },
             None => cross_sysroot::libcxx::Pack::Current,
         };
         report.add(

@@ -222,7 +222,7 @@ Use a dedicated output directory. Pass `--update-abi` after changing source pins
 
 [`crates/cross-sysroot/src/ohos.rs`](crates/cross-sysroot/src/ohos.rs) builds a link-only `libc.so` with sized data symbols, startup objects, nonshared helpers, and static `libunwind.a`. ARM EHABI requires unwind tables in `libunwind.a` itself so Rust can catch panics. On x86-64, Clang uses binary128 `long double`, so `compiler_rt.rs` supplies quad complex helpers without duplicating the atomic runtime.
 
-`elf::Link::ohos` links dynamic PIE executables and shared libraries. Executables use `/lib/ld-musl-<arch>.so.1` (`arm` for ARMv7). Clang emits native ELF TLS rather than emulated TLS. Empty archives for libraries folded into `libc` follow caller `-L` directories. Only runtime execution needs the OpenHarmony loader, and ELF auditing cannot verify OpenHarmony API-level availability.
+`elf::Link::ohos` links dynamic PIE executables and shared libraries. Executables use `/lib/ld-musl-<arch>.so.1` (`arm` for ARMv7). Clang emits native ELF TLS rather than emulated TLS. C++ uses the musl configuration of the bundled static libc++ and libc++abi, followed by the platform's static unwinder. Empty archives for libraries folded into `libc` follow caller `-L` directories. Only runtime execution needs the OpenHarmony loader, and ELF auditing cannot verify OpenHarmony API-level availability.
 
 ### Android
 

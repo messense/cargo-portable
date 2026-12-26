@@ -229,6 +229,9 @@ impl<'a> Link<'a> {
                 .extend([path(sr.join("crti.o")), path(sr.join("crtbeginS.o"))]);
         }
         if self.libs {
+            if env.cxx {
+                self.tail.push(self.runtime.clone());
+            }
             self.tail.extend(compiler_builtins(env));
             self.tail.extend(["-lunwind", "-lc"].map(String::from));
         }

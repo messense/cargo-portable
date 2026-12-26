@@ -4,6 +4,7 @@
 
 - Compile and link C++ with the Android NDK's Clang and libc++.
 - Build C++ without an NDK using the portable Android backend's static libc++.
+- Compile and link OpenHarmony C++ executables and shared libraries without an SDK.
 - Speed up standalone `cc` and `c++` on Unix by reusing rustup toolchain
   and embedded Clang probes across invocations.
 - Invoke standalone C and C++ drivers through `portable-cc`, `portable-c++`

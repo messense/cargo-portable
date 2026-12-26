@@ -93,7 +93,7 @@ pub fn standalone(
 ) -> Result<ExitCode> {
     let mut libstdcxx = crate::Libstdcxx::from_env(target)?;
     let native_prefix = prefix.map(crate::resolve_native_prefix).transpose()?;
-    normalize(target, &mut args, cxx, &mut libstdcxx)?;
+    normalize(target, &mut args, &mut libstdcxx)?;
     let rust = tc.map(Probe::from);
     let portable_android =
         matches!(target.libc, Libc::Android(_)) && cross_sysroot::android::portable_for(target)?;
@@ -163,7 +163,7 @@ pub fn run(
     replace_process: bool,
 ) -> Result<ExitCode> {
     let mut args = link::expand_args(args, config.target.libc == Libc::Darwin)?;
-    normalize(&config.target, &mut args, cxx, &mut config.libstdcxx)?;
+    normalize(&config.target, &mut args, &mut config.libstdcxx)?;
     if is_compile_only(&args)
         && query::Query::find(&config.target, config.portable_android, &args).is_none()
     {
@@ -181,7 +181,6 @@ pub fn run(
 fn normalize(
     target: &Target,
     args: &mut Vec<String>,
-    cxx: bool,
     libstdcxx: &mut Option<crate::Libstdcxx>,
 ) -> Result<()> {
     args::end_options(args);
@@ -208,9 +207,6 @@ fn normalize(
         args::retain_flags(args, |a| {
             !a.starts_with("-mmacosx-version-min=") && !a.starts_with("-mmacos-version-min=")
         });
-    }
-    if target.libc == Libc::Ohos {
-        anyhow::ensure!(!cxx, "OpenHarmony support is limited to Rust and C");
     }
     if matches!(target.libc, Libc::Glibc(_) | Libc::Musl | Libc::Ohos) {
         defer_host_headers(args);
@@ -728,7 +724,7 @@ mod tests {
             "--remap-inputs=*libprofiler_builtins-1234.rlib=/custom/libprofiler_builtins.rlib",
         ]);
         let mut args = flags.clone();
-        normalize(&target, &mut args, false, &mut None).unwrap();
+        normalize(&target, &mut args, &mut None).unwrap();
         assert_eq!(args, flags);
     }
 
@@ -742,7 +738,7 @@ mod tests {
             "-c",
             "x.c",
         ]);
-        normalize(&t, &mut args, false, &mut None).unwrap();
+        normalize(&t, &mut args, &mut None).unwrap();
         assert_eq!(args, s(&["-MT", "-mmacosx-version-min=11.0", "-c", "x.c"]));
     }
 
@@ -756,7 +752,7 @@ mod tests {
         ] {
             let t = Target::parse(spec).unwrap();
             let mut args = flags.clone();
-            normalize(&t, &mut args, false, &mut None).unwrap();
+            normalize(&t, &mut args, &mut None).unwrap();
             if spec.ends_with("gnu") {
                 assert_eq!(args, flags);
             } else {

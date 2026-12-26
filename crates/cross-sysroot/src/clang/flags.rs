@@ -240,7 +240,7 @@ pub fn libcxx_defines(target: &Target) -> Vec<String> {
     ));
     d.push(format!(
         "-D_LIBCPP_HAS_MUSL_LIBC={}",
-        u8::from(matches!(target.libc, Libc::Musl | Libc::Wasi))
+        u8::from(matches!(target.libc, Libc::Musl | Libc::Ohos | Libc::Wasi))
     ));
     if target.is_elf() {
         d.push("-D_LIBCPP_HAS_TIME_ZONE_DATABASE".into());
@@ -261,7 +261,7 @@ fn libcxx18_defines(target: &Target) -> Vec<String> {
     ]
     .map(String::from)
     .into();
-    if matches!(target.libc, Libc::Musl | Libc::Wasi) {
+    if matches!(target.libc, Libc::Musl | Libc::Ohos | Libc::Wasi) {
         d.push("-D_LIBCPP_HAS_MUSL_LIBC".into());
     }
     if target.libc == Libc::Mingw && !target.is_gnullvm() {

@@ -59,7 +59,20 @@ fn ohos_rust_and_c_use_the_platform_loader_and_static_unwinder() {
             c.to_str().unwrap(),
         ]);
         run(&["build", "--locked", "--target", &triple]);
-        for path in [c, dir.path().join(&triple).join("debug/ohos-probe")] {
+        let mut binaries = vec![c, dir.path().join(&triple).join("debug/ohos-probe")];
+        if arch == "x86_64" && cc.check_cxx_version(&target).is_ok() {
+            let exe = dir.path().join("ohos-cxx");
+            run(&[
+                "c++",
+                "--target",
+                &triple,
+                "../mobile.cpp",
+                "-o",
+                exe.to_str().unwrap(),
+            ]);
+            binaries.push(exe);
+        }
+        for path in binaries {
             let image = Audit::parse(&fs::read(path).unwrap()).unwrap();
             image.check(&target).unwrap();
             assert_eq!(

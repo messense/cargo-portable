@@ -108,17 +108,7 @@ fi
 mkdir -p "$CARGO_TARGET_DIR"
 app="$CARGO_TARGET_DIR/android-cxx"
 cxx=("$portable" portable c++ --target aarch64-linux-android.21)
-cat > "$app.cpp" <<'CPP'
-#include <iostream>
-#include <stdexcept>
-#include <thread>
-int main() {
-    std::thread([] { std::cout << 42; }).join();
-    try { throw std::runtime_error("caught"); }
-    catch (const std::exception& e) { std::cout << e.what(); }
-}
-CPP
-"${cxx[@]}" -c "$app.cpp" -o "$app.o"
+"${cxx[@]}" -c tests/fixtures/mobile.cpp -o "$app.o"
 "${cxx[@]}" "$app.o" -o "$app"
 build --features cxx --target aarch64-linux-android.21
 nm -D --defined-only "$CARGO_TARGET_DIR/aarch64-linux-android/debug/libandroid_jni.so" | grep ' T probe_cxx$'

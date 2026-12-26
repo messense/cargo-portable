@@ -25,7 +25,7 @@ Targets with prebuilt standard libraries distributed by `rustup` (installed auto
 | `loongarch64-unknown-linux-gnu[.<glibc>]` | glibc 2.36 | Supports glibc 2.36 to 2.44. |
 | `{x86_64,aarch64,i586,i686,powerpc64le}-unknown-linux-musl`, `{arm,armv5te,armv7}-unknown-linux-musleabi`, `{arm,armv7}-unknown-linux-musleabihf` | Static musl | Static linking via `rustup`'s self-contained musl; `cdylib` and `-C target-feature=-crt-static` link dynamically. |
 | `{riscv64gc,loongarch64,powerpc64}-unknown-linux-musl` | [Dynamic musl](#dynamic-musl-targets) | Rust executables and `cdylib` link dynamically by default. `-C target-feature=+crt-static` selects static executables. |
-| `{aarch64,armv7,x86_64}-unknown-linux-ohos` | [OpenHarmony](#openharmony) | Dynamic Rust and C executables and shared libraries. Requires Clang. |
+| `{aarch64,armv7,x86_64}-unknown-linux-ohos` | [OpenHarmony](#openharmony) | Dynamic Rust, C and C++ executables and shared libraries. Requires Clang. |
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; `SDKROOT` selects a full SDK. See [macOS stubs](macos-stubs.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; `SDKROOT` selects a full SDK. See [macOS stubs](macos-stubs.md). |
 | `universal2-apple-darwin[.<version>]` | macOS 11.0 | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. |
@@ -165,7 +165,7 @@ Xcode is required for Apple headers, final linking, and runtime testing.
 
 - Requires Clang with the target backend even for pure Rust builds. The `ohos` header pack supplies public C headers, libc symbol lists, startup sources, and LLVM `libunwind` without an OpenHarmony SDK.
 - Uses the bare triple without an API suffix.
-- Produces dynamic PIE executables and `cdylib` shared libraries targeting the platform libc without a minimum API guarantee. Static executables, C++, and framework libraries are out of scope.
+- Produces dynamic PIE executables and shared libraries targeting the platform libc without a minimum API guarantee. `cargo portable c++ --target x86_64-unknown-linux-ohos hello.cpp -o hello` links libc++, libc++abi and the unwinder statically. Keep C++ objects and exceptions inside one shared library. Static executables and framework libraries are out of scope.
 - Never deploy the generated `libc.so` stub; run on a device or supply a real OpenHarmony loader via `--runner qemu --runtime <root>`.
 
 ### Haiku
