@@ -134,7 +134,7 @@ pub fn standalone(
     }
     let rust = match rust {
         Some(rust) => rust,
-        None => Toolchain::probe_read_only()?,
+        None => Toolchain::probe_for_driver()?,
     };
     let tc = rust.toolchain();
     let sysroot = if without_runtime {

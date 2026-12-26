@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Speed up standalone `cc` and `c++` on Unix by reusing rustup toolchain
+  and embedded Clang probes across invocations.
 - Invoke standalone C and C++ drivers through `portable-cc`, `portable-c++`
   or target-prefixed links such as `aarch64-linux-gnu.2.17-cc`.
 - Build and index static libraries with standalone `ar`, `ranlib` and `lib`,

@@ -29,7 +29,7 @@ use crate::{Target, cache, toolchain::Probe};
 // link private to this driver: loader environment variables also affect child
 // tools such as rust-lld, which may need a different library.
 #[cfg(feature = "embedded-clang")]
-fn shared_llvm(selected: Option<&Probe<'_>>) -> Result<Option<PathBuf>> {
+fn shared_llvm(selected: Option<&Probe<'_>>, standalone: bool) -> Result<Option<PathBuf>> {
     if !cfg!(any(
         target_os = "macos",
         all(target_os = "linux", target_env = "gnu")
@@ -40,7 +40,11 @@ fn shared_llvm(selected: Option<&Probe<'_>>) -> Result<Option<PathBuf>> {
     let rust = match selected {
         Some(rust) => rust,
         None => {
-            detected = crate::Toolchain::probe_read_only()?;
+            detected = if standalone {
+                crate::Toolchain::probe_for_driver()?
+            } else {
+                crate::Toolchain::probe_read_only()?
+            };
             &detected
         }
     };
@@ -117,7 +121,7 @@ fn check_archive() -> Result<()> {
 /// Extract the bundled driver and builtin headers once per archive and LLVM path.
 #[cfg(feature = "embedded-clang")]
 pub fn embedded() -> Result<PathBuf> {
-    Ok(Embedded::detect(None)?.extract()?.0)
+    Ok(Embedded::detect(None, false)?.extract()?.0)
 }
 
 /// Freeze the cache location and Rust LLVM at setup, even for wrappers
@@ -151,11 +155,22 @@ impl Embedded {
         Some((root.join(bundle.key()).join(Self::EXE), Self::version()))
     }
 
-    fn detect(tc: Option<&Probe<'_>>) -> Result<Self> {
+    fn detect(tc: Option<&Probe<'_>>, standalone: bool) -> Result<Self> {
         Ok(Self {
             root: cache::root()?,
-            llvm: shared_llvm(tc)?,
+            llvm: shared_llvm(tc, standalone)?,
         })
+    }
+
+    fn probe_key(&self, exe: &Path) -> Option<String> {
+        if cache::loader_overridden() {
+            return None;
+        }
+        let mut id = cache::file_id(exe)?;
+        if let Some(llvm) = &self.llvm {
+            id.push_str(&cache::file_id(llvm)?);
+        }
+        Some(format!("clang/embedded-version-v1-{id}"))
     }
 
     fn key(&self) -> String {
@@ -239,11 +254,17 @@ impl Embedded {
 #[cfg(feature = "embedded-clang")]
 pub(super) fn discover_bundle(mode: Discovery, rust: Option<&Probe<'_>>) -> Result<Option<Clang>> {
     if mode == Discovery::Inspect {
-        shared_llvm(rust)?;
+        shared_llvm(rust, false)?;
         check_archive().context("invalid Clang archive")?;
         return Ok(None);
     }
-    let bundle = Embedded::detect(rust)?;
+    let standalone = matches!(
+        mode,
+        Discovery::Execute {
+            cache_version: true
+        }
+    );
+    let bundle = Embedded::detect(rust, standalone)?;
     // The executable path already identifies the archive and shared LLVM.
     // Standalone cc must use the same compiler-rt key as unextracted wrappers.
     if mode == Discovery::Setup {
@@ -257,9 +278,18 @@ pub(super) fn discover_bundle(mode: Discovery, rust: Option<&Probe<'_>>) -> Resu
         return Ok(Some(clang));
     }
     let (exe, fresh) = bundle.extract()?;
-    let version = match fresh {
-        Some(version) => version,
-        None => probe(&exe)?,
+    let version = if standalone && let Some(key) = bundle.probe_key(&exe) {
+        if let Some(version) = cache::read_metadata::<String>(&key)
+            && super::parse_version(&version).is_some()
+        {
+            version
+        } else {
+            let version = fresh.map_or_else(|| probe(&exe), Ok)?;
+            cache::store_metadata(&key, &version);
+            version
+        }
+    } else {
+        fresh.map_or_else(|| probe(&exe), Ok)?
     };
     let mut clang = Clang::from_parts(exe, None, Some(version));
     clang.runtime_version = Some(Embedded::version());

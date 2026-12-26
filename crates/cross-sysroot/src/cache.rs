@@ -186,6 +186,7 @@ impl Entry {
 
 const NAMESPACES: &[&str] = &[
     "clang",
+    "rustc",
     "compiler-rt",
     "data",
     "glibc",
@@ -308,6 +309,16 @@ pub fn store_metadata(key: &str, value: &impl serde::Serialize) {
         },
         |out| Ok(fs::write(out.join("metadata.json"), &bytes)?),
     );
+}
+
+// A loader override can replace a dependency without touching the executable
+// or its installed libraries. Keep the live probe in that case.
+#[cfg(any(unix, feature = "embedded-clang"))]
+pub(crate) fn loader_overridden() -> bool {
+    std::env::vars_os().any(|(key, value)| {
+        let key = key.as_encoded_bytes();
+        !value.is_empty() && (key.starts_with(b"LD_") || key.starts_with(b"DYLD_"))
+    })
 }
 
 /// Even a native launcher named `clang` or `g++` can switch compilers without

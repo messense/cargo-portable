@@ -657,19 +657,13 @@ fn embedded_clang_compiles_without_a_system_compiler() {
     #[cfg(unix)]
     if target_installed("wasm32-wasip1") {
         use std::os::unix::fs::PermissionsExt;
-        // An intact but incompatible driver should still allow a system fallback.
-        fs::write(
-            entry.join("bin/clang"),
-            "#!/bin/sh\necho incompatible >&2\nexit 1\n",
-        )
-        .unwrap();
         let fallback = tmp.path().join("clang-20");
         fs::write(&fallback, "#!/bin/sh\necho 'clang version 20 (fallback)'\n").unwrap();
         fs::set_permissions(&fallback, fs::Permissions::from_mode(0o755)).unwrap();
         fs::create_dir(tmp.path().join("parts")).unwrap();
         fs::write(tmp.path().join("parts/wasi"), []).unwrap();
         let mut cc = Command::new(cargo_portable_bin());
-        cc.env_remove("CLANG")
+        cc.env_clear()
             .env(
                 "RUSTC",
                 cargo_portable::Toolchain::detect()
@@ -681,6 +675,26 @@ fn embedded_clang_compiles_without_a_system_compiler() {
             .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
             .env("CARGO_PORTABLE_DATA", tmp.path())
             .args(["cc", "--target=wasm32-wasip1", "--version"]);
+        // Warm the standalone version cache before replacing the driver. Its
+        // archive key and saved version file won't change with the executable.
+        for _ in 0..2 {
+            let out = cc.output().unwrap();
+            assert!(
+                out.status.success()
+                    && !String::from_utf8_lossy(&out.stdout).contains("(fallback)"),
+                "{out:?}"
+            );
+        }
+        assert!(
+            cache("list", true)
+                .lines()
+                .any(|key| key.starts_with("clang/embedded-version-"))
+        );
+        fs::write(
+            entry.join("bin/clang"),
+            "#!/bin/sh\necho incompatible >&2\nexit 1\n",
+        )
+        .unwrap();
         let out = cc.output().unwrap();
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("(fallback)"),

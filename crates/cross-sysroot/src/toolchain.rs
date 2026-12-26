@@ -8,6 +8,9 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+#[cfg(unix)]
+mod driver;
+
 /// How to supply the standard library, determined without installing it.
 pub enum RustStd {
     Installed,
@@ -101,6 +104,16 @@ impl Toolchain {
         Self::probe_compiler(Self::compiler())
     }
 
+    /// Standalone compiler invocations can reuse a managed toolchain probe.
+    #[doc(hidden)]
+    pub fn probe_for_driver() -> Result<Probe<'static>> {
+        #[cfg(unix)]
+        if let Some(probe) = driver::cached(Self::compiler()) {
+            return Ok(probe);
+        }
+        Self::probe_read_only()
+    }
+
     pub fn probe_compiler(rustc: PathBuf) -> Result<Probe<'static>> {
         Self::probe(rustc, |path| {
             let mut cmd = Command::new(path);
@@ -121,10 +134,22 @@ impl Toolchain {
     fn probe(rustc: PathBuf, command: impl Fn(&Path) -> Command) -> Result<Probe<'static>> {
         let vv = output(command(&rustc).arg("-vV"))
             .with_context(|| format!("failed to run `{}`; is Rust installed?", rustc.display()))?;
-        let host = version_field(&vv, "host:").context("`rustc -vV` printed no host")?;
-        let release = version_field(&vv, "release:").context("`rustc -vV` printed no release")?;
-        let commit_date = version_field(&vv, "commit-date:").filter(|d| d != "unknown");
-        let sysroot = PathBuf::from(output(command(&rustc).arg("--print=sysroot"))?.trim());
+        Self::from_version(rustc, &vv, |path| {
+            Ok(PathBuf::from(
+                output(command(path).arg("--print=sysroot"))?.trim(),
+            ))
+        })
+    }
+
+    fn from_version(
+        rustc: PathBuf,
+        vv: &str,
+        sysroot: impl FnOnce(&Path) -> Result<PathBuf>,
+    ) -> Result<Probe<'static>> {
+        let host = version_field(vv, "host:").context("`rustc -vV` printed no host")?;
+        let release = version_field(vv, "release:").context("`rustc -vV` printed no release")?;
+        let commit_date = version_field(vv, "commit-date:").filter(|d| d != "unknown");
+        let sysroot = sysroot(&rustc)?;
         Ok(Probe {
             tc: Cow::Owned(Self {
                 rustc,
@@ -135,7 +160,7 @@ impl Toolchain {
                 commit_date,
             }),
             #[cfg(feature = "embedded-clang")]
-            llvm: version_field(&vv, "LLVM version:").into(),
+            llvm: version_field(vv, "LLVM version:").into(),
         })
     }
 

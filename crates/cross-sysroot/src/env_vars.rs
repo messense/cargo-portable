@@ -20,6 +20,12 @@ pub const CARGO_ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
 pub const CLANG: &str = "CLANG";
 pub const SDKROOT: &str = "SDKROOT";
 pub const RUSTC: &str = "RUSTC";
+#[cfg(unix)]
+pub(crate) const RUSTUP_HOME: &str = "RUSTUP_HOME";
+#[cfg(unix)]
+pub(crate) const RUSTUP_TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
+#[cfg(unix)]
+pub(crate) const CARGO_HOME: &str = "CARGO_HOME";
 pub(crate) const RUSTC_BOOTSTRAP: &str = "RUSTC_BOOTSTRAP";
 pub const ANDROID_NDK_HOME: &str = "ANDROID_NDK_HOME";
 pub const MACOSX_DEPLOYMENT_TARGET: &str = "MACOSX_DEPLOYMENT_TARGET";

@@ -1,8 +1,123 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::Command;
+
+#[test]
+fn standalone_linker_recovers_from_damaged_rustc_metadata() {
+    let tc = cross_sysroot::Toolchain::detect().unwrap();
+    if !tc
+        .sysroot
+        .join("lib/rustlib/multirust-channel-manifest.toml")
+        .is_file()
+        || !tc
+            .sysroot
+            .parent()
+            .is_some_and(|p| p.ends_with("toolchains"))
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cc = Command::new(env!("CARGO_BIN_EXE_cargo-portable"));
+    cc.env_clear()
+        .env("RUSTUP_HOME", tc.sysroot.ancestors().nth(2).unwrap())
+        .env("RUSTC", tc.sysroot.join("bin/rustc"))
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .args([
+            "cc",
+            "--offline",
+            "-target",
+            "aarch64-macos",
+            "-print-prog-name=ld",
+        ]);
+    let first = cc.output().unwrap();
+    assert!(first.status.success(), "{first:?}");
+    let metadata = fs::read_dir(tmp.path().join("rustc"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join("metadata.json"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let original = fs::read(&metadata).unwrap();
+    fs::write(&metadata, "truncated").unwrap();
+    let recovered = cc.output().unwrap();
+    assert!(recovered.status.success(), "{recovered:?}");
+    assert_eq!(first.stdout, recovered.stdout);
+    assert_eq!(fs::read(metadata).unwrap(), original);
+}
+
+#[test]
+fn standalone_linker_tracks_rustup_and_custom_compiler_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut cc = Command::new(env!("CARGO_BIN_EXE_cargo-portable"));
+    cc.current_dir(root)
+        .env_remove("LD_LIBRARY_PATH")
+        .env_remove("DYLD_FALLBACK_LIBRARY_PATH")
+        .env("CARGO_PORTABLE_CACHE_DIR", root.join("cache"))
+        .args([
+            "cc",
+            "--offline",
+            "-target",
+            "aarch64-macos",
+            "-print-prog-name=ld",
+        ]);
+    let first = cc.output().unwrap();
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(cc.output().unwrap().stdout, first.stdout);
+    // A stale probe must not hide an unavailable override, even when the
+    // rustup proxy and working directory are unchanged.
+    if let Some(rustup) = cross_sysroot::toolchain::which("rustup")
+        && let Ok(manager) = rustup.metadata()
+        && let Ok(proxy) = rustup.with_file_name("rustc").metadata()
+        && (manager.dev(), manager.ino()) == (proxy.dev(), proxy.ino())
+    {
+        cc.env(
+            "RUSTC",
+            std::path::absolute(rustup.with_file_name("rustc")).unwrap(),
+        );
+        let out = cc.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        cc.env("RUSTUP_TOOLCHAIN", "missing-portable-test-toolchain");
+        let out = cc.output().unwrap();
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("missing-portable-test-toolchain"),
+            "{out:?}"
+        );
+        cc.env_remove("RUSTUP_TOOLCHAIN");
+    }
+    // A multicall launcher may choose a different rustc than rustup does.
+    let launcher = root.join("bin/rustc");
+    fs::create_dir(launcher.parent().unwrap()).unwrap();
+    fs::write(
+        &launcher,
+        r#"#!/bin/sh
+case $1 in
+    which) touch "$ROOT.called";;
+    -vV) printf 'host: example-host\nrelease: 1.90.0\n';;
+    --print=sysroot) echo "$ROOT";;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::hard_link(&launcher, launcher.with_file_name("rustup")).unwrap();
+    cc.env("CARGO_HOME", root);
+    for name in ["one", "two"] {
+        let dir = root.join(name);
+        let out = cc
+            .env("RUSTC", &launcher)
+            .env("ROOT", &dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!dir.with_extension("called").exists());
+        assert!(
+            std::path::Path::new(String::from_utf8(out.stdout).unwrap().trim()).starts_with(dir)
+        );
+    }
+}
 
 #[test]
 fn standalone_offline_links_only_require_target_std_for_runtime_inputs() {
