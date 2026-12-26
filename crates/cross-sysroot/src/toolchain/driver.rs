@@ -7,16 +7,45 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use object::read::macho::{FatArch, MachHeader, MachOFatFile};
+use object::{FileKind, LittleEndian, macho};
+
 use super::{Probe, Toolchain, output, which};
 use crate::{cache, env_vars};
 
 fn native(exe: &Path) -> Option<()> {
+    let mut file = fs::File::open(exe).ok()?;
     let mut header = [0; 16];
-    fs::File::open(exe).ok()?.read_exact(&mut header).ok()?;
-    match object::FileKind::parse(&header[..]).ok()? {
-        object::FileKind::Elf32 | object::FileKind::Elf64 | object::FileKind::MachO64 => Some(()),
+    file.read_exact(&mut header).ok()?;
+    match FileKind::parse(&header[..]).ok()? {
+        FileKind::Elf32 | FileKind::Elf64 | FileKind::MachO64 => Some(()),
+        FileKind::MachOFat32 => universal::<macho::FatArch32>(file),
+        FileKind::MachOFat64 => universal::<macho::FatArch64>(file),
         _ => None,
     }
+}
+
+fn universal<F: FatArch>(file: fs::File) -> Option<()> {
+    let cpu = match std::env::consts::ARCH {
+        "aarch64" => macho::CPU_TYPE_ARM64,
+        "x86_64" => macho::CPU_TYPE_X86_64,
+        _ => return None,
+    };
+    let len = file.metadata().ok()?.len();
+    let data = object::read::ReadCache::new(file);
+    // Bound the table read: Java classes share FAT_MAGIC and their version
+    // would be interpreted as an architecture count (at least 45).
+    let limit = size_of::<macho::FatHeader>() + 32 * size_of::<F>();
+    let fat = MachOFatFile::<F>::parse(data.range(0, limit as u64)).ok()?;
+    let arch = fat.arches().iter().find(|a| a.cputype() == cpu)?;
+    let (offset, size) = arch.file_range();
+    let table_end = size_of::<macho::FatHeader>() + size_of_val(fat.arches());
+    if offset < table_end as u64 || offset.checked_add(size)? > len {
+        return None;
+    }
+    let header = macho::MachHeader64::<LittleEndian>::parse(data.range(offset, size), 0).ok()?;
+    let endian = header.endian().ok()?;
+    (header.cputype(endian) == cpu && header.filetype(endian) == macho::MH_EXECUTE).then_some(())
 }
 
 fn managed_compiler(rustc: &Path) -> Option<PathBuf> {
@@ -80,6 +109,14 @@ fn managed_compiler(rustc: &Path) -> Option<PathBuf> {
     Some(exe)
 }
 
+fn probe_key(arch: &str, ids: &[String]) -> String {
+    // Native and Rosetta processes can execute different slices of the same files.
+    format!(
+        "rustc/probe-v1-{arch}-{}",
+        cache::hash(ids.concat().as_bytes())
+    )
+}
+
 pub(super) fn cached(rustc: PathBuf) -> Option<Probe<'static>> {
     let exe = managed_compiler(&rustc)?;
     let root = exe.ancestors().nth(2)?;
@@ -94,7 +131,7 @@ pub(super) fn cached(rustc: PathBuf) -> Option<Probe<'static>> {
         }
     }
     ids.sort();
-    let key = format!("rustc/probe-v1-{}", cache::hash(ids.concat().as_bytes()));
+    let key = probe_key(std::env::consts::ARCH, &ids);
     if let Some(vv) = cache::read_metadata::<String>(&key)
         && let Ok(probe) = Toolchain::from_version(rustc.clone(), &vv, |_| Ok(root.to_owned()))
         && root
@@ -112,4 +149,82 @@ pub(super) fn cached(rustc: PathBuf) -> Option<Probe<'static>> {
     let probe = Toolchain::from_version(rustc, &vv, |_| Ok(root.to_owned())).ok()?;
     cache::store_metadata(&key, &vv);
     Some(probe)
+}
+
+#[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))]
+mod tests {
+    use super::*;
+    #[cfg(target_arch = "aarch64")]
+    use macho::{CPU_TYPE_ARM64 as HOST, CPU_TYPE_X86_64 as OTHER};
+    #[cfg(target_arch = "x86_64")]
+    use macho::{CPU_TYPE_ARM64 as OTHER, CPU_TYPE_X86_64 as HOST};
+    use macho::{FAT_MAGIC, FAT_MAGIC_64, MH_EXECUTE, MH_MAGIC_64};
+
+    #[test]
+    fn universal_slices_do_not_share_probe_results() {
+        let ids = [String::from("universal-rustc")];
+        assert_ne!(probe_key("aarch64", &ids), probe_key("x86_64", &ids));
+    }
+
+    fn recognized(bytes: &[u8]) -> bool {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        fs::write(file.path(), bytes).unwrap();
+        native(file.path()).is_some()
+    }
+
+    fn fat(magic: u32) -> Vec<u8> {
+        let mut words = vec![magic, 2];
+        for (cpu, offset) in [(OTHER, 128), (HOST, 160)] {
+            if magic == FAT_MAGIC {
+                words.extend([cpu, 0, offset, 32, 0]);
+            } else {
+                words.extend([cpu, 0, 0, offset, 0, 32, 0, 0]);
+            }
+        }
+        let mut bytes: Vec<_> = words.into_iter().flat_map(u32::to_be_bytes).collect();
+        bytes.resize(128, 0);
+        for cpu in [OTHER, HOST] {
+            let header = [MH_MAGIC_64, cpu, 0, MH_EXECUTE, 0, 0, 0, 0];
+            bytes.extend(header.into_iter().flat_map(u32::to_le_bytes));
+        }
+        bytes
+    }
+
+    #[test]
+    fn universal_requires_a_matching_64_bit_executable() {
+        for magic in [FAT_MAGIC, FAT_MAGIC_64] {
+            let bytes = fat(magic);
+            assert!(recognized(&bytes));
+            assert!(!recognized(&bytes[..191]));
+            for (offset, word) in [
+                (160, macho::MH_MAGIC),
+                (164, OTHER),
+                (172, macho::MH_OBJECT),
+            ] {
+                let mut invalid = bytes.clone();
+                invalid[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
+                assert!(!recognized(&invalid));
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_foreign_only_short_and_overflowing_slices() {
+        let mut bytes = fat(FAT_MAGIC);
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        assert!(!recognized(&bytes));
+        let mut bytes = fat(FAT_MAGIC);
+        bytes[40..44].copy_from_slice(&16u32.to_be_bytes());
+        assert!(!recognized(&bytes));
+        let mut bytes = fat(FAT_MAGIC_64);
+        bytes[48..56].copy_from_slice(&u64::MAX.to_be_bytes());
+        assert!(!recognized(&bytes));
+    }
+
+    #[test]
+    fn java_class_magic_is_not_enough() {
+        let mut bytes = vec![0; 2048];
+        bytes[..8].copy_from_slice(b"\xca\xfe\xba\xbe\0\0\0\x3d");
+        assert!(!recognized(&bytes));
+    }
 }

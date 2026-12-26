@@ -110,6 +110,8 @@ Standalone commands resolve bare `CLANG` names on `PATH` for each cache lookup. 
 
 For standalone links and shared-LLVM embedded compiles, [`toolchain/driver.rs`](crates/cross-sysroot/src/toolchain/driver.rs) asks a recognized rustup proxy's sibling `rustup which rustc` to resolve overrides on each invocation. A direct managed `rustc` path skips that lookup. The cache identifies the selected executable, Rust driver and LLVM libraries by path and file stamps. It stores `rustc -vV` output only after checking the sysroot against the installation directory. Custom launchers keep live probes. Standalone embedded Clang separately caches a successful loader probe by extracted executable and shared LLVM identity. Loader overrides disable both shortcuts. Cargo setup and `doctor` retain their existing discovery paths.
 
+For universal Mach-O `rustup` and `rustc` binaries, the probe cache reads the fat32 or fat64 architecture table (up to 32 entries) and checks the host slice's bounds and 64-bit executable header. Both the table and the slice must identify the running process's architecture (arm64 or x86-64). The outer magic alone also matches Java class files.
+
 For repeated compiles, prefer the wrappers from `cargo portable env` so setup resolves `rustc`, `rust-lld`, and `clang` once. On Unix, compile-only `cc` and `c++` commands replace themselves with Clang via `exec` unless they must capture diagnostics for missing macOS SDK headers. Library calls and multi-step compiles wait for the child process. Compare two release builds on x86-64 Linux with `scripts/bench-wrappers.py <before> <after>`, adding `--standalone` to benchmark invocations without generated wrappers.
 
 ### Compile, link, and one-step translation
