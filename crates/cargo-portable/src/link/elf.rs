@@ -189,11 +189,14 @@ impl<'a> Link<'a> {
 
     pub(super) fn ohos(mut self) -> Result<Vec<String>> {
         let env = self.env;
-        let sr = env.sysroot.context("missing OpenHarmony sysroot")?;
         anyhow::ensure!(
             !self.is_static,
             "OpenHarmony has no static libc; link dynamically"
         );
+        if self.relocatable && env.sysroot.is_none() {
+            return Ok(self.finish());
+        }
+        let sr = env.sysroot.context("missing OpenHarmony sysroot")?;
         self.out.push(format!("-L{}", sr.display()));
         if self.relocatable {
             return Ok(self.finish());

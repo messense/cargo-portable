@@ -61,6 +61,20 @@ const EXPECTED_ATOMIC_SYMS: &[&str] = &[
 ];
 
 #[test]
+fn standalone_macos_needs_no_target_std_but_cargo_still_does() {
+    let temp = tempfile::tempdir().unwrap();
+    let tc = Toolchain {
+        sysroot: temp.path().to_owned(),
+        ..Toolchain::detect().unwrap()
+    };
+    let target = Target::parse("aarch64-apple-darwin.13.0").unwrap();
+    assert!(prepare_native(&tc, &target).unwrap().dir.is_some());
+    assert!(prepare(&tc, &target).is_err());
+    let wasi = Target::parse("wasm32-wasip1").unwrap();
+    assert!(prepare_native(&tc, &wasi).is_err());
+}
+
+#[test]
 fn atomic_rt_compiles_with_hidden_elf_symbols_and_no_libc_deps() {
     let tc = Toolchain::detect().unwrap();
     let temp = tempfile::tempdir().unwrap();

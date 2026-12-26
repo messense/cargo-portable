@@ -225,6 +225,19 @@ pub(super) fn defer_host_headers(args: &mut [String]) {
     }
 }
 
+/// Classify the same inputs as drive_link: sources become objects and
+/// compiler options (including operands such as `-MT -r`) disappear.
+pub(super) fn runtime_free_link(target: &Target, args: &[String]) -> bool {
+    let mut objects = args.to_vec();
+    for (i, _) in one_step(args).sources {
+        objects[i] = "source.o".into();
+    }
+    let inputs = link_args(objects);
+    (crate::link::is_relocatable(&inputs)
+        || (target.libc == Libc::Wasi && crate::link::defaults(&inputs) == (false, false)))
+        && !crate::link::needs_library_search(&inputs)
+}
+
 /// CMake repeats CFLAGS even on commands that only link objects.
 pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
@@ -287,5 +300,7 @@ pub(super) fn raw_assembly(target: &Target, input: &str, language: Option<&str>)
 /// OpenBSD, `libc++abi` is the system unwinder that rustc links.
 pub(super) fn requests_libcxx(args: &[String], target: &Target) -> bool {
     let abi = target.bsd() != Some(cross_sysroot::Bsd::OpenBsd);
-    requested_libraries(args).any(|lib| lib == "c++" || (abi && lib == "c++abi"))
+    requested_libraries(args).any(|lib| {
+        matches!(lib, "c++" | ":libc++.a") || (abi && matches!(lib, "c++abi" | ":libc++abi.a"))
+    })
 }

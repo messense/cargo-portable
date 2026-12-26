@@ -42,12 +42,66 @@ fn raw_assembly_keeps_user_diagnostics_and_respects_language_overrides() {
 }
 
 #[test]
+fn wasi_cxx_partial_link_finds_runtime_in_linker_response_file() {
+    let triple = "wasm32-wasip1";
+    if !target_installed(triple) || std::env::var_os("CARGO_PORTABLE_DATA").is_none() {
+        return;
+    }
+    let target = cargo_portable::Target::parse(triple).unwrap();
+    let Ok(cc) = cross_sysroot::clang::find(&target) else {
+        return;
+    };
+    let tmp = TempDir::new("wasi-cxx-response");
+    if !cc
+        .assembler_command(&target)
+        .current_dir(tmp.path())
+        .args(["-x", "c", "-c", "-", "-o", "input.o"])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+    {
+        eprintln!("skipping {triple}: unsupported clang backend");
+        return;
+    }
+    fs::write(tmp.path().join("libs.rsp"), "-lc++\n").unwrap();
+    for flag in ["-Wl,@libs.rsp", "-l:libc++.a", "-l:libc++abi.a"] {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .args([
+                "c++",
+                "--target",
+                triple,
+                "-r",
+                flag,
+                "input.o",
+                "-o",
+                "combined.o",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
+    }
+}
+
+#[test]
 fn macos_availability_checks_link_without_rust_std() {
     let tmp = TempDir::new("availability");
     for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
-        if !target_installed(triple)
-            || cross_sysroot::clang::find(&cargo_portable::Target::parse(triple).unwrap()).is_err()
+        let target = cargo_portable::Target::parse(triple).unwrap();
+        let Ok(cc) = cross_sysroot::clang::find(&target) else {
+            continue;
+        };
+        if !cc
+            .assembler_command(&target)
+            .args(["-x", "c", "-c", "-", "-o"])
+            .arg(tmp.path().join("probe.o"))
+            .stdin(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
         {
+            eprintln!("skipping {triple}: unsupported clang backend");
             continue;
         }
         for (file, check) in [

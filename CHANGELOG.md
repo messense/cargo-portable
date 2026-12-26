@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Skip Rust target installation for standalone `cc` and `c++` links on
+  macOS and Windows MSVC targets and for Android C links with the NDK.
+  Plain `-r` links on ELF, WASI and portable Android and standalone WASI
+  `-nostdlib` links also skip installation unless inputs require library lookup.
 - Fix portable Android links for crates such as `tikv-jemalloc-sys` that
   request `-lgcc`, while preferring caller-provided libraries.
 

@@ -1,0 +1,116 @@
+# Cross-compile standalone C and C++ projects
+
+Use `cargo portable cc` and `cargo portable c++` from a shell, Make, or CMake. You need no `Cargo.toml` or Rust source. If you use `zig cc`, the workflow is similar, but the drivers use [supported Rust target triples](../reference/targets.md) and their own [compiler and linker options](../reference/cli.md#cargo-portable-cc-and-cargo-portable-c). Don't copy Zig-specific flags or target names verbatim.
+
+## Choose the target and compiler
+
+[Install cargo-portable](../getting-started/installation.md) and a host Rust toolchain through `rustup`. The examples use a POSIX shell and target ARM64 Linux with glibc 2.17. Choose the oldest glibc you need to support. Append that version to the triple for `cargo-portable` only. For a static Linux executable, choose a target such as `aarch64-unknown-linux-musl` instead. The glibc sysroot has no static `libc.a`.
+
+Check the host compiler and target before building:
+
+```sh
+rustc -vV
+cargo portable doctor --target aarch64-unknown-linux-gnu.2.17
+```
+
+On GNU/Linux and macOS, [bundled Clang](../reference/compilers.md#bundled-clang-and-embedded-headers) needs a matching shared LLVM library from the active host Rust toolchain. Check the LLVM version in `rustc -vV`. If the bundle is incompatible or absent, as with a default `cargo install`, install Clang with the target backend or use Zig. Set `CLANG` to the executable path to override discovery. The C++ example needs Clang 16 or newer, Apple Clang 15 or newer, or a compatible Zig.
+
+## Compile and link two executables
+
+In an empty directory, create a C program and build it in one command:
+
+```sh
+cat > hello.c <<'EOF'
+#include <stdio.h>
+int main(void) {
+    puts("Hello from C");
+    return 0;
+}
+EOF
+cargo portable cc --target aarch64-unknown-linux-gnu.2.17 -O2 hello.c -o hello-c
+```
+
+For C++, compile to an object first. Use `c++` for the final link too, even when all inputs are object files, so the driver includes the C++ runtime.
+
+```sh
+cat > hello.cpp <<'EOF'
+#include <iostream>
+int main() {
+    std::cout << "Hello from C++\n";
+}
+EOF
+cargo portable c++ --target aarch64-unknown-linux-gnu.2.17 -std=c++17 -c hello.cpp -o hello.o
+cargo portable c++ --target aarch64-unknown-linux-gnu.2.17 hello.o -o hello-cxx
+```
+
+## Prepare only the tools you need
+
+Direct `-c`, `-S`, and `-E` commands need a compiler and target headers. They skip the linker sysroot and don't need the target's Rust standard library (`rust-std`). Linking uses the host Rust toolchain and usually its `rust-lld` linker.
+
+- For direct macOS, Windows MSVC, and Android NDK links, skip `rustup target add`. The SDK or built-in stubs supply the link inputs.
+- To combine sources or objects on ELF, WASI, or portable Android targets without installing `rust-std`, use `-r` without libraries or linker scripts. Portable Android still needs its headers for source files. If you link libraries during a partial link, pass `-L` for their directories, especially on musl and portable Android.
+- For a WASI program that supplies its own startup code and runtime, use `-nostdlib` without library requests or linker scripts to skip `rust-std`.
+- For other direct links, including the Linux examples and portable Android, `cargo-portable` prepares the Rust target for startup code or runtime libraries. It installs missing published targets automatically. To install the example target yourself, run `rustup target add aarch64-unknown-linux-gnu` without `.2.17`. [Targets without prebuilt std](../reference/targets.md#targets-without-prebuilt-std) require nightly Rust and `rust-src`.
+- `cargo portable env` and `cargo portable prepare` also support Rust builds. They prepare the Rust target even when you only use the generated tools for C or C++.
+
+The first build can download header packs and build `libc++` and `libc++abi` in the cache. To [prepare for offline use](offline-and-cache.md) before compiling or linking prebuilt objects, run this online with the same compiler:
+
+```sh
+cargo portable prepare --target aarch64-unknown-linux-gnu.2.17 --cxx --compiler-rt
+```
+
+## Check the binaries before deployment
+
+Check both binaries without running them:
+
+```sh
+cargo portable audit --target aarch64-unknown-linux-gnu.2.17 hello-c hello-cxx
+```
+
+Look for `architecture: aarch64` and `min glibc: 2.17`. The generated stubs only serve the linker. Run the binaries on an ARM64 Linux system with the loader and libraries listed by `audit`, or use QEMU with a matching runtime filesystem. Test on your oldest supported system, especially if you link [prebuilt target libraries](c-and-cpp.md#link-prebuilt-target-libraries-with-native-prefix).
+
+## Build with Make
+
+For a Makefile that honors tool variables, pass the executable paths from [`cargo portable env`](../reference/cli.md#cargo-portable-env). The variable names use the plain triple with underscores. The wrappers already include the glibc floor. Keep the settings local to the target build so host tools still use the host compiler.
+
+```sh
+(
+  vars=$(cargo portable env --target aarch64-unknown-linux-gnu.2.17) || exit 1
+  eval "$vars" || exit 1
+  make CC="$CC_aarch64_unknown_linux_gnu" CXX="$CXX_aarch64_unknown_linux_gnu" \
+       AR="$AR_aarch64_unknown_linux_gnu" RANLIB="$RANLIB_aarch64_unknown_linux_gnu"
+)
+```
+
+## Configure CMake
+
+For the two examples above, save this as `CMakeLists.txt` alongside the sources:
+
+```cmake
+cmake_minimum_required(VERSION 3.16)
+project(hello LANGUAGES C CXX)
+add_executable(hello-c hello.c)
+add_executable(hello-cxx hello.cpp)
+target_compile_features(hello-cxx PRIVATE cxx_std_17)
+```
+
+Pass the generated toolchain file on the first configure. Use a fresh build directory when you change targets, ABI floors, or compilers. CMake caches the compiler paths.
+
+```sh
+(
+  vars=$(cargo portable env --target aarch64-unknown-linux-gnu.2.17 --cmake) || exit 1
+  eval "$vars" || exit 1
+  cmake -S . -B build-arm64 \
+    -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_gnu" || exit 1
+  cmake --build build-arm64
+)
+```
+
+## Adapt the build to another platform
+
+Check [C++ runtime support and linker requirements](../reference/compilers.md) before changing targets. Pass one target per invocation. The standalone drivers don't accept `universal2-apple-darwin`.
+
+- For macOS, use the built-in stubs where possible. [Supply a full SDK](macos.md#use-a-full-macos-sdk) for missing headers or frameworks.
+- For Windows MSVC, [fetch or select the Microsoft SDK](windows-msvc.md) for the target architecture. C++ uses the Microsoft STL.
+- For Android, use the [NDK or portable backend](../reference/targets.md#experimental-android-builds-without-an-ndk) for C. Android C++ and `env --cmake` are unsupported. Use the NDK's own CMake toolchain instead.
+- Rust-only targets such as iOS and freestanding WebAssembly have no standalone C or C++ driver.

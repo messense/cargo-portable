@@ -208,6 +208,18 @@ directory for each triple and must have the same effective Rust flags.
 
 ### Driver translation (`cc`, `c++`, `ar`, `ranlib`, `nm`)
 
+Standalone `-r` links of sources and objects skip target `rust-std` setup
+on ELF, WASI and portable Android. Android source inputs still need the
+portable headers. WASI also skips setup when both startup files and default
+libraries are disabled. Named libraries, linker scripts and opaque inputs
+retain normal preparation, not additional `-L` paths. Other standalone links use
+`cross_sysroot::prepare_native`. macOS, Windows MSVC
+and NDK-backed Android use SDK link inputs and skip target `rust-std` setup.
+Other targets use Rust-built startup objects, compiler builtins or native
+libraries from the target distribution. Portable Android needs the target
+for its weak personality archive and compiler builtins. Cargo builds, `env`,
+`prepare` and `sysroot` still prepare the Rust target on every platform.
+
 - **Compile-only invocations** (`-c`, `-E`, `-S`, `-M`, `-MM`, `-fsyntax-only`,
   `--version`, `-dumpmachine`, `-dumpversion`, `-print-*`, `-v` with no
   inputs) strip any incoming `--target`/`-target` (working around `cc-rs` passing

@@ -5,15 +5,15 @@ use super::{
 };
 
 pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<String>> {
-    let root = env.sysroot.context("missing portable Android sysroot")?;
-    let lib = cross_sysroot::android::lib_dir(root, env.target);
-    let platform = lib.join(api.to_string());
     let (start, libs) = defaults(args);
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
     if is_relocatable(&user) {
         return Ok(user);
     }
+    let root = env.sysroot.context("missing portable Android sysroot")?;
+    let lib = cross_sysroot::android::lib_dir(root, env.target);
+    let platform = lib.join(api.to_string());
     anyhow::ensure!(
         !is_static,
         "portable Android has no static libc; link dynamically or use the Android NDK"

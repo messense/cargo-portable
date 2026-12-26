@@ -14,7 +14,8 @@ Task-focused guides for real-world cross-compilation workflows:
 
 - [Install and update cargo-portable](getting-started/installation.md): install with standalone installers, `cargo-binstall`, Cargo from source, or GitHub Actions, and update in place with `self update`.
 - [Build and pin targets](guides/building.md): run Cargo subcommands, pin glibc/BSD/macOS versions, isolate builds with `--isolated`, audit during builds, embed dependencies with `cargo-auditable`, and resolve strict linker warnings.
-- [Build C and C++ dependencies](guides/c-and-cpp.md): override Clang, switch to GCC `libstdc++`, link prebuilt libraries with `--native-prefix`, configure CMake/`bindgen`/Autotools, compile standalone C/C++, and troubleshoot native errors.
+- [Build C and C++ dependencies](guides/c-and-cpp.md): override Clang, switch to GCC `libstdc++`, link prebuilt libraries with `--native-prefix`, configure CMake/`bindgen`/Autotools, and troubleshoot native errors.
+- [Cross-compile standalone C and C++ projects](guides/standalone-c-and-cpp.md): use `cargo portable cc` and `cargo portable c++` directly or configure Make and CMake without a Cargo project.
 - [Cross-compile for macOS](guides/macos.md): pin deployment targets, build `universal2` binaries, fetch or configure a full Apple SDK, and use the Linux `libtool` fallback.
 - [Build Android and iOS libraries](guides/mobile.md): call Rust from Java through JNI or link a Rust static library into a Swift app.
 - [Cross-compile for Windows MSVC](guides/windows-msvc.md): fetch Microsoft's Visual C++ runtime and Windows SDK, reuse an `xwin` SDK, build for ARM64EC, and configure manifests, resources, assembly, and static CRT.

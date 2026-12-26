@@ -93,19 +93,27 @@ pub fn standalone(
     let native_prefix = prefix.map(crate::resolve_native_prefix).transpose()?;
     normalize(target, &mut args, cxx, &mut libstdcxx)?;
     let rust = tc.map(Probe::from);
-    if is_compile_only(&args) {
+    let compile_only = is_compile_only(&args);
+    let portable_android =
+        matches!(target.libc, Libc::Android(_)) && cross_sysroot::android::portable_for(target)?;
+    let without_runtime = compile_only
+        || ((target.is_elf() || target.libc == Libc::Wasi || portable_android)
+            && args::runtime_free_link(target, &args));
+    let mut android_root = None;
+    if without_runtime {
         match target.libc {
             Libc::Glibc(_) => cross_sysroot::glibc::check_version(target)?,
             Libc::Bsd(..) => cross_sysroot::bsd::check_target(target)?,
+            Libc::Android(api)
+                if portable_android && (compile_only || !one_step(&args).sources.is_empty()) =>
+            {
+                android_root = Some(cross_sysroot::android::portable_root(target, api)?);
+            }
             _ => {}
         }
+    }
+    if compile_only {
         let sdkroot = crate::wrapper::sdkroot(target);
-        let android_root = match target.libc {
-            Libc::Android(api) if cross_sysroot::android::portable_for(target)? => {
-                Some(cross_sysroot::android::portable_root(target, api)?)
-            }
-            _ => None,
-        };
         let settings = CompileSettings {
             target,
             android_root: android_root.as_deref(),
@@ -123,7 +131,17 @@ pub fn standalone(
         None => Toolchain::probe_read_only()?,
     };
     let tc = rust.toolchain();
-    let mut config = Config::new(tc, &cross_sysroot::prepare(tc, target)?, None);
+    let sysroot = if without_runtime {
+        cross_sysroot::Sysroot {
+            target: target.clone(),
+            portable_android,
+            rust_sysroot: tc.sysroot.clone(),
+            dir: android_root,
+        }
+    } else {
+        cross_sysroot::prepare_native(tc, target)?
+    };
+    let mut config = Config::new(tc, &sysroot, None);
     config.libstdcxx = libstdcxx;
     config.native_prefix = native_prefix;
     drive_link(&config, None, Some(tc), args, cxx, || {
@@ -458,7 +476,13 @@ fn link<'a>(
     if config.libstdcxx.is_some() && libcxx {
         anyhow::bail!("cannot mix libc++ and libstdc++ in one link");
     }
-    let default_cxx = cxx && !(elf && link::is_relocatable(args));
+    let partial = link::is_relocatable(args);
+    let default_cxx = cxx
+        && match config.target.libc {
+            // A forwarded response file may request libc++ even with -r or -nostdlib.
+            Libc::Wasi => (!partial && link::defaults(args).1) || link::needs_library_search(args),
+            _ => !(elf && partial),
+        };
     let mut cxx_archive = config.libstdcxx.as_ref().map(|lib| lib.archive.clone());
     if !msvc && cxx_archive.is_none() && (libcxx || default_cxx || (elf && stdcxx)) {
         let dir = cross_sysroot::libcxx::prepare(compiler()?, &config.target)?;
@@ -466,11 +490,12 @@ fn link<'a>(
         extra_lib_dirs.push(dir);
     }
     let rust_libdir = config.target_libdir();
-    let (stubs, late_lib_dirs) = if config.portable_android && link::is_relocatable(args) {
-        Default::default()
-    } else {
-        config.stub_lib_dirs_in(runtime_root, cxx_archive.as_deref().filter(|_| stdcxx))?
-    };
+    let (stubs, late_lib_dirs) =
+        if partial && (config.portable_android || (elf && config.sysroot.is_none())) {
+            Default::default()
+        } else {
+            config.stub_lib_dirs_in(runtime_root, cxx_archive.as_deref().filter(|_| stdcxx))?
+        };
     extra_lib_dirs.extend(stubs);
     let android_runtime = runtime_root
         .filter(|_| config.portable_android)
@@ -877,6 +902,8 @@ mod tests {
         for forwarded in [
             &["-Wl,-l,c++"][..],
             &["-Wl,--library=c++"],
+            &["-l:libc++.a"],
+            &["-Wl,-l,:libc++abi.a"],
             &["-Xlinker", "-lc++"],
         ] {
             assert!(requests_libcxx(&s(forwarded), &t), "{forwarded:?}");

@@ -497,11 +497,16 @@ fn glibc_cc_partial_link_preserves_relocations_without_startup_files() {
         "extern int external(void); int call(void) { return external(); }",
     )
     .unwrap();
+    fs::write(tmp.path().join("libs.ld"), "INPUT(-latomic)\n").unwrap();
     for args in [
         &["-c", "a.c", "-o", "a.o"][..],
         &["-r", "a.o", "-o", "b.o"],
         &["-nostdlib", "-r", "a.o", "-o", "c.o"],
         &["-Werror", "--relocatable", "a.c", "-o", "d.o"],
+        &["-r", "-Wl,-T,libs.ld", "a.o", "-o", "e.o"],
+        &["-r", "libs.ld", "a.o", "-o", "f.o"],
+        &["-r", "-Wl,-script=libs.ld", "a.o", "-o", "g.o"],
+        &["-r", "-Wl,--default-script=libs.ld", "a.o", "-o", "h.o"],
     ] {
         let out = Command::new(cargo_portable_bin())
             .current_dir(tmp.path())
@@ -511,7 +516,7 @@ fn glibc_cc_partial_link_preserves_relocations_without_startup_files() {
             .unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
     }
-    for name in ["b.o", "c.o", "d.o"] {
+    for name in ["b.o", "c.o", "d.o", "e.o", "f.o", "g.o", "h.o"] {
         let data = fs::read(tmp.path().join(name)).unwrap();
         let elf = ElfFile64::<Endianness>::parse(&*data).unwrap();
         assert_eq!(elf.kind(), object::ObjectKind::Relocatable);

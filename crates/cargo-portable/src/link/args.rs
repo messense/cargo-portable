@@ -110,35 +110,36 @@ pub(super) fn option_values<'a, S: AsRef<str>>(
     })
 }
 
-/// Library requests used to select runtimes, not to rewrite the link line.
-/// Library names and forwarded operands can span `-Wl`/`-Xlinker` groups.
-pub(crate) fn requested_libraries(args: &[String]) -> impl Iterator<Item = &str> {
+/// Forwarded operands can span `-Wl`/`-Xlinker` groups. Keep them paired
+/// with their options so they aren't mistaken for flags or linker inputs.
+pub(super) fn options(args: &[String]) -> impl Iterator<Item = (&str, Option<&str>)> {
     let mut it = LinkArgs::new(args);
     std::iter::from_fn(move || {
-        loop {
-            let arg = it.next()?;
-            let flag = arg.as_str();
-            let library = matches!(flag, "-l" | "--library");
-            if library || takes_link_value(flag) || takes_linker_value(flag) {
-                if !library && matches!(arg, LinkArg::Driver(_)) {
-                    it.value()?;
-                    continue;
-                }
+        let arg = it.next()?;
+        let flag = arg.as_str();
+        let library = matches!(flag, "-l" | "--library");
+        let value = if library || takes_link_value(flag) || takes_linker_value(flag) {
+            if !library && matches!(arg, LinkArg::Driver(_)) {
+                it.value()
+            } else {
                 // Driver-only flags never reach the linker as operands.
-                let value =
-                    it.find(|a| !matches!(a, LinkArg::Driver(s) if super::is_driver_only(s)))?;
-                if library {
-                    return Some(value.as_str());
-                }
-                continue;
+                it.find(|a| !matches!(a, LinkArg::Driver(s) if super::is_driver_only(s)))
+                    .map(LinkArg::as_str)
             }
-            if let Some(lib) = flag
-                .strip_prefix("-l")
-                .or_else(|| flag.strip_prefix("--library="))
-            {
-                return Some(lib);
-            }
-        }
+        } else {
+            None
+        };
+        Some((flag, value))
+    })
+}
+
+/// Library requests used to select runtimes, not to rewrite the link line.
+pub(crate) fn requested_libraries(args: &[String]) -> impl Iterator<Item = &str> {
+    options(args).filter_map(|(flag, value)| match flag {
+        "-l" | "--library" => value,
+        _ => flag
+            .strip_prefix("-l")
+            .or_else(|| flag.strip_prefix("--library=")),
     })
 }
 
@@ -146,7 +147,10 @@ pub(crate) fn requested_libraries(args: &[String]) -> impl Iterator<Item = &str>
 fn takes_linker_value(flag: &str) -> bool {
     matches!(
         flag,
-        "-y" | "--trace-symbol"
+        "-m" | "-defsym"
+            | "--defsym"
+            | "-y"
+            | "--trace-symbol"
             | "-trace-symbol"
             | "-wrap"
             | "--wrap"
@@ -165,7 +169,10 @@ fn takes_linker_value(flag: &str) -> bool {
             | "-fini"
             | "--keep-unique"
             | "--why-live"
+            | "-script"
             | "--script"
+            | "-default-script"
+            | "--default-script"
             | "--rpath"
             | "--soname"
             | "-h"

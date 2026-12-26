@@ -93,6 +93,20 @@ fn rust_version(tc: &Toolchain) -> String {
 
 /// Prepare one sysroot with the shared macOS minimum of a multi-target build.
 pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) -> Result<Sysroot> {
+    prepare_sysroot(tc, target, targets, false)
+}
+
+/// Prepare a standalone C/C++ link. SDK-backed links need only host tools.
+pub fn prepare_native(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
+    prepare_sysroot(tc, target, &[], true)
+}
+
+fn prepare_sysroot(
+    tc: &Toolchain,
+    target: &Target,
+    targets: &[Target],
+    standalone: bool,
+) -> Result<Sysroot> {
     let musl_key = |source: bool| {
         let provider = if source { "source" } else { "rustup" };
         format!(
@@ -120,7 +134,12 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
         }
         _ => {}
     }
-    let rust_sysroot = tc.prepare_std(&target.triple)?;
+    let rust_sysroot = match target.libc {
+        Libc::Darwin | Libc::Msvc | Libc::Android(_) if standalone && !portable_android => {
+            tc.sysroot.clone()
+        }
+        _ => tc.prepare_std(&target.triple)?,
+    };
     let local;
     let tc = if rust_sysroot != tc.sysroot {
         local = Toolchain {

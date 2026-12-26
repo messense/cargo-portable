@@ -207,6 +207,10 @@ cargo portable c++ --target <target> [--native-prefix <dir>] [clang/gcc args]
 
 Accepts a single `--target` (`universal2-apple-darwin` is unsupported). All other arguments pass through to the driver. Compile-only invocations (`-c`, `-S`, `-E`) require target headers only and skip the linker sysroot. Multiple source files in one command compile in parallel up to the available CPU count and link in argument order.
 
+Standalone links require a host Rust toolchain. They skip target `rust-std` setup for macOS, Windows MSVC, and Android with the NDK.
+
+Relocatable links (`-r`) of sources and objects also skip setup on ELF, WASI, and portable Android. WASI links skip setup with `-nostdlib` or both `-nostartfiles` and `-nodefaultlibs`. In these cases, named libraries, linker scripts, and unrecognized inputs trigger normal target preparation. Preparation does not add library search paths to portable Android partial links. Other links prepare the Rust target for startup objects, compiler helpers, or runtime libraries.
+
 ## `cargo portable clang`
 
 Run [bundled Clang](compilers.md#bundled-clang-and-embedded-headers) directly without compiler discovery, sysroot setup, or linker configuration. Requires the `embedded-clang` feature, enabled in `x86_64` and `aarch64` releases for GNU/Linux, macOS, and Windows.

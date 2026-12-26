@@ -1,6 +1,6 @@
 # Build C and C++ dependencies
 
-Cross-compile crates that build C or C++ through `cc-rs`, CMake, `bindgen`, or Autotools, link prebuilt target libraries with `--native-prefix`, switch to GCC's `libstdc++`, or compile standalone C and C++ files without Cargo.
+Cross-compile crates that build C or C++ through `cc-rs`, CMake, `bindgen`, or Autotools, link prebuilt target libraries with `--native-prefix`, or switch to GCC's `libstdc++`.
 
 For bundled Clang availability, the 6-step compiler discovery order, and `libc++` version mappings, see [Compilers, hosts, and C++ runtimes](../reference/compilers.md). For how host isolation and wrapper caching work, see [How cargo-portable works](../explanation/how-it-works.md).
 
@@ -80,15 +80,7 @@ Behavior and constraints:
 
 ## Compile standalone C and C++ files
 
-Use `cargo portable cc` and `cargo portable c++` to compile and link C or C++ files directly using the same sysroot, headers, `libc++`, and `rust-lld` setup as Cargo builds:
-
-```sh
-cargo portable cc --target aarch64-unknown-linux-gnu.2.17 hello.c -o hello
-cargo portable c++ --target x86_64-pc-windows-gnullvm hello.cpp -o hello.exe
-cargo portable cc --target aarch64-apple-darwin -c util.c -o util.o
-```
-
-Compile-only commands (`-c`, `-S`, `-E`) require target headers only and work before installing the Rust target; linking requires the Rust target. Pass a single `--target` (`universal2-apple-darwin` is unsupported). For build systems expecting a compiler path (such as standalone CMake or `./configure`), read `CC_<target>` and `CXX_<target>` from `cargo portable env`.
+If your project has no Cargo manifest, see [Cross-compile standalone C and C++ projects](standalone-c-and-cpp.md) for direct compiler commands, Make, and CMake.
 
 ## Troubleshoot common native dependency errors
 

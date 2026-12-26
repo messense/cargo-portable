@@ -49,7 +49,7 @@ pub struct LinkEnv<'a> {
 /// Whether to add the startup files and the default libraries, as gcc does
 /// unless told otherwise. rustc always passes `-nodefaultlibs`, and
 /// `-nostartfiles` when it adds crt objects itself.
-fn defaults(args: &[String]) -> (bool, bool) {
+pub(crate) fn defaults(args: &[String]) -> (bool, bool) {
     let has = |f: &str| args.iter().any(|a| a == f);
     let nostdlib = has("-nostdlib");
     (
@@ -445,7 +445,27 @@ pub(crate) fn relocatable_flag(arg: &str) -> bool {
 }
 
 pub(crate) fn is_relocatable(user: &[String]) -> bool {
-    LinkArgs::new(user).any(|a| relocatable_flag(a.as_str()))
+    args::options(user).any(|(flag, _)| relocatable_flag(flag))
+}
+
+/// Explicit scripts, forwarded response files and unrecognized positional
+/// inputs can introduce library requests that aren't visible to the driver.
+pub(crate) fn needs_library_search(args: &[String]) -> bool {
+    requested_libraries(args).next().is_some()
+        || args::options(args).any(|(arg, value)| {
+            arg.starts_with("-T")
+                || matches!(
+                    arg.split('=').next(),
+                    Some("-script" | "--script" | "-default-script" | "--default-script")
+                )
+                || arg.starts_with('@')
+                || value.is_some_and(|v| v.starts_with('@'))
+                || (!arg.starts_with('-')
+                    && !matches!(
+                        Path::new(arg).extension().and_then(|ext| ext.to_str()),
+                        Some("o" | "obj" | "bc" | "rlib")
+                    ))
+        })
 }
 
 fn has_dynamic_linker(user: &[String]) -> bool {

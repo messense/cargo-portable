@@ -5,6 +5,183 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 #[test]
+fn standalone_offline_links_only_require_target_std_for_runtime_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let lib = dir.join("lib/rustlib");
+    fs::create_dir_all(lib.join("test-host/bin")).unwrap();
+    let targets = [
+        "wasm32-wasip1",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "aarch64-pc-windows-msvc",
+        "aarch64-linux-android",
+        "riscv64-linux-android",
+    ];
+    fs::write(
+        lib.join("multirust-channel-manifest.toml"),
+        targets
+            .map(|t| format!("[pkg.rust-std.target.{t}]\navailable=true\n"))
+            .concat(),
+    )
+    .unwrap();
+    let compiler = dir.join("rustc");
+    fs::write(
+        &compiler,
+        r#"#!/bin/sh
+case "$1" in
+    -vV) printf 'host: test-host\nrelease: 1.98.0\n';;
+    --print=sysroot) pwd;;
+    *) exit 1;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    let tc = cross_sysroot::Toolchain::detect().unwrap();
+    std::os::unix::fs::symlink(tc.rust_lld(), lib.join("test-host/bin/rust-lld")).unwrap();
+    let driver = |cmd: &str, target: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cargo-portable"));
+        c.current_dir(&dir)
+            .env("RUSTC", &compiler)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env_remove("ANDROID_NDK_HOME")
+            .env_remove("SDKROOT")
+            .env_remove("CARGO_PORTABLE_ANDROID_BACKEND")
+            .env("CARGO_PORTABLE_MSVC_SDK", dir.join("missing-sdk"))
+            .args([cmd, "--target", target]);
+        c
+    };
+    let fails = |c: &mut Command, expected: &str| {
+        let out = c.arg("input.o").output().unwrap();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{c:?}: {out:?}"
+        );
+    };
+    fails(
+        &mut driver("cc", "aarch64-pc-windows-msvc"),
+        "not an MSVC SDK",
+    );
+    fails(
+        &mut driver("cc", "aarch64-linux-android.28"),
+        "ANDROID_NDK_HOME",
+    );
+    fails(
+        driver("cc", "aarch64-linux-android.28").env("CARGO_PORTABLE_ANDROID_BACKEND", "portable"),
+        "missing offline",
+    );
+    fails(
+        &mut driver("cc", "riscv64-linux-android.35"),
+        "missing offline",
+    );
+    fs::write(dir.join("main.c"), "int main(void) { return 0; }").unwrap();
+    let compile_object = |triple: &str| {
+        let target = cross_sysroot::Target::parse(triple).unwrap();
+        let Ok(cc) = cross_sysroot::clang::find(&target) else {
+            return false;
+        };
+        cc.assembler_command(&target)
+            .current_dir(&dir)
+            .args(["-c", "main.c", "-o", "input.o"])
+            .status()
+            .unwrap()
+            .success()
+    };
+    let link = |c: &mut Command, input: &str| {
+        let out = c.args([input, "-o", "output"]).output().unwrap();
+        assert!(out.status.success(), "{c:?}: {out:?}");
+        fs::remove_file(dir.join("output")).unwrap();
+    };
+    for triple in ["wasm32-wasip1", "aarch64-unknown-linux-gnu"] {
+        fails(&mut driver("cc", triple), "missing offline");
+        fails(driver("cc", triple).args(["-MT", "-r"]), "missing offline");
+        fails(
+            driver("cc", triple).args(["-r", "-Wl,-lc"]),
+            "missing offline",
+        );
+        if !compile_object(triple) {
+            eprintln!("skipping {triple}: unsupported clang backend");
+            continue;
+        }
+        link(driver("cc", triple).arg("-r"), "input.o");
+        link(driver("c++", triple).arg("-Wl,--relocatable"), "input.o");
+        if triple == "wasm32-wasip1" {
+            for flag in ["-nostartfiles", "-nodefaultlibs"] {
+                fails(driver("cc", triple).arg(flag), "missing offline");
+            }
+            fails(
+                driver("cc", triple).args(["-nostdlib", "-lc"]),
+                "missing offline",
+            );
+            link(
+                driver("cc", triple).args(["-nostdlib", "-Wl,--no-entry"]),
+                "input.o",
+            );
+            link(
+                driver("c++", triple).args(["-nostartfiles", "-nodefaultlibs", "-Wl,--no-entry"]),
+                "input.o",
+            );
+            continue;
+        }
+        link(
+            driver("cc", triple).args(["-r", "-Wl,--defsym,bar=1,-m,aarch64linux"]),
+            "input.o",
+        );
+        // Reuse the AArch64 object. Android compiler discovery in the parent
+        // would look for an NDK instead of using the child's portable backend.
+        let mut android = driver("cc", "aarch64-linux-android.28");
+        android
+            .env("CARGO_PORTABLE_ANDROID_BACKEND", "portable")
+            .arg("-r");
+        link(&mut android, "input.o");
+
+        // Only headers are usable. No startup file or library may enter this link.
+        let root = dir.join("android");
+        let lib = root.join("usr/lib/aarch64-linux-android");
+        fs::create_dir_all(lib.join("28")).unwrap();
+        fs::create_dir_all(root.join("usr/include/android")).unwrap();
+        for name in [
+            "android-v1",
+            "usr/include/jni.h",
+            "usr/include/android/log.h",
+        ] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        fs::write(lib.join("libunwind.a"), "unused").unwrap();
+        for name in [
+            "crtbegin_so.o",
+            "crtend_so.o",
+            "crtbegin_dynamic.o",
+            "crtend_android.o",
+            "libc.so",
+            "libdl.so",
+            "libm.so",
+            "liblog.so",
+        ] {
+            fs::write(lib.join("28").join(name), "unused").unwrap();
+        }
+        fs::write(
+            dir.join("android.c"),
+            "#include <android/log.h>\nint value;",
+        )
+        .unwrap();
+        link(
+            driver("cc", "aarch64-linux-android.28")
+                .env("CARGO_PORTABLE_ANDROID_BACKEND", "portable")
+                .env("CARGO_PORTABLE_ANDROID_SYSROOT", root)
+                .arg("-r"),
+            "android.c",
+        );
+    }
+    if std::env::var_os("CARGO_PORTABLE_DATA").is_some() && compile_object("aarch64-apple-darwin") {
+        link(&mut driver("c++", "aarch64-apple-darwin"), "input.o");
+    } else {
+        eprintln!("skipping macOS C++ link: missing packs or clang backend");
+    }
+}
+
+#[test]
 fn rustup_installs_only_for_the_selected_compiler() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().canonicalize().unwrap();
