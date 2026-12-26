@@ -61,7 +61,21 @@ impl DriverArgs {
                             .find('.')
                             .map_or(s, |i| &s[..arch.len() + i])
                     }
-                    if prev == &spec || base(prev) == spec {
+                    // cc-rs appends LLVM's unversioned ARM spelling for these
+                    // ARMv7 targets. Keep the driver's CPU and deployment pin.
+                    if prev == &spec
+                        || base(prev) == spec
+                        || matches!(
+                            (base(prev), spec.as_str()),
+                            (
+                                "armv7-unknown-linux-gnueabihf",
+                                "arm-unknown-linux-gnueabihf"
+                            ) | (
+                                "armv7-unknown-linux-musleabihf",
+                                "arm-unknown-linux-musleabihf"
+                            )
+                        )
+                    {
                         continue;
                     }
                     let compatible = if base(&spec) == prev {

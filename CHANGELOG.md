@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preserve standalone ARMv7 hard-float targets when cc-rs appends an unversioned ARM triple.
 - Compile and link C++ with the Android NDK's Clang and libc++.
 - Build C++ without an NDK using the portable Android backend's static libc++.
 - Compile and link OpenHarmony C++ executables and shared libraries without an SDK.

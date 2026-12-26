@@ -1540,6 +1540,37 @@ mod tests {
                 );
             }
         }
+        for (pin, injected) in [
+            (
+                "armv7-linux-gnueabihf.2.28",
+                "--target=arm-unknown-linux-gnueabihf",
+            ),
+            (
+                "armv7-linux-musleabihf",
+                "--target=arm-unknown-linux-musleabihf",
+            ),
+        ] {
+            assert_eq!(
+                parse_cli(os(&["cc", "-target", pin, injected])).unwrap(),
+                parse_cli(os(&["cc", "-target", pin])).unwrap()
+            );
+        }
+        for conflict in [
+            "arm-linux-gnueabi",
+            "arm-linux-gnueabihf.2.17",
+            "arm-linux-musleabihf",
+        ] {
+            assert!(
+                parse_cli(os(&[
+                    "cc",
+                    "-target",
+                    "armv7-linux-gnueabihf.2.28",
+                    "-target",
+                    conflict
+                ]))
+                .is_err()
+            );
+        }
         let base = "armv7a-linux-androideabi";
         let pinned = "armv7a-linux-androideabi24";
         assert!(parse_cli(os(&["cc", "-target", base])).is_err());
