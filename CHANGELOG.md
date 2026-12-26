@@ -9,6 +9,7 @@
 - Reuse version probes for system Clang selected by name on `PATH` in standalone compiles.
 - Translate `-u symbol` to `/include:symbol` on MSVC and keep driver operands out of linker inputs.
 - Preserve standalone ARMv7 hard-float targets when cc-rs appends an unversioned ARM triple.
+- Run `strip` and `objcopy` with the host Rust toolchain without installing target `rust-std`.
 - Use `portable-` and target-prefixed links for standalone `ar`, `ranlib`, `nm`, `clang` and `clang++`.
 - Answer Meson's `ar` and `ranlib` version and help probes without advertising thin archives.
 - Generate Meson cross files with `cargo portable env --meson` for common

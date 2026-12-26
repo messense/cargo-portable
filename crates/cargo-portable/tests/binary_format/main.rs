@@ -13,6 +13,7 @@ mod ios_cc;
 mod macho;
 mod meson;
 mod nm;
+mod objcopy;
 mod offline;
 mod ohos;
 mod source_std;

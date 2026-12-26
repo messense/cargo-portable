@@ -296,6 +296,17 @@ Default output sorts symbols by name and prints hexadecimal value, type letter, 
 | `-A` | Prefix each line with the file name and, for archives, member name. |
 | `-P` | Print `name type value size` with hexadecimal numbers. |
 
+## `cargo portable strip` and `cargo portable objcopy`
+
+```text
+cargo portable strip [llvm-strip options] <file>...
+cargo portable objcopy [llvm-objcopy options] <input> [output]
+```
+
+`strip` removes symbols in place by default. `objcopy` copies or transforms object files. Both forward arguments to the host Rust toolchain's `rust-objcopy`. The installed LLVM version determines supported formats and options. Each command accepts `--help` and `--version`.
+
+Neither command requires a target sysroot or target `rust-std`. `portable-strip`, `portable-objcopy` and target-prefixed links such as `aarch64-linux-gnu-strip` select the same commands. The prefix does not override the input format.
+
 ## `cargo portable audit`
 
 Inspect ELF, Mach-O, Apple static archives, and PE binaries on disk without executing them. Exits `0` if every check passes and `1` if any check fails (`--diff` exits `0` even when regressions are found).

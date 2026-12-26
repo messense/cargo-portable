@@ -125,6 +125,7 @@ fn real_main() -> Result<ExitCode> {
         }
         CliAction::Archive(tool, args) => cargo_portable::run_archive_cli(&tool, args),
         CliAction::Nm(args) => cargo_portable::nm::run(args),
+        CliAction::Objcopy { strip, args } => cargo_portable::run_objcopy_cli(strip, args),
         CliAction::UsageError => {
             eprint!("{USAGE}");
             Ok(ExitCode::FAILURE)

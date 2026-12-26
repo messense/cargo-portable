@@ -3,7 +3,7 @@ use object::read::archive::{ArchiveFile, ArchiveKind};
 use object::write::{Object, StandardSection, Symbol, SymbolSection};
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind, SymbolScope};
 
-fn object(format: BinaryFormat, name: &str) -> Vec<u8> {
+pub(super) fn object(format: BinaryFormat, name: &str) -> Vec<u8> {
     let mut obj = Object::new(format, Architecture::X86_64, Endianness::Little);
     let section = obj.section_id(StandardSection::Text);
     obj.append_section_data(section, &[0xc3], 1);

@@ -22,6 +22,7 @@ mod link;
 mod native_prefix;
 #[allow(clippy::print_stdout)]
 pub mod nm;
+mod objcopy;
 #[allow(clippy::print_stderr)]
 mod pkg_config;
 mod setup;
@@ -34,6 +35,8 @@ pub use audit::{apple, ios, macho, pe};
 #[doc(hidden)]
 pub use cc::DriverArgs;
 pub use libstdcxx::Libstdcxx;
+#[doc(hidden)]
+pub use objcopy::standalone as run_objcopy_cli;
 pub use pkg_config::{find_real as find_pkg_config, libdir as pkg_config_libdir};
 pub use setup::{RustTarget, Setup, expand_targets, target_env_keys};
 pub use universal2::{UNIVERSAL2, merge_universal2, merge_universal2_pair};
@@ -329,20 +332,25 @@ fn dispatch_argv0(
     }
     #[cfg(target_os = "linux")]
     if name == "install_name_tool" {
-        // CMake requires this even for static Darwin libraries. LLVM's
-        // objcopy selects its Mach-O editor by argv[0] and needs libLLVM.
-        use std::os::unix::process::CommandExt;
         let bin = cross_bin()?;
         let config = wrapper::Config::read(bin.parent().context("missing wrapper directory")?)?;
-        let mut paths = vec![config.rust_sysroot.join("lib")];
-        if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
-            paths.extend(std::env::split_paths(&existing));
-        }
-        let mut cmd = Command::new(config.rust_lld.with_file_name("rust-objcopy"));
-        cmd.arg0(name)
-            .env("LD_LIBRARY_PATH", std::env::join_paths(paths)?)
-            .args(args);
-        return run_child(&mut cmd, replace_process).map(Some);
+        return objcopy::run(
+            &config.rust_sysroot,
+            &config.rust_lld,
+            name,
+            args.collect(),
+            replace_process,
+        )
+        .map(Some);
+    }
+    if let Some((_, suffix)) = name.rsplit_once('-')
+        && let Some(tool) = ["strip", "objcopy"]
+            .into_iter()
+            .find(|t| suffix.eq_ignore_ascii_case(t))
+        && let Some(prefix) = prefix
+    {
+        prefix.push(tool.into());
+        return Ok(None);
     }
     if let Some((spec, suffix)) = name.rsplit_once('-')
         && let Some(&(_, tool)) = wrapper::PREFIXED_TOOLS
