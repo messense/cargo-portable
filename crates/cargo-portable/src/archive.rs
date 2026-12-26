@@ -7,34 +7,77 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use cross_sysroot::{Libc, ar};
 
-use crate::wrapper::Config;
+mod format;
+use crate::{Tool, wrapper::Config};
+use format::Format;
 
 pub(crate) fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(b"\xde\xc0\x17\x0b")
 }
 
-fn kind(config: &Config) -> ar::Kind {
-    match config.target.libc {
+pub(crate) fn wrapper(config: &Config, tool: Tool, args: Vec<OsString>) -> Result<ExitCode> {
+    let kind = match config.target.libc {
         Libc::Darwin => ar::Kind::Darwin,
         Libc::Msvc => ar::Kind::Coff,
         _ => ar::Kind::Gnu,
+    };
+    let args = crate::link::expand_response_files(args)?;
+    if tool == Tool::Ranlib {
+        return ranlib(Format::Pinned(kind), &args);
+    }
+    if kind == ar::Kind::Coff && args.iter().any(|a| output(a).is_some()) {
+        return lib(Format::Pinned(kind), &args);
+    }
+    ar(Format::Pinned(kind), &args)
+}
+
+pub fn standalone(tool: &str, args: Vec<OsString>) -> Result<ExitCode> {
+    if tool == "dlltool" {
+        return crate::dlltool::run(args);
+    }
+    let args = crate::link::expand_response_files(args)?;
+    if tool == "lib" {
+        return lib(Format::Standalone(Some(ar::Kind::Coff)), &args);
+    }
+    let mut kind = None;
+    let mut rest = Vec::new();
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        if a == "--format" || a.starts_with("--format=") {
+            ensure!(kind.is_none(), "pass --format only once");
+            let value = a
+                .strip_prefix("--format=")
+                .map(str::to_owned)
+                .or_else(|| it.next())
+                .context("missing --format value")?;
+            kind = Some(match value.as_str() {
+                "gnu" => ar::Kind::Gnu,
+                "darwin" => ar::Kind::Darwin,
+                "coff" => ar::Kind::Coff,
+                _ => bail!("unsupported archive format `{value}`"),
+            });
+        } else if a != "-D" && a != "-U" {
+            ensure!(
+                !a.starts_with("--") && (tool == "ar" && rest.is_empty() || !a.starts_with('-')),
+                "{tool}: unsupported option `{a}`"
+            );
+            rest.push(a);
+        }
+    }
+    match tool {
+        "ar" => ar(Format::Standalone(kind), &rest),
+        "ranlib" => {
+            ensure!(!rest.is_empty(), "ranlib: missing archive name");
+            ranlib(Format::Standalone(kind), &rest)
+        }
+        _ => bail!("unknown archive tool `{tool}`"),
     }
 }
 
-pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    // CMake passes long member lists in @response files.
-    let args = crate::link::expand_response_files(args)?;
-    if config.target.libc == Libc::Msvc
-        && let Some(out) = args.iter().find_map(|a| {
-            let lower = a.to_ascii_lowercase();
-            (lower.starts_with("-out:") || lower.starts_with("/out:")).then(|| &a[5..])
-        })
-    {
-        return lib(config, Path::new(out), &args);
-    }
+fn ar(mut format: Format, args: &[String]) -> Result<ExitCode> {
     // Skip llvm-ar style options such as --format=gnu or -D before the op.
     let mut it = args
         .iter()
@@ -46,18 +89,27 @@ pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     let archive = it.next().context("ar: missing archive name")?;
     let files: Vec<&String> = it.collect();
     let path = Path::new(archive);
-    let existing = || -> Result<Vec<(String, Vec<u8>)>> {
-        if path.exists() {
-            ar::read(path)
-        } else {
-            Ok(vec![])
-        }
+    let standalone = matches!(format, Format::Standalone(_));
+    let op = if standalone {
+        let mut actions = ops.chars().filter(|c| "rqdtx".contains(*c));
+        let action = actions.next().or_else(|| ops.contains('s').then_some('s'));
+        ensure!(
+            actions.next().is_none() && ops.chars().all(|c| "rqdtxscDUv".contains(c)),
+            "ar: unsupported operation `{ops}`"
+        );
+        action.context("ar: missing operation")?
+    } else {
+        ops.chars().find(|c| "rqdtxsm".contains(*c)).unwrap_or('s')
     };
-
-    let op = ops.chars().find(|c| "rqdtxsm".contains(*c)).unwrap_or('s');
+    let mut members = if (matches!(op, 'r' | 'q') || !standalone && matches!(op, 's' | 'd'))
+        && !path.try_exists()?
+    {
+        vec![]
+    } else {
+        format.read(path)?
+    };
     match op {
         'r' | 'q' => {
-            let mut members = existing()?;
             for f in files {
                 let name = Path::new(f)
                     .file_name()
@@ -70,33 +122,47 @@ pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
                     None => members.push((name, data)),
                 }
             }
-            ar::write(path, &members, kind(config))?;
+            format.write(path, &members)?;
         }
         'd' => {
-            let mut members = existing()?;
             members.retain(|m| !files.contains(&&m.0));
-            ar::write(path, &members, kind(config))?;
+            format.write(path, &members)?;
         }
         't' => {
-            for (name, _) in ar::read(path)? {
-                println!("{name}");
+            for (name, _) in members {
+                if files.is_empty() || files.contains(&&name) {
+                    println!("{name}");
+                }
             }
         }
         'x' => {
-            for (name, data) in ar::read(path)? {
+            for (name, data) in members {
                 if files.is_empty() || files.iter().any(|f| **f == name) {
                     // Members are plain file names; refuse any path.
                     if Path::new(&name).file_name() != Some(name.as_ref()) {
                         bail!("ar: refusing to extract member `{name}`");
                     }
-                    fs::write(&name, data)?;
+                    if standalone {
+                        use std::io::Write;
+                        fs::File::create_new(&name)
+                            .with_context(|| format!("ar: extracting {name}"))?
+                            .write_all(&data)?;
+                    } else {
+                        fs::write(&name, data)?;
+                    }
                 }
             }
         }
-        's' => ar::write(path, &existing()?, kind(config))?,
+        's' => format.write(path, &members)?,
         _ => bail!("ar: unsupported operation `{ops}`"),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn output(arg: &str) -> Option<&str> {
+    let prefix = arg.get(..5)?;
+    (prefix.eq_ignore_ascii_case("-out:") || prefix.eq_ignore_ascii_case("/out:"))
+        .then(|| &arg[5..])
 }
 
 /// `lib.exe -out:<archive> [options] <inputs>`, the form cc-rs uses for
@@ -104,33 +170,49 @@ pub fn ar(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
 /// and archives, whose members are added, as when cc-rs passes the
 /// archive it is appending to. Options start with `-`, or with `/` (and do
 /// not name an existing file, since Unix paths start with `/` too).
-fn lib(config: &Config, out: &Path, args: &[String]) -> Result<ExitCode> {
-    let inputs = args
-        .iter()
-        .filter(|a| !a.starts_with('-') && (!a.starts_with('/') || Path::new(a).is_file()));
+fn lib(format: Format, args: &[String]) -> Result<ExitCode> {
+    let mut out = None;
     let mut members = Vec::new();
-    for a in inputs {
+    for a in args {
+        if let Some(value) = output(a) {
+            ensure!(
+                !value.is_empty() && out.replace(Path::new(value)).is_none(),
+                "lib: expected one /out:<archive>"
+            );
+            continue;
+        }
         let path = Path::new(a);
+        if a.starts_with('-') || a.starts_with('/') && !path.is_file() {
+            ensure!(
+                matches!(format, Format::Pinned(_)) || a[1..].eq_ignore_ascii_case("nologo"),
+                "lib: unsupported option or missing file `{a}`"
+            );
+            continue;
+        }
         let data = fs::read(path).with_context(|| format!("lib: {a}"))?;
-        if data.starts_with(b"!<arch>\n") {
-            members.extend(ar::parse(&data).with_context(|| format!("lib: {a}"))?);
+        if data.starts_with(&object::archive::MAGIC) {
+            members.extend(format.parse(&data).with_context(|| format!("lib: {a}"))?);
         } else {
             let name = path.file_name().context("bad member path")?;
             members.push((name.to_string_lossy().into_owned(), data));
         }
     }
-    ar::write(out, &members, kind(config))?;
+    let out = out.context("lib: missing /out:<archive>")?;
+    ensure!(
+        !members.is_empty() || matches!(format, Format::Pinned(_)),
+        "lib: missing inputs"
+    );
+    format.write(out, &members)?;
     Ok(ExitCode::SUCCESS)
 }
 
 /// Rewrite each archive with a fresh symbol index.
-pub fn ranlib(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    for a in crate::link::expand_response_files(args)?
-        .iter()
-        .filter(|a| !a.starts_with('-'))
-    {
+fn ranlib(format: Format, args: &[String]) -> Result<ExitCode> {
+    for a in args.iter().filter(|a| !a.starts_with('-')) {
         let path = Path::new(a);
-        ar::write(path, &ar::read(path)?, kind(config))?;
+        let mut format = format;
+        let members = format.read(path)?;
+        format.write(path, &members)?;
     }
     Ok(ExitCode::SUCCESS)
 }

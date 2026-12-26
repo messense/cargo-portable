@@ -83,6 +83,7 @@ pub(crate) enum CliAction {
     },
     #[cfg(feature = "embedded-clang")]
     Clang(Vec<OsString>),
+    Archive(String, Vec<OsString>),
     Nm(Vec<OsString>),
     Targets {
         json: bool,

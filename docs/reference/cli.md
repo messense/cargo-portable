@@ -242,6 +242,30 @@ Run [bundled Clang](compilers.md#bundled-clang-and-embedded-headers) directly wi
 cargo portable clang [clang args]
 ```
 
+## `cargo portable ar` and `cargo portable ranlib`
+
+Create, inspect and index static archives without a compiler, target sysroot or wrapper configuration. Both commands accept `@file` response files.
+
+```text
+cargo portable ar [--format=<format>] <operation> <archive> [files...]
+cargo portable ranlib [--format=<format>] <archive>...
+```
+
+`ar` supports replace (`r`), append (`q`), delete (`d`), list (`t`), extract (`x`) and rebuild the index (`s`). Writes include a symbol index when the objects define symbols. `rcs` creates or updates a library. Extraction writes plain member names to the current directory and refuses to overwrite files. `ranlib` rebuilds each archive's index independently.
+
+The tools preserve an existing archive's recognized format. For a new archive, ELF objects select `gnu` and Mach-O objects select `darwin`. New empty archives require `--format`. For COFF objects without a recognized archive index, use `--format=gnu` for MinGW or `--format=coff` for MSVC.
+
+The tools reject conflicting formats, thin archives and non-UTF-8 member names. GNU and COFF writers require ASCII for member names shorter than 16 bytes. Use `llvm-ar` and `llvm-ranlib` to index LLVM bitcode or WebAssembly objects.
+
+## `cargo portable lib` and `cargo portable dlltool`
+
+```text
+cargo portable lib /out:<archive> <inputs>...
+cargo portable dlltool -m <machine> -d <file.def> -l <archive> [-D <dll>]
+```
+
+`lib` combines COFF objects and archive members into an MSVC static library. It accepts `/nologo` and either `/out:` or `-out:`. `dlltool` builds a Windows import library from a module definition file. `-D` supplies the DLL name if the definition omits it. Supported machines are `i386`, `i386:x86-64`, `arm`, `arm64` and `aarch64`. Neither command needs a Windows SDK.
+
 ## `cargo portable nm`
 
 List symbols in ELF, Mach-O, and COFF object files or static archives. Detects file format automatically without `--target`, an SDK, or external `nm`. Exits with an error on LLVM bitcode (including bitcode archive members); use `llvm-nm` for bitcode.

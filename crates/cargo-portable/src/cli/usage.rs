@@ -18,6 +18,10 @@ usage:
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> [--target <target>] [--native-prefix <dir>] [clang/gcc args]
   cargo portable clang [clang args] (with the embedded-clang feature)
+  cargo portable ar [--format=<format>] <operation> <archive> [files...]
+  cargo portable ranlib [--format=<format>] <archive>...
+  cargo portable lib /out:<archive> <inputs>...
+  cargo portable dlltool -m <machine> -d <file.def> -l <archive> [-D <dll>]
   cargo portable nm [options] <file>...
   cargo portable audit [--json] [--deny-absolute-rpath] [--recursive --sysroot <root>] [--target <target>] <file>...
   cargo portable audit [--json] --diff <previous-binary> <current-binary>
@@ -30,6 +34,23 @@ run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
   Existing Cargo runners take precedence.
 
 Run `cargo portable targets` to list supported targets.
+";
+
+pub(crate) const ARCHIVE_USAGE: &str = "\
+Build and inspect static and import libraries without a target sysroot
+
+usage:
+  cargo portable ar [--format=<format>] <operation> <archive> [files...]
+  cargo portable ranlib [--format=<format>] <archive>...
+  cargo portable lib /out:<archive> <inputs>...
+  cargo portable dlltool -m <machine> -d <file.def> -l <archive> [-D <dll>]
+
+ar: r replace, q append, d delete, t list, x extract, s index (e.g. rcs).
+ranlib: rebuild each archive's symbol index.
+Formats: gnu (ELF or MinGW), darwin (Mach-O), coff (MSVC).
+Specify --format for new empty archives or COFF objects. Use llvm-ar for bitcode.
+lib: combine COFF objects and libraries into an MSVC library.
+dlltool machines: i386, i386:x86-64, arm, arm64, aarch64.
 ";
 
 pub(crate) const SELF_UPDATE_USAGE: &str = "\

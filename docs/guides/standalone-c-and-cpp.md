@@ -83,9 +83,29 @@ CXX='cargo-portable c++ -target aarch64-linux-gnu.2.17' \
 ./configure --host=aarch64-linux-gnu
 ```
 
+## Create a static library
+
+Archive the C++ object from the earlier example, inspect the member list, then link the archive with the same target and glibc floor:
+
+```sh
+cargo-portable ar rcs libhello.a hello.o
+cargo-portable ar t libhello.a
+cargo-portable c++ -target aarch64-linux-gnu.2.17 libhello.a -o hello-from-archive
+```
+
+`ar rcs` already builds the symbol index. If your build runs a separate indexing step, use `cargo-portable ranlib libhello.a`. For Windows objects, [choose the archive format](../reference/cli.md#cargo-portable-ar-and-cargo-portable-ranlib) explicitly.
+
 ## Build with Make
 
-For a Makefile that honors tool variables, pass the executable paths from [`cargo portable env`](../reference/cli.md#cargo-portable-env). The variable names use the plain triple with underscores. The wrappers already include the glibc floor. Keep the settings local to the target build so host tools still use the host compiler.
+If the Makefile accepts commands with arguments, set all four tools for this build:
+
+```sh
+make CC='cargo-portable cc -target aarch64-linux-gnu.2.17' \
+     CXX='cargo-portable c++ -target aarch64-linux-gnu.2.17' \
+     AR='cargo-portable ar' RANLIB='cargo-portable ranlib'
+```
+
+If the Makefile requires one executable path per tool, use the wrappers from [`cargo portable env`](../reference/cli.md#cargo-portable-env). The variable names use the plain triple with underscores. The wrappers already include the glibc floor. Keep the settings local to the target build so host tools still use the host compiler.
 
 ```sh
 (

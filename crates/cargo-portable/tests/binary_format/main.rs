@@ -2,6 +2,7 @@
 
 mod apple_archives;
 mod apple_sdk;
+mod archive;
 mod audit_diff;
 mod cargo;
 mod compiler;

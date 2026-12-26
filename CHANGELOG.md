@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Build and index static libraries with standalone `ar`, `ranlib` and `lib`,
+  and generate Windows import libraries with `dlltool` without a target sysroot.
 - Accept `-target`, common Zig and Clang target names, and an omitted host
   target in standalone `cc` and `c++`. Fix nested response files, compiler
   probes, `--` inputs and Darwin linker flags in one-step builds.

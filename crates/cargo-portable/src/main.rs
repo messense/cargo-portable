@@ -122,6 +122,7 @@ fn real_main() -> Result<ExitCode> {
                 Ok(cargo_portable::child_exit_code(status.code()))
             }
         }
+        CliAction::Archive(tool, args) => cargo_portable::run_archive_cli(&tool, args),
         CliAction::Nm(args) => cargo_portable::nm::run(args),
         CliAction::UsageError => {
             eprint!("{USAGE}");

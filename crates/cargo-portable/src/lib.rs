@@ -28,6 +28,8 @@ mod setup;
 mod universal2;
 pub mod wrapper;
 
+#[doc(hidden)]
+pub use archive::standalone as run_archive_cli;
 pub use audit::{apple, ios, macho, pe};
 #[doc(hidden)]
 pub use cc::DriverArgs;
@@ -170,8 +172,7 @@ fn dispatch(
             replace_process,
         ),
         Tool::ClangCl => cc::run_clang_cl(&config, args),
-        Tool::Ar => archive::ar(&config, args),
-        Tool::Ranlib => archive::ranlib(&config, args),
+        Tool::Ar | Tool::Ranlib => archive::wrapper(&config, tool, args),
         Tool::Nm => nm::run(args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),
         Tool::LldLink => cc::run_lld_link(&config, args),
