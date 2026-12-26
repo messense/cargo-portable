@@ -202,6 +202,8 @@ Use a dedicated output directory. Pass `--update-abi` after changing source pins
 
 ### Linux musl
 
+Standalone `cc` accepts `hexagon-linux-musl` as `hexagon-unknown-linux-musl` without adding it to the Rust target list. Compilation uses the pack's 32-bit headers; links requiring a runtime fail before Rust target setup.
+
 [`crates/cross-sysroot/src/musl.rs`](crates/cross-sysroot/src/musl.rs) supports two musl providers depending on whether `rustup` ships `rust-std` for the target.
 
 **Targets with prebuilt `rust-std`** use `rustup`'s `self-contained` musl files (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`, `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`):

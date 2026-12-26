@@ -9,6 +9,7 @@
   Rust builds still require glibc 2.17 or newer on x86-64.
 - Target FreeBSD 13 on x86-64 with standalone `cc --target=x86_64-unknown-freebsd.13`.
   Rust builds and `c++` still require FreeBSD 14 or later.
+- Accept `hexagon-linux-musl` in standalone `cc` for compilation without `rust-std`.
 - Speed up standalone `cc` and `c++` on Unix by reusing rustup toolchain
   and embedded Clang probes across invocations.
 - Invoke standalone C and C++ drivers through `portable-cc`, `portable-c++`

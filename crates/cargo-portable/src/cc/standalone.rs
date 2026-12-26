@@ -111,6 +111,7 @@ fn canonical(spec: &str) -> Result<String> {
     match spec {
         "native" => return Ok(env!("RELEASE_TARGET").into()),
         "wasm32-wasi" => return Ok("wasm32-wasip1".into()),
+        "hexagon-linux-musl" => return Ok("hexagon-unknown-linux-musl".into()),
         _ => {}
     }
     let Some((original, rest)) = spec.split_once('-') else {

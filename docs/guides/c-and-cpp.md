@@ -31,6 +31,14 @@ cargo portable clang --version
 cargo portable clang --target=aarch64-linux-musl -ffreestanding -c example.c
 ```
 
+## Compile Hexagon Linux objects
+
+Use Clang with the Hexagon backend and the musl header pack. Neither target `rust-std` nor Zig is required. Runtime linking is not supported.
+
+```sh
+CLANG=clang-20 cargo portable cc -target hexagon-linux-musl -c hello.c
+```
+
 ## Use GCC's `libstdc++` on GNU/Linux
 
 By default, GNU/Linux C++ builds use LLVM's `libc++`. Switch to `libstdc++` when linking against a library that exposes GCC C++ types such as `std::string` across its binary interface.

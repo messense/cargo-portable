@@ -397,7 +397,7 @@ impl Target {
         !self.triple.ends_with("gnux32")
             && !matches!(
                 self.arch_family(),
-                "arm" | "x86" | "riscv32" | "mips" | "powerpc" | "sparc" | "wasm32"
+                "arm" | "x86" | "riscv32" | "mips" | "powerpc" | "sparc" | "wasm32" | "hexagon"
             )
     }
 

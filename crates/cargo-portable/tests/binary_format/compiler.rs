@@ -3,6 +3,55 @@ use super::*;
 use object::{Architecture, LittleEndian, Object as _, read::elf::ElfFile64};
 
 #[test]
+fn hexagon_musl_standalone() {
+    let tmp = TempDir::new("hexagon");
+    let run = |args: &[&str]| {
+        Command::new(cargo_portable_bin())
+            .current_dir(tmp.path())
+            .args(["cc", "-target", "hexagon-linux-musl", "--offline"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["-shared", "input.o"]);
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Hexagon musl"),
+        "{out:?}"
+    );
+    let target = cargo_portable::Target::parse("hexagon-unknown-linux-musl").unwrap();
+    assert!(!target.is_64_bit());
+    let Ok(cc) = cross_sysroot::clang::find(&target) else {
+        return;
+    };
+    if std::env::var_os("CARGO_PORTABLE_DATA").is_none()
+        || !cc
+            .assembler_command(&target)
+            .current_dir(tmp.path())
+            .args(["-x", "c", "-c", "-", "-o", "probe.o"])
+            .stdin(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    {
+        eprintln!("skipping Hexagon compilation: missing pack or backend");
+        return;
+    }
+    fs::write(
+        tmp.path().join("main.c"),
+        "#include <stdio.h>\nint main(void) { return puts(\"hello\") < 0; }\n",
+    )
+    .unwrap();
+    let out = run(&["--target=hexagon-unknown-linux-musl", "-c", "main.c"]);
+    assert!(out.status.success(), "{out:?}");
+    let bytes = fs::read(tmp.path().join("main.o")).unwrap();
+    let elf = object::read::elf::ElfFile32::<object::LittleEndian>::parse(&*bytes).unwrap();
+    assert_eq!(
+        elf.elf_header().e_machine.get(object::LittleEndian),
+        object::elf::EM_HEXAGON
+    );
+}
+
+#[test]
 fn raw_assembly_keeps_user_diagnostics_and_respects_language_overrides() {
     let target = "aarch64-unknown-linux-gnu.2.17";
     if cross_sysroot::clang::find(&cargo_portable::Target::parse(target).unwrap()).is_err() {
