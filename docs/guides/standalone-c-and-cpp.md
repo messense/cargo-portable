@@ -51,7 +51,7 @@ cargo portable c++ --target aarch64-unknown-linux-gnu.2.17 hello.o -o hello-cxx
 
 Direct `-c`, `-S`, and `-E` commands need a compiler and target headers. They skip the linker sysroot and don't need the target's Rust standard library (`rust-std`). Linking uses the host Rust toolchain and usually its `rust-lld` linker.
 
-- For direct macOS, Windows MSVC, Android NDK and [iOS C](#compile-c-for-ios) links, skip `rustup target add`. The SDK or built-in stubs supply the link inputs. [Static Hexagon C links](c-and-cpp.md#build-a-static-hexagon-linux-executable) build their own runtime instead.
+- For direct macOS, Windows MSVC, Android NDK and [iOS](#compile-c-for-ios) links, skip `rustup target add`. The SDK or built-in stubs supply the link inputs. [Static Hexagon C links](c-and-cpp.md#build-a-static-hexagon-linux-executable) build their own runtime instead.
 - To combine sources or objects on ELF, WASI, or portable Android targets without installing `rust-std`, use `-r` without libraries or linker scripts. Portable Android still needs its headers for source files. If you link libraries during a partial link, pass `-L` for their directories, especially on musl and portable Android.
 - For a WASI program that supplies its own startup code and runtime, use `-nostdlib` without library requests or linker scripts to skip `rust-std`.
 - For other direct links, including the Linux examples and portable Android, `cargo-portable` prepares the Rust target for startup code or runtime libraries. It installs missing published targets automatically. To install the example target yourself, run `rustup target add aarch64-unknown-linux-gnu` without `.2.17`. [Targets without prebuilt std](../reference/targets.md#targets-without-prebuilt-std) require nightly Rust and `rust-src`.
@@ -219,4 +219,10 @@ For Apple headers or linking, supply the matching SDK from Xcode. Use `iPhoneOS`
 ```sh
 SDKROOT=/path/to/iPhoneOS.sdk cargo portable cc --target aarch64-apple-ios.15.0 main.c device.o -o device
 cargo portable cc --target aarch64-apple-ios-sim.15.0 -isysroot /path/to/iPhoneSimulator.sdk main.c simulator.o -o simulator
+```
+
+For C++, supply the matching SDK for both compilation and linking. The driver uses the SDK's libc++ headers and links libc++ by default. Use `-nostdinc++` to omit those headers or `-nostdlib++` to omit the implicit library.
+
+```sh
+SDKROOT=/path/to/iPhoneOS.sdk cargo portable c++ --target aarch64-apple-ios.15.0 main.cpp -o device
 ```

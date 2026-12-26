@@ -13,6 +13,7 @@
 - Answer Meson's `ar` and `ranlib` version and help probes without advertising thin archives.
 - Generate Meson cross files with `cargo portable env --meson` for common
   Linux, macOS, and MinGW targets.
+- Compile and link standalone iOS C++ with the selected device or simulator SDK's libc++.
 - Keep macOS host headers and SDKs out of cross builds with Apple's default Clang and ignore host Clang configuration files on iOS.
 - Support `__builtin_available` and `@available` with iOS SDKs and report target paths for standalone iOS linker and SDK queries.
 - Compile and link C++ with the Android NDK's Clang and libc++.

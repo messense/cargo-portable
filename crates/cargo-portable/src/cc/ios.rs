@@ -1,4 +1,4 @@
-//! Standalone iOS C has no generated sysroot, Cargo wrappers or target rust-std.
+//! Standalone iOS C and C++ have no generated sysroot, Cargo wrappers or target rust-std.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,7 +10,11 @@ use super::{DriverArgs, args, compile_and_link};
 use crate::{apple, env_vars, ios, link, run_child};
 
 impl DriverArgs {
-    pub fn run_ios(mut self, target: &apple::Target) -> Result<ExitCode> {
+    pub fn run_ios(self, target: &apple::Target) -> Result<ExitCode> {
+        self.run_ios_driver(target, false)
+    }
+
+    pub fn run_ios_driver(mut self, target: &apple::Target, cxx: bool) -> Result<ExitCode> {
         let platform = target.platform;
         ensure!(ios::matches_spec(platform.triple), "expected an iOS target");
         self.normalize_cpu(platform.arch());
@@ -24,6 +28,14 @@ impl DriverArgs {
             .map(PathBuf::from);
         let mut flags = Vec::new();
         let mut builtin_headers = true;
+        let mut cxx_headers = cxx;
+        let mut link_cxx = cxx;
+        if cxx && let Some(name) = args::take_stdlib(&mut self.args) {
+            ensure!(
+                matches!(name.as_str(), "libc++" | "platform"),
+                "iOS requires libc++, not {name}"
+            );
+        }
         for (_, group) in args::groups(&self.args) {
             let flag = group[0].as_str();
             // These driver options can rewrite even an explicit --target,
@@ -43,6 +55,8 @@ impl DriverArgs {
                 "{flag} conflicts with {target}"
             );
             builtin_headers &= !matches!(flag, "-nostdinc" | "-nobuiltininc");
+            cxx_headers &= !matches!(flag, "-nostdinc" | "-nostdinc++" | "-nostdlibinc");
+            link_cxx &= flag != "-nostdlib++";
             if matches!(flag, "-isysroot" | "--sysroot") {
                 sdk = Some(
                     group
@@ -97,8 +111,16 @@ impl DriverArgs {
             }
             return Ok(ExitCode::SUCCESS);
         }
-        let compile = |clang: &clang::Clang| {
+        ensure!(
+            !cxx || sdk.is_some(),
+            "C++ for {target} requires an {hint} SDK; set SDKROOT or pass -isysroot"
+        );
+        let compile = |clang: &clang::Clang| -> Result<_> {
             let mut cmd = clang.isolated_command();
+            if cxx {
+                // Clang otherwise prefers libc++ next to the host compiler.
+                cmd.args(["--driver-mode=g++", "-nostdinc++"]);
+            }
             cmd.arg(format!(
                 "--target={}",
                 platform.clang_triple_at(target.version)
@@ -107,6 +129,15 @@ impl DriverArgs {
             .env_remove(platform.deployment_env);
             if let Some(root) = &sdk {
                 cmd.arg("-isysroot").arg(root);
+                if cxx_headers {
+                    let headers = root.join("usr/include/c++/v1");
+                    ensure!(
+                        headers.is_dir(),
+                        "{hint} SDK lacks libc++ headers at {}",
+                        headers.display()
+                    );
+                    cmd.arg("-isystem").arg(headers);
+                }
             } else {
                 // Keep Clang's builtin headers but never search host libc headers.
                 cmd.arg("-nostdlibinc");
@@ -117,11 +148,11 @@ impl DriverArgs {
             if let Some(dir) = &prefix {
                 cmd.arg("-isystem").arg(dir.join("include"));
             }
-            cmd
+            Ok(cmd)
         };
         if args::is_compile_only(&flags) {
             let clang = clang::for_apple_driver(platform.triple, None, crate::warn_fallback)?;
-            return run_child(compile(&clang).args(args::clang_args(&flags, false)), true);
+            return run_child(compile(&clang)?.args(args::clang_args(&flags, false)), true);
         }
         let sdk = sdk.as_deref().with_context(|| {
             format!("linking {target} requires an {hint} SDK; set SDKROOT or pass -isysroot")
@@ -152,7 +183,7 @@ impl DriverArgs {
         };
         let object_only = step.sources.is_empty();
         let link = |objects: Vec<String>| {
-            let args = link::darwin::ios_args(target, sdk, &objects)?;
+            let args = link::darwin::ios_args(target, sdk, &objects, link_cxx)?;
             let mut cmd = rust.toolchain().lld("darwin");
             cmd.args(args);
             if availability && let Some(cc) = &clang {
@@ -185,7 +216,7 @@ impl DriverArgs {
         compile_and_link(
             &flags,
             step,
-            |_, _| Ok(compile(clang)),
+            |_, _| compile(clang),
             |mut cmd| run_child(&mut cmd, false),
             link,
         )

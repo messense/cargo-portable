@@ -53,9 +53,9 @@ For build-time variables used when compiling `cargo-portable` itself with `embed
 | --- | --- |
 | `CLANG` | Path or executable name of `clang`, or `zig` to run as `zig clang`. Highest priority except for the Android `ndk` backend, which uses the NDK's Clang. |
 | `ANDROID_NDK_HOME` | Root of an installed [Android NDK](targets.md#android-jni-libraries) r28 or newer containing `source.properties`. Required only by the `ndk` backend. |
-| `SDKROOT` | Path to a full macOS SDK instead of the generated stub SDK, or to the matching iPhoneOS or iPhoneSimulator SDK for standalone iOS `cc`. |
+| `SDKROOT` | Path to a full macOS SDK instead of the generated stub SDK, or to the matching iPhoneOS or iPhoneSimulator SDK for standalone iOS `cc` and `c++`. |
 | `MACOSX_DEPLOYMENT_TARGET` | Default macOS deployment target when no version suffix is appended to a Darwin `--target`. Overridden by an explicit target suffix. |
-| `IPHONEOS_DEPLOYMENT_TARGET` | Default minimum version for standalone iOS `cc` and iOS and Mac Catalyst `staticlib` builds (`major.minor[.patch]`). An explicit target suffix overrides it. |
+| `IPHONEOS_DEPLOYMENT_TARGET` | Default minimum version for standalone iOS `cc` and `c++` and iOS and Mac Catalyst `staticlib` builds (`major.minor[.patch]`). An explicit target suffix overrides it. |
 | `TVOS_DEPLOYMENT_TARGET`, `WATCHOS_DEPLOYMENT_TARGET`, `XROS_DEPLOYMENT_TARGET` | Default minimum versions for tvOS, watchOS, and visionOS `staticlib` builds. Overridden by an explicit target suffix. |
 | `CARGO_NET_OFFLINE` | Set to `true` or `1` to disable `cargo-portable` network downloads in standalone commands and `cargo portable env` wrappers. |
 | `CARGO_TARGET_DIR` | Overrides the default `target/` directory used for wrappers and `--isolated` build outputs (unless `--target-dir` is passed). |

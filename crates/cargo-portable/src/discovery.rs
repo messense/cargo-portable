@@ -202,7 +202,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
                 } else if spec == cargo_portable::DriverArgs::WASM {
                     print!(" (Rust, standalone cc)");
                 } else if cargo_portable::ios::matches_spec(spec) {
-                    print!(" (Rust staticlib, standalone cc)");
+                    print!(" (Rust staticlib, standalone cc and c++)");
                 } else if apple::Platform::find(spec).is_some() {
                     print!(" (Rust staticlib only)");
                 } else if spec == FORTANIX_SGX {
@@ -613,7 +613,7 @@ pub fn doctor(
     if let Some(triple) = rust_only {
         report.target = Some(spec.to_owned());
         let kind = if cargo_portable::ios::matches_spec(spec) {
-            "Rust staticlib, standalone cc"
+            "Rust staticlib, standalone cc and c++"
         } else if spec == cargo_portable::DriverArgs::WASM {
             "Rust, standalone cc"
         } else if apple::Platform::find(spec).is_some() {

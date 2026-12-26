@@ -123,13 +123,13 @@ fn rust_only_targets_check_rust_without_exporting_native_tools() {
                 .any(|c| c["check"] == "clang" || c["check"] == "sdk")
         );
         for command in ["env", "sysroot", "cc", "c++"] {
-            if command == "cc"
-                && (cargo_portable::ios::matches_spec(target) || target == "wasm32-unknown-unknown")
+            if (matches!(command, "cc" | "c++") && cargo_portable::ios::matches_spec(target))
+                || (command == "cc" && target == "wasm32-unknown-unknown")
             {
                 assert!(checks.iter().any(|row| {
                     row["message"]
                         .as_str()
-                        .is_some_and(|s| s.contains("standalone cc"))
+                        .is_some_and(|s| s.contains("standalone cc") && s.contains(command))
                 }));
                 continue;
             }

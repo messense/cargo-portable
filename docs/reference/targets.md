@@ -6,7 +6,7 @@ icon: lucide/target
 
 Reference for supported target triples, default OS baselines, version suffix syntax, and per-platform constraints. Run `cargo portable targets` to list every mapping and see whether the active Rust toolchain has each standard library installed. In `cargo portable targets` output, a dash in the `CLANG TARGET` column means the target has no C or C++ wrapper.
 
-For freestanding WebAssembly, Fortanix SGX, and Apple static libraries, `doctor` checks the Rust toolchain only. These Cargo targets have no native wrappers, so `env` and `doctor --project` do not apply. You can still [compile standalone C for iOS](../guides/standalone-c-and-cpp.md#compile-c-for-ios).
+For freestanding WebAssembly, Fortanix SGX, and Apple static libraries, `doctor` checks the Rust toolchain only. These Cargo targets have no native wrappers, so `env` and `doctor --project` do not apply. You can still [compile standalone C and C++ for iOS](../guides/standalone-c-and-cpp.md#compile-c-for-ios).
 
 ## Standard targets
 
@@ -34,9 +34,9 @@ Targets with prebuilt standard libraries distributed by `rustup` (installed auto
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; `SDKROOT` selects a full SDK. See [macOS stubs](macos-stubs.md). |
 | `universal2-apple-darwin[.<version>]` | macOS 11.0 | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. |
 | `{aarch64,x86_64,i686}-linux-android.<minSdk>`, `{arm,armv7,thumbv7neon}-linux-androideabi.<minSdk>` | Explicit API required | [Rust, C and C++ JNI libraries and executables](#android-jni-libraries) with NDK r28+ or the experimental portable backend. |
-| `aarch64-apple-ios[.<version>]` | iOS 10.0 | ARM64 device, [Rust static libraries and standalone C](#ios-static-libraries). |
-| `aarch64-apple-ios-sim[.<version>]` | iOS 14.0 | ARM64 simulator, [Rust static libraries and standalone C](#ios-static-libraries). |
-| `x86_64-apple-ios[.<version>]` | iOS 10.0 | Intel simulator, [Rust static libraries and standalone C](#ios-static-libraries). |
+| `aarch64-apple-ios[.<version>]` | iOS 10.0 | ARM64 device, [Rust static libraries and standalone C/C++](#ios-static-libraries). |
+| `aarch64-apple-ios-sim[.<version>]` | iOS 14.0 | ARM64 simulator, [Rust static libraries and standalone C/C++](#ios-static-libraries). |
+| `x86_64-apple-ios[.<version>]` | iOS 10.0 | Intel simulator, [Rust static libraries and standalone C/C++](#ios-static-libraries). |
 | `{aarch64,x86_64}-apple-ios-macabi[.<version>]` | Mac Catalyst 14.0 (ARM64), 13.1 (Intel) | [Rust static libraries only](#other-apple-static-libraries). |
 | `aarch64-apple-tvos[-sim][.<version>]` | tvOS 10.0 (device), 14.0 (simulator) | [Rust static libraries only](#other-apple-static-libraries). |
 | `aarch64-apple-watchos[-sim][.<version>]` | watchOS 26.0 (device), 7.0 (simulator) | [Rust static libraries only](#other-apple-static-libraries). |

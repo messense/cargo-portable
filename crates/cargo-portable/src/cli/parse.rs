@@ -538,7 +538,7 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
             cxx,
         });
     }
-    if !cxx && cargo_portable::ios::matches_spec(&spec) {
+    if cargo_portable::ios::matches_spec(&spec) {
         return Ok(CliAction::Cc {
             target: CcTarget::Ios(apple::Target::parse(&spec)?),
             driver,

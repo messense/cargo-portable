@@ -83,6 +83,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
         "macos",
         env.target.macos_deployment_target(),
         Some(env),
+        env.cxx,
     )
 }
 
@@ -90,6 +91,7 @@ pub(crate) fn ios_args(
     target: &crate::apple::Target,
     sdk: &Path,
     args: &[String],
+    cxx: bool,
 ) -> Result<Vec<String>> {
     let platform = if target.platform.triple == crate::ios::DEVICE {
         "ios"
@@ -103,6 +105,7 @@ pub(crate) fn ios_args(
         platform,
         target.version.to_string(),
         None,
+        cxx,
     )
 }
 
@@ -113,6 +116,7 @@ fn platform_args(
     platform: &str,
     mut min: String,
     macos: Option<&LinkEnv>,
+    cxx: bool,
 ) -> Result<Vec<String>> {
     let (_, libs) = defaults(args);
     let mut user = Vec::new();
@@ -160,7 +164,11 @@ fn platform_args(
                         .into(),
                 );
             }
-        } else if a == "-pie" || a == "-no-pie" || is_driver_only(a) {
+        } else if matches!(
+            a,
+            "-pie" | "-no-pie" | "-nostdinc" | "-nostdinc++" | "-nostdlibinc" | "-nobuiltininc"
+        ) || is_driver_only(a)
+        {
         } else {
             push_darwin_arg(&mut user, a.into());
         }
@@ -269,7 +277,7 @@ fn platform_args(
     );
     out.extend(user);
     if libs {
-        if macos.is_some_and(|env| env.cxx) {
+        if cxx {
             out.push("-lc++".into());
         }
         out.push("-lSystem".into());

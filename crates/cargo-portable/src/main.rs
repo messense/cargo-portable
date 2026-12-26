@@ -220,8 +220,8 @@ fn real_main() -> Result<ExitCode> {
             unsafe { std::env::set_var(env_vars::RUSTC, rustc) };
             match target {
                 cli::CcTarget::Native(target) => driver.run(&target, cxx),
-                cli::CcTarget::Ios(target) => driver.run_ios(&target),
                 cli::CcTarget::FreestandingWasm => driver.run_wasm(),
+                cli::CcTarget::Ios(target) => driver.run_ios_driver(&target, cxx),
             }
         }
         CliAction::CargoPassthrough {

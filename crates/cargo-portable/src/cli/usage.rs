@@ -187,8 +187,8 @@ gives Cargo, with the same sysroot, headers, and rust-lld link, for example:
 For GNU/Linux, use -stdlib=libstdc++ to select g++'s headers and static
 runtime, or set CARGO_PORTABLE_GXX to the target's g++ executable.
 
-For standalone iOS cc, -c, -S and -E work without an SDK. For Apple headers
-or links, pass -isysroot or set SDKROOT to the matching iOS SDK.
+For standalone iOS cc, -c, -S and -E work without an SDK. For c++, Apple
+headers or links, pass -isysroot or set SDKROOT to the matching iOS SDK.
 
 For freestanding C without libc, use wasm32-freestanding or wasm32-unknown-unknown:
   cargo portable cc --target wasm32-freestanding diff.c -Wl,--export=difference -o diff.wasm

@@ -3,8 +3,12 @@ use object::read::macho::{LoadCommandVariant, MachOFile64};
 use object::{Architecture, LittleEndian, Object as _, macho};
 
 fn cc(target: &str) -> Command {
+    driver("cc", target)
+}
+
+fn driver(name: &str, target: &str) -> Command {
     let mut cmd = Command::new(cargo_portable_bin());
-    cmd.args(["cc", "--offline", "--target", target])
+    cmd.args([name, "--offline", "--target", target])
         .env_remove("SDKROOT")
         .env_remove("IPHONEOS_DEPLOYMENT_TARGET");
     cmd
@@ -72,6 +76,23 @@ fn ios_queries_use_only_target_paths() {
         query("--print-search-dirs", true).lines().last().unwrap(),
         format!("libraries: ={}", lib.display())
     );
+}
+
+#[test]
+fn ios_cxx_requires_sdk_and_libcxx() {
+    for (args, expected) in [
+        (vec!["-c", "probe.cpp"], "iPhoneSimulator SDK"),
+        (vec!["-stdlib=libstdc++", "probe.cpp"], "requires libc++"),
+    ] {
+        let out = driver("c++", "aarch64-apple-ios-sim")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{out:?}"
+        );
+    }
 }
 
 #[test]
@@ -333,5 +354,42 @@ fn standalone_c_device_and_simulators() {
             .env("SDKROOT", &sdk)
             .args(["available.o", "-o", "objc"]));
         check(&root.join("objc"), arch, id, true);
+        let headers = sdk.join("usr/include/c++/v1");
+        fs::create_dir_all(&headers).unwrap();
+        fs::write(headers.join("probe.hpp"), "extern \"C\" int sdk_cpp();").unwrap();
+        fs::write(
+            root.join("cpp.c"),
+            "#include <probe.hpp>\nint main() { return sdk_cpp(); }",
+        )
+        .unwrap();
+        fs::write(sdk.join("usr/lib/libc++.tbd"), format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ {tbd} ]\ninstall-name: '/usr/lib/libc++.1.dylib'\nexports:\n  - targets: [ {tbd} ]\n    symbols: [ _sdk_cpp ]\n...\n")).unwrap();
+        let cxx = || {
+            let mut cmd = driver("c++", &spec);
+            cmd.current_dir(root).env("SDKROOT", &sdk);
+            cmd
+        };
+        run(cxx().args(["-stdlib=libc++", "cpp.c", "-o", "combined-cxx"]));
+        check(&root.join("combined-cxx"), arch, id, true);
+        run(cxx().args(["-c", "cpp.c", "-o", "cpp.o"]));
+        run(cxx().args(["cpp.o", "-o", "cpp"]));
+        check(&root.join("cpp"), arch, id, true);
+        for flag in ["-nostdinc++", "-nostdinc", "-nostdlibinc"] {
+            let out = cxx().args([flag, "-E", "cpp.c"]).output().unwrap();
+            assert!(
+                !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("probe.hpp"),
+                "{out:?}"
+            );
+        }
+        for flag in ["-nostdlib++", "-nodefaultlibs", "-nostdlib"] {
+            let out = cxx()
+                .args([flag, "cpp.o", "-o", "suppressed"])
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("_sdk_cpp"),
+                "{out:?}"
+            );
+        }
+        run(cxx().args(["-nostdlib++", "cpp.o", "-lc++", "-o", "explicit"]));
     }
 }
