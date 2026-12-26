@@ -31,6 +31,24 @@ To cross-compile and install a crate from crates.io or a local path, run `cargo 
 cargo portable install --target x86_64-unknown-linux-musl ripgrep
 ```
 
+## Check, lint, and compile tests without running them
+
+Choose a target that supports test executables. [Apple static-library-only targets](../reference/targets.md#ios-static-libraries) support only `cargo portable build`.
+
+```sh
+TARGET=aarch64-unknown-linux-musl
+
+cargo portable check --target "$TARGET" --tests
+cargo portable clippy --target "$TARGET" --all-targets -- -D warnings
+cargo portable test --target "$TARGET" --no-run
+```
+
+Use `check --tests` to type-check test code without linking test binaries. Use `clippy --all-targets` to lint all Cargo targets in the selected packages, including examples and benchmarks, for the same platform. `-D warnings` makes warnings fail the check.
+
+Both commands still run build scripts on the host. Native dependencies may need a C or C++ compiler, target headers, or an SDK even at this stage.
+
+Use `test --no-run` to compile and link the test binaries without a runner. To execute them, omit `--no-run` on a compatible host or [configure a runner](emulators.md).
+
 ## Pin minimum OS runtime versions
 
 Append a version suffix to `--target` to target an older OS release:
