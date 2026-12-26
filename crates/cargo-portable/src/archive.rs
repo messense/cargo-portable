@@ -35,12 +35,16 @@ fn probe(tool: &str, args: &[String]) -> bool {
     true
 }
 
-pub(crate) fn wrapper(config: &Config, tool: Tool, args: Vec<OsString>) -> Result<ExitCode> {
-    let kind = match config.target.libc {
+fn target_kind(libc: Libc) -> ar::Kind {
+    match libc {
         Libc::Darwin => ar::Kind::Darwin,
         Libc::Msvc => ar::Kind::Coff,
         _ => ar::Kind::Gnu,
-    };
+    }
+}
+
+pub(crate) fn wrapper(config: &Config, tool: Tool, args: Vec<OsString>) -> Result<ExitCode> {
+    let kind = target_kind(config.target.libc);
     let args = crate::link::expand_response_files(args)?;
     if probe(tool.as_str(), &args) {
         return Ok(ExitCode::SUCCESS);
@@ -55,6 +59,21 @@ pub(crate) fn wrapper(config: &Config, tool: Tool, args: Vec<OsString>) -> Resul
 }
 
 pub fn standalone(tool: &str, args: Vec<OsString>) -> Result<ExitCode> {
+    run(tool, args, None)
+}
+
+pub(crate) fn prefixed(spec: &str, tool: Tool, args: Vec<OsString>) -> Result<ExitCode> {
+    let spec = crate::cc::canonical(spec)?;
+    let kind = if crate::ios::matches_spec(&spec) {
+        crate::ios::Target::parse(&spec)?;
+        ar::Kind::Darwin
+    } else {
+        target_kind(crate::Target::parse(&spec)?.libc)
+    };
+    run(tool.as_str(), args, Some(kind))
+}
+
+fn run(tool: &str, args: Vec<OsString>, inferred: Option<ar::Kind>) -> Result<ExitCode> {
     if tool == "dlltool" {
         return crate::dlltool::run(args);
     }
@@ -90,6 +109,11 @@ pub fn standalone(tool: &str, args: Vec<OsString>) -> Result<ExitCode> {
             rest.push(a);
         }
     }
+    ensure!(
+        inferred.is_none() || kind.is_none() || inferred == kind,
+        "--format conflicts with target prefix"
+    );
+    let kind = kind.or(inferred);
     match tool {
         "ar" => ar(Format::Standalone(kind), &rest),
         "ranlib" => {

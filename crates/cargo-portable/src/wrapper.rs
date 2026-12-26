@@ -310,8 +310,10 @@ pub(crate) fn create_serialized(
 /// Autoconf's --host lookup ignores Cargo's target-scoped CC and AR.
 pub(crate) const PREFIXED_TOOLS: &[(&str, Tool)] = &[
     ("gcc", Tool::Cc),
+    ("clang", Tool::Cc),
     ("cc", Tool::Cc),
     ("g++", Tool::Cxx),
+    ("clang++", Tool::Cxx),
     ("c++", Tool::Cxx),
     ("ar", Tool::Ar),
     ("ranlib", Tool::Ranlib),

@@ -100,7 +100,9 @@ export CXX="$PWD/tools/aarch64-linux-gnu.2.17-c++"
 "$CXX" hello.cpp -o hello-cxx
 ```
 
-Use an absolute path for `driver`. On Windows, copy `cargo-portable.exe` under the same names with `.exe` appended. The prefix acts like `--target`, so a conflicting target or ABI floor is an error. The suffixes `-gcc` and `-g++` also select the C and C++ drivers.
+Use an absolute path for `driver`. On Windows, copy `cargo-portable.exe` under the same names with `.exe` appended. The prefix acts like `--target`, so a conflicting target or ABI floor is an error. The suffixes `-gcc` and `-clang` also select the C driver; `-g++` and `-clang++` select C++.
+
+Use the same prefix for `ar`, `ranlib` and `nm`. For example, `x86_64-windows-gnu-ar` writes GNU indexes for MinGW, while `x86_64-windows-msvc-ar` writes COFF indexes. The generic links `portable-ar`, `portable-ranlib` and `portable-nm` work like the standalone commands, so pass `--format` for new empty or Windows archives.
 
 For a reusable compiler that takes `-target` at invocation time, name the links `portable-cc` and `portable-c++`. Without a target they use the host default. These links need no `cargo portable env` step, but the [usual compiler and link requirements](#prepare-only-the-tools-you-need) still apply.
 

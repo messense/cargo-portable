@@ -1,6 +1,6 @@
 use super::*;
 
-fn compiler_link(dir: &Path, name: &str) -> PathBuf {
+pub(super) fn tool_link(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     #[cfg(unix)]
     std::os::unix::fs::symlink(cargo_portable_bin(), &link).unwrap();
@@ -18,7 +18,7 @@ fn archive_probes_report_only_supported_modes() {
     )
     .unwrap();
     for tool in ["ar", "ranlib"] {
-        let link = compiler_link(tmp.path(), tool);
+        let link = tool_link(tmp.path(), tool);
         for standalone in [false, true] {
             let probe = |flag: &str| {
                 let mut cmd = if standalone {
@@ -55,8 +55,13 @@ fn standalone_compiler_links_use_driver_target_rules() {
     let tmp = TempDir::new("compiler links");
     let root = tmp.path();
     fs::write(root.join("flags"), "-target aarch64-linux-gnu.2.28").unwrap();
-    for driver in ["cc", "c++"] {
-        let link = compiler_link(root, &format!("portable-{driver}"));
+    for (suffix, driver) in [
+        ("cc", "cc"),
+        ("c++", "c++"),
+        ("clang", "cc"),
+        ("clang++", "c++"),
+    ] {
+        let link = tool_link(root, &format!("portable-{suffix}"));
         let out = Command::new(&link).arg("--help").output().unwrap();
         assert!(out.status.success(), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).contains("--native-prefix"));
@@ -71,8 +76,8 @@ fn standalone_compiler_links_use_driver_target_rules() {
             "{out:?}"
         );
     }
-    for suffix in ["cc", "c++", "gcc", "g++"] {
-        let link = compiler_link(root, &format!("aarch64-linux-gnu.2.17-{suffix}"));
+    for suffix in ["cc", "c++", "gcc", "g++", "clang", "clang++"] {
+        let link = tool_link(root, &format!("aarch64-linux-gnu.2.17-{suffix}"));
         let out = Command::new(link)
             .current_dir(root)
             .arg("@flags")
@@ -93,7 +98,7 @@ fn prefixed_compiler_on_path_respects_wrapper_config() {
     let bin = tmp.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let name = "aarch64-linux-gnu-cc";
-    compiler_link(&bin, name);
+    tool_link(&bin, name);
     let run = |path: &Path| {
         Command::new(name)
             .env("PATH", path)
@@ -107,6 +112,14 @@ fn prefixed_compiler_on_path_respects_wrapper_config() {
         "{out:?}"
     );
     fs::write(tmp.path().join("config"), "broken").unwrap();
+    for suffix in ["ar", "ranlib", "nm", "clang", "clang++"] {
+        let link = tool_link(&bin, &format!("aarch64-linux-gnu-{suffix}"));
+        let out = Command::new(link).arg("--help").output().unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("config has no target"),
+            "{out:?}"
+        );
+    }
     let out = run(&bin);
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("config has no target"),

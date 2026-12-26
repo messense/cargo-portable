@@ -12,6 +12,7 @@ mod wasm;
 
 pub use msvc::{run_clang_cl, run_lld_link};
 pub use standalone::DriverArgs;
+pub(crate) use standalone::canonical;
 pub use wasi::run_wasm_ld;
 
 use std::ffi::OsString;

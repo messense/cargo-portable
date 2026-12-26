@@ -351,9 +351,7 @@ fn dispatch_argv0(
     {
         let bin = cross_bin()?;
         let dir = bin.parent().unwrap_or(&bin);
-        if let Some(prefix) = prefix
-            && matches!(tool, Tool::Cc | Tool::Cxx)
-        {
+        if let Some(prefix) = prefix {
             // Only generated bin/ links use ../config. Never suppress a broken
             // config, or mistake an unrelated ancestor's config for a wrapper.
             let portable = spec.eq_ignore_ascii_case("portable");
@@ -366,8 +364,12 @@ fn dispatch_argv0(
                     .symlink_metadata()
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             {
+                if !portable && matches!(tool, Tool::Ar | Tool::Ranlib) {
+                    return archive::prefixed(&spec.to_ascii_lowercase(), tool, args.collect())
+                        .map(Some);
+                }
                 prefix.push(tool.as_str().into());
-                if !portable {
+                if !portable && matches!(tool, Tool::Cc | Tool::Cxx) {
                     prefix.push(format!("--target={}", spec.to_ascii_lowercase()).into());
                 }
                 return Ok(None);

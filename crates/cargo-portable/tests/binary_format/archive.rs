@@ -38,6 +38,51 @@ fn run(dir: &TempDir, args: &[&str], success: bool) -> String {
 }
 
 #[test]
+fn standalone_tool_links_use_archive_prefix_without_rustc() {
+    let dir = TempDir::new("archive links");
+    for (spec, format, kind) in [
+        ("x86_64-windows-gnu", BinaryFormat::Coff, ArchiveKind::Gnu),
+        (
+            "x86_64-pc-windows-msvc",
+            BinaryFormat::Coff,
+            ArchiveKind::Coff,
+        ),
+        ("x86_64-macos.12.0", BinaryFormat::MachO, ArchiveKind::Bsd),
+        ("portable", BinaryFormat::Elf, ArchiveKind::Gnu),
+    ] {
+        fs::write(dir.path().join("file.o"), object(format, "test_symbol")).unwrap();
+        let link = |tool: &str| {
+            let mut cmd = Command::new(wrappers::tool_link(dir.path(), &format!("{spec}-{tool}")));
+            cmd.current_dir(dir.path())
+                .env("RUSTC", dir.path().join("missing"));
+            cmd
+        };
+        let mut ar = link("ar");
+        let out = ar.args(["rcs", "lib.a", "file.o"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        if spec == "portable" {
+            fs::write(dir.path().join("win.o"), object(BinaryFormat::Coff, "win")).unwrap();
+            let out = Command::new(ar.get_program())
+                .current_dir(dir.path())
+                .args(["rcs", "win.a", "win.o"])
+                .output()
+                .unwrap();
+            assert!(String::from_utf8_lossy(&out.stderr).contains("--format"));
+        }
+        let out = link("ranlib").arg("lib.a").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let out = link("nm").arg("lib.a").output().unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("test_symbol"),
+            "{out:?}"
+        );
+        let bytes = fs::read(dir.path().join("lib.a")).unwrap();
+        assert_eq!(ArchiveFile::parse(bytes.as_slice()).unwrap().kind(), kind);
+        fs::remove_file(dir.path().join("lib.a")).unwrap();
+    }
+}
+
+#[test]
 fn standalone_archives_preserve_indexes_across_formats() {
     let dir = TempDir::new("archives");
     let ok = |args: &[&str]| run(&dir, args, true);
