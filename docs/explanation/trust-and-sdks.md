@@ -1,3 +1,7 @@
+---
+icon: lucide/shield-check
+---
+
 # Trust, verification, and SDK policy
 
 `cargo-portable` downloads toolchains, header packs, and optional platform SDKs into a local cache. Every external artifact follows explicit integrity and licensing rules.

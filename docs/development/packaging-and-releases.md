@@ -1,3 +1,7 @@
+---
+icon: lucide/package
+---
+
 # Packaging and releases
 
 This page covers building `cargo-portable` from a repository checkout with embedded assets, updating release compilers, and regenerating pinned target assets. End users installing prebuilt releases do not need these steps.

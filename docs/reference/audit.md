@@ -1,3 +1,7 @@
+---
+icon: lucide/clipboard-check
+---
+
 # Audit output and rules
 
 Per-format validation rules, JSON output schemas, and regression comparison behavior for `cargo portable audit` and `cargo portable build --audit`. For task workflows and CI recipes, see [Audit binaries for portability](../guides/auditing.md). For conceptual background on what static auditing can and cannot detect, see [Portability baselines and audit limits](../explanation/portability-and-abi.md).

@@ -1,3 +1,7 @@
+---
+icon: lucide/wifi-off
+---
+
 # Prepare offline builds and manage the cache
 
 Warm `cargo-portable`'s cache ahead of time so cross-builds run without network access in air-gapped environments, Docker image builds, or cached CI jobs, and inspect, verify, or clean cached assets.

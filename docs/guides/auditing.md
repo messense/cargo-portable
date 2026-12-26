@@ -1,3 +1,7 @@
+---
+icon: lucide/scan-search
+---
+
 # Audit binaries for portability
 
 Use `cargo portable audit` to inspect ELF, Mach-O, Windows PE files, and Apple static archives on any host without executing them. To audit binaries automatically after every build, pass `--audit` to `cargo portable build` (see [Audit outputs during builds](building.md#audit-outputs-during-builds)).

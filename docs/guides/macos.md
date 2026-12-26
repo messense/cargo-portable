@@ -1,3 +1,7 @@
+---
+icon: lucide/command
+---
+
 # Cross-compile for macOS
 
 Build `x86_64-apple-darwin`, `aarch64-apple-darwin`, and `universal2-apple-darwin` binaries from Linux, macOS, or Windows, pin macOS deployment targets, and switch to a full Apple SDK when needed.

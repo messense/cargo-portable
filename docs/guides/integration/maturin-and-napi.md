@@ -1,3 +1,7 @@
+---
+icon: lucide/plug
+---
+
 # Integrate plain Cargo, maturin, and napi-rs
 
 When an external build tool invokes `cargo` directly, export `cargo-portable`'s target-scoped environment variables with `cargo portable env` instead of wrapping the command with `cargo portable`.

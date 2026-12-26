@@ -1,3 +1,7 @@
+---
+icon: lucide/smartphone
+---
+
 # Build Android and iOS libraries
 
 Build a Rust library with `cargo-portable`, then let Gradle or Xcode package it into your mobile app. The examples below assume a Rust 2024 library crate named `probe` with Cargo's default output directory.

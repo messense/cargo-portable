@@ -1,3 +1,7 @@
+---
+icon: lucide/target
+---
+
 # Supported targets
 
 Reference for supported target triples, default OS baselines, version suffix syntax, and per-platform constraints. Run `cargo portable targets` to list every mapping and see whether the active Rust toolchain has each standard library installed. In `cargo portable targets` output, a dash in the `CLANG TARGET` column means the target has no C or C++ wrapper.

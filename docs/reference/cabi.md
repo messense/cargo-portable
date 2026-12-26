@@ -1,3 +1,7 @@
+---
+icon: lucide/binary
+---
+
 # CABI v2 file format
 
 CABI v2 is the internal database format that `cross-sysroot` embeds in its

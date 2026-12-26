@@ -1,3 +1,7 @@
+---
+icon: lucide/hammer
+---
+
 # Build and pin targets
 
 Run Cargo commands through `cargo portable` with `--target` to cross-compile, pin OS runtime baselines, keep versioned build outputs separate, audit outputs during builds, and embed dependency inventories. For full flag syntax, see the [CLI reference](../reference/cli.md#cargo-build-subcommands).

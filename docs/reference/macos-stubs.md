@@ -1,3 +1,7 @@
+---
+icon: lucide/library
+---
+
 # macOS stubs and API compatibility
 
 Reference for macOS deployment target defaults, built-in framework and `/usr/lib` link stubs, deployment floor checks, Linux `xcrun`/`libtool` behavior, and known crate compatibility constraints. For step-by-step build instructions, see [Cross-compile for macOS](../guides/macos.md).

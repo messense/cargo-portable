@@ -1,3 +1,7 @@
+---
+icon: lucide/scale
+---
+
 # Portability baselines and audit limits
 
 Pinning a target baseline such as `aarch64-unknown-linux-gnu.2.17` or `aarch64-apple-darwin.13.0` constrains which OS symbols a binary imports at link time. Understanding what a pin controls, and what stays outside its reach, prevents runtime surprises on older machines.

@@ -1,3 +1,7 @@
+---
+icon: lucide/monitor-play
+---
+
 # Run and test under emulators
 
 Execute cross-compiled binaries and Cargo test suites with `cargo portable run` and `cargo portable test` using QEMU, Wine, or Wasmtime.

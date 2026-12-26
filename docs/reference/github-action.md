@@ -1,3 +1,7 @@
+---
+icon: lucide/circle-play
+---
+
 # GitHub Action (`setup-cargo-portable`)
 
 Reference for inputs, outputs, environment variables, cache keys, and runner requirements of [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable). For workflow examples, see [Cross-compile in GitHub Actions](../guides/integration/github-actions.md).

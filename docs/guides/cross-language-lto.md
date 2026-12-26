@@ -1,3 +1,7 @@
+---
+icon: lucide/layers
+---
+
 # Use cross-language LTO and rebuild `std`
 
 Use linker-plugin link-time optimization (LTO) when you want the linker to optimize across Rust, C and C++ calls. Start with stable Rust and the prebuilt standard library. Add nightly Cargo's `-Zbuild-std` only if you also want to compile the standard library with your release settings.

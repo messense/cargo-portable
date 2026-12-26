@@ -1,3 +1,7 @@
+---
+icon: lucide/cpu
+---
+
 # Compilers, hosts, and C++ runtimes
 
 Reference for supported host platforms, bundled Clang availability, compiler discovery order, C++ standard library selection, and target linker or Windows build tool requirements.

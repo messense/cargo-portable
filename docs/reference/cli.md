@@ -1,3 +1,7 @@
+---
+icon: lucide/terminal
+---
+
 # CLI reference
 
 Complete reference for `cargo portable` subcommands, options, exit behavior, and JSON output schemas. Subcommands are grouped to match `cargo portable --help`.

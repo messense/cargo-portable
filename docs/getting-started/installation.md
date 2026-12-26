@@ -1,3 +1,7 @@
+---
+icon: lucide/download
+---
+
 # Install and update cargo-portable
 
 Install `cargo-portable` using a standalone installer, `cargo-binstall`, Cargo from source, or GitHub Actions. Prebuilt releases are published for Linux (glibc and static musl), macOS, and Windows; see [Supported host platforms](../reference/compilers.md#supported-host-platforms) for the full architecture list. The targets you can cross-compile to do not depend on your host.

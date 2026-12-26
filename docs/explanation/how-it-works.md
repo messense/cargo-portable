@@ -1,3 +1,7 @@
+---
+icon: lucide/cog
+---
+
 # How cargo-portable works
 
 `cargo-portable` cross-compiles Rust and C/C++ crates without Docker, cross-GCC, or prebuilt target sysroots. Instead of shipping full operating system images, it generates minimal link-time sysroots on demand and pairs them with `rust-lld` and Clang.

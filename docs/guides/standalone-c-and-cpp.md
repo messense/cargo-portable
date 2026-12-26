@@ -1,3 +1,7 @@
+---
+icon: lucide/file-code
+---
+
 # Cross-compile standalone C and C++ projects
 
 Use `cargo portable cc` and `cargo portable c++` from a shell, Make, or CMake. You need no `Cargo.toml` or Rust source. If you use `zig cc`, the workflow is similar, but the drivers use [supported Rust target triples](../reference/targets.md) and their own [compiler and linker options](../reference/cli.md#cargo-portable-cc-and-cargo-portable-c). Don't copy Zig-specific flags or target names verbatim.

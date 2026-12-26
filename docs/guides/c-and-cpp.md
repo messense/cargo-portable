@@ -1,3 +1,7 @@
+---
+icon: lucide/code
+---
+
 # Build C and C++ dependencies
 
 Cross-compile crates that build C or C++ through `cc-rs`, CMake, `bindgen`, or Autotools, link prebuilt target libraries with `--native-prefix`, or switch to GCC's `libstdc++`.

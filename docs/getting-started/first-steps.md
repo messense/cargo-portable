@@ -1,3 +1,7 @@
+---
+icon: lucide/rocket
+---
+
 # Your first cross-build
 
 In this tutorial, you create a small Rust binary, cross-compile it for Linux ARM64 pinned to glibc 2.17, and verify the output binary with `cargo portable audit`. The steps work from Linux, macOS, or Windows with no Docker or cross-GCC installed.

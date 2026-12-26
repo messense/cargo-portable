@@ -26,6 +26,7 @@ Every page belongs to one Diátaxis quadrant. Do not mix modes on one page; spli
 ## Zensical site rules
 
 - Use Zensical admonition blocks (`!!! note`, `!!! warning`), not GitHub-only `> [!NOTE]` or `> [!WARNING]` alerts.
+- Add YAML frontmatter with a bundled Lucide `icon` (for example `icon: lucide/terminal`) to every published page so navigation icons stay consistent.
 - Keep every published page in `zensical.toml` `nav` and `docs/index.md`. Update `README.md` when adding or renaming top-level pages.
 - Prefer keeping existing file paths stable so external links do not break.
 - `docs/AGENTS.md` and `docs/CLAUDE.md` are excluded from the site build via `exclude_docs` in `zensical.toml`.

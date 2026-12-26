@@ -1,3 +1,7 @@
+---
+icon: lucide/app-window
+---
+
 # Cross-compile for Windows MSVC
 
 Build `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `arm64ec-pc-windows-msvc`, and `i686-pc-windows-msvc` binaries from Linux, macOS, or Windows without Visual Studio, `cl.exe`, or `link.exe`.

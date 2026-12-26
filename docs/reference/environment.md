@@ -1,3 +1,7 @@
+---
+icon: lucide/sliders-horizontal
+---
+
 # Environment variables
 
 `cargo-portable` reads these environment variables to configure compilers, SDKs, caches, mirrors, offline mode, and diagnostics.

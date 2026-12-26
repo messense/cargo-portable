@@ -1,3 +1,7 @@
+---
+icon: lucide/zap
+---
+
 # Use faster linkers and PGO
 
 Switch Linux, macOS or x64 Windows MSVC targets to `mold`, use `wild` on Linux, configure targets that require an external linker, or build with profile-guided optimization (PGO) and LLVM coverage.

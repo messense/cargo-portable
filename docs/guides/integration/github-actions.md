@@ -1,3 +1,7 @@
+---
+icon: lucide/workflow
+---
+
 # Cross-compile in GitHub Actions
 
 Use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) to install a verified `cargo-portable` release, add Rust targets, configure Clang, and cache sysroots in GitHub Actions workflows.

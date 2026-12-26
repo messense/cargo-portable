@@ -1,3 +1,7 @@
+---
+icon: lucide/flask-conical
+---
+
 # Application compatibility
 
 The [application compatibility workflow](https://github.com/messense/cargo-portable/blob/main/.github/workflows/app-compatibility.yml) runs on Mondays at 04:23 UTC and on manual dispatch, separately from pull request CI. It cross-compiles and smoke-tests real published crates from crates.io.

@@ -1,3 +1,7 @@
+---
+icon: lucide/server
+---
+
 # SPARC testing with OpenIndiana
 
 This test procedure runs `sparcv9-sun-solaris` repository fixtures under full-system QEMU on a SPARC V9 illumos kernel. Linux user-mode `qemu-sparc64` cannot supply Solaris system calls. This checks startup, the C ABI, and Rust execution, **not compatibility with Oracle Solaris 11.4**. The Rust fixtures require two guest-only workarounds.
