@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use UCRT for standalone `x86_64-windows-gnu` and `x86-windows-gnu` like Zig.
+  Use `x86_64-pc-windows-gnu` or `i686-pc-windows-gnu` to retain MSVCRT.
 - Reuse standalone compiler probes on macOS when `rustup` or its managed `rustc` is a universal binary.
 - Default standalone `cc` and `c++` to glibc on detected glibc hosts when using a static Linux musl release, including `-target native`.
 - Report target sysroots, builtins, archive tools and C++ library aliases in compiler queries.

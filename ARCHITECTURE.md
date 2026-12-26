@@ -356,6 +356,8 @@ Host, linker, and SDK integration:
 
 ### Windows GNU (`windows-gnu` and `windows-gnullvm`)
 
+Standalone `<arch>-windows-gnu` selects UCRT like Zig. Full Rust triples retain their CRT, as do `w64-mingw32` and `w64-windows-gnu` prefixes (MSVCRT on x86 and x86-64, UCRT on ARM64).
+
 Because `rustup` does not distribute `rust-mingw` on non-Windows hosts, [`crates/cross-sysroot/src/download.rs`](crates/cross-sysroot/src/download.rs) fetches the matching `rust-mingw` tarball from `static.rust-lang.org` and checks its `.sha256` file. Offline, `doctor` checks the same cached sysroot or local archives that the build requires (including separate i686 GNU startup objects), and preparation validates archive contents.
 
 [`crates/cross-sysroot/src/mingw.rs`](crates/cross-sysroot/src/mingw.rs) handles the two ABI variants:

@@ -229,11 +229,14 @@ Only the standalone drivers accept these short names alongside [Rust triples](ta
 | `x86_64-freebsd.13`, `x86_64-netbsd`, `x86_64-openbsd` | `x86_64-unknown-freebsd.13`, `x86_64-unknown-netbsd`, `x86_64-unknown-openbsd` |
 | `aarch64-linux-ohos` | `aarch64-unknown-linux-ohos` |
 | `aarch64-linux-android24` | `aarch64-linux-android.24` |
-| `x86_64-windows-gnu`, `x86_64-w64-mingw32` | `x86_64-pc-windows-gnu` (MSVCRT, as on i686) |
+| `x86_64-windows-gnu`, `x86-windows-gnu` | `x86_64-pc-windows-gnullvm`, `i686-pc-windows-gnullvm` (UCRT) |
+| `x86_64-w64-mingw32`, `x86_64-w64-windows-gnu` | `x86_64-pc-windows-gnu` (MSVCRT, as on i686) |
 | `aarch64-windows-gnu` | `aarch64-pc-windows-gnullvm` (UCRT) |
 | `x86_64-windows-msvc` | `x86_64-pc-windows-msvc` |
 | `wasm32-wasi`, `wasm32-wasi-musl` | `wasm32-wasip1` |
 | `wasm32-freestanding` (`cc` only) | `wasm32-unknown-unknown` |
+
+For `cc-rs` builds targeting `x86_64-pc-windows-gnullvm`, use the wrappers from `cargo portable env` rather than a standalone `x86_64-windows-gnu-clang` link. `cc-rs` can append `--target=x86_64-pc-windows-gnu`, which conflicts with the standalone link's UCRT selection.
 
 `-mcpu=baseline` leaves the compiler's target defaults in effect. On x86-64, `-mcpu=x86_64` and `-mcpu=x86_64_v2` through `-mcpu=x86_64_v4` select the corresponding Clang `-march` values. The driver does not translate Zig feature lists.
 

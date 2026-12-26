@@ -235,6 +235,9 @@ pub(crate) fn canonical(spec: &str) -> Result<String> {
         }
     }
     let rest = match rest.as_str() {
+        // Zig's short spelling selects UCRT. Keep MinGW prefixes and full
+        // Rust triples on their existing runtimes.
+        "windows-gnu" => "windows-gnullvm",
         "w64-mingw32" => "windows-gnu",
         "macos-none" => "macos",
         other => other,
