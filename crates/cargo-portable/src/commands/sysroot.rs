@@ -55,26 +55,28 @@ pub(crate) fn run_prepare(
     }
     for target in &targets {
         let sr = cross_sysroot::prepare_for_targets(&tc, target, &targets)?;
-        anyhow::ensure!(
-            !cxx || !sr.portable_android,
-            "portable Android support is limited to Rust and C"
-        );
         cross_sysroot::clang::bindgen_args(target, None, sr.dir.as_deref())
             .with_context(|| format!("preparing headers for {target}"))?;
         if compiler_rt {
             cross_sysroot::compiler_rt::warm(&tc, target)?;
         }
         let archive = if !cxx
-            || matches!(
-                target.libc,
-                cross_sysroot::Libc::Msvc | cross_sysroot::Libc::Android(_)
-            ) {
+            || target.libc == cross_sysroot::Libc::Msvc
+            || (matches!(target.libc, cross_sysroot::Libc::Android(_)) && !sr.portable_android)
+        {
             None
         } else if let Some(lib) = cargo_portable::Libstdcxx::from_env(target)? {
             Some(lib.archive)
         } else {
             let clang = cross_sysroot::clang::find(target)?;
-            Some(cross_sysroot::libcxx::prepare(&clang, target)?.join("libc++.a"))
+            Some(
+                cross_sysroot::libcxx::prepare_for_driver(
+                    &clang,
+                    target,
+                    sr.dir.as_deref().filter(|_| sr.portable_android),
+                )?
+                .join("libc++.a"),
+            )
         };
         cargo_portable::wrapper::Config::new(&tc, &sr, None).stub_lib_dirs(archive.as_deref())?;
         println!("prepared {target}");

@@ -8,7 +8,12 @@ pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<Strin
     let (start, libs) = defaults(args);
     let mut user = Vec::new();
     let (shared, is_static) = gnu_common(args, &mut user);
+    let dirs = env
+        .extra_lib_dirs
+        .iter()
+        .map(|d| format!("-L{}", d.display()));
     if is_relocatable(&user) {
+        user.extend(dirs);
         return Ok(user);
     }
     let root = env.sysroot.context("missing portable Android sysroot")?;
@@ -26,6 +31,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<Strin
         format!("-L{}", platform.display()),
         format!("-L{}", lib.display()),
     ];
+    out.extend(dirs);
     if !user.iter().any(|a| a == "--eh-frame-hdr") {
         out.push("--eh-frame-hdr".into());
     }
@@ -55,6 +61,9 @@ pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<Strin
             .map(|d| format!("-L{}", d.display())),
     );
     if libs {
+        if env.cxx {
+            out.push("-lc++".into());
+        }
         // Older exported wrappers predate the separate personality archive.
         out.extend(compiler_builtins_in(env.rust_libdir, env.android_runtime));
         out.extend(["-lunwind", "-ldl", "-lc", "-lm"].map(String::from));

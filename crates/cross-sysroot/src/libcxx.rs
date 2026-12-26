@@ -37,19 +37,49 @@ impl Pack {
 /// Return a directory holding `libc++.a` (libc++ and libc++abi together, so
 /// cc-rs's `-lc++` is enough) and `libc++abi.a`.
 pub fn prepare(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
+    prepare_for_driver(clang, target, None)
+}
+
+pub fn prepare_for_driver(
+    clang: &clang::Clang,
+    target: &Target,
+    android_root: Option<&Path>,
+) -> Result<PathBuf> {
     let pack = clang.libcxx_pack(target)?;
     let dir = data::part_for(target, pack.name())?;
-    let libc = data::part_for(target, target.pack_part())?;
+    let libc_id = if let Some(root) = android_root {
+        cache::hash(root.as_os_str().as_encoded_bytes())
+    } else {
+        let libc = data::part_for(target, target.pack_part())?;
+        data::id(&libc, target.pack_part())
+    };
     let key = format!(
         "{}/{}-{}-{}-{}-{}",
         pack.name(),
         target.spec(),
         crate::VERSION,
         data::id(&dir, pack.name()),
-        data::id(&libc, target.pack_part()),
+        libc_id,
         cache::hash(clang.version()?.as_bytes())
     );
-    cache::entry(&key, |out| build(clang, pack, &dir, target, out))
+    cache::entry(&key, |out| {
+        let flags = match android_root {
+            Some(root) => android_flags(clang, target, root)?,
+            None => clang.target_flags(target, Some(&dir))?,
+        };
+        build(clang, pack, &dir, target, out, flags)
+    })
+}
+
+pub fn android_flags(clang: &clang::Clang, target: &Target, root: &Path) -> Result<Vec<String>> {
+    let pack = clang.libcxx_pack(target)?;
+    let dir = data::part_for(target, pack.name())?;
+    let mut flags = crate::android::portable_flags(target, root);
+    clang::add_libcxx_flags(&mut flags, target, &dir, pack);
+    if let Some(dir) = &clang.zig_builtins {
+        flags.extend(["-isystem".into(), dir.display().to_string()]);
+    }
+    Ok(flags)
 }
 
 fn file_list(pack: &Path, name: &str) -> Result<Vec<String>> {
@@ -117,12 +147,12 @@ fn build(
     dir: &Path,
     target: &Target,
     out: &Path,
+    mut common: Vec<String>,
 ) -> Result<()> {
     let pack = variant.root(dir);
     let cxx_files = filter_cxx_files(file_list(&pack, "libcxx-files.txt")?, target);
     let abi_files = filter_abi_files(file_list(&pack, "libcxxabi-files.txt")?, target);
 
-    let mut common = clang.target_flags(target, Some(dir))?;
     common.extend(
         [
             "-w",

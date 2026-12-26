@@ -347,7 +347,7 @@ fn android_doctor_checks_distribution_without_filling_the_cache() {
         let out = cmd.output().unwrap();
         let report = String::from_utf8(out.stdout).unwrap();
         assert!(report.contains(expected), "{report}");
-        assert_eq!(report.matches("no C++").count(), 1, "{report}");
+        assert!(!report.contains("no C++"), "{report}");
         assert!(!cache.exists());
     };
     check(&mut cmd, "will download on first use");

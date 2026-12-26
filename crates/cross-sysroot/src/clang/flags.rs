@@ -315,6 +315,20 @@ pub(super) struct TargetFlagOptions<'a> {
     pub(super) codegen: bool,
 }
 
+pub(crate) fn add_libcxx_flags(f: &mut Vec<String>, target: &Target, dir: &Path, pack: Pack) {
+    let libcxx = pack.root(dir);
+    // libc++'s headers wrap the libc ones, so they must come first.
+    f.push("-nostdinc++".into());
+    for d in ["libcxx/include", "libcxxabi/include"] {
+        f.push("-isystem".into());
+        f.push(libcxx.join(d).display().to_string());
+    }
+    f.extend(match pack {
+        Pack::Current => libcxx_defines(target),
+        Pack::V18 => libcxx18_defines(target),
+    });
+}
+
 pub(super) fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) -> Vec<String> {
     let mut f = Vec::new();
     if opts.no_default_config {
@@ -323,17 +337,7 @@ pub(super) fn build_target_flags(target: &Target, opts: &TargetFlagOptions<'_>) 
     f.push(format!("--target={}", target.clang_triple()));
     f.push("-nostdlibinc".into());
     if let Some((dir, pack)) = opts.libcxx {
-        let libcxx = pack.root(dir);
-        // libc++'s headers wrap the libc ones, so they must come first.
-        f.push("-nostdinc++".into());
-        for d in ["libcxx/include", "libcxxabi/include"] {
-            f.push("-isystem".into());
-            f.push(libcxx.join(d).display().to_string());
-        }
-        f.extend(match pack {
-            Pack::Current => libcxx_defines(target),
-            Pack::V18 => libcxx18_defines(target),
-        });
+        add_libcxx_flags(&mut f, target, dir, pack);
     }
     // The builtin headers (stddef.h, stdarg.h, ...) go between libc++ and
     // libc: libc++'s stddef.h `#include_next`s the builtin one, and macOS's

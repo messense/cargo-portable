@@ -192,9 +192,6 @@ fn normalize(
             group[0]
         );
     }
-    if matches!(target.libc, Libc::Android(_)) {
-        return Ok(());
-    }
     match take_stdlib(args).as_deref() {
         Some("libstdc++") if libstdcxx.is_none() => {
             *libstdcxx = Some(crate::Libstdcxx::automatic(target)?);
@@ -448,8 +445,14 @@ fn compile_command(
     let mut cmd = if matches!(config.target.libc, Libc::Android(_)) {
         let mut cmd = clang.command();
         if let Some(root) = config.android_root {
-            anyhow::ensure!(!cxx, "portable Android support is limited to Rust and C");
-            cmd.args(cross_sysroot::android::portable_flags(config.target, root));
+            cmd.args(if cxx {
+                cross_sysroot::libcxx::android_flags(clang, config.target, root)?
+            } else {
+                cross_sysroot::android::portable_flags(config.target, root)
+            });
+            if !cxx && let Some(dir) = &clang.zig_builtins {
+                cmd.arg("-isystem").arg(dir);
+            }
         } else {
             if cxx {
                 cmd.arg("--driver-mode=g++");
@@ -493,39 +496,43 @@ fn link<'a>(
         return query::print_linker(config, &linker, link::is_relocatable(args));
     }
     // ELF links default to libc++ even when build scripts request -lstdc++.
-    let elf = config.target.is_elf();
-    let stdcxx = link::requested_libraries(args).any(|lib| lib == "stdc++");
+    let elf = config.target.is_elf() || config.portable_android;
+    let opaque_cxx = cxx && link::has_opaque_inputs(args);
+    let stdcxx = (elf && opaque_cxx) || link::requested_libraries(args).any(|lib| lib == "stdc++");
     // MSVC targets link Microsoft's C++ library, which the objects name.
     let msvc = config.target.libc == Libc::Msvc;
     let libcxx = requests_libcxx(args, &config.target)
-        || matches!(query, Some(query::Query::File("libc++.a" | "libc++abi.a")) if !msvc && !config.portable_android);
-    anyhow::ensure!(
-        !config.portable_android || !(cxx || libcxx || stdcxx),
-        "portable Android support is limited to Rust and C"
-    );
+        || matches!(query, Some(query::Query::File("libc++.a" | "libc++abi.a")) if !msvc);
     if config.libstdcxx.is_some() && libcxx {
         anyhow::bail!("cannot mix libc++ and libstdc++ in one link");
     }
     let partial = link::is_relocatable(args);
-    let default_cxx = cxx
-        && match config.target.libc {
-            // A forwarded response file may request libc++ even with -r or -nostdlib.
-            Libc::Wasi => (!partial && link::defaults(args).1) || link::needs_library_search(args),
-            _ => !(elf && partial),
-        };
+    // An opaque input can request libc++ even when automatic linkage is off.
+    let implicit = cxx && !args::groups(args).any(|(_, group)| group[0] == "-nostdlib++");
+    let default_cxx = if elf || config.target.libc == Libc::Wasi {
+        (implicit && !partial && link::defaults(args).1) || opaque_cxx
+    } else {
+        implicit
+    };
     let mut cxx_archive = config.libstdcxx.as_ref().map(|lib| lib.archive.clone());
     if !msvc && cxx_archive.is_none() && (libcxx || default_cxx || (elf && stdcxx)) {
-        let dir = cross_sysroot::libcxx::prepare(compiler()?, &config.target)?;
+        let dir = cross_sysroot::libcxx::prepare_for_driver(
+            compiler()?,
+            &config.target,
+            config
+                .sysroot
+                .as_deref()
+                .filter(|_| config.portable_android),
+        )?;
         cxx_archive = Some(dir.join("libc++.a"));
         extra_lib_dirs.push(dir);
     }
     let rust_libdir = config.target_libdir();
-    let (stubs, late_lib_dirs) =
-        if partial && (config.portable_android || (elf && config.sysroot.is_none())) {
-            Default::default()
-        } else {
-            config.stub_lib_dirs_in(runtime_root, cxx_archive.as_deref().filter(|_| stdcxx))?
-        };
+    let (stubs, late_lib_dirs) = if partial && elf && config.sysroot.is_none() && !stdcxx {
+        Default::default()
+    } else {
+        config.stub_lib_dirs_in(runtime_root, cxx_archive.as_deref().filter(|_| stdcxx))?
+    };
     extra_lib_dirs.extend(stubs);
     let android_runtime = runtime_root
         .filter(|_| config.portable_android)
@@ -539,7 +546,7 @@ fn link<'a>(
         rust_libdir: &rust_libdir,
         extra_lib_dirs,
         late_lib_dirs,
-        cxx,
+        cxx: implicit,
         libstdcxx: config.libstdcxx.as_ref().map(|lib| lib.archive.as_path()),
     };
     if let Some(query) = query {

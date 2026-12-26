@@ -54,7 +54,7 @@ impl Config {
             early.push(stub_libs(&[("gcc_s", Some(&unwinder))])?);
         }
         // Keep this separate so prepare --cxx also warms plain C and Rust links.
-        if self.target.is_elf()
+        if (self.target.is_elf() || self.portable_android)
             && let Some(archive) = stdcxx
         {
             early.push(stub_libs(&[("stdc++", Some(archive))])?);

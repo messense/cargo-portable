@@ -16,6 +16,9 @@ fn main() {
         );
     }
     cc::Build::new().file("native.c").compile("native");
+    if cfg!(feature = "cxx") {
+        cc::Build::new().cpp(true).file("probe.cpp").compile("probe");
+    }
     println!("cargo:rustc-link-lib=log");
     // Match the legacy Android link request from tikv-jemalloc-sys.
     println!("cargo:rerun-if-env-changed=CARGO_PORTABLE_ANDROID_BACKEND");

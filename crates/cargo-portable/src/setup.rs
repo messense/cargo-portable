@@ -342,7 +342,7 @@ impl Setup {
                 env.push((format!("NM_{lower}"), tool_path(Tool::Nm)));
             }
             // MSVC objects name Microsoft's C++ library themselves.
-            if !matches!(t.libc, Libc::Msvc | Libc::Ohos) && !android {
+            if !matches!(t.libc, Libc::Msvc | Libc::Ohos) && (!android || config.portable_android) {
                 let lib = if config.libstdcxx.is_some() {
                     "stdc++"
                 } else {

@@ -29,7 +29,7 @@ Targets with prebuilt standard libraries distributed by `rustup` (installed auto
 | `x86_64-apple-darwin[.<version>]` | macOS 10.12 | Built-in `libSystem` and framework stubs; `SDKROOT` selects a full SDK. See [macOS stubs](macos-stubs.md). |
 | `aarch64-apple-darwin[.<version>]` | macOS 11.0 | Built-in `libSystem` and framework stubs; `SDKROOT` selects a full SDK. See [macOS stubs](macos-stubs.md). |
 | `universal2-apple-darwin[.<version>]` | macOS 11.0 | Builds both macOS targets and merges binaries, dylibs, and `.a` archives into `target/universal2-apple-darwin/`. |
-| `{aarch64,x86_64,i686}-linux-android.<minSdk>`, `{arm,armv7,thumbv7neon}-linux-androideabi.<minSdk>` | Explicit API required | [Rust and C JNI libraries and executables](#android-jni-libraries) with NDK r28+ or the experimental portable backend. |
+| `{aarch64,x86_64,i686}-linux-android.<minSdk>`, `{arm,armv7,thumbv7neon}-linux-androideabi.<minSdk>` | Explicit API required | [Rust, C and C++ JNI libraries and executables](#android-jni-libraries) with NDK r28+ or the experimental portable backend. |
 | `aarch64-apple-ios[.<version>]` | iOS 10.0 | ARM64 device, [Rust static libraries only](#ios-static-libraries). |
 | `aarch64-apple-ios-sim[.<version>]` | iOS 14.0 | ARM64 simulator, [Rust static libraries only](#ios-static-libraries). |
 | `x86_64-apple-ios[.<version>]` | iOS 10.0 | Intel simulator, [Rust static libraries only](#ios-static-libraries). |
@@ -100,7 +100,7 @@ For JNI build and Gradle packaging steps, see [Build Android and iOS libraries](
 - **Default backend (`ndk`):** Requires [Android NDK](https://developer.android.com/ndk/downloads) r28 or newer pointed to by `ANDROID_NDK_HOME`. Uses the NDK's Clang, archiver, headers, and runtime in place without redistributing the NDK.
 - **API suffix:** Required on `--target`; corresponds to the app's `minSdk` (at least 21 and within the NDK's supported range), not `targetSdk`. Direct imports of newer symbols fail at link time.
 - **ABI mapping:** `aarch64-linux-android` maps to `arm64-v8a`; `x86_64-linux-android` to `x86_64`; `i686-linux-android` to `x86`; `arm-linux-androideabi`, `armv7-linux-androideabi`, and `thumbv7neon-linux-androideabi` all compile C for ARMv7 and map to `armeabi-v7a`.
-- **Scope:** Rust and C shared libraries (`cdylib`) and executables. With the NDK, `cargo portable c++` uses the NDK's libc++. Package `libc++_shared.so` for each ABI when linking dynamically, or pass `-static-libstdc++` to link libc++ statically. `env --cmake` and APK packaging are out of scope.
+- **Scope:** Rust, C and C++ shared libraries and executables. With the NDK, `cargo portable c++` uses the NDK's libc++. Package `libc++_shared.so` for each ABI when linking dynamically, or pass `-static-libstdc++` to link libc++ statically. `env --cmake` and APK packaging are out of scope.
 - **Page alignment:** NDK r28+ aligns 64-bit ELF load segments for [16 KB pages](https://developer.android.com/guide/practices/page-sizes) by default.
 
 #### Experimental Android builds without an NDK
@@ -109,7 +109,8 @@ On Linux, `CARGO_PORTABLE_ANDROID_BACKEND=portable` selects the NDK-free backend
 
 - **Sysroot coverage:** One SHA-256-verified archive covers ARM, ARM64, x86, and x86-64 at API levels 21 to 37 and RISC-V 64 at API levels 35 to 37.
 - **Contents:** Bionic headers, JNI, Android logging, startup objects, static LLVM `libunwind`, and link stubs for `libc`, `libm`, `libdl`, and `liblog`. Link stubs are link-time only and must not be packaged into an app.
-- **Backend isolation:** `ndk` and `portable` never fall back to each other. C dependencies under `portable` use bundled Clang or `CLANG`. C++, static executables, CMake, and other platform libraries are out of scope.
+- **Backend isolation:** `ndk` and `portable` never fall back to each other. C and C++ dependencies under `portable` use bundled Clang or `CLANG`. Static executables, CMake, and other platform libraries are out of scope.
+- **C++:** The portable backend links its own static libc++ and libc++abi. Keep C++ objects and exceptions inside one shared library. For multiple libraries sharing a C++ runtime, use the NDK's `libc++_shared.so` instead.
 - **Offline overrides:** See [Pinned offline assets](environment.md#pinned-offline-assets). To build a sysroot from source, see [Packaging and releases](../development/packaging-and-releases.md#portable-android-sysroot-and-audit-table).
 
 #### RISC-V Android

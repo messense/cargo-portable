@@ -104,13 +104,39 @@ if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
     "${cc[@]}" -c "$gcc_dir/gcc.c" -o "$gcc_dir/gcc.o"
     ar crs "$gcc_dir/libgcc.a" "$gcc_dir/gcc.o"
     "${cc[@]}" "$gcc_dir/main.c" -L"$gcc_dir" -lgcc -o "$gcc_dir/main"
+fi
+mkdir -p "$CARGO_TARGET_DIR"
+app="$CARGO_TARGET_DIR/android-cxx"
+cxx=("$portable" portable c++ --target aarch64-linux-android.21)
+cat > "$app.cpp" <<'CPP'
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+int main() {
+    std::thread([] { std::cout << 42; }).join();
+    try { throw std::runtime_error("caught"); }
+    catch (const std::exception& e) { std::cout << e.what(); }
+}
+CPP
+"${cxx[@]}" -c "$app.cpp" -o "$app.o"
+"${cxx[@]}" "$app.o" -o "$app"
+build --features cxx --target aarch64-linux-android.21
+nm -D --defined-only "$CARGO_TARGET_DIR/aarch64-linux-android/debug/libandroid_jni.so" | grep ' T probe_cxx$'
+if [[ ${CARGO_PORTABLE_ANDROID_BACKEND:-ndk} == portable ]]; then
+    "$portable" portable audit --target aarch64-linux-android.21 "$app"
+    if readelf -d "$app" | grep -F 'libc++'; then exit 1; fi
+    for lib in c++ stdc++; do
+        "${cxx[@]}" -r "$app.o" -l"$lib" -o "$app.partial.o"
+        readelf -h "$app.partial.o" | grep -F 'REL (Relocatable file)'
+        echo "-l$lib" > "$app.rsp"
+        "${cxx[@]}" -r "$app.o" "-Wl,@$app.rsp" -o "$app.partial.o"
+        readelf -h "$app.partial.o" | grep -F 'REL (Relocatable file)'
+    done
+    "${cxx[@]}" -nostdlib++ -x c++ "$gcc_dir/gcc.c" -shared -o "$app.so"
+    "${cxx[@]}" -nostdlib++ "$app.o" -lc++ -o "$app.explicit"
+    echo '-lc++' > "$app.rsp"
+    "${cxx[@]}" -nodefaultlibs -shared "$gcc_dir/gcc.o" "-Wl,@$app.rsp" -lc -o "$app.so"
 else
-    mkdir -p "$CARGO_TARGET_DIR"
-    app="$CARGO_TARGET_DIR/ndk-cxx"
-    cxx=("$portable" portable c++ --target aarch64-linux-android.21)
-    printf '%s\n' '#include <iostream>' 'int main() { std::cout << 42; }' > "$app.cpp"
-    "${cxx[@]}" -c "$app.cpp" -o "$app.o"
-    "${cxx[@]}" "$app.o" -o "$app"
     readelf -d "$app" | grep -F 'Shared library: [libc++_shared.so]'
 fi
 for api in "${apis[@]}"; do

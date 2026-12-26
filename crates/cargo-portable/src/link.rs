@@ -244,7 +244,10 @@ pub(crate) fn selects_linker(a: &str) -> bool {
 
 /// The driver acts on these during linking, but neither clang -c nor ld needs them.
 pub(crate) fn suppresses_link_defaults(a: &str) -> bool {
-    matches!(a, "-nodefaultlibs" | "-nostartfiles" | "-nostdlib")
+    matches!(
+        a,
+        "-nodefaultlibs" | "-nostartfiles" | "-nostdlib" | "-nostdlib++"
+    )
 }
 
 /// Flags a compiler driver accepts that mean nothing to the linker.
@@ -477,21 +480,24 @@ pub(crate) fn is_relocatable(user: &[String]) -> bool {
 /// Explicit scripts, forwarded response files and unrecognized positional
 /// inputs can introduce library requests that aren't visible to the driver.
 pub(crate) fn needs_library_search(args: &[String]) -> bool {
-    requested_libraries(args).next().is_some()
-        || args::options(args).any(|(arg, value)| {
-            arg.starts_with("-T")
-                || matches!(
-                    arg.split('=').next(),
-                    Some("-script" | "--script" | "-default-script" | "--default-script")
-                )
-                || arg.starts_with('@')
-                || value.is_some_and(|v| v.starts_with('@'))
-                || (!arg.starts_with('-')
-                    && !matches!(
-                        Path::new(arg).extension().and_then(|ext| ext.to_str()),
-                        Some("o" | "obj" | "bc" | "rlib")
-                    ))
-        })
+    requested_libraries(args).next().is_some() || has_opaque_inputs(args)
+}
+
+pub(crate) fn has_opaque_inputs(args: &[String]) -> bool {
+    args::options(args).any(|(arg, value)| {
+        arg.starts_with("-T")
+            || matches!(
+                arg.split('=').next(),
+                Some("-script" | "--script" | "-default-script" | "--default-script")
+            )
+            || arg.starts_with('@')
+            || value.is_some_and(|v| v.starts_with('@'))
+            || (!arg.starts_with('-')
+                && !matches!(
+                    Path::new(arg).extension().and_then(|ext| ext.to_str()),
+                    Some("o" | "obj" | "bc" | "rlib")
+                ))
+    })
 }
 
 fn has_dynamic_linker(user: &[String]) -> bool {
@@ -1620,6 +1626,21 @@ mod tests {
             assert!(pos(&crt("crtbegin_dynamic.o")) < pos("x.o"));
             assert!(pos("-lc") < pos(&crt("crtend_android.o")));
             assert!(!out.iter().any(|a| a.contains("_so.o")));
+            assert!(!out.contains(&"-lc++".into()));
+            let mut cxx = env_for(&t);
+            cxx.cxx = true;
+            cxx.extra_lib_dirs.push(PathBuf::from("/libcxx"));
+            let out = lld_args(&cxx, &s(&["x.o"])).unwrap();
+            assert!(out.contains(&"-L/libcxx".into()));
+            let pos = |a: &str| out.iter().position(|x| x == a).unwrap();
+            assert!(pos("x.o") < pos("-lc++") && pos("-lc++") < pos("-lunwind"));
+            for flag in ["-r", "-nodefaultlibs", "-nostdlib"] {
+                assert!(
+                    !lld_args(&cxx, &s(&[flag, "x.o"]))
+                        .unwrap()
+                        .contains(&"-lc++".into())
+                );
+            }
 
             let out = lld_args(&env_for(&t), &s(&["-shared", "x.o"])).unwrap();
             assert!(out.contains(&crt("crtbegin_so.o")) && out.contains(&crt("crtend_so.o")));

@@ -390,10 +390,6 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         );
         return Ok(());
     }
-    if matches!(t.libc, Libc::Android(_)) {
-        report.add(Level::Optional, "clang", format!("C: {description}"));
-        return Ok(());
-    }
     if t.is_hurd() || t.libc == Libc::Haiku {
         report.add(
             Level::Optional,
@@ -683,15 +679,6 @@ pub fn doctor(
                 Ok(source)
             });
             report_std(&mut report, &t.triple, lib, installed);
-        }
-        if matches!(t.libc, Libc::Android(_))
-            && cross_sysroot::android::portable_for(t).unwrap_or(false)
-        {
-            report.add(
-                Level::Info,
-                "languages",
-                "portable Android supports Rust and C; no C++",
-            );
         }
         let sdk = check_sdk(t, tc.ok(), &mut report);
         report.required("sdk", sdk);

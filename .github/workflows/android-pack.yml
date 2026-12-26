@@ -55,6 +55,8 @@ jobs:
         run: |
           cargo fetch --locked --manifest-path tests/fixtures/android/Cargo.toml
           CARGO_PORTABLE_DATA="$PWD/dist" target/debug/cargo-portable portable prepare --offline --target aarch64-linux-android.21
+          # The C++ sources ship separately from the Android archive under test.
+          target/debug/cargo-portable portable prepare --cxx --target aarch64-linux-android.21
           target/debug/cargo-portable portable cache verify
           CARGO_NET_OFFLINE=true bash scripts/ci-android.sh
       - uses: actions/upload-artifact@v7

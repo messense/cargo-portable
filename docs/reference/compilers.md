@@ -51,7 +51,8 @@ The default Android `ndk` backend ignores this search order and always uses the 
 | Linux, macOS, FreeBSD, NetBSD, OpenBSD, Windows MinGW, WASI | Bundled `libc++` and `libc++abi` (compiled and cached once per target and compiler version) | Clang 16 to 19 or Apple Clang 15 to 16 selects `libc++` 18. Clang 20 or newer or Apple Clang 17 or newer selects `libc++` 22. Zig uses its bundled Clang version. |
 | GNU/Linux with `CARGO_PORTABLE_GXX` or `-stdlib=libstdc++` | Static `libstdc++.a` and headers from the selected `g++` | Clang compiles the code. Do not mix `-lc++` or `-lc++abi`. The `libstdc++.a` archive must target your glibc baseline or older. |
 | Windows MSVC (`*-pc-windows-msvc`) | Microsoft STL from fetched MSVC SDK | Visual C++ runtime `14.51` (default) supports Clang 20 and newer. Runtime `14.52` and later require Clang 22. |
-| illumos, Solaris, DragonFly BSD, GNU/Hurd, Haiku, OpenHarmony, Android | Not supported | C and Rust only. |
+| Android | NDK libc++ or static bundled libc++ with `portable` | [Android backend and runtime selection](targets.md#android-jni-libraries) |
+| illumos, Solaris, DragonFly BSD, GNU/Hurd, Haiku, OpenHarmony | Not supported | C and Rust only. |
 
 ## Linkers by target
 
