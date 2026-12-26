@@ -84,7 +84,9 @@ pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "audit" => parse_audit(args),
         "ar" | "ranlib" | "lib" | "dlltool" => match args.as_slice() {
             [a] if a == "--help" || a == "-h" => Ok(CliAction::Help(ARCHIVE_USAGE)),
-            [a] if a == "--version" || a == "-V" => Ok(CliAction::Version),
+            [a] if matches!(cmd.as_str(), "lib" | "dlltool") && (a == "--version" || a == "-V") => {
+                Ok(CliAction::Version)
+            }
             _ => Ok(CliAction::Archive(cmd, args)),
         },
         "nm" => Ok(CliAction::Nm(args)),

@@ -10,6 +10,47 @@ fn compiler_link(dir: &Path, name: &str) -> PathBuf {
 }
 
 #[test]
+fn archive_probes_report_only_supported_modes() {
+    let tmp = TempDir::new("archive probes");
+    fs::write(
+        tmp.path().join("config"),
+        "target=x86_64-unknown-linux-gnu\nrust_sysroot=.\nrust_lld=lld\n",
+    )
+    .unwrap();
+    for tool in ["ar", "ranlib"] {
+        let link = compiler_link(tmp.path(), tool);
+        for standalone in [false, true] {
+            let probe = |flag: &str| {
+                let mut cmd = if standalone {
+                    let mut cmd = Command::new(cargo_portable_bin());
+                    cmd.arg(tool);
+                    cmd
+                } else {
+                    Command::new(&link)
+                };
+                let out = cmd.arg(flag).output().unwrap();
+                assert!(out.status.success(), "{out:?}");
+                String::from_utf8(out.stdout).unwrap()
+            };
+            assert!(probe("--version").contains(&format!("GNU {tool}")));
+            let text = probe("--help");
+            assert_eq!(probe("-h"), text);
+            assert!(text.contains(tool) && !text.contains("thin") && !text.contains("[T]"));
+        }
+        if tool == "ar" {
+            let out = Command::new(link)
+                .current_dir(tmp.path())
+                .args(["csr", "meson.a", "config"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let members = cross_sysroot::ar::read(&tmp.path().join("meson.a")).unwrap();
+            assert_eq!(members[0].0, "config");
+        }
+    }
+}
+
+#[test]
 fn standalone_compiler_links_use_driver_target_rules() {
     let tmp = TempDir::new("compiler links");
     let root = tmp.path();

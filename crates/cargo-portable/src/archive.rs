@@ -18,6 +18,23 @@ pub(crate) fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(b"\xde\xc0\x17\x0b")
 }
 
+fn probe(tool: &str, args: &[String]) -> bool {
+    let [arg] = args else { return false };
+    match arg.as_str() {
+        // Meson recognizes GNU ar and checks its help for optional modifiers.
+        "--version" | "-V" => println!(
+            "cargo-portable {tool} {} (GNU {tool} compatible)",
+            env!("CARGO_PKG_VERSION")
+        ),
+        "--help" | "-h" if tool == "ar" => {
+            println!("usage: ar <r|q|d|t|x|s>[csDUv] <archive> [files...]")
+        }
+        "--help" | "-h" => println!("usage: ranlib <archive>..."),
+        _ => return false,
+    }
+    true
+}
+
 pub(crate) fn wrapper(config: &Config, tool: Tool, args: Vec<OsString>) -> Result<ExitCode> {
     let kind = match config.target.libc {
         Libc::Darwin => ar::Kind::Darwin,
@@ -25,6 +42,9 @@ pub(crate) fn wrapper(config: &Config, tool: Tool, args: Vec<OsString>) -> Resul
         _ => ar::Kind::Gnu,
     };
     let args = crate::link::expand_response_files(args)?;
+    if probe(tool.as_str(), &args) {
+        return Ok(ExitCode::SUCCESS);
+    }
     if tool == Tool::Ranlib {
         return ranlib(Format::Pinned(kind), &args);
     }
@@ -41,6 +61,9 @@ pub fn standalone(tool: &str, args: Vec<OsString>) -> Result<ExitCode> {
     let args = crate::link::expand_response_files(args)?;
     if tool == "lib" {
         return lib(Format::Standalone(Some(ar::Kind::Coff)), &args);
+    }
+    if matches!(tool, "ar" | "ranlib") && probe(tool, &args) {
+        return Ok(ExitCode::SUCCESS);
     }
     let mut kind = None;
     let mut rest = Vec::new();
@@ -99,7 +122,8 @@ fn ar(mut format: Format, args: &[String]) -> Result<ExitCode> {
         );
         action.context("ar: missing operation")?
     } else {
-        ops.chars().find(|c| "rqdtxsm".contains(*c)).unwrap_or('s')
+        // Meson uses `csr`: s modifies r, even when it precedes it.
+        ops.chars().find(|c| "rqdtxm".contains(*c)).unwrap_or('s')
     };
     let mut members = if (matches!(op, 'r' | 'q') || !standalone && matches!(op, 's' | 'd'))
         && !path.try_exists()?

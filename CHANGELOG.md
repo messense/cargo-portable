@@ -8,6 +8,7 @@
 - Reuse version probes for system Clang selected by name on `PATH` in standalone compiles.
 - Translate `-u symbol` to `/include:symbol` on MSVC and keep driver operands out of linker inputs.
 - Preserve standalone ARMv7 hard-float targets when cc-rs appends an unversioned ARM triple.
+- Answer Meson's `ar` and `ranlib` version and help probes without advertising thin archives.
 - Compile and link C++ with the Android NDK's Clang and libc++.
 - Build C++ without an NDK using the portable Android backend's static libc++.
 - Compile and link OpenHarmony C++ executables and shared libraries without an SDK.

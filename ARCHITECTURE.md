@@ -146,7 +146,7 @@ One-step invocations (`cc x.c -o x`, used by Autoconf and CMake probes) strip `-
 
 ### Archive and symbol tools (`ar`, `ranlib`, `lib`, `dlltool`, `nm`)
 
-- [`archive.rs`](crates/cargo-portable/src/archive.rs) implements `ar` and `ranlib` in pure Rust using `ar_archive_writer` and `object`. It expands `@rsp` files, rejects non-basename extraction paths on `ar x`, and accepts `cc-rs`'s `lib.exe`-style `-out:<lib> <objects>` syntax for MSVC targets.
+- [`archive.rs`](crates/cargo-portable/src/archive.rs) implements `ar` and `ranlib` in pure Rust using `ar_archive_writer` and `object`. Standalone and wrapper version probes identify GNU command compatibility for Meson, but help omits unsupported thin archive options. It expands `@rsp` files, rejects non-basename extraction paths on `ar x`, and accepts `cc-rs`'s `lib.exe`-style `-out:<lib> <objects>` syntax for MSVC targets.
 - Standalone archive commands bypass wrapper configuration and toolchain discovery. [`archive/format.rs`](crates/cargo-portable/src/archive/format.rs) preserves a recognized index format and checks the member objects before writing. ELF selects GNU and Mach-O selects Darwin. New empty archives and COFF objects require an explicit `--format` because MinGW and MSVC use different indexes. `lib` selects MSVC COFF and `dlltool` uses the same `.def` importer as the MinGW wrapper. Generated wrappers still select the writer by target.
 - [`nm.rs`](crates/cargo-portable/src/nm.rs) reads ELF, Mach-O, and COFF symbol tables (including archive members) directly with `object` so Autoconf can inspect foreign objects even when the host `nm` cannot read their format.
 
