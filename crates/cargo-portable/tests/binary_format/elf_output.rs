@@ -19,7 +19,7 @@ fn elf_interp(elf: &ElfFile64<'_, Endianness>, data: &[u8]) -> Option<String> {
 }
 
 #[test]
-fn standalone_freebsd_13_uses_legacy_startup_only_for_c() {
+fn standalone_freebsd_13_uses_legacy_startup_for_c_and_cxx() {
     let triple = "x86_64-unknown-freebsd";
     let spec = "x86_64-unknown-freebsd.13";
     if !target_installed(triple) || std::env::var_os("CARGO_PORTABLE_DATA").is_none() {
@@ -78,17 +78,37 @@ fn standalone_freebsd_13_uses_legacy_startup_only_for_c() {
         ok && text.contains("FBSD_1.6 from libc.so.7") && !text.contains("FBSD_1.7"),
         "{text}{err}"
     );
-    // Warming the native cache must not bypass Rust or C++ validation.
-    for out in [
-        run("sysroot", &[]),
-        run("c++", &["main.o", "-o", "app-cxx"]),
-    ] {
-        assert!(
-            !out.status.success()
-                && String::from_utf8_lossy(&out.stderr).contains("requires FreeBSD 14"),
-            "{out:?}"
-        );
+    fs::write(
+        dir.path().join("main.cpp"),
+        r#"
+#include <filesystem>
+#include <stdexcept>
+#include <thread>
+int initialized;
+struct Init { Init() { ++initialized; } } init;
+int main() {
+    int value = 0;
+    std::thread worker([&] { value = initialized; });
+    worker.join();
+    try { throw std::runtime_error("test"); }
+    catch (const std::exception&) {
+        return value == 1 && std::filesystem::is_directory("/") ? 0 : 1;
     }
+}
+"#,
+    )
+    .unwrap();
+    let out = run("c++", &["-std=c++17", "main.cpp", "-o", "app-cxx"]);
+    assert!(out.status.success(), "{out:?}");
+    let (ok, text, err) = audit(spec, &dir.path().join("app-cxx"));
+    assert!(ok && !text.contains("FBSD_1.7"), "{text}{err}");
+    // Warming the native cache must not bypass Rust validation.
+    let out = run("sysroot", &[]);
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("requires FreeBSD 14"),
+        "{out:?}"
+    );
 }
 
 #[test]

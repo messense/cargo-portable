@@ -24,8 +24,8 @@
 - Compile and link OpenHarmony C++ executables and shared libraries without an SDK.
 - Support `--target=x86_64-linux-gnu.2.12` in standalone `cc` and `c++`.
   Rust builds still require glibc 2.17 or newer on x86-64.
-- Target FreeBSD 13 on x86-64 with standalone `cc --target=x86_64-unknown-freebsd.13`.
-  Rust builds and `c++` still require FreeBSD 14 or later.
+- Target FreeBSD 13 on x86-64 with standalone `cc` and `c++` using `--target=x86_64-unknown-freebsd.13`.
+  Rust builds still require FreeBSD 14 or later.
 - Compile and statically link C executables for `hexagon-linux-musl` with
   standalone `cc` without installing target `rust-std` or Zig. Support
   variable-exponent `__builtin_powi` and reject unsupported linker modes

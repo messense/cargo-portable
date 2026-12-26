@@ -117,13 +117,10 @@ pub fn standalone(
         standalone::check_hexagon_link(target, &link_args(args.clone()), cxx && !without_runtime)?;
     }
     let mut android_root = None;
-    if cxx && matches!(target.libc, Libc::Bsd(..)) {
-        cross_sysroot::bsd::check_target(target)?;
-    }
     if without_runtime {
         match target.libc {
             Libc::Glibc(_) => cross_sysroot::glibc::check_native_version(target)?,
-            Libc::Bsd(..) if !cxx => cross_sysroot::bsd::check_native_target(target)?,
+            Libc::Bsd(..) => cross_sysroot::bsd::check_native_target(target)?,
             Libc::Android(api)
                 if portable_android
                     && query.is_none()
