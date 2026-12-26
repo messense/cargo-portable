@@ -98,6 +98,14 @@ pub fn prepare_for_targets(tc: &Toolchain, target: &Target, targets: &[Target]) 
 
 /// Prepare a standalone C/C++ link. SDK-backed links need only host tools.
 pub fn prepare_native(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
+    if target.triple == musl::HEXAGON {
+        return Ok(Sysroot {
+            target: target.clone(),
+            portable_android: false,
+            rust_sysroot: tc.sysroot.clone(),
+            dir: Some(musl::hexagon::runtime(target)?),
+        });
+    }
     prepare_sysroot(tc, target, &[], true)
 }
 

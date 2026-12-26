@@ -31,9 +31,18 @@ cargo portable clang --version
 cargo portable clang --target=aarch64-linux-musl -ffreestanding -c example.c
 ```
 
-## Compile Hexagon Linux objects
+## Build a static Hexagon Linux executable
 
-Use Clang with the Hexagon backend and the musl header pack. Neither target `rust-std` nor Zig is required. Runtime linking is not supported.
+Use Clang with the Hexagon backend and the musl header pack. Standalone `cc` builds static non-PIE C executables only. You need the host `rust-lld` but not target `rust-std` or Zig.
+
+Run the first link online to download and build musl and compiler-rt. Run the result with QEMU.
+
+```sh
+CLANG=clang-20 cargo portable cc -target hexagon-linux-musl hello.c -o hello
+qemu-hexagon ./hello
+```
+
+To compile an object without building the runtime, use `-c`.
 
 ```sh
 CLANG=clang-20 cargo portable cc -target hexagon-linux-musl -c hello.c

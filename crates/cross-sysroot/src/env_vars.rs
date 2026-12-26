@@ -18,6 +18,13 @@ pub const CARGO_PORTABLE_UNIVERSAL2: &str = "CARGO_PORTABLE_UNIVERSAL2";
 pub const CARGO_NET_OFFLINE: &str = "CARGO_NET_OFFLINE";
 pub const CARGO_ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
 pub const CLANG: &str = "CLANG";
+pub(crate) const CLANG_INCLUDE_PATHS: &[&str] = &[
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH",
+    "OBJCPLUS_INCLUDE_PATH",
+];
 pub const SDKROOT: &str = "SDKROOT";
 pub const RUSTC: &str = "RUSTC";
 #[cfg(unix)]

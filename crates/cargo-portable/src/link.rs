@@ -1523,6 +1523,35 @@ mod tests {
     }
 
     #[test]
+    fn hexagon_static_link_uses_native_runtime_and_respects_defaults() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::write(dir.join("libcompiler_rt.a"), []).unwrap();
+        let target = Target::parse(cross_sysroot::musl::HEXAGON).unwrap();
+        let mut env = env_for(&target);
+        env.sysroot = Some(dir);
+        for (args, start, libs) in [
+            (&["main.o"][..], true, true),
+            (&["-nostartfiles", "main.o"], false, true),
+            (&["-nodefaultlibs", "main.o"], true, false),
+            (&["-nostdlib", "main.o"], false, false),
+        ] {
+            let out = lld_args(&env, &s(args)).unwrap();
+            assert!(
+                out.contains(&"-static".into()) && !has_dynamic_linker(&out),
+                "{out:?}"
+            );
+            assert_eq!(out.contains(&path(dir.join("crt1.o"))), start);
+            assert_eq!(out.contains(&"-lc".into()), libs);
+            assert_eq!(out.contains(&path(dir.join("libcompiler_rt.a"))), libs);
+            assert!(
+                !out.iter()
+                    .any(|a| a.ends_with("libc_nonshared.a") || a == "-lgcc_s")
+            );
+        }
+    }
+
+    #[test]
     fn source_musl_supplies_the_shared_unwinder_for_native_links() {
         let temp = tempfile::tempdir().unwrap();
         let sr = temp.path();

@@ -253,8 +253,29 @@ impl<'a> Link<'a> {
         Ok(self.finish())
     }
 
+    fn hexagon(mut self, dir: &Path) -> Vec<String> {
+        self.out.push(format!("-L{}", dir.display()));
+        if !self.relocatable {
+            self.out.push("-static".into());
+        }
+        if self.start {
+            self.out.push(path(dir.join("crt1.o")));
+        }
+        if self.libs {
+            self.tail.push("-lc".into());
+            self.tail.push(path(dir.join("libcompiler_rt.a")));
+        }
+        self.finish()
+    }
+
     pub(super) fn musl(mut self) -> Result<Vec<String>> {
         let env = self.env;
+        if env.target.triple == cross_sysroot::musl::HEXAGON
+            && let Some(dir) = env.sysroot
+            && dir.join("libcompiler_rt.a").is_file()
+        {
+            return Ok(self.hexagon(dir));
+        }
         let (out, user, tail) = (&mut self.out, &mut self.user, &mut self.tail);
         let source = source_musl(env.sysroot);
         let sc = source

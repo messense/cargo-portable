@@ -40,7 +40,7 @@ fn selection(target: &Target) -> String {
     )
 }
 
-fn identity((exe, version): (&Path, &str)) -> String {
+pub(crate) fn identity((exe, version): (&Path, &str)) -> String {
     cache::hash_parts([
         exe.as_os_str().as_encoded_bytes(),
         b"\0",
@@ -52,13 +52,17 @@ fn key(target: &Target, id: &str) -> String {
     format!("compiler-rt/{}-{VERSION}-{id}", target.spec())
 }
 
+pub(crate) fn last_driver(target: &Target) -> Option<String> {
+    cache::read_metadata::<String>(&selection(target))
+        .filter(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// No discovery, subprocesses or cache writes, including on a cold link.
 pub fn cached(root: &Path, target: &Target, pinned: Option<(&Path, &str)>) -> Option<PathBuf> {
     sources(target)?;
     let id = match pinned {
         Some(driver) => identity(driver),
-        None => cache::read_metadata::<String>(&selection(target))
-            .filter(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))?,
+        None => last_driver(target)?,
     };
     let path = root.join(key(target, &id)).join(ARCHIVE);
     path.is_file().then_some(path)
@@ -121,7 +125,7 @@ pub fn prepare_archive(
     Ok(Some(dir.join(ARCHIVE)))
 }
 
-fn remember(target: &Target, id: &str) {
+pub(crate) fn remember(target: &Target, id: &str) {
     let driver = selection(target);
     if cache::read_metadata::<String>(&driver).as_deref() != Some(id) {
         cache::store_metadata(&driver, &id);

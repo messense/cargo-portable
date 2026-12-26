@@ -12,7 +12,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use object::{Object as _, ObjectSymbol as _, SymbolFlags, SymbolKind};
 
+pub(crate) mod hexagon;
 mod source;
+
+/// Standalone C target with a static-only, source-built runtime.
+pub const HEXAGON: &str = "hexagon-unknown-linux-musl";
 
 use crate::elf::{self, Stubs};
 use crate::target::Target;
@@ -177,19 +181,28 @@ pub(crate) fn preflight_source(target: &Target, sysroot_key: &str) -> Result<()>
     Ok(())
 }
 
+fn build_runtime(key: &str, build: impl FnOnce(&Path, &Path) -> Result<()>) -> Result<PathBuf> {
+    let runtime = crate::cache::entry(key, |dir| {
+        let archive = fs::File::open(cached_source()?)?;
+        tar::Archive::new(flate2::read::GzDecoder::new(archive)).unpack(dir)?;
+        let src = dir.join("musl-1.2.5");
+        let lib = dir.join("lib");
+        fs::create_dir(&lib)?;
+        build(&src, &lib)?;
+        fs::remove_dir_all(src)?;
+        Ok(())
+    })?;
+    Ok(runtime.join("lib"))
+}
+
 // build-std supplies Rust libraries but none of rustup's self-contained
 // native objects. Build musl's archive and startup files with the same ABI
 // as native dependencies, then generate the usual libc stub from the archive.
 fn source_runtime(target: &Target, out: &Path) -> Result<()> {
-    let runtime = crate::cache::entry(&runtime_key(target), |dir| {
-        let archive = fs::File::open(cached_source()?)?;
-        tar::Archive::new(flate2::read::GzDecoder::new(archive)).unpack(dir)?;
-        let src = dir.join("musl-1.2.5");
-        source::build(target, &src, &dir.join("lib"))?;
-        fs::remove_dir_all(src)?;
-        Ok(())
+    let runtime = build_runtime(&runtime_key(target), |src, lib| {
+        source::build(target, &crate::clang::find(target)?, src, lib)
     })?;
-    for file in fs::read_dir(runtime.join("lib"))? {
+    for file in fs::read_dir(runtime)? {
         let file = file?;
         fs::copy(file.path(), out.join(file.file_name()))?;
     }

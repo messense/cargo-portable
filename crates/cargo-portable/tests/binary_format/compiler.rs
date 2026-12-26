@@ -13,11 +13,34 @@ fn hexagon_musl_standalone() {
             .output()
             .unwrap()
     };
-    let out = run(&["-shared", "input.o"]);
-    assert!(
-        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Hexagon musl"),
-        "{out:?}"
-    );
+    for flag in [
+        "-shared",
+        "-Wl,-shared",
+        "-pie",
+        "-static-pie",
+        "-Wl,--pic-executable",
+        "-pic-executable",
+        "-Wl,--Bshareable",
+        "-Bshareable",
+        "--Bdynamic",
+        "-Wl,--call_shared",
+        "-call_shared",
+        "-Wl,--dy",
+        "-dy",
+        "-Wl,@flags.rsp",
+        "-Wl,-z,@flags.rsp",
+        "-lstdc++",
+        "-lgcc_s",
+    ] {
+        for args in [&[flag, "input.o"][..], &["-r", flag, "input.o"]] {
+            let out = run(args);
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("Hexagon musl"),
+                "{args:?}: {out:?}"
+            );
+        }
+    }
     let target = cargo_portable::Target::parse("hexagon-unknown-linux-musl").unwrap();
     assert!(!target.is_64_bit());
     let Ok(cc) = cross_sysroot::clang::find(&target) else {
@@ -49,6 +72,54 @@ fn hexagon_musl_standalone() {
         elf.elf_header().e_machine.get(object::LittleEndian),
         object::elf::EM_HEXAGON
     );
+}
+
+#[test]
+#[ignore = "downloads pinned Hexagon sources and requires a Hexagon Clang backend and qemu-hexagon"]
+fn hexagon_static_hello() {
+    let tmp = TempDir::new("hexagon link");
+    fs::write(
+        tmp.path().join("hello.c"),
+        r#"#include <stdio.h>
+int main(int argc, char **argv) {
+    if (__builtin_powi(2.0, argc + 2) != 8.0 || __builtin_powif(2.0f, -argc) != 0.5f) return 1;
+    printf("hello %d\n", 42 / argc);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    // Build the runtime with hostile host include paths, but leave the
+    // application compile environment unchanged.
+    fs::write(tmp.path().join("stdint.h"), "#error host header\n").unwrap();
+    for args in [
+        &["-c", "hello.c"][..],
+        &["-static", "hello.o", "-lm", "-o", "hello"],
+        &["--offline", "hello.c", "-o", "hello"],
+        &["--offline", "hello.o", "-o", "hello"],
+    ] {
+        let mut cc = Command::new(cargo_portable_bin());
+        if args.contains(&"hello.o") {
+            cc.env("CPATH", tmp.path())
+                .env("C_INCLUDE_PATH", tmp.path());
+        }
+        let out = cc
+            .current_dir(tmp.path())
+            .args(["cc", "--target=hexagon-linux-musl"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        if !args.contains(&"-c") {
+            let out = Command::new("qemu-hexagon")
+                .current_dir(tmp.path())
+                .arg("hello")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(out.stdout, b"hello 42\n");
+        }
+    }
 }
 
 #[test]

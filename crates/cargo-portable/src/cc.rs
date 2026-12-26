@@ -103,10 +103,11 @@ pub fn standalone(
         || matches!(query, Some(query::Query::Linker))
         || ((target.is_elf() || target.libc == Libc::Wasi || portable_android)
             && args::runtime_free_link(target, &args));
-    if target.triple == "hexagon-unknown-linux-musl" && !without_runtime {
-        anyhow::bail!(
-            "Hexagon musl runtime linking is unavailable; use -c to compile objects without rust-std"
-        );
+    if target.triple == cross_sysroot::musl::HEXAGON
+        && !compile_only
+        && !matches!(query, Some(query::Query::Linker))
+    {
+        standalone::check_hexagon_link(target, &link_args(args.clone()), cxx && !without_runtime)?;
     }
     let mut android_root = None;
     if cxx && matches!(target.libc, Libc::Bsd(..)) {

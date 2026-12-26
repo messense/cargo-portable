@@ -107,11 +107,47 @@ impl DriverArgs {
     }
 }
 
+/// Reject unsupported runtime requests before downloading or compiling musl.
+pub(super) fn check_hexagon_link(target: &Target, inputs: &[String], cxx: bool) -> Result<()> {
+    ensure!(
+        !cxx && !args::requests_libcxx(inputs, target)
+            && !link::requested_libraries(inputs)
+                .any(|lib| matches!(lib, "stdc++" | ":libstdc++.a" | "gcc_s" | "unwind")),
+        "Hexagon musl supports standalone C links only, without a C++ runtime or unwinder"
+    );
+    for (arg, value) in link::options(inputs) {
+        ensure!(
+            !arg.starts_with('@') && !value.is_some_and(|v| v.starts_with('@')),
+            "Hexagon musl cannot inspect linker response files; pass flags directly to cc"
+        );
+        let Some(flag) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
+            continue;
+        };
+        ensure!(
+            !matches!(
+                flag,
+                "shared"
+                    | "Bshareable"
+                    | "pie"
+                    | "pic-executable"
+                    | "static-pie"
+                    | "dynamic"
+                    | "Bdynamic"
+                    | "call_shared"
+                    | "dy"
+                    | "dynamic-linker"
+            ) && !flag.starts_with("dynamic-linker="),
+            "Hexagon musl supports only static non-PIE executables, not `{arg}`"
+        );
+    }
+    Ok(())
+}
+
 fn canonical(spec: &str) -> Result<String> {
     match spec {
         "native" => return Ok(env!("RELEASE_TARGET").into()),
         "wasm32-wasi" => return Ok("wasm32-wasip1".into()),
-        "hexagon-linux-musl" => return Ok("hexagon-unknown-linux-musl".into()),
+        "hexagon-linux-musl" => return Ok(cross_sysroot::musl::HEXAGON.into()),
         _ => {}
     }
     let Some((original, rest)) = spec.split_once('-') else {

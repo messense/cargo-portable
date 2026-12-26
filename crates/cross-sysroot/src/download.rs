@@ -118,8 +118,17 @@ pub(crate) fn unpack_tar_xz(
     strip: usize,
     keep: impl Fn(&Path) -> Option<std::path::PathBuf>,
 ) -> Result<usize> {
-    let xz = lzma_rust2::XzReader::new(data, false);
-    let mut archive = tar::Archive::new(xz);
+    unpack_tar(lzma_rust2::XzReader::new(data, false), out, strip, keep)
+}
+
+/// Extract only regular files, ignoring links even on hosts that support them.
+pub(crate) fn unpack_tar(
+    reader: impl Read,
+    out: &Path,
+    strip: usize,
+    keep: impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<usize> {
+    let mut archive = tar::Archive::new(reader);
     let mut n = 0;
     for entry in archive.entries()? {
         let mut entry = entry?;

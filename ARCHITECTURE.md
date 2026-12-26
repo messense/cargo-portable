@@ -98,7 +98,7 @@ Preparation avoids unnecessary target `rust-std` downloads whenever possible:
 
 - Compile-only invocations apply the same header flags as generated wrappers without requiring the Rust target.
 - Standalone relocatable (`-r`) links of source files and objects skip target `rust-std` setup on ELF, WASI, and portable Android. Android source inputs still require the portable headers. WASI also skips setup when both startup files and default libraries are disabled. Named libraries, linker scripts, and opaque inputs keep normal preparation, whereas plain `-L` flags do not force it.
-- Other standalone links call `cross_sysroot::prepare_native`. macOS, Windows MSVC, and NDK-backed Android use SDK link inputs and skip target `rust-std` setup. All other targets require the Rust target for startup objects, compiler builtins, or native libraries, including portable Android's weak personality archive and `compiler_builtins`. Cargo builds, `env`, `prepare`, and `sysroot` always prepare the Rust target.
+- Other standalone links call `cross_sysroot::prepare_native`. macOS, Windows MSVC, and NDK-backed Android use SDK link inputs and skip target `rust-std` setup. Hexagon Linux builds its own static C runtime. All other targets require the Rust target for startup objects, compiler builtins, or native libraries, including portable Android's weak personality archive and `compiler_builtins`. Cargo builds, `env`, `prepare`, and `sysroot` always prepare the Rust target.
 
 Standalone commands cache system Clang version probes and automatic G++ path lookups only for ELF drivers under `/usr/bin` or Linux's `/usr/lib/llvm-N/bin` after resolving symlinks. Compiler and local archive metadata shortcuts are optional so a read-only cache still serves warmed builds. Hosts without Unix file change stamps skip these metadata shortcuts. Object-only links resolve Clang only when they need it, such as when building `libc++`.
 
@@ -202,7 +202,9 @@ Use a dedicated output directory. Pass `--update-abi` after changing source pins
 
 ### Linux musl
 
-Standalone `cc` accepts `hexagon-linux-musl` as `hexagon-unknown-linux-musl` without adding it to the Rust target list. Compilation uses the pack's 32-bit headers; links requiring a runtime fail before Rust target setup.
+Standalone `cc` accepts `hexagon-linux-musl` as `hexagon-unknown-linux-musl` without adding it to the Rust target list. Compilation uses the pack's 32-bit headers. The driver rejects shared, dynamic and PIE link modes and opaque linker response files before preparing the static runtime.
+
+[`musl/hexagon.rs`](crates/cross-sysroot/src/musl/hexagon.rs) overlays only regular files from Qualcomm's Hexagon port on musl 1.2.5, adds the Linux `fchmodat2` syscall number and builds the Hexagon assembly, complex arithmetic and integer-exponent power helpers from LLVM compiler-rt 20.1.8. The source cache verifies SHA-256 pins. The `musl-runtime` key includes the selected compiler path and version. Both builds use that compiler without ambient include paths. Object-only links can reuse the last selection for the same `CLANG` setting if discovery fails. `elf::Link` uses `crt1.o`, `libc.a` and `libcompiler_rt.a` instead of Rust startup files, builtins and unwinding libraries.
 
 [`crates/cross-sysroot/src/musl.rs`](crates/cross-sysroot/src/musl.rs) supports two musl providers depending on whether `rustup` ships `rust-std` for the target.
 

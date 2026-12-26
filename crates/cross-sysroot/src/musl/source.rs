@@ -88,19 +88,25 @@ fn sources(src: &Path, arch: &str) -> Result<Vec<PathBuf>> {
     Ok(files.into_values().collect())
 }
 
-pub(super) fn build(target: &Target, src: &Path, lib: &Path) -> Result<()> {
+pub(super) fn build(target: &Target, clang: &clang::Clang, src: &Path, lib: &Path) -> Result<()> {
     let arch = match target.arch_family() {
         "x86" => "i386",
         arch => arch,
     };
     headers(src, arch)?;
-    fs::create_dir(lib)?;
-    let clang = clang::find(target)?;
-    let files = sources(src, arch)?;
+    let mut files = sources(src, arch)?;
     let crt = src.join("crt");
+    if arch == "hexagon" {
+        // The static port has no dynamic relocation definitions for rcrt1.
+        files.retain(|path| !path.starts_with(&crt) || path.ends_with("crt1.c"));
+    }
     let obj = |i: usize| src.join(format!("obj/{i}.o"));
     let compile = |i: usize, path: &Path| {
-        let mut cmd = clang.assembler_command(target);
+        let mut cmd = if arch == "hexagon" {
+            super::hexagon::command(clang, target)
+        } else {
+            clang.assembler_command(target)
+        };
         cmd.current_dir(src).arg(format!("-Iarch/{arch}")).args([
             "-Iarch/generic",
             "-Iobj",
