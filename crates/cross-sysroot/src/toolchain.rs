@@ -86,13 +86,16 @@ impl<'a> From<&'a Toolchain> for Probe<'a> {
 impl Toolchain {
     /// Use `$RUSTC`, or `rustc` from `PATH`.
     pub fn detect() -> Result<Self> {
-        Self::with_rustc(Self::compiler())
+        Self::with_rustc(Self::compiler()?)
     }
 
-    pub(crate) fn compiler() -> PathBuf {
-        std::env::var_os(crate::env_vars::RUSTC)
+    fn compiler() -> Result<PathBuf> {
+        if let Some(config) = crate::env_vars::DRIVER_CONFIG.get() {
+            return (config.rustc)();
+        }
+        Ok(std::env::var_os(crate::env_vars::RUSTC)
             .map(PathBuf::from)
-            .unwrap_or_else(|| "rustc".into())
+            .unwrap_or_else(|| "rustc".into()))
     }
 
     /// Inspect the selected compiler without asking rustup to install it.
@@ -101,17 +104,18 @@ impl Toolchain {
     }
 
     pub fn probe_read_only() -> Result<Probe<'static>> {
-        Self::probe_compiler(Self::compiler())
+        Self::probe_compiler(Self::compiler()?)
     }
 
     /// Standalone compiler invocations can reuse a managed toolchain probe.
     #[doc(hidden)]
     pub fn probe_for_driver() -> Result<Probe<'static>> {
+        let rustc = Self::compiler()?;
         #[cfg(unix)]
-        if let Some(probe) = driver::cached(Self::compiler()) {
+        if let Some(probe) = driver::cached(rustc.clone()) {
             return Ok(probe);
         }
-        Self::probe_read_only()
+        Self::probe_compiler(rustc)
     }
 
     pub fn probe_compiler(rustc: PathBuf) -> Result<Probe<'static>> {
@@ -128,7 +132,7 @@ impl Toolchain {
 
     /// Return the LLVM version from the same `rustc -vV` used for linking.
     pub fn detect_with_llvm() -> Result<Probe<'static>> {
-        Self::probe(Self::compiler(), |path| Command::new(path))
+        Self::probe(Self::compiler()?, |path| Command::new(path))
     }
 
     fn probe(rustc: PathBuf, command: impl Fn(&Path) -> Command) -> Result<Probe<'static>> {
@@ -215,7 +219,7 @@ impl Toolchain {
                 == Some(true)
             {
                 anyhow::ensure!(
-                    !crate::download::offline(),
+                    !crate::download::offline()?,
                     "rust-std for {triple} is missing offline; run `rustup target add {triple}` online first"
                 );
                 // A copied sysroot can have the same manifest and directory
@@ -362,6 +366,11 @@ rustflags = ["-Cembed-bitcode=yes", "-Cpanic=abort"]
                 )
                 .current_dir(&work)
                 .env(crate::env_vars::RUSTC, &self.rustc)
+                // Cargo runs in the cache, outside the invoking project's config tree.
+                .envs(
+                    crate::download::configured_offline()?
+                        .map(|value| (crate::env_vars::CARGO_NET_OFFLINE, value.to_string())),
+                )
                 // One cached std serves all application profiles, including debug.
                 .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "3")
                 .env("CARGO_PROFILE_RELEASE_PANIC", "unwind")

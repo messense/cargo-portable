@@ -116,7 +116,7 @@ fn local_pack(target: &crate::Target) -> Result<Option<Vec<u8>>> {
         return Ok(Some(bytes));
     }
     ensure!(
-        !download::offline(),
+        !download::offline()?,
         "missing {ASSET} offline; run `cargo portable prepare --target {target}` online or set CARGO_PORTABLE_DATA to a directory holding {ASSET}"
     );
     Ok(None)

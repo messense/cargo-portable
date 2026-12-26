@@ -7,6 +7,7 @@
   Use `x86_64-pc-windows-gnu` or `i686-pc-windows-gnu` to retain MSVCRT.
 - Reuse standalone compiler probes on macOS when `rustup` or its managed `rustc` is a universal binary.
 - Default standalone `cc` and `c++` to glibc on detected glibc hosts when using a static Linux musl release, including `-target native`.
+- Skip Cargo config for standalone `cc` and `c++` when compilation needs neither Rust nor a download policy.
 - Report target sysroots, builtins, archive tools and C++ library aliases in compiler queries.
 - Identify newer glibc symbols referenced by GCC's `libstdc++.a` after a failed link.
 - Compile and link freestanding C with `cc --target=wasm32-freestanding` or

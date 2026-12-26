@@ -150,7 +150,7 @@ pub fn part(name: &str) -> Result<PathBuf> {
     let unverified = std::env::var(crate::env_vars::CARGO_PORTABLE_DATA_UNVERIFIED).ok();
     let plan = resolve_download_plan(data_url.as_deref(), unverified.as_deref(), name, pinned);
     cache::entry(&plan.cache_key, |out| {
-        if download::offline() {
+        if download::offline()? {
             bail!(
                 "missing {} offline; set CARGO_PORTABLE_DATA to a directory holding that file",
                 asset(name)

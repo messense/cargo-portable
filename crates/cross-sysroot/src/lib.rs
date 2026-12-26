@@ -124,7 +124,8 @@ fn prepare_sysroot(
         )
     };
     if target.libc == Libc::Musl
-        && (download::offline() || std::env::var_os(env_vars::CARGO_PORTABLE_MUSL_SOURCE).is_some())
+        && (download::offline()?
+            || std::env::var_os(env_vars::CARGO_PORTABLE_MUSL_SOURCE).is_some())
         && tc.needs_build_std(target)?
     {
         musl::preflight_source(target, &musl_key(true))?;

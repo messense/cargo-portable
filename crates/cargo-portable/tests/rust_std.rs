@@ -120,6 +120,100 @@ esac
 }
 
 #[test]
+fn standalone_build_std_inherits_project_offline_policy_outside_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("project");
+    fs::create_dir_all(project.join(".cargo")).unwrap();
+    fs::create_dir_all(project.join("bin")).unwrap();
+    fs::create_dir_all(project.join("lib/rustlib/src/rust/library")).unwrap();
+    fs::write(project.join("lib/rustlib/src/rust/library/Cargo.lock"), "").unwrap();
+    fs::write(
+        project.join(".cargo/config.toml"),
+        "net.offline=true\nbuild.rustc='./bin/rustc'",
+    )
+    .unwrap();
+    for (tool, script) in [
+        (
+            "rustc",
+            r#"case "$1" in
+            -vV) printf 'host: test-host\nrelease: 1.99.0-nightly\n';;
+            --print=sysroot) pwd;;
+            --print=target-list) echo x86_64-unknown-openbsd;;
+            *) exit 1;;
+        esac"#,
+        ),
+        ("cargo", r#"echo "offline=$CARGO_NET_OFFLINE" >&2; exit 1"#),
+    ] {
+        let exe = project.join("bin").join(tool);
+        fs::write(&exe, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(exe, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for setting in [None, Some("false")] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-portable"));
+        cmd.current_dir(&project)
+            .env_clear()
+            .env("CARGO_PORTABLE_CACHE_DIR", root.join("cache"));
+        if let Some(value) = setting {
+            cmd.env("CARGO_NET_OFFLINE", value);
+        }
+        let out = cmd
+            .args(["cc", "-target", "x86_64-openbsd", "input.o"])
+            .output()
+            .unwrap();
+        let expected = format!("offline={}", setting.unwrap_or("true"));
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(&expected),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(all(
+    feature = "embedded-clang",
+    any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))
+))]
+fn standalone_sysroot_embedded_clang_uses_project_rustc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("lib/rustlib/aarch64-unknown-linux-ohos/lib")).unwrap();
+    fs::create_dir(dir.join("parts")).unwrap();
+    fs::write(dir.join("parts/ohos"), []).unwrap();
+    fs::create_dir(dir.join(".cargo")).unwrap();
+    fs::write(dir.join(".cargo/config.toml"), "build.rustc='./selected'").unwrap();
+    let exe = dir.join("selected");
+    fs::write(
+        &exe,
+        r#"#!/bin/sh
+case "$1" in
+    -vV) printf 'host: test-host\nrelease: 1.99.0\nLLVM version: 19.1.7\n';;
+    --print=sysroot) pwd;;
+    *) exit 1;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(exe, fs::Permissions::from_mode(0o755)).unwrap();
+    // No system fallback. OpenHarmony needs Clang during sysroot setup,
+    // before the compiler driver can supply its initial Rust probe.
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", dir)
+        .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"))
+        .env("CARGO_PORTABLE_DATA", dir)
+        .args(["cc", "-target", "aarch64-linux-ohos", "input.o"])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("selected rustc uses LLVM 19.1.7"),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn standalone_offline_links_only_require_target_std_for_runtime_inputs() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().canonicalize().unwrap();

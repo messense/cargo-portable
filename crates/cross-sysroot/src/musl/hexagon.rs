@@ -26,7 +26,7 @@ fn archive(url: String, sha: &str) -> Result<Vec<u8>> {
         },
         |dir| {
             ensure!(
-                !download::offline(),
+                !download::offline()?,
                 "missing Hexagon source offline: {url}; run the link online first"
             );
             let (_, bytes) = download::fetch_any_verified(std::slice::from_ref(&url), Some(sha))?;

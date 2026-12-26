@@ -99,6 +99,16 @@ impl CargoConfig {
         Self::load("", &[])
     }
 
+    /// Share one configuration across Rust probes and download checks.
+    pub fn driver() -> Result<&'static Self> {
+        static CONFIG: std::sync::OnceLock<CargoConfig> = std::sync::OnceLock::new();
+        if let Some(config) = CONFIG.get() {
+            return Ok(config);
+        }
+        let config = Self::current()?;
+        Ok(CONFIG.get_or_init(|| config))
+    }
+
     pub fn load(cmd: &str, args: &[OsString]) -> Result<Self> {
         Self::load_with_overrides(
             if cmd == "install" {

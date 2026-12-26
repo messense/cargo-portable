@@ -10,15 +10,24 @@ use anyhow::{Context, Result, bail};
 use crate::env_vars;
 use crate::toolchain::Toolchain;
 
-pub(crate) fn offline() -> bool {
-    env_vars::is_offline()
+pub(crate) fn configured_offline() -> Result<Option<bool>> {
+    if let Some(config) = env_vars::DRIVER_CONFIG.get()
+        && std::env::var_os(env_vars::CARGO_NET_OFFLINE).is_none()
+    {
+        return (config.offline)();
+    }
+    Ok(None)
+}
+
+pub(crate) fn offline() -> Result<bool> {
+    Ok(configured_offline()?.unwrap_or_else(env_vars::is_offline))
 }
 
 /// An HTTP agent that honors the usual proxy environment variables and
 /// verifies certificates with the OS trust store, so corporate CAs and
 /// TLS-inspecting proxies work without extra setup.
 pub fn http_agent() -> Result<ureq::Agent> {
-    if offline() {
+    if offline()? {
         bail!("offline mode forbids downloads; rerun the fetch command online");
     }
     Ok(ureq::Agent::config_builder()
@@ -167,7 +176,7 @@ fn local_archive(var: &str) -> Result<Option<PathBuf>> {
 /// Resolve local imports and any separate startup objects without downloading.
 pub(crate) fn mingw_sources(triple: &str) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
     let libs = local_archive(env_vars::CARGO_PORTABLE_RUST_MINGW)?;
-    if libs.is_none() && offline() {
+    if libs.is_none() && offline()? {
         if triple == "i686-pc-windows-gnullvm" {
             bail!(
                 "missing i686 UCRT libraries offline; set CARGO_PORTABLE_RUST_MINGW to a local copy of {LLVM_MINGW_URL}"
@@ -179,7 +188,7 @@ pub(crate) fn mingw_sources(triple: &str) -> Result<(Option<PathBuf>, Option<Pat
     }
     let crt = if triple == "i686-pc-windows-gnu" {
         let crt = local_archive(env_vars::CARGO_PORTABLE_I686_RUST_STD)?;
-        if crt.is_none() && offline() {
+        if crt.is_none() && offline()? {
             bail!(
                 "missing CRT objects offline; set CARGO_PORTABLE_I686_RUST_STD to rust-std-1.99.0-{triple}.tar.xz or run `cargo portable prepare --target {triple}` online"
             );

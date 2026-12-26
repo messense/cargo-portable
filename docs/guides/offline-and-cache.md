@@ -45,6 +45,8 @@ Pass `--offline` or `--frozen` to Cargo build commands (or set `net.offline = tr
 
 For standalone subcommands or wrappers exported by `cargo portable env`, export `CARGO_NET_OFFLINE=true`.
 
+When you invoke `cargo-portable cc` or `cargo-portable c++` directly, system Clang can compile with local or cached headers even if `.cargo/config.toml` is malformed. Before downloading missing headers, the driver reads Cargo's `net.offline` setting unless `--offline` or `CARGO_NET_OFFLINE` already sets the policy. A config error stops the download. Links and embedded Clang builds that need Rust still read Cargo config to select `rustc`, even offline.
+
 GitHub release binaries embed the Linux and macOS C header packs, so builds using those headers work offline even with an empty cache. Source builds download header packs on demand unless you supply local files or a mirror.
 
 ## Use local assets or an internal mirror

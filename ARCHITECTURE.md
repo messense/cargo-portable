@@ -97,6 +97,8 @@ An omitted target or `native` defaults to the binary's build target. Static Linu
 
 Standalone ARMv7 hard-float GNU and musl drivers keep their target and deployment pin when cc-rs appends the matching unversioned `arm` triple. Conflicting ABIs and pins still fail.
 
+Standalone drivers register lazy Cargo settings at CLI startup. `Toolchain::probe_for_driver` resolves `rustc` and `download::offline` checks `net.offline` from the same cached configuration. `--offline` or `CARGO_NET_OFFLINE` takes precedence. System Clang compiles using cached headers skip Cargo config entirely. Config errors stop downloads, and generated wrappers and library callers retain their environment-only policy.
+
 `cc/args.rs` groups options with their operands for target parsing, probe detection and phase splitting. `cc/query.rs` shares linker selection with actual links. Program queries skip target setup, using config-free links for `ar`, `ranlib` and `nm` or LLVM tools on `PATH` for WebAssembly. Sysroot queries report the selected SDK or link directory. Library and builtins probes inspect the target link plan without compiling inputs or invoking the linker. The Android NDK driver handles its own probes.
 
 Preparation avoids unnecessary target `rust-std` downloads whenever possible:

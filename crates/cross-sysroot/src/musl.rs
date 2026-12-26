@@ -141,7 +141,7 @@ fn source_tarball() -> Result<Vec<u8>> {
     if let Some(path) = std::env::var_os(crate::env_vars::CARGO_PORTABLE_MUSL_SOURCE) {
         return read_source(Path::new(&path));
     }
-    if crate::download::offline() {
+    if crate::download::offline()? {
         bail!(
             "missing musl-1.2.5.tar.gz offline; set CARGO_PORTABLE_MUSL_SOURCE to a local copy or run `cargo portable prepare` online first"
         );

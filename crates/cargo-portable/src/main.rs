@@ -74,10 +74,17 @@ fn real_main() -> Result<ExitCode> {
         });
     }
     let action = parse_cli(args)?;
-    if let CliAction::Cc { driver, .. } = &action {
-        offline_flag = driver.offline;
-    }
     let config = match &action {
+        CliAction::Cc { driver, .. } => {
+            offline_flag = driver.offline;
+            cross_sysroot::env_vars::DRIVER_CONFIG.get_or_init(|| {
+                cross_sysroot::env_vars::DriverConfig {
+                    rustc: || CargoConfig::driver()?.rustc(),
+                    offline: || Ok(CargoConfig::driver()?.offline()),
+                }
+            });
+            CargoConfig::default()
+        }
         CliAction::Cargo(args) => CargoConfig::load(&args.subcommand, &args.rest)?,
         CliAction::FreestandingWasm {
             subcommand, rest, ..
@@ -210,21 +217,11 @@ fn real_main() -> Result<ExitCode> {
             target,
             driver,
             cxx,
-        } => {
-            // Leave probing to the driver: compile-only invocations may not need Rust.
-            let rustc = if offline_flag {
-                CargoConfig::current()?.rustc()?
-            } else {
-                config.rustc()?
-            };
-            // SAFETY: CLI startup is still single-threaded.
-            unsafe { std::env::set_var(env_vars::RUSTC, rustc) };
-            match target {
-                cli::CcTarget::Native(target) => driver.run(&target, cxx),
-                cli::CcTarget::FreestandingWasm => driver.run_wasm(),
-                cli::CcTarget::Ios(target) => driver.run_ios_driver(&target, cxx),
-            }
-        }
+        } => match target {
+            cli::CcTarget::Native(target) => driver.run(&target, cxx),
+            cli::CcTarget::FreestandingWasm => driver.run_wasm(),
+            cli::CcTarget::Ios(target) => driver.run_ios_driver(&target, cxx),
+        },
         CliAction::CargoPassthrough {
             subcommand,
             args,

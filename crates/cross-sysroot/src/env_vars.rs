@@ -3,6 +3,16 @@
 
 use std::ffi::OsStr;
 
+/// Lazy Cargo settings supplied only by the standalone compiler CLI.
+#[doc(hidden)]
+pub struct DriverConfig {
+    pub rustc: fn() -> anyhow::Result<std::path::PathBuf>,
+    pub offline: fn() -> anyhow::Result<Option<bool>>,
+}
+
+#[doc(hidden)]
+pub static DRIVER_CONFIG: std::sync::OnceLock<DriverConfig> = std::sync::OnceLock::new();
+
 pub const CARGO_PORTABLE_CACHE_DIR: &str = "CARGO_PORTABLE_CACHE_DIR";
 pub const CARGO_PORTABLE_DATA: &str = "CARGO_PORTABLE_DATA";
 pub const CARGO_PORTABLE_DATA_URL: &str = "CARGO_PORTABLE_DATA_URL";

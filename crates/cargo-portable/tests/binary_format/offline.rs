@@ -1,6 +1,103 @@
 use super::*;
 
 #[test]
+fn standalone_cargo_config_is_lazy_but_required_before_downloads_and_links() {
+    let Some(clang) = cross_sysroot::toolchain::which_versioned("clang") else {
+        return;
+    };
+    let tmp = TempDir::new("driver-config");
+    let dir = tmp.path();
+    fs::create_dir(dir.join(".cargo")).unwrap();
+    fs::create_dir(dir.join("parts")).unwrap();
+    for name in ["linux", "libcxx", "libcxx18"] {
+        fs::write(dir.join("parts").join(name), []).unwrap();
+    }
+    let config = dir.join(".cargo/config.toml");
+    fs::write(&config, "[broken").unwrap();
+    fs::write(dir.join("probe.c"), "int value;").unwrap();
+    let target = "x86_64-unknown-linux-gnu";
+    let command = |driver: &str, target: &str| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.current_dir(dir)
+            .env("CLANG", &clang)
+            .env_remove("RUSTC")
+            .env_remove("CARGO_BUILD_RUSTC")
+            .env_remove("CARGO_NET_OFFLINE")
+            .env_remove("CARGO_PORTABLE_DATA")
+            .env_remove("CARGO_PORTABLE_ANDROID_SYSROOT")
+            .env("CARGO_PORTABLE_ANDROID_BACKEND", "portable")
+            .env("CARGO_PORTABLE_DATA_URL", "http://127.0.0.1:1")
+            .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"))
+            .args([driver, "--target", target]);
+        cmd
+    };
+    let error = |cmd: &mut Command, expected: &str| {
+        let out = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(expected),
+            "{out:?}"
+        );
+        assert!(!stderr.contains("downloading"), "{stderr}");
+    };
+    let compile = ["-c", "probe.c", "-o", "probe.o"];
+    let cc = cross_sysroot::clang::Clang::new(clang.clone()).unwrap();
+    let linux = cross_sysroot::Target::parse(target).unwrap();
+    if !cc
+        .assembler_command(&linux)
+        .current_dir(dir)
+        .args(compile)
+        .status()
+        .unwrap()
+        .success()
+    {
+        eprintln!("skipping standalone compile: missing x86-64 backend");
+        return;
+    }
+    for driver in ["cc", "c++"] {
+        if driver == "c++" && cc.check_cxx_version(&linux).is_err() {
+            continue;
+        }
+        fs::remove_file(dir.join("probe.o")).unwrap();
+        let out = command(driver, target)
+            .env("CARGO_PORTABLE_DATA", dir)
+            .args(compile)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(dir.join("probe.o").is_file());
+        error(command(driver, target).args(compile), "invalid config");
+        error(
+            command(driver, target).arg("--offline").args(compile),
+            "offline;",
+        );
+    }
+    error(
+        command("cc", target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .args(compile),
+        "offline;",
+    );
+    error(
+        command("cc", target).args(["--offline", "--", "-c"]),
+        "invalid config",
+    );
+    fs::write(&config, "include=['policy.toml']").unwrap();
+    fs::write(
+        dir.join(".cargo/policy.toml"),
+        "net.offline=true\nbuild.rustc='./selected-rustc'",
+    )
+    .unwrap();
+    for triple in [target, "aarch64-linux-android.28"] {
+        error(command("cc", triple).args(compile), "offline;");
+    }
+    error(
+        command("cc", target).args(["--offline", "-print-prog-name=ld"]),
+        "selected-rustc",
+    );
+}
+
+#[test]
 fn offline_config_applies_before_header_downloads() {
     let triple = "x86_64-unknown-linux-gnu";
     if !target_installed(triple) {
