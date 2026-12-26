@@ -1,0 +1,19 @@
+.md-grid {
+  max-width: 78rem;
+}
+
+@media screen and (min-width: 76.25em) {
+  .md-sidebar--primary {
+    width: 17.5rem;
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    [dir="ltr"] .md-sidebar--primary .md-sidebar__inner {
+      padding-right: calc(100% - 16.9rem);
+    }
+
+    [dir="rtl"] .md-sidebar--primary .md-sidebar__inner {
+      padding-left: calc(100% - 16.9rem);
+    }
+  }
+}
