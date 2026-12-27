@@ -15,6 +15,28 @@ fn driver(name: &str, target: &str) -> Command {
 }
 
 #[test]
+fn ios_rejects_incomplete_options_before_adding_driver_flags() {
+    let dir = TempDir::new("ios operands");
+    for (tool, mode) in [("cc", "-c"), ("c++", "--native-prefix=.")] {
+        for flag in ["-include", "-Xclang", "-o"] {
+            let out = driver(tool, "aarch64-apple-ios")
+                .current_dir(dir.path())
+                .env("SDKROOT", dir.path())
+                .env("CLANG", dir.path().join("missing"))
+                .args([mode, "probe.c", flag])
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr)
+                        .contains(&format!("missing operand for {flag}")),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
 #[cfg(all(target_os = "macos", not(feature = "embedded-clang")))]
 fn default_ios_driver_bypasses_xcselect() {
     let out = cc("aarch64-apple-ios")
@@ -318,6 +340,25 @@ fn standalone_c_device_and_simulators() {
             .env("CLANG", root.join("absent"))
             .args(["main.o", "probe.o", "-o", "separate"]));
         check(&root.join("separate"), arch, id, true);
+        for (forwarded, value) in [
+            (&["-Wl,-rpath"][..], "-Wl,@loader_path/lib"),
+            (&["-Xlinker", "-rpath"], "-Wl,@loader_path/lib"),
+            (&["-Wl,-map"], "-Wl,link.map"),
+            (&["-Wl,-exported_symbol"], "-Wl,_main"),
+        ] {
+            let mut cmd = cc(&spec);
+            cmd.current_dir(root)
+                .env("SDKROOT", &sdk)
+                .args(["--native-prefix=.", "main.o", "probe.o", "-o", "forwarded"])
+                .args(forwarded);
+            let out = cmd.output().unwrap();
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("missing operand"),
+                "{out:?}"
+            );
+            run(cmd.arg(value));
+        }
         run(cc(&spec)
             .env("SDKROOT", root.join("absent"))
             .arg("-isysroot")

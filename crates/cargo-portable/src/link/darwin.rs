@@ -189,7 +189,14 @@ fn platform_args(
                 skip -= 1;
                 return keep;
             }
-            skip = super::link_operands(arg);
+            // ld64-only spellings can consume the generated -lSystem too.
+            // Keep them out of the cross-platform compiler option table.
+            skip = match arg.as_str() {
+                "-map" | "-exported_symbol" | "-unexported_symbol" | "-unexported_symbols_list" => {
+                    1
+                }
+                _ => super::link_operands(arg),
+            };
             keep = !matches!(
                 arg.as_str(),
                 "-platform_version"
@@ -205,6 +212,9 @@ fn platform_args(
             }
             keep
         });
+        if macos.is_none() {
+            anyhow::ensure!(skip == 0, "missing operand for iOS linker option");
+        }
     }
     let relocatable = super::is_relocatable(&user);
     // objc2 (e.g. via rfd) requests the framework even for dynamic class

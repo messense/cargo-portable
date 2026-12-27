@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reject missing iOS `cc` and `c++` option operands before appending compiler and linker flags.
 - Use Cargo's configured Rust toolchain for standalone `strip` and `objcopy`, including prefixed aliases.
 - Avoid invalidating cached sysroots on future edits to runtime inventory tests.
 - Match download policy in `env` exports and build diagnostics: only `true` and `1` enable `CARGO_NET_OFFLINE`.

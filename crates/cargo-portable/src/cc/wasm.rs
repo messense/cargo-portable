@@ -29,10 +29,7 @@ impl DriverArgs {
         let mut suppress_cxx = true;
         for (_, group) in args::groups(&self.args) {
             let flag = group[0].as_str();
-            ensure!(
-                group.len() > args::operands(flag),
-                "missing operand for {flag}"
-            );
+            args::check_operands(group)?;
             ensure!(
                 !matches!(flag, "-m64" | "-fhosted" | "-shared" | "-pie" | "-pthread"),
                 "{flag} conflicts with freestanding wasm32"

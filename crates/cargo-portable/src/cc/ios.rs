@@ -76,6 +76,7 @@ impl DriverArgs {
                     "-arch {arch} conflicts with {target}"
                 );
             } else if !(flag.starts_with("-m") && flag.contains("-version-min=")) {
+                args::check_operands(group)?;
                 flags.extend_from_slice(group);
             }
         }
@@ -91,16 +92,13 @@ impl DriverArgs {
             .as_deref()
             .map(crate::resolve_native_prefix)
             .transpose()?;
-        if let Some(dir) = &prefix
-            && (!args::is_compile_only(&flags)
-                || super::query::Query::driver_query(&flags).is_some())
-        {
-            for sub in ["lib", "lib64"] {
-                flags.push(format!("-L{}", dir.join(sub).display()));
-            }
-        }
+        let search_paths = prefix
+            .iter()
+            .flat_map(|dir| ["lib", "lib64"].map(|sub| format!("-L{}", dir.join(sub).display())));
         if let Some(query) = super::query::Query::driver_query(&flags) {
-            return query.print_standalone(&target.to_string(), sdk.as_deref(), &flags);
+            let mut query_flags = flags.clone();
+            query_flags.extend(search_paths);
+            return query.print_standalone(&target.to_string(), sdk.as_deref(), &query_flags);
         }
         ensure!(
             !cxx || sdk.is_some(),
@@ -176,7 +174,9 @@ impl DriverArgs {
         let link = |objects: Vec<String>| {
             let args = link::darwin::ios_args(target, sdk, &objects, link_cxx)?;
             let mut cmd = rust.toolchain().lld("darwin");
-            cmd.args(args);
+            // Only add generated paths after Darwin has unpacked and checked
+            // the user's -Wl, -Xlinker and linker response file arguments.
+            cmd.args(args).args(search_paths);
             if availability && let Some(cc) = &clang {
                 match cross_sysroot::compiler_rt::ios_availability(
                     cc,

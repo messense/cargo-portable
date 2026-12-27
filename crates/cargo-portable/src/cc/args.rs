@@ -29,6 +29,13 @@ pub(super) fn operands(a: &str) -> usize {
     classify(a).1
 }
 
+/// Check before appending driver flags that could become a missing operand.
+pub(super) fn check_operands(group: &[String]) -> anyhow::Result<()> {
+    let flag = &group[0];
+    anyhow::ensure!(group.len() > operands(flag), "missing operand for {flag}");
+    Ok(())
+}
+
 /// Rewrite individual flags without interpreting their operands as options.
 pub(super) fn retain_flags(args: &mut Vec<String>, mut keep: impl FnMut(&mut String) -> bool) {
     let mut remaining = 0;

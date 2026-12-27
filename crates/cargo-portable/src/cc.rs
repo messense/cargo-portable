@@ -198,11 +198,7 @@ fn normalize(
 ) -> Result<()> {
     args::end_options(args);
     for (_, group) in args::groups(args) {
-        anyhow::ensure!(
-            group.len() > args::operands(&group[0]),
-            "missing operand for {}",
-            group[0]
-        );
+        args::check_operands(group)?;
     }
     match take_stdlib(args).as_deref() {
         Some("libstdc++") if libstdcxx.is_none() => {
