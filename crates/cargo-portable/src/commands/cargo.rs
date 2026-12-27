@@ -286,8 +286,22 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     } else {
         c.env_remove(env_vars::CARGO_PORTABLE_UNIVERSAL2);
     }
-    if merge || build.audit {
-        let option = if build.audit { "--audit" } else { UNIVERSAL2 };
+    let evidence = build.sbom.then(tempfile::tempdir).transpose()?;
+    c.env_remove(env_vars::CARGO_PORTABLE_LINK_EVIDENCE);
+    if let Some(dir) = &evidence {
+        c.env(
+            env_vars::CARGO_PORTABLE_LINK_EVIDENCE,
+            dir.path().canonicalize()?,
+        );
+    }
+    if merge || build.audit || build.sbom {
+        let option = if build.sbom {
+            "--sbom"
+        } else if build.audit {
+            "--audit"
+        } else {
+            UNIVERSAL2
+        };
         capture_artifacts(&mut c, user_message_format.as_deref(), option)?;
     }
     let (tc, clang) =
@@ -389,6 +403,11 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     }
     if status.success() && merge {
         artifacts.merge_universal2()?;
+    }
+    if status.success()
+        && let Some(dir) = evidence
+    {
+        super::sbom::artifact::write(&tc, &targets, &artifacts, dir.path())?;
     }
     if status.success() && build.audit {
         artifacts.audit(&targets, merge)?;

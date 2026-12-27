@@ -48,7 +48,7 @@ pub(crate) fn parse_cli(args: Vec<OsString>) -> Result<(CliAction, bool)> {
     let mut offline = false;
     let action = parse_action(args, &mut offline)?;
     match &action {
-        CliAction::RuntimeSbom { .. } => offline = true,
+        CliAction::RuntimeSbom { .. } | CliAction::ArtifactSbom { .. } => offline = true,
         CliAction::Cc { driver, .. } => offline = driver.offline,
         CliAction::CargoPassthrough { args: rest, .. } => {
             // Cargo still needs its own flags. Never inspect program arguments.
@@ -107,6 +107,8 @@ fn parse_action(mut args: Vec<OsString>, offline: &mut bool) -> Result<CliAction
         "sbom"
             if args.iter().take_while(|a| *a != "--").any(|a| {
                 a == "--runtime"
+                    || a == "--artifact"
+                    || strip_os_prefix(a, "--artifact=").is_some()
                     || strip_os_prefix(a, "--runtime=").is_some()
                     || a == "--help"
                     || a == "-h"
@@ -230,6 +232,7 @@ fn parse_self(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
 
 fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
     let mut runtime = false;
+    let mut artifact = None;
     let mut strict = false;
     let mut spec = None;
     let mut args = args.into_iter();
@@ -242,6 +245,10 @@ fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
             strict = true;
         } else if arg == "--offline" {
             // Inventory collection is always offline.
+        } else if let Some(value) = option_value(&arg, "--artifact", &mut args)? {
+            if artifact.replace(PathBuf::from(value)).is_some() {
+                bail!("pass --artifact only once");
+            }
         } else if let Some(value) = option_value(&arg, "--target", &mut args)? {
             if spec.replace(os_to_utf8(&value, "--target")?).is_some() {
                 bail!("pass exactly one --target to sbom --runtime");
@@ -252,6 +259,12 @@ fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
                 arg.to_string_lossy()
             );
         }
+    }
+    if let Some(path) = artifact {
+        if runtime || spec.is_some() {
+            bail!("--artifact cannot be combined with --runtime or --target");
+        }
+        return Ok(CliAction::ArtifactSbom { path, strict });
     }
     if !runtime {
         bail!("expected --runtime\n\n{SBOM_USAGE}");
@@ -722,6 +735,8 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>, offline: &mut bool) ->
             specs.push(os_to_utf8(&v, "--target")?);
         } else if is_build && a == "--audit" {
             build.audit = true;
+        } else if is_build && a == "--sbom" {
+            build.sbom = true;
         } else if build.isolated && a == "--isolated" {
             continue;
         } else if build.isolated
@@ -761,6 +776,18 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>, offline: &mut bool) ->
     }
     let mut wasm_count = 0;
     let mut apple_spec = None;
+    if build.sbom {
+        use cargo_portable::cross_sysroot::Libc;
+        for spec in &specs {
+            let t = Target::parse(spec)?;
+            if !t.triple.contains("-linux-")
+                || !matches!(t.libc, Libc::Glibc(_) | Libc::Musl)
+                || t.triple.starts_with("hexagon-")
+            {
+                bail!("--sbom requires a Linux GNU or musl target using rust-lld");
+            }
+        }
+    }
     for spec in &specs {
         match TargetKind::of(spec) {
             TargetKind::Native => {}

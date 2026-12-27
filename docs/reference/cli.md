@@ -23,6 +23,7 @@ For `cargo portable metadata --filter-platform`, supported glibc and BSD version
 | `--native-prefix <dir>` | Cargo build subcommands | Add a target dependency prefix (`include`, `lib`, `lib64`, `pkgconfig`) for a single target without replacing the sysroot. |
 | `--isolated` | Cargo build subcommands | Separate artifacts into `target/cargo-portable/isolated/<targets>/` so builds with different version pins do not overwrite one another. |
 | `--audit` | Cargo build subcommands | Audit every executable and shared library reported by Cargo after the build succeeds. Diagnostics go to stderr; returns nonzero if any check fails. |
+| `--sbom` | `build`, `b` | Write a [linked runtime SBOM](#cargo-portable-sbom-artifact) beside each Linux GNU or musl executable and shared library linked with rust-lld. |
 | `--runner <qemu\|wine\|wasmtime>` | `run`, `test` | Execute a single target through the named emulator on `PATH`. Existing Cargo runners take precedence. |
 | `--runtime <root>` | `run`, `test` | Target root directory containing loader and shared libraries for QEMU (`QEMU_LD_PREFIX`). |
 
@@ -137,15 +138,52 @@ Online `prepare` also caches [Rust distribution provenance](#rust-distribution-p
 
 MSVC targets require an existing SDK unless you accept Microsoft's license with [`CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true`](environment.md#common-cargo-portable-variables). If any requested MSVC architecture lacks a cached SDK, online `prepare` then fetches all requested MSVC architectures together. `--offline` and a nonempty `CARGO_PORTABLE_MSVC_SDK` each disable this fetch.
 
+## `cargo portable sbom --artifact`
+
+`build --sbom` records native runtime files that contributed sections to a Linux GNU or musl executable or shared library. `sbom --artifact` verifies the output and its adjacent `<file>.cdx.json` offline.
+
+```text
+cargo portable build --sbom --target <spec> [cargo args]
+cargo portable sbom --artifact <file> [--strict] [--offline]
+```
+
+The report uses the [runtime inventory fields](#cargo-portable-sbom-runtime) with these differences:
+
+| JSON field | Contents |
+| --- | --- |
+| `metadata.lifecycles[].phase` | `build` |
+| `metadata.component` | Output filename and SHA-256 |
+| `metadata.properties` | Coverage `linked-runtime-sections`, target spec and a `report_sha256` checksum of the compact document before adding the checksum property |
+| `components[]` | Contributing runtime files and uniquely identified members. Hashes identify whole inputs, not individual byte ranges in the output. |
+
+The report does not list Rust crates, arbitrary third-party libraries or dynamically loaded implementations.
+
+The build captures and discards a private rust-lld map. Do not pass a separate map option. Cargo must report at least one target image. Omit `--message-format` or use JSON. If Cargo reuses a build without a matching report, rebuild with `--sbom` in a new `--target-dir`.
+
+`sbom --artifact` checks both files offline and prints the report to stdout. Stripping or otherwise changing the binary invalidates the report. The checksums detect accidental edits, not malicious replacement. `--strict` rejects gaps without printing JSON.
+
+When archive members share a name, the report identifies each member by its unique nonempty ELF sections. If a contributing section has no unique match, the report keeps the confirmed members and records a gap. Linker scripts, identical code folding and linker-generated LTO objects can also obscure attribution.
+
 ## `cargo portable sbom --runtime`
 
-Print a [CycloneDX 1.6](https://cyclonedx.org/docs/1.6/json/) JSON document to stdout for one prepared Linux GNU or Rust musl target. The inventory covers available native runtime files. It does not identify which files an application linked or generate license notices.
+Print a [CycloneDX 1.6](https://cyclonedx.org/docs/1.6/json/) JSON document to stdout for one prepared target. The inventory covers available native runtime files. It does not identify which files an application linked or generate license notices.
+
+| Target | Runtime candidates |
+| --- | --- |
+| Linux GNU, Rust musl, FreeBSD | Startup objects, native archives, helpers and link stubs where applicable |
+| WASI | Installed self-contained startup objects and wasi-libc archives |
+| Windows GNU and GNU-LLVM | MinGW startup, runtime, helper and import libraries |
+| Windows MSVC | Visual C++ runtime, Universal CRT and kernel32 libraries from an existing SDK |
+| macOS | libSystem and related link stubs in the generated SDK or `SDKROOT` |
+| Android | API-specific startup files and stubs, unwind and runtime candidates from the selected portable pack or NDK |
+
+The inventory measures selected files, not entire SDKs. Layout-based identification leaves source gaps and does not assert licenses. Import-only libraries and SDK stubs have `scope: excluded`. A mixed runtime archive may supply both imports and static code.
 
 ```text
 cargo portable sbom --runtime --target <spec> [--strict] [--offline]
 ```
 
-Use the same target spec, Rust toolchain, cache and `CLANG` setting as `prepare`. The command always works offline, even without `--offline`. It does not prepare files or run a native compiler or linker. Without `--runtime`, `cargo portable` forwards `sbom` to Cargo except for help.
+Use the same target spec, Rust toolchain, cache, SDK selection and `CLANG` setting as `prepare`. The command always works offline, even without `--offline`. It does not prepare files or run a native compiler or linker. Without `--runtime` or `--artifact`, `cargo portable` forwards `sbom` to Cargo except for help.
 
 An unsupported target, a missing or empty prepared sysroot, a failed cache check or an unreadable input causes a nonzero exit with no JSON. By default the command still exports JSON for missing optional helpers or unresolved sources, reports the gap count on stderr and exits successfully.
 

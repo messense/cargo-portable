@@ -44,7 +44,7 @@ cargo portable prepare --compiler-rt --target "$target"
 cargo portable sbom --runtime --strict --target "$target" > runtime.cdx.json
 ```
 
-The CycloneDX 1.6 report describes **pre-build candidates**. `--strict` fails on any reported gap, including a missing optional compiler-rt archive. Omit it to inspect the partial report. Even with zero gaps, use link evidence such as a linker map to determine which objects and archive members went into an executable.
+The CycloneDX 1.6 report describes **pre-build candidates**. `--strict` fails on any reported gap, including a missing optional compiler-rt archive. Omit it to inspect the partial report. To identify runtime sections in an executable, use `build --sbom` and verify the report with [`sbom --artifact`](../reference/cli.md#cargo-portable-sbom-artifact). This captures linker evidence automatically.
 
 Keep this report separate from a [cargo-auditable inventory](../guides/building.md#embed-rust-dependencies-with-cargo-auditable) of Rust dependencies and `cargo portable --licenses`, which prints notices for the build tool. None generates per-artifact redistribution notices.
 

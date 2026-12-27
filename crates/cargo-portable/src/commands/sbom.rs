@@ -1,4 +1,6 @@
-//! Pre-build CycloneDX inventory. Containment does not imply linkage.
+//! CycloneDX runtime inventory and linked artifact export.
+
+pub(crate) mod artifact;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -28,7 +30,7 @@ pub(crate) fn run(target: &Target, strict: bool) -> Result<ExitCode> {
             "incomplete runtime inventory for {target}; run `cargo portable prepare --compiler-rt --target {target}` online and review any remaining gaps"
         );
     }
-    let mut output = serde_json::to_vec(&document(&report)?)?;
+    let mut output = serde_json::to_vec(&document(&report, target, None)?)?;
     output.push(b'\n');
     eprintln!(
         "runtime candidates only, not linked inputs; inventory gaps: {}",
@@ -42,10 +44,20 @@ fn property(name: &str, value: impl serde::Serialize) -> Value {
     json!({"name": format!("cargo-portable:{name}"), "value": value})
 }
 
-fn document(report: &Inventory) -> Result<Value> {
+fn document(
+    report: &Inventory,
+    target: &Target,
+    artifact: Option<(&std::path::Path, &str)>,
+) -> Result<Value> {
+    let (coverage, phase) = if artifact.is_some() {
+        ("linked-runtime-sections", "build")
+    } else {
+        ("runtime-candidates", "pre-build")
+    };
     let mut properties = vec![
-        property("coverage", "runtime-candidates"),
+        property("coverage", coverage),
         property("target", &report.target),
+        property("target_spec", target.spec()),
         property("generator", report.generator),
         property("rust_release", &report.rust_release),
     ];
@@ -86,7 +98,7 @@ fn document(report: &Inventory) -> Result<Value> {
                     path,
                     file.role,
                     &member.sha256,
-                    member.source.as_ref(),
+                    member.source.as_ref().or(file.source.as_ref()),
                     Some((member.ordinal, &member.name)),
                 )?);
             }
@@ -94,9 +106,13 @@ fn document(report: &Inventory) -> Result<Value> {
         }
         components.push(item);
     }
+    let mut metadata = json!({"lifecycles": [{"phase": phase}], "properties": properties});
+    if let Some((path, hash)) = artifact {
+        metadata["component"] = json!({"type":"file", "name":path.file_name().unwrap().to_string_lossy(), "hashes":[{"alg":"SHA-256","content":hash}]});
+    }
     Ok(json!({
         "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
-        "metadata": {"lifecycles": [{"phase": "pre-build"}], "properties": properties},
+        "metadata": metadata,
         "components": components,
     }))
 }

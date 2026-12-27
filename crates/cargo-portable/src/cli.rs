@@ -120,6 +120,10 @@ pub(crate) enum CliAction {
         target: Target,
         strict: bool,
     },
+    ArtifactSbom {
+        path: PathBuf,
+        strict: bool,
+    },
     Audit {
         target: Option<AuditTarget>,
         sysroot: Option<PathBuf>,
@@ -182,6 +186,7 @@ pub(crate) enum CliAction {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct BuildOptions {
     pub(crate) audit: bool,
+    pub(crate) sbom: bool,
     pub(crate) isolated: bool,
     pub(crate) target_dir: Option<PathBuf>,
 }

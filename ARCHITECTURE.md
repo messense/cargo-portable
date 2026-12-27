@@ -187,7 +187,15 @@ Several runtime archives supplement target libraries across families:
 - [`rt/personality.rs`](crates/cross-sysroot/src/rt/personality.rs) builds `libportable_personality.a`, a lazy fallback archive providing a weak Rust EH personality routine for final C links that pull in `compiler_builtins` helpers such as RISC-V `__divti3`.
 - [`unwind.rs`](crates/cross-sysroot/src/unwind.rs) compiles static `libunwind` from `rust-src` with Clang for targets that lack a shared `libgcc_s` (Vega and DragonFly BSD).
 
-### Linux runtime inventory
+### Native runtime inventory
+
+[`inventory/adapters.rs`](crates/cross-sysroot/src/inventory/adapters.rs) measures selected installed WASI, Windows, macOS and Android runtime inputs. FreeBSD shares the generated sysroot reader with Linux. Cache lookups use preparation keys and verify receipts. Installed layouts identify candidates, not upstream revisions. Import libraries and SDK stubs are excluded from implementation coverage. Local paths never enter serialized inventories.
+
+For Linux GNU and musl, `build --sbom` passes a temporary directory to Cargo's wrappers and consumes the same Cargo image stream as `--audit`. [`link_evidence.rs`](crates/cargo-portable/src/link_evidence.rs) captures private ELF rust-lld maps and records nonempty input sections by canonical path and archive member name. Only the temporary records contain local paths. The target triple and output SHA-256 associate each link with its Cargo image.
+
+[`Inventory::linked`](crates/cross-sysroot/src/inventory/linked.rs) checks input hashes and selects archive member ordinals. For duplicate names it compares each mapped section against nonempty ELF sections in all same-named members. Each unique match proves one ordinal, so two members named `free.lo` can both contribute. Shared or missing sections leave a gap without discarding independent matches. An unreadable sibling prevents attribution by section for that name.
+
+[`sbom/artifact.rs`](crates/cargo-portable/src/commands/sbom/artifact.rs) writes a build-phase CycloneDX sidecar atomically. Its last property hashes compact JSON before adding that property. Offline export checks the image and document hashes. Cargo-fresh images also require the same target specification. These checks detect accidental changes, not adversarial substitution.
 
 [`runtime.rs`](crates/cross-sysroot/src/runtime.rs) pairs Rust helper names and embedded sources with their inventory paths. Target generators select the helpers and their order. The archive writer preserves that order, including glibc's preassigned worker slots and FreeBSD ARM's trailing assembly. The inventory keeps LLVM release and license policy separate for Rust ports and vendored C builtins.
 

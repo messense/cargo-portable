@@ -20,6 +20,8 @@ mod libstdcxx;
 mod libtool;
 #[allow(clippy::print_stderr)]
 mod link;
+#[doc(hidden)]
+pub mod link_evidence;
 mod native_prefix;
 #[allow(clippy::print_stdout)]
 pub mod nm;

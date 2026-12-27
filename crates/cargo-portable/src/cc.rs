@@ -638,11 +638,17 @@ fn link<'a>(
     } else {
         None
     };
+    let evidence = crate::link_evidence::Capture::start(&mut cmd, &linker, &plan.body)?;
     let _rsp = plan.append_body(&mut cmd)?;
     if msvc {
         return msvc::exec_link(cmd, config, &linker);
     }
     let code = exec_lld(cmd, config, &env.extra_lib_dirs);
+    if let Some(evidence) = evidence
+        && matches!(code, Ok(ExitCode::SUCCESS))
+    {
+        evidence.finish(&config.target)?;
+    }
     if let Some(capture) = capture {
         let replay = capture.finish(&config.target, matches!(code, Ok(ExitCode::SUCCESS)));
         return code.and_then(|code| replay.map(|()| code));

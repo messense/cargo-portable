@@ -98,11 +98,12 @@ pub struct Artifacts {
     darwin: BTreeMap<ArtifactKey, Slices>,
     pub files: Vec<PathBuf>,
     pub images: BTreeSet<PathBuf>,
+    pub fresh: BTreeSet<PathBuf>,
 }
 
 // Cargo puts each target's outputs under <triple>/<profile>/. Host dependencies
 // of build scripts can emit both shared and static libraries without a triple.
-fn artifact_dirs(path: &Path) -> impl Iterator<Item = &str> {
+pub(crate) fn artifact_dirs(path: &Path) -> impl Iterator<Item = &str> {
     path.ancestors()
         .skip(1)
         .filter_map(|p| p.file_name()?.to_str())
@@ -132,8 +133,14 @@ impl Artifacts {
         }) {
             return;
         }
+        let image = |outputs: &mut Self, path: &Path| {
+            outputs.images.insert(path.into());
+            if msg["fresh"] == true {
+                outputs.fresh.insert(path.into());
+            }
+        };
         if let Some(exe) = msg["executable"].as_str() {
-            self.images.insert(exe.into());
+            image(self, Path::new(exe));
         }
         if let Some(files) = msg["filenames"].as_array() {
             for path in files.iter().filter_map(Value::as_str).map(Path::new) {
@@ -142,7 +149,7 @@ impl Artifacts {
                     .and_then(|s| s.to_str())
                     .unwrap_or_default();
                 if matches!(ext, "so" | "dylib" | "dll") {
-                    self.images.insert(path.into());
+                    image(self, path);
                 }
                 if matches!(ext, "a" | "dylib") || msg["executable"].as_str() == path.to_str() {
                     self.record_slice(&msg, path, ext);

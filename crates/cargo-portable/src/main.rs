@@ -144,6 +144,7 @@ fn real_main() -> Result<ExitCode> {
         } => discovery::doctor(&spec, json, project.as_ref(), &config),
         CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets, &config),
         CliAction::RuntimeSbom { target, strict } => commands::sbom::run(&target, strict),
+        CliAction::ArtifactSbom { path, strict } => commands::sbom::artifact::export(&path, strict),
         CliAction::Prepare {
             targets,
             rust_only,
@@ -211,7 +212,7 @@ fn real_main() -> Result<ExitCode> {
         } => {
             if help && matches!(subcommand.as_str(), "build" | "b") {
                 println!(
-                    "Portable build options:\n  --audit     Check linked outputs against the deployment target\n  --isolated  Separate Cargo output directories by deployment target\n"
+                    "Portable build options:\n  --audit     Check linked outputs against the deployment target\n  --sbom      Record linked Linux runtime inputs beside each image\n  --isolated  Separate Cargo output directories by deployment target\n"
                 );
             }
             let status = Command::new(commands::cargo::cargo())

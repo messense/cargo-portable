@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Distinguish same-named musl archive members by their contributing ELF sections in artifact SBOMs.
+- Record native runtime sections with `build --sbom` for Linux GNU and musl using rust-lld. Verify the resulting CycloneDX file offline with `sbom --artifact`. Extend `sbom --runtime` to FreeBSD, WASI, Windows GNU and MSVC, macOS and Android.
 - Reject incomplete runtime inventories with `cargo portable sbom --runtime --strict`. Online `prepare` shares Rust source lookups across targets and falls back to Rust's Gitiles mirror when GitHub is unavailable.
 - Reject empty and repeated `env --manifest-path` values before invoking Cargo.
 - Stop advertising C++ support in `doctor` for illumos and Solaris.

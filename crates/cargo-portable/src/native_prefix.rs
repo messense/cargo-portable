@@ -237,7 +237,7 @@ fn identity(_: &Metadata) -> Option<String> {
     None
 }
 
-fn hash_file(path: &Path) -> io::Result<[u8; 32]> {
+pub(crate) fn hash_file(path: &Path) -> io::Result<[u8; 32]> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let mut buf = [0; 65536];
