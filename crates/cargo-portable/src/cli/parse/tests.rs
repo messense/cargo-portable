@@ -214,6 +214,24 @@ fn parse_cli_handles_prefix_and_missing_subcommand() {
 }
 
 #[test]
+fn build_sbom_requires_a_target_before_double_dash() {
+    for cmd in ["build", "b"] {
+        let err = parse_cli(os(&[
+            cmd,
+            "--sbom",
+            "--",
+            "--target=x86_64-unknown-linux-gnu",
+        ]))
+        .unwrap_err();
+        assert!(err.to_string().contains("--target"));
+        assert!(matches!(
+            parse_cli(os(&[cmd, "--", "--sbom"])).unwrap(),
+            CliAction::CargoPassthrough { .. }
+        ));
+    }
+}
+
+#[test]
 fn runtime_sbom_requires_one_explicit_target() {
     let target = "--target=x86_64-unknown-linux-gnu";
     for args in [

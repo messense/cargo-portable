@@ -32,6 +32,12 @@ impl Inventory {
                         ("libwasi-emulated-signal.a", Role::StaticRuntime),
                     ],
                 )?;
+                self.files(
+                    &dir,
+                    "self-contained",
+                    "libunwind",
+                    &[("libunwind.a", Role::Unwinder)],
+                )?;
                 self.require("self-contained/crt1-command.o");
                 self.require("self-contained/libc.a");
             }

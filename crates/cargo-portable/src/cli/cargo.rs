@@ -40,9 +40,15 @@ pub(super) fn parse_cargo(
     offline: &mut bool,
 ) -> Result<CliAction> {
     let mut flags = args.iter().take_while(|a| *a != "--");
+    let is_build = matches!(subcommand, "build" | "b");
     let help = flags.clone().any(|a| a == "-h" || a == "--help");
-    let targeted = flags.any(|a| a == "--target" || strip_os_prefix(a, "--target=").is_some());
+    let targeted = flags
+        .clone()
+        .any(|a| a == "--target" || strip_os_prefix(a, "--target=").is_some());
     if help || !targeted {
+        if !help && is_build && flags.any(|a| a == "--sbom") {
+            bail!("pass --target to build --sbom");
+        }
         if !help && subcommand == "metadata" {
             normalize_metadata_filters(&mut args);
         }
@@ -58,7 +64,6 @@ pub(super) fn parse_cargo(
     let mut manifest_path = None;
     let mut user_message_format = None;
     let mut native_prefix = None;
-    let is_build = matches!(subcommand, "build" | "b");
     // --target-dir may precede --isolated. Otherwise leave it to Cargo.
     let mut build = BuildOptions {
         isolated: is_build
