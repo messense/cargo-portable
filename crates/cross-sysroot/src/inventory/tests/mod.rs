@@ -164,7 +164,7 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     );
     assert_eq!(
         report.notices[atomic.notice_sha256.as_ref().unwrap()],
-        include_str!("../rt/LICENSE.TXT")
+        include_str!("../../rt/LICENSE.TXT")
     );
     assert!(members[2].source.is_none() && members[3].source.is_none());
     assert_eq!(members[3].ordinal, 3);
@@ -215,7 +215,7 @@ fn source_musl_keeps_copyright_separate_from_local_crt() -> Result<()> {
     assert_eq!(local.basis, Basis::Generated);
     assert_eq!(
         report.notices[local.notice_sha256.as_ref().unwrap()],
-        include_str!("../rt/LICENSE-MIT")
+        include_str!("../../rt/LICENSE-MIT")
     );
     assert!(report.musl_version.is_none());
     Ok(())

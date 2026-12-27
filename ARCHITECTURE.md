@@ -494,7 +494,7 @@ Release packaging and download rules:
 
 Every cache entry in [`crates/cross-sysroot/src/cache.rs`](crates/cross-sysroot/src/cache.rs) builds inside a temporary directory under a file lock and renames atomically into place.
 
-- [`crates/cross-sysroot/build.rs`](crates/cross-sysroot/build.rs) hashes `crates/cross-sysroot/src` (skipping `tests/` subdirectories) into `CROSS_SYSROOT_SRC_HASH` so generator edits invalidate stale sysroots while test edits do not.
+- [`crates/cross-sysroot/build.rs`](crates/cross-sysroot/build.rs) hashes `crates/cross-sysroot/src` into `CROSS_SYSROOT_SRC_HASH`. It skips `tests/` directories, including [inventory tests](crates/cross-sysroot/src/inventory/tests/mod.rs). Inline tests in generator files still affect the hash.
 - Managed namespaces include `rust-std`, `musl-runtime`, and `sources` entries with ownership receipts. MinGW and musl cache keys include the Rust commit date when available, and musl separates `rustup` and source-built standard libraries.
 - [`crates/cross-sysroot/src/cache/prune.rs`](crates/cross-sysroot/src/cache/prune.rs) identifies obsolete single `VERSION` pairs in generator-keyed namespaces and older dated `data` parts while keeping newer releases and opaque keys. `Entry::try_prune` acquires the sibling publication lock without blocking and rechecks the receipt before measuring or deleting a tree. Because cache hits take no lock, run pruning between builds, especially when sharing one cache root across versions.
 
