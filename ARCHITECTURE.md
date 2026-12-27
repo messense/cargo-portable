@@ -229,6 +229,8 @@ Standalone `cc` accepts `hexagon-linux-musl` as `hexagon-unknown-linux-musl` wit
 
 [`crates/cross-sysroot/src/musl.rs`](crates/cross-sysroot/src/musl.rs) supports two musl providers depending on whether `rustup` ships `rust-std` for the target.
 
+[`musl::inventory`](crates/cross-sysroot/src/musl/inventory.rs) measures the selected target's installed `self-contained` files on request, without preparing a sysroot. It hashes each file and reads the base version from a unique `__libc_version` ELF data symbol in `libc.a`. Rust and compiler LLVM versions come from the selected `rustc -vV` probe. These observations do not identify patches, authenticate a distribution, or show which files an executable linked.
+
 **Targets with prebuilt `rust-std`** use `rustup`'s `self-contained` musl files (`crt1.o`, `rcrt1.o`, `crti.o`, `crtn.o`, `crtbegin*.o`, `crtend*.o`, `libc.a`, `libunwind.a`):
 
 - As on an installed musl system, `-lm`, `-lpthread`, `-ldl`, `-lrt`, `-lutil`, `-lcrypt`, `-lresolv`, and `-lxnet` resolve to empty archives placed after caller `-L` directories because `libc.a` contains them. The real `-lgcc_s` unwinder alias still precedes them.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Inspect installed Linux musl runtime files, SHA-256 digests and the embedded musl version offline with `cross_sysroot::musl::inventory::collect`.
 - Link glibc C programs with `libm` when needed, including SQLite builds whose `ceil` probe succeeds without `-lm`.
 - Compile and link freestanding C++ with `c++ --target=wasm32-freestanding` or
   `c++ --target=wasm32-unknown-unknown`, with runtime-free defaults and no libc++, CRT or target `rust-std`.

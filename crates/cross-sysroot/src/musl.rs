@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use object::{Object as _, ObjectSymbol as _, SymbolFlags, SymbolKind};
 
 pub(crate) mod hexagon;
+pub mod inventory;
 mod source;
 
 /// Standalone C target with a static-only, source-built runtime.

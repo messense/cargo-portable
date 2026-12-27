@@ -33,12 +33,26 @@ pub struct Toolchain {
     pub commit_date: Option<String>,
 }
 
-/// Keep the LLVM version from this invocation's `rustc -vV` alongside the
+/// Keep the version details from this invocation's `rustc -vV` alongside the
 /// selected toolchain without changing the public `Toolchain` layout.
 pub struct Probe<'a> {
     tc: Cow<'a, Toolchain>,
-    #[cfg(feature = "embedded-clang")]
-    llvm: std::sync::OnceLock<Option<String>>,
+    versions: std::sync::OnceLock<CompilerVersions>,
+}
+
+pub(crate) struct CompilerVersions {
+    pub commit: Option<String>,
+    pub llvm: Option<String>,
+}
+
+impl CompilerVersions {
+    fn parse(vv: &str) -> Self {
+        let known = |key| version_field(vv, key).filter(|s| !s.is_empty() && s != "unknown");
+        Self {
+            commit: known("commit-hash:"),
+            llvm: known("LLVM version:"),
+        }
+    }
 }
 
 impl Probe<'_> {
@@ -50,20 +64,16 @@ impl Probe<'_> {
         self.tc.into_owned()
     }
 
-    #[cfg(feature = "embedded-clang")]
-    pub(crate) fn llvm_version(&self) -> Result<Option<&str>> {
-        if let Some(version) = self.llvm.get() {
-            return Ok(version.as_deref());
+    pub(crate) fn versions(&self) -> Result<&CompilerVersions> {
+        if let Some(versions) = self.versions.get() {
+            return Ok(versions);
         }
         let vv = output(
             Command::new(&self.tc.rustc)
                 .env("RUSTUP_AUTO_INSTALL", "0")
                 .arg("-vV"),
         )?;
-        Ok(self
-            .llvm
-            .get_or_init(|| version_field(&vv, "LLVM version:"))
-            .as_deref())
+        Ok(self.versions.get_or_init(|| CompilerVersions::parse(&vv)))
     }
 }
 
@@ -77,8 +87,7 @@ impl<'a> From<&'a Toolchain> for Probe<'a> {
     fn from(tc: &'a Toolchain) -> Self {
         Self {
             tc: Cow::Borrowed(tc),
-            #[cfg(feature = "embedded-clang")]
-            llvm: Default::default(),
+            versions: Default::default(),
         }
     }
 }
@@ -163,8 +172,7 @@ impl Toolchain {
                 release,
                 commit_date,
             }),
-            #[cfg(feature = "embedded-clang")]
-            llvm: version_field(vv, "LLVM version:").into(),
+            versions: CompilerVersions::parse(vv).into(),
         })
     }
 

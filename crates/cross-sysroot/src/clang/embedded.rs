@@ -48,7 +48,7 @@ fn shared_llvm(selected: Option<&Probe<'_>>, standalone: bool) -> Result<Option<
             &detected
         }
     };
-    let llvm = rust.llvm_version()?.context(
+    let llvm = rust.versions()?.llvm.as_deref().context(
         "selected rustc did not report its LLVM version; embedded clang requires LLVM 23.1",
     )?;
     if !llvm.starts_with("23.1.") {

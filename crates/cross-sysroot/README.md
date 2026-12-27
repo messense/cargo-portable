@@ -55,6 +55,21 @@ fn main() -> anyhow::Result<()> {
 The cache lives in `$CARGO_PORTABLE_CACHE_DIR`, by default the platform
 cache directory plus `cargo-portable`.
 
+## Inspect an installed Linux musl runtime
+
+From the repository root, with the target and Cargo dependencies already installed:
+
+```sh
+cargo run --offline --locked -p cross-sysroot --example musl-inventory -- x86_64-unknown-linux-musl
+```
+
+`musl::inventory::collect` reads the selected Rust toolchain's `self-contained`
+directory without installing targets or running target code. The example prints
+experimental JSON with relative paths, file roles, SHA-256 digests and compiler
+metadata. A missing or ambiguous version in `libc.a` yields `null`. The LLVM
+version describes rustc, not the runtime archives. This inventory does not
+cover source-built musl, identify patches or establish what an executable linked.
+
 ## Maintaining data and header packs
 
 - **Refreshing illumos ARM64 header pack:** run
