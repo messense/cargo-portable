@@ -54,6 +54,8 @@ Freestanding WebAssembly, Fortanix SGX, and Apple static libraries have no nativ
 
 For each target, `Setup::prepare` writes wrappers under `target/cargo-portable/<target>/<key>/`. The key hashes the serialized wrapper config (including Clang's path and version), the driver executable's version, path, size, and modification time, and the content fingerprint of any `--native-prefix` tree computed by [`native_prefix.rs`](crates/cargo-portable/src/native_prefix.rs). Hashing the compiler identity forces `cc-rs` to rebuild native objects even when two compilers share one `libc++` pack. Setup validates the line-based UTF-8 `config` payload before creating any links, rejects values containing CR or LF, and hashes the exact bytes it writes.
 
+[`atomic_file.rs`](crates/cargo-portable/src/atomic_file.rs) publishes `config`, `toolchain.cmake` and `meson-cross.ini` by replacing each changed file from the same directory. Concurrent readers see complete files, and unchanged exports retain their timestamps. On Unix, `config` stays private. CMake and Meson exports respect the umask on creation and retain their mode on replacement.
+
 Each wrapper directory contains the following files and subdirectories:
 
 - Links to the `cargo-portable` executable named `cc`, `c++`, `clang-cl`, `ar`, `ranlib`, `nm`, `wasm-ld`, `lld-link`, and `pkg-config`. Unix prefers symlinks. Windows and Unix filesystems that reject symlinks fall back to hard links and then file copies.

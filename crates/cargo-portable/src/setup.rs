@@ -614,8 +614,6 @@ fn pkg_config_env_for_target(
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-
     use cross_sysroot::GlibcVersion;
 
     use super::*;
@@ -732,31 +730,28 @@ mod tests {
 
     #[test]
     fn setup_bindgen_env_formats_key_and_works_with_or_without_clang() {
-        struct EnvGuard(Option<OsString>);
-        impl Drop for EnvGuard {
-            fn drop(&mut self) {
-                unsafe {
-                    match &self.0 {
-                        Some(v) => std::env::set_var(env_vars::CARGO_PORTABLE_DATA, v),
-                        None => std::env::remove_var(env_vars::CARGO_PORTABLE_DATA),
-                    }
-                }
-            }
-        }
+        // Only the child sees the fixture pack, even with parallel libtest workers.
+        const CHILD: &str = "CARGO_PORTABLE_BINDGEN_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let temp = tempfile::Builder::new()
+                .prefix("cp bindgen data-")
+                .tempdir()
+                .unwrap();
+            let dir = temp.path();
+            std::fs::create_dir_all(dir.join("parts")).unwrap();
+            std::fs::create_dir_all(dir.join("include/aarch64-linux-gnu")).unwrap();
+            std::fs::create_dir_all(dir.join("include/generic-glibc")).unwrap();
+            std::fs::write(dir.join("parts/linux"), "0.17.1-3\n").unwrap();
 
-        let temp = tempfile::Builder::new()
-            .prefix("cp bindgen data-")
-            .tempdir()
-            .unwrap();
-        let dir = temp.path();
-        std::fs::create_dir_all(dir.join("parts")).unwrap();
-        std::fs::create_dir_all(dir.join("include/aarch64-linux-gnu")).unwrap();
-        std::fs::create_dir_all(dir.join("include/generic-glibc")).unwrap();
-        std::fs::write(dir.join("parts/linux"), "0.17.1-3\n").unwrap();
-
-        let _guard = EnvGuard(std::env::var_os(env_vars::CARGO_PORTABLE_DATA));
-        unsafe {
-            std::env::set_var(env_vars::CARGO_PORTABLE_DATA, dir);
+            let status = Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg(std::thread::current().name().unwrap())
+                .env(CHILD, "1")
+                .env(env_vars::CARGO_PORTABLE_DATA, dir)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
         }
 
         let target = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();
@@ -805,8 +800,6 @@ mod tests {
             parsed_with_clang.first().map(String::as_str),
             Some("--no-default-config")
         );
-
-        drop(_guard);
     }
 
     #[test]

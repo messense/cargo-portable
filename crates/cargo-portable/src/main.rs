@@ -9,6 +9,7 @@ use std::process::{Command, ExitCode};
 use anyhow::{Context, Result};
 use cargo_portable::{cross_sysroot, env_vars};
 
+mod atomic_file;
 mod build;
 mod cargo_config;
 mod cli;

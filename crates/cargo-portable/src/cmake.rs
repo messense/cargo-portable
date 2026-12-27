@@ -190,15 +190,37 @@ endif()
             text.push_str(&format!("set(CMAKE_OSX_DEPLOYMENT_TARGET \"{version}\")\n"));
         }
     }
-    if std::fs::read_to_string(path).ok().as_deref() != Some(&text) {
-        std::fs::write(path, text)?;
-    }
-    Ok(())
+    crate::atomic_file::write_if_changed(path, text.as_bytes(), false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn cmake_export_respects_umask_and_preserves_existing_mode() -> anyhow::Result<()> {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let path = dir.join("toolchain.cmake");
+        let reference = dir.join("regular");
+        fs::write(&reference, b"")?;
+        let target = Target::parse("aarch64-unknown-linux-gnu")?;
+        let export = || write_cmake_toolchain(&path, &target, false, dir, Some(dir), None, None);
+        export()?;
+        assert_eq!(
+            fs::metadata(&path)?.permissions(),
+            fs::metadata(reference)?.permissions()
+        );
+        fs::write(&path, b"stale")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o660))?;
+        export()?;
+        assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o660);
+        Ok(())
+    }
 
     #[test]
     fn cmake_toolchain_sets_system_name_and_processor() {

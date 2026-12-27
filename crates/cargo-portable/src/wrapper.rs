@@ -11,6 +11,7 @@ use cross_sysroot::clang::Clang;
 use cross_sysroot::{Sysroot, Target, Toolchain};
 
 use crate::Tool;
+use crate::atomic_file::write_if_changed;
 
 /// Vendored OpenSSL expands $(CC) and $(AR) unquoted. Move only the
 /// wrappers, keeping their paths stable across builds and `env` exports.
@@ -261,22 +262,6 @@ impl Config {
     }
 }
 
-fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
-    if fs::read(path).ok().as_deref() != Some(data) {
-        use std::io::Write;
-        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-        tmp.write_all(data)?;
-        // Windows can deny replacement while another process reads the
-        // winning writer's file. Accept only an identical completed write.
-        if let Err(err) = tmp.persist(path)
-            && fs::read(path).ok().as_deref() != Some(data)
-        {
-            return Err(err.into());
-        }
-    }
-    Ok(())
-}
-
 /// Create (or refresh) the wrapper directory for one target using the current
 /// executable.
 pub fn create(dir: &Path, config: &Config) -> Result<()> {
@@ -304,7 +289,7 @@ pub(crate) fn create_serialized(
     if cfg!(target_os = "linux") && target.libc == cross_sysroot::Libc::Darwin {
         link_exe(exe, &dir.join("libtool"))?;
     }
-    write_if_changed(&dir.join("config"), config.as_bytes())
+    write_if_changed(&dir.join("config"), config.as_bytes(), true)
 }
 
 /// Autoconf's --host lookup ignores Cargo's target-scoped CC and AR.
@@ -462,10 +447,18 @@ mod tests {
                 scope.spawn(|| {
                     start.wait();
                     link_exe(&exe, &link).unwrap();
-                    write_if_changed(&config, b"config").unwrap();
+                    write_if_changed(&config, b"config", true).unwrap();
                 });
             }
         });
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&config).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
         assert_eq!(fs::read(link).unwrap(), b"driver");
         assert_eq!(fs::read(config).unwrap(), b"config");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);

@@ -7,6 +7,7 @@
 // Tool drivers write their own output and diagnostics when invoked by argv[0].
 #[allow(clippy::print_stdout)]
 mod archive;
+mod atomic_file;
 pub mod audit;
 #[allow(clippy::print_stderr)]
 mod cc;

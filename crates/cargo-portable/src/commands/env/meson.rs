@@ -91,9 +91,8 @@ pub(super) fn write_cross_file(rust: &RustTarget) -> Result<(String, String)> {
         host_machine(&rust.target)?
     );
     let file = dir.join("meson-cross.ini");
-    if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
-        std::fs::write(&file, text).with_context(|| format!("writing {}", file.display()))?;
-    }
+    crate::atomic_file::write_if_changed(&file, text.as_bytes(), false)
+        .with_context(|| format!("writing {}", file.display()))?;
     let suffix = env_vars::tool_target_suffix(&rust.target.triple);
     Ok((
         format!("MESON_CROSS_FILE_{suffix}"),

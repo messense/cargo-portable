@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Publish CMake and Meson wrapper files atomically so concurrent builds cannot read partial exports.
 - Preserve literal paths such as `env --manifest-path --offline` and reject missing SDK option values before they can swallow `--offline`.
 - Keep joined `-iprefix`, `-iwithprefix` and `-iwithprefixbefore` include paths out of linker arguments.
 - Check Mach-O and COFF members in `doctor --project --native-prefix` instead of warning that matching static archives lack ELF objects.
