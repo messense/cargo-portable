@@ -95,9 +95,57 @@ pub const PARTS: &[(&str, &str)] = &[
     ),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PackPart {
+    Linux,
+    Darwin,
+    Windows,
+    Wasi,
+    FreeBsd,
+    NetBsd,
+    OpenBsd,
+    Libcxx,
+    Libcxx18,
+    Illumos,
+    Haiku,
+    IllumosArm64,
+    Ohos,
+    Hurd,
+    DragonFly,
+}
+
+impl PackPart {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Darwin => "darwin",
+            Self::Windows => "windows",
+            Self::Wasi => "wasi",
+            Self::FreeBsd => "freebsd",
+            Self::NetBsd => "netbsd",
+            Self::OpenBsd => "openbsd",
+            Self::Libcxx => "libcxx",
+            Self::Libcxx18 => "libcxx18",
+            Self::Illumos => "illumos",
+            Self::Haiku => "haiku",
+            Self::IllumosArm64 => "illumos-arm64",
+            Self::Ohos => "ohos",
+            Self::Hurd => "hurd",
+            Self::DragonFly => "dragonfly",
+        }
+    }
+}
+
 /// The tarball name of a part.
 pub fn asset(part: &str) -> String {
     format!("cross-sysroot-data-{PACK_VERSION}-{part}.tar.xz")
+}
+
+pub(crate) fn header_part_for(target: &Target) -> Result<PathBuf> {
+    let part = target
+        .header_pack_part()
+        .with_context(|| format!("{target} has no header pack part"))?;
+    part_for(target, part.as_str())
 }
 
 pub(crate) fn part_for(target: &Target, name: &str) -> Result<PathBuf> {
@@ -231,7 +279,7 @@ fn valid_hint(basename: &str, name: &str, pinned: &str) -> bool {
         || basename
             .strip_prefix(name)
             .and_then(|s| s.strip_prefix('-'))
-            .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .is_some_and(|s| is_hex_len(s, 16))
 }
 
 fn local_archive(dir: &Path, name: &str, pinned: &str) -> Result<PathBuf> {
@@ -274,12 +322,45 @@ fn unpack(data: &[u8], name: &str, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Format raw digest bytes as lowercase hexadecimal without per-byte allocations.
+pub fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+/// Whether `s` consists of exactly `len` ASCII hexadecimal digits.
+pub fn is_hex_len(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Stream a file through SHA-256 without reading the entire payload into memory.
+pub fn hash_file(path: &Path) -> std::io::Result<[u8; 32]> {
+    use std::io::Read;
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buf = [0; 65536];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hash.finalize().into());
+        }
+        hash.update(&buf[..n]);
+    }
+}
+
+/// Return the lowercase SHA-256 digest of a file on disk.
+pub fn hex_sha256_file(path: &Path) -> std::io::Result<String> {
+    hash_file(path).map(|digest| hex_encode(&digest))
+}
+
 /// Return the lowercase SHA-256 digest used by release checksums and attestations.
 pub fn hex_sha256(data: &[u8]) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex_encode(&Sha256::digest(data))
 }
 
 /// A part's identity (the pack version on the first line of
@@ -292,112 +373,4 @@ pub fn id(dir: &Path, part: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn local_hint_only_accepts_extraction_basenames_for_this_part() {
-        let (name, pinned) = PARTS[0];
-        let custom = format!("{name}-0123456789abcdef");
-        assert!(valid_hint(&pinned_basename(name, pinned), name, pinned));
-        assert!(valid_hint(&custom, name, pinned));
-        for invalid in [
-            format!("../{custom}"),
-            format!("{custom}/.."),
-            format!("{PACK_VERSION}-{custom}"),
-            format!("{custom}0"),
-            format!("{name}-0123456789abcdeg"),
-            "other-0123456789abcdef".to_string(),
-        ] {
-            assert!(!valid_hint(&invalid, name, pinned), "{invalid}");
-        }
-    }
-
-    #[test]
-    fn parse_base_urls_handles_commas_whitespace_and_defaults() {
-        assert_eq!(parse_base_urls(None, BASE_URL), vec![BASE_URL]);
-        assert_eq!(parse_base_urls(Some(""), BASE_URL), vec![BASE_URL]);
-        assert_eq!(parse_base_urls(Some(" , , \t "), BASE_URL), vec![BASE_URL]);
-        assert_eq!(
-            parse_base_urls(Some("https://mirror1.example/data/"), BASE_URL),
-            vec!["https://mirror1.example/data"]
-        );
-        assert_eq!(
-            parse_base_urls(
-                Some(" https://mirror1.example/data/ , , https://mirror2.example/data/// , "),
-                BASE_URL
-            ),
-            vec![
-                "https://mirror1.example/data",
-                "https://mirror2.example/data",
-            ]
-        );
-    }
-
-    #[test]
-    fn allow_unverified_only_on_explicit_opt_out() {
-        let (name, pinned) = PARTS[0];
-        let checksum = |raw| resolve_download_plan(None, raw, name, pinned).expected_sha256;
-        for truthy in ["1", " 1 ", "true", "TRUE", "yes", " Yes "] {
-            assert_eq!(checksum(Some(truthy)), None, "{truthy:?}");
-        }
-        for falsy in [
-            None,
-            Some(""),
-            Some("0"),
-            Some("false"),
-            Some("no"),
-            Some("2"),
-        ] {
-            assert_eq!(checksum(falsy).as_deref(), Some(pinned), "{falsy:?}");
-        }
-    }
-
-    #[test]
-    fn download_plan_preserves_sha256_verification_for_mirrors_by_default() {
-        let pinned = PARTS[0].1;
-        let part_name = PARTS[0].0;
-        let filename = asset(part_name);
-
-        let plan = resolve_download_plan(
-            Some("https://mirror1.example/data, https://mirror2.example/data/"),
-            None,
-            part_name,
-            pinned,
-        );
-        assert_eq!(
-            plan.urls,
-            vec![
-                format!("https://mirror1.example/data/{filename}"),
-                format!("https://mirror2.example/data/{filename}"),
-            ]
-        );
-        assert_eq!(plan.expected_sha256.as_deref(), Some(pinned));
-        assert_eq!(
-            plan.cache_key,
-            format!("data/{PACK_VERSION}-{part_name}-{}", &pinned[..16])
-        );
-    }
-
-    #[test]
-    fn download_plan_opt_out_disables_sha256_and_isolates_cache_key() {
-        let pinned = PARTS[0].1;
-        let part_name = PARTS[0].0;
-
-        let verified =
-            resolve_download_plan(Some("https://custom.example/data"), None, part_name, pinned);
-        let unverified = resolve_download_plan(
-            Some("https://custom.example/data"),
-            Some("1"),
-            part_name,
-            pinned,
-        );
-        assert_eq!(unverified.expected_sha256, None);
-        assert_ne!(unverified.cache_key, verified.cache_key);
-        assert!(
-            unverified.cache_key.contains("-unverified-"),
-            "key={}",
-            unverified.cache_key
-        );
-    }
-}
+mod tests;

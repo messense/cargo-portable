@@ -9,10 +9,7 @@ use cross_sysroot::{Libc, Target, Toolchain, clang::Clang, toolchain::Probe};
 
 use crate::cmake::write_cmake_toolchain;
 use crate::universal2::UNIVERSAL2;
-use crate::{
-    Libstdcxx, Tool, env_vars, native_prefix, pkg_config, resolve_native_prefix, warn_fallback,
-    wrapper,
-};
+use crate::{Libstdcxx, Tool, env_vars, native_prefix, pkg_config, resolve_native_prefix, wrapper};
 
 /// Parse target specs, expanding `universal2-apple-darwin` into both macOS
 /// targets and deduplicating by triple while preserving order.
@@ -117,6 +114,7 @@ pub struct Setup {
     non_utf8_path: Option<OsString>,
     bindgen_targets: Vec<BindgenTarget>,
     clang: Option<Clang>,
+    warnings: Vec<&'static str>,
 }
 
 impl Setup {
@@ -129,18 +127,36 @@ impl Setup {
         targets: &[Target],
         rust: Probe<'_>,
     ) -> Result<(Toolchain, Option<Clang>)> {
-        let clang = Self::compiler(&rust, targets)?;
+        Self::detect_with_warning(targets, rust, |_, _| {})
+    }
+
+    #[doc(hidden)]
+    pub fn detect_with_warning(
+        targets: &[Target],
+        rust: Probe<'_>,
+        warn: impl FnMut(&anyhow::Error, &Path),
+    ) -> Result<(Toolchain, Option<Clang>)> {
+        let clang = Self::compiler(&rust, targets, warn)?;
         Ok((rust.into_toolchain(), clang))
     }
 
-    fn compiler(rust: &Probe<'_>, targets: &[Target]) -> Result<Option<Clang>> {
+    fn compiler(
+        rust: &Probe<'_>,
+        targets: &[Target],
+        warn: impl FnMut(&anyhow::Error, &Path),
+    ) -> Result<Option<Clang>> {
         // NDK targets have their own compiler even in a mixed invocation.
         for t in targets {
             if !matches!(t.libc, Libc::Android(_)) || cross_sysroot::android::portable_for(t)? {
-                return cross_sysroot::clang::for_toolchain(t, rust, warn_fallback);
+                return cross_sysroot::clang::for_toolchain(t, rust, warn);
             }
         }
         Ok(None)
+    }
+
+    #[doc(hidden)]
+    pub fn warnings(&self) -> &[&'static str] {
+        &self.warnings
     }
 
     /// Prepare sysroots and wrappers under `wrapper_root`, linking to the
@@ -156,7 +172,7 @@ impl Setup {
         wrapper_root: &Path,
         prefix: Option<&Path>,
     ) -> Result<Self> {
-        let clang = Self::compiler(&tc.into(), targets)?;
+        let clang = Self::compiler(&tc.into(), targets, |_, _| {})?;
         Self::prepare_resolved(tc, targets, wrapper_root, prefix, clang)
     }
 
@@ -179,7 +195,7 @@ impl Setup {
         wrapper_root: &Path,
         exe: &Path,
     ) -> Result<Self> {
-        let clang = Self::compiler(&tc.into(), targets)?;
+        let clang = Self::compiler(&tc.into(), targets, |_, _| {})?;
         Self::prepare_tools(tc, targets, wrapper_root, exe, None, clang)
     }
 
@@ -196,7 +212,8 @@ impl Setup {
             "--native-prefix requires exactly one target"
         );
         let native_prefix = prefix.map(resolve_native_prefix).transpose()?;
-        let wrapper_root = wrapper::make_root(wrapper_root)?;
+        let (wrapper_root, root_warning) = wrapper::make_root(wrapper_root)?;
+        let warnings: Vec<&'static str> = root_warning.into_iter().collect();
         let mut rust_targets = Vec::with_capacity(targets.len());
         let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
         check_macos_versions(targets)?;
@@ -295,13 +312,14 @@ impl Setup {
                 mt.as_deref(),
             )?;
             let cmake_var = (
-                format!("CMAKE_TOOLCHAIN_FILE_{lower}"),
+                format!("{}_{lower}", env_vars::CMAKE_TOOLCHAIN_FILE),
                 cmake.display().to_string(),
             );
             // CMake cannot configure for Windows clang without the resource
             // compiler and runtime the file names. A prefix also needs
             // the toolchain file to confine discovery to target roots.
-            if !android && (native_prefix.is_none() || !overridden("CMAKE_TOOLCHAIN_FILE")) {
+            if !android && (native_prefix.is_none() || !overridden(env_vars::CMAKE_TOOLCHAIN_FILE))
+            {
                 if t.libc == Libc::Msvc || native_prefix.is_some() {
                     env.push(cmake_var);
                 } else {
@@ -313,10 +331,10 @@ impl Setup {
                 .map(pkg_config::libdir)
                 .transpose()?;
             let pkg_config_env =
-                pkg_config_env_for_target(&tc.host, t, sysroot_root, &dir, libdir, |k| {
+                pkg_config::env_for_target(&tc.host, t, sysroot_root, &dir, libdir, |k| {
                     std::env::var_os(k).is_some()
                 });
-            if native_prefix.is_none() || !overridden("BINDGEN_EXTRA_CLANG_ARGS") {
+            if native_prefix.is_none() || !overridden(env_vars::BINDGEN_EXTRA_CLANG_ARGS) {
                 bindgen_targets.push(BindgenTarget {
                     target: t.clone(),
                     sdkroot: config.sdkroot,
@@ -353,9 +371,9 @@ impl Setup {
             env.extend(pkg_config_env);
             // For MSVC targets, cmake-rs looks for Visual Studio unless told
             // to use Ninja (or NMake), the one generator left elsewhere.
-            let generator = format!("CMAKE_GENERATOR_{lower}");
+            let generator = format!("{}_{lower}", env_vars::CMAKE_GENERATOR);
             if t.libc == Libc::Msvc
-                && std::env::var_os("CMAKE_GENERATOR").is_none()
+                && std::env::var_os(env_vars::CMAKE_GENERATOR).is_none()
                 && std::env::var_os(&generator).is_none()
             {
                 env.push((generator, "Ninja".into()));
@@ -381,11 +399,11 @@ impl Setup {
         if !path_prepend.is_empty() || !path_append.is_empty() {
             let joined = join_path_env(
                 &path_prepend,
-                std::env::var_os("PATH").as_deref(),
+                std::env::var_os(env_vars::PATH).as_deref(),
                 &path_append,
             )?;
             match joined.into_string() {
-                Ok(path) => env.push(("PATH".into(), path)),
+                Ok(path) => env.push((env_vars::PATH.into(), path)),
                 Err(path) => non_utf8_path = Some(path),
             }
         }
@@ -398,6 +416,7 @@ impl Setup {
             non_utf8_path,
             bindgen_targets,
             clang,
+            warnings,
         })
     }
 
@@ -432,7 +451,7 @@ impl Setup {
     /// Apply this setup's environment variables to a command.
     pub fn apply(&self, cmd: &mut Command) {
         if let Some(path) = &self.non_utf8_path {
-            cmd.env("PATH", path);
+            cmd.env(env_vars::PATH, path);
         }
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
     }
@@ -515,29 +534,14 @@ pub(crate) fn join_path_env(
 fn format_bindgen_env(target: &Target, args: &[String]) -> (String, String) {
     let lower = env_vars::tool_target_suffix(&target.triple);
     (
-        format!("BINDGEN_EXTRA_CLANG_ARGS_{lower}"),
+        format!("{}_{lower}", env_vars::BINDGEN_EXTRA_CLANG_ARGS),
         join_bindgen_args(args),
     )
 }
 
-/// Quote one argument for POSIX `shlex::split` (which bindgen uses to parse
-/// `BINDGEN_EXTRA_CLANG_ARGS_*`).
-fn posix_quote(s: &str) -> String {
-    if s.is_empty() {
-        return "''".into();
-    }
-    if s.chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_./=:+,@".contains(c))
-    {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    }
-}
-
 fn join_bindgen_args(args: &[String]) -> String {
     args.iter()
-        .map(|a| posix_quote(a))
+        .map(|a| env_vars::posix_quote(a))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -551,65 +555,6 @@ pub fn target_env_keys(key: &str, target: &Target, native: bool) -> [String; 4] 
         format!("{kind}_{key}"),
         key.into(),
     ]
-}
-
-/// Keep host libraries out of cross builds and pinned glibc sysroots.
-/// Even on the host triple, glibc builds use the pack's headers, so finding
-/// a system library can leave its consumers without the matching headers.
-fn pkg_config_env_for_target(
-    host: &str,
-    target: &Target,
-    sysroot: Option<&Path>,
-    wrapper_dir: &Path,
-    native_libdir: Option<String>,
-    is_env_set: impl Fn(&str) -> bool,
-) -> Vec<(String, String)> {
-    let native = target.triple == host;
-    if native_libdir.is_none() && native && !matches!(target.libc, Libc::Glibc(_)) {
-        return Vec::new();
-    }
-    let lower = env_vars::tool_target_suffix(&target.triple);
-    let configured = |key| {
-        target_env_keys(key, target, native)
-            .iter()
-            .any(|k| is_env_set(k))
-    };
-    let custom_libdir = configured("PKG_CONFIG_LIBDIR");
-    if custom_libdir && native_libdir.is_none() {
-        return Vec::new();
-    }
-    // Only LIBDIR replaces pkg-config's default host search directories.
-    let overlay = native_libdir.is_some();
-    let libdir = (
-        format!("PKG_CONFIG_LIBDIR_{lower}"),
-        native_libdir.unwrap_or_default(),
-    );
-    if !overlay && (configured("PKG_CONFIG_PATH") || configured("PKG_CONFIG_SYSROOT_DIR")) {
-        return vec![libdir];
-    }
-    let mut env = Vec::new();
-    // Installed .pc files already contain the final absolute prefix.
-    if !overlay {
-        env.push((
-            format!("PKG_CONFIG_SYSROOT_DIR_{lower}"),
-            sysroot.unwrap_or(wrapper_dir).display().to_string(),
-        ));
-    }
-    if !custom_libdir {
-        env.push(libdir);
-    }
-    // Our pkg-config explains a library it cannot find, unless the user
-    // chose another pkg-config.
-    if !configured("PKG_CONFIG") {
-        env.push((
-            format!("PKG_CONFIG_{lower}"),
-            wrapper_dir
-                .join(Tool::PkgConfig.exe_name())
-                .display()
-                .to_string(),
-        ));
-    }
-    env
 }
 
 #[cfg(test)]
@@ -769,6 +714,7 @@ mod tests {
                 cxx_includes: vec![],
             }],
             clang: None,
+            warnings: vec![],
         };
         let vars = setup_no_clang.bindgen_env().unwrap();
         assert_eq!(vars.len(), 1);
@@ -800,163 +746,6 @@ mod tests {
             parsed_with_clang.first().map(String::as_str),
             Some("--no-default-config")
         );
-    }
-
-    #[test]
-    fn pkg_config_guard_handles_host_cross_and_user_overrides() {
-        let host = "x86_64-unknown-linux-gnu";
-        let cross = Target::parse("aarch64-unknown-linux-gnu.2.17").unwrap();
-        let host_target = Target::parse(host).unwrap();
-        let sysroot = Path::new("/cache/sysroot");
-        let wrapper_dir = Path::new("/target/cargo-portable/aarch64-unknown-linux-gnu.2.17");
-        let pkg_config = wrapper_dir
-            .join(Tool::PkgConfig.exe_name())
-            .display()
-            .to_string();
-
-        // The host triple still uses a generated glibc sysroot, even when
-        // the caller leaves the glibc version at its default.
-        for spec in [host, "x86_64-unknown-linux-gnu.2.17"] {
-            let target = Target::parse(spec).unwrap();
-            assert_eq!(
-                pkg_config_env_for_target(host, &target, Some(sysroot), wrapper_dir, None, |_| {
-                    false
-                }),
-                vec![
-                    (
-                        "PKG_CONFIG_SYSROOT_DIR_x86_64_unknown_linux_gnu".into(),
-                        "/cache/sysroot".into()
-                    ),
-                    (
-                        "PKG_CONFIG_LIBDIR_x86_64_unknown_linux_gnu".into(),
-                        String::new()
-                    ),
-                    (
-                        "PKG_CONFIG_x86_64_unknown_linux_gnu".into(),
-                        pkg_config.clone()
-                    ),
-                ]
-            );
-        }
-        assert_eq!(
-            pkg_config_env_for_target(host, &host_target, Some(sysroot), wrapper_dir, None, |k| {
-                k == "HOST_PKG_CONFIG_PATH"
-            }),
-            vec![(
-                "PKG_CONFIG_LIBDIR_x86_64_unknown_linux_gnu".into(),
-                String::new()
-            )]
-        );
-        assert!(
-            pkg_config_env_for_target(host, &host_target, Some(sysroot), wrapper_dir, None, |k| {
-                k == "PKG_CONFIG_LIBDIR_x86_64-unknown-linux-gnu"
-            })
-            .is_empty()
-        );
-        let mac = Target::parse("aarch64-apple-darwin").unwrap();
-        assert!(
-            pkg_config_env_for_target(&mac.triple, &mac, Some(sysroot), wrapper_dir, None, |_| {
-                false
-            })
-            .is_empty()
-        );
-
-        // Cross builds with a sysroot export SYSROOT_DIR=<sysroot> and LIBDIR="".
-        assert_eq!(
-            pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, None, |_| false),
-            vec![
-                (
-                    "PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu".into(),
-                    "/cache/sysroot".into(),
-                ),
-                (
-                    "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
-                    String::new(),
-                ),
-                (
-                    "PKG_CONFIG_aarch64_unknown_linux_gnu".into(),
-                    pkg_config.clone()
-                ),
-            ]
-        );
-
-        // Cross builds without a sysroot fall back to the wrapper directory.
-        assert_eq!(
-            pkg_config_env_for_target(host, &cross, None, wrapper_dir, None, |_| false),
-            vec![
-                (
-                    "PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu".into(),
-                    wrapper_dir.display().to_string(),
-                ),
-                (
-                    "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
-                    String::new(),
-                ),
-                (
-                    "PKG_CONFIG_aarch64_unknown_linux_gnu".into(),
-                    pkg_config.clone()
-                ),
-            ]
-        );
-
-        // PATH adds to the default directories and SYSROOT_DIR only rewrites paths.
-        for key in [
-            "PKG_CONFIG_PATH_aarch64_unknown_linux_gnu",
-            "PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu",
-            "PKG_CONFIG_PATH",
-            "PKG_CONFIG_SYSROOT_DIR",
-        ] {
-            assert_eq!(
-                pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, None, |k| k
-                    == key),
-                vec![(
-                    "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu".into(),
-                    String::new()
-                )],
-                "{key}"
-            );
-        }
-        for key in [
-            "PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu",
-            "TARGET_PKG_CONFIG_LIBDIR",
-            "PKG_CONFIG_LIBDIR",
-        ] {
-            assert!(
-                pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, None, |k| k
-                    == key
-                    || k == "PKG_CONFIG_PATH")
-                .is_empty(),
-                "expected {key} to suppress pkg-config guard"
-            );
-        }
-
-        // An unrelated target's pkg-config var does not suppress this target's guard.
-        assert_eq!(
-            pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, None, |k| {
-                k == "PKG_CONFIG_LIBDIR_x86_64_unknown_linux_musl"
-            })
-            .len(),
-            3
-        );
-
-        // Choosing another pkg-config keeps the guard but not ours.
-        for key in [
-            "PKG_CONFIG",
-            "TARGET_PKG_CONFIG",
-            "PKG_CONFIG_aarch64-unknown-linux-gnu",
-            "PKG_CONFIG_aarch64_unknown_linux_gnu",
-        ] {
-            let env =
-                pkg_config_env_for_target(host, &cross, Some(sysroot), wrapper_dir, None, |k| {
-                    k == key
-                });
-            assert_eq!(env.len(), 2, "{key}");
-            assert!(
-                env.iter()
-                    .all(|(k, _)| k.starts_with("PKG_CONFIG_SYSROOT_DIR_")
-                        || k.starts_with("PKG_CONFIG_LIBDIR_"))
-            );
-        }
     }
 
     #[test]

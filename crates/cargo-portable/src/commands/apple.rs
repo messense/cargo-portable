@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result, ensure};
-use cargo_portable::{Toolchain, apple};
+use cargo_portable::apple;
 
 use super::cargo;
 use crate::cargo_config::CargoConfig;
@@ -90,13 +90,13 @@ fn preflight(args: &[OsString], manifest: Option<&Path>) -> Result<()> {
 pub(crate) fn build(
     target: &apple::Target,
     options: BuildOptions,
+    manifest: Option<&Path>,
     args: &[OsString],
     format: Option<&str>,
     config: &CargoConfig,
 ) -> Result<ExitCode> {
-    let manifest = cargo_flag_value(args, "--manifest-path").map(Path::new);
     preflight(args, manifest)?;
-    let tc = Toolchain::probe_compiler(config.rustc()?)?.into_toolchain();
+    let tc = config.toolchain()?;
     let triple = target.platform.triple;
     tc.prepare_std(triple)?;
     let dir = options.target_dir.as_deref();

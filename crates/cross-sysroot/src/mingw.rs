@@ -1,11 +1,13 @@
 //! MinGW sysroot preparation, import libraries, and COFF object patching.
 
+mod dist;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::{Target, Toolchain, VERSION, ar, cache, clang, data, download, toolchain};
+use crate::{Target, Toolchain, VERSION, ar, cache, clang, data, toolchain};
 
 pub(crate) fn cache_key(tc: &Toolchain, target: &Target) -> String {
     format!(
@@ -21,7 +23,7 @@ pub fn imports_available(tc: &Toolchain, target: &Target) -> Result<bool> {
     if cache::root()?.join(cache_key(tc, target)).is_dir() {
         return Ok(true);
     }
-    let (libs, crt) = download::mingw_sources(&target.triple)?;
+    let (libs, crt) = dist::mingw_sources(&target.triple)?;
     Ok(libs.is_some() && (target.triple != "i686-pc-windows-gnu" || crt.is_some()))
 }
 
@@ -31,7 +33,7 @@ pub(crate) fn build(
     out: &Path,
     personality: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
-    download::mingw_libs(tc, &target.triple, out)?;
+    dist::mingw_libs(tc, &target.triple, out)?;
     crate::runtime_archive(tc, target, out, crate::runtime::ATOMIC)?;
     if target.is_gnullvm() {
         personality(out)?;
@@ -110,11 +112,14 @@ pub fn mingw_dxguid(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
 /// generated with `rust-lld` from the header pack's mingw-w64 definition, or
 /// `None` when the pack has no definition by that name for the target.
 pub fn mingw_import_lib(rust_lld: &Path, target: &Target, name: &str) -> Result<Option<PathBuf>> {
-    let (arch, machine) = match target.arch() {
-        "x86_64" => ("x86_64", "x64"),
-        "aarch64" => ("aarch64", "arm64"),
-        "i686" | "i586" => ("i686", "x86"),
+    let machine = match target.coff_machine() {
+        Some(m) if m != "arm64ec" => m,
         _ => return Ok(None),
+    };
+    let arch = if machine == "x86" {
+        "i686"
+    } else {
+        target.arch()
     };
     let def = data::part_for(target, "windows")?
         .join("mingw")
@@ -273,76 +278,86 @@ unsafe extern "C" {
 /// Either way panics cannot be caught. The fixed copies go in the sysroot,
 /// where the link driver uses them in place of rustup's.
 fn patch_i686_rs_objects(tc: &Toolchain, triple: &str, out: &Path) -> Result<()> {
-    const MEM_WRITE: u32 = 0x8000_0000;
     let libdir = tc.target_libdir(triple);
-    let mut begin = fs::read(libdir.join("rsbegin.o"))?;
-    for (hdr, name) in coff_sections(&begin)? {
-        if name.starts_with(".ctors") || name.starts_with(".dtors") {
-            let flags = u32::from_le_bytes(begin[hdr + 36..hdr + 40].try_into()?);
-            begin[hdr + 36..hdr + 40].copy_from_slice(&(flags | MEM_WRITE).to_le_bytes());
-        }
-    }
+    let begin = patch_coff_rsbegin(fs::read(libdir.join("rsbegin.o"))?)?;
     fs::write(out.join("rsbegin.o"), begin)?;
 
-    let mut end = fs::read(libdir.join("rsend.o"))?;
-    let (hdr, _) = coff_sections(&end)?
-        .into_iter()
-        .find(|s| s.1 == ".eh_frame")
+    let end = patch_coff_rsend(fs::read(libdir.join("rsend.o"))?)?;
+    fs::write(out.join("rsend.o"), end)?;
+    Ok(())
+}
+
+fn patch_coff_rsbegin(mut begin: Vec<u8>) -> Result<Vec<u8>> {
+    use object::read::coff::CoffHeader;
+    use object::{LittleEndian, pe};
+
+    let mut offset = 0;
+    let header = pe::ImageFileHeader::parse(begin.as_slice(), &mut offset)?;
+    let symbols = header.symbols(begin.as_slice())?;
+    let strings = symbols.strings();
+    let sections = header.sections(begin.as_slice(), offset)?;
+    let mut edits = Vec::new();
+    for (idx, sec) in sections.iter().enumerate() {
+        let name = std::str::from_utf8(sec.name(strings)?)?;
+        if name.starts_with(".ctors") || name.starts_with(".dtors") {
+            let flags = sec.characteristics.get(LittleEndian) | pe::IMAGE_SCN_MEM_WRITE;
+            edits.push((idx, flags));
+        }
+    }
+    let sec_size = size_of::<pe::ImageSectionHeader>();
+    for (idx, flags) in edits {
+        let hdr_off = offset as usize + idx * sec_size;
+        let sec = object::from_bytes_mut::<pe::ImageSectionHeader>(&mut begin[hdr_off..])
+            .map_err(|()| anyhow::anyhow!("truncated COFF section header"))?
+            .0;
+        sec.characteristics.set(LittleEndian, flags);
+    }
+    Ok(begin)
+}
+
+fn patch_coff_rsend(mut end: Vec<u8>) -> Result<Vec<u8>> {
+    use object::read::coff::CoffHeader;
+    use object::{LittleEndian, pe};
+
+    let mut offset = 0;
+    let header = pe::ImageFileHeader::parse(end.as_slice(), &mut offset)?;
+    let symbols = header.symbols(end.as_slice())?;
+    let strings = symbols.strings();
+    let sections = header.sections(end.as_slice(), offset)?;
+    let idx = sections
+        .iter()
+        .enumerate()
+        .find_map(|(i, sec)| (sec.name(strings).ok() == Some(b".eh_frame")).then_some(i))
         .context("rsend.o has no .eh_frame")?;
+
     // A name longer than 8 bytes lives in the string table, which ends the
     // file: append it there.
-    let (strtab, strsize) = coff_strtab(&end)?;
+    let sym_ptr = header.pointer_to_symbol_table.get(LittleEndian) as usize;
+    let sym_count = header.number_of_symbols.get(LittleEndian) as usize;
+    let strtab = sym_ptr + sym_count * size_of::<pe::ImageSymbol>();
+    let strsize = u32::from_le_bytes(
+        end.get(strtab..strtab + 4)
+            .context("truncated COFF string table")?
+            .try_into()?,
+    ) as usize;
     if strtab + strsize != end.len() {
         bail!("rsend.o's string table does not end the file");
     }
     end.extend_from_slice(b".eh_frame$z\0");
     let new_size = (end.len() - strtab) as u32;
     end[strtab..strtab + 4].copy_from_slice(&new_size.to_le_bytes());
-    let mut field = format!("/{strsize}").into_bytes();
-    field.resize(8, 0);
-    end[hdr..hdr + 8].copy_from_slice(&field);
-    fs::write(out.join("rsend.o"), end)?;
-    Ok(())
+
+    let mut field = [0u8; 8];
+    let encoded = format!("/{strsize}");
+    anyhow::ensure!(encoded.len() <= 8, "COFF string table offset overflow");
+    field[..encoded.len()].copy_from_slice(encoded.as_bytes());
+    let hdr_off = offset as usize + idx * size_of::<pe::ImageSectionHeader>();
+    let sec = object::from_bytes_mut::<pe::ImageSectionHeader>(&mut end[hdr_off..])
+        .map_err(|()| anyhow::anyhow!("truncated COFF section header"))?
+        .0;
+    sec.name = field;
+    Ok(end)
 }
 
-/// The offset and size of a COFF object's string table.
-fn coff_strtab(d: &[u8]) -> Result<(usize, usize)> {
-    let u32_at = |o: usize| -> Result<usize> {
-        Ok(u32::from_le_bytes(
-            d.get(o..o + 4)
-                .context("truncated COFF object")?
-                .try_into()?,
-        ) as usize)
-    };
-    let strtab = u32_at(8)? + 18 * u32_at(12)?;
-    Ok((strtab, u32_at(strtab)?))
-}
-
-/// Each section header's offset and name in a COFF object.
-fn coff_sections(d: &[u8]) -> Result<Vec<(usize, String)>> {
-    let u16_at = |o: usize| -> Result<usize> {
-        Ok(u16::from_le_bytes(
-            d.get(o..o + 2)
-                .context("truncated COFF object")?
-                .try_into()?,
-        ) as usize)
-    };
-    let (strtab, _) = coff_strtab(d)?;
-    let first = 20 + u16_at(16)?;
-    (0..u16_at(2)?)
-        .map(|i| {
-            let hdr = first + 40 * i;
-            let raw = d.get(hdr..hdr + 8).context("truncated COFF object")?;
-            let raw = &raw[..raw.iter().position(|&b| b == 0).unwrap_or(8)];
-            let name = match raw.strip_prefix(b"/") {
-                Some(off) => {
-                    let off: usize = std::str::from_utf8(off)?.parse()?;
-                    let rest = d.get(strtab + off..).context("bad COFF section name")?;
-                    &rest[..rest.iter().position(|&b| b == 0).unwrap_or(rest.len())]
-                }
-                None => raw,
-            };
-            Ok((hdr, String::from_utf8_lossy(name).into_owned()))
-        })
-        .collect()
-}
+#[cfg(test)]
+mod tests;

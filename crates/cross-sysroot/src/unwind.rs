@@ -72,15 +72,15 @@ pub(super) fn build_from_source(
     archive: &Path,
 ) -> Result<()> {
     let flags = clang.target_flags(target, None)?;
-    let mut members = Vec::new();
-    for src in [
+    let sources = vec![
         "libunwind.cpp",
         "Unwind-EHABI.cpp",
         "UnwindLevel1.c",
         "UnwindLevel1-gcc-ext.c",
         "UnwindRegistersRestore.S",
         "UnwindRegistersSave.S",
-    ] {
+    ];
+    let members = crate::parallel::try_map(sources, |src| {
         let name = format!("{src}.o");
         let obj = work.join(&name);
         let mut cmd = clang.command();
@@ -106,7 +106,7 @@ pub(super) fn build_from_source(
             .arg(root.join("src").join(src))
             .arg("-o")
             .arg(&obj))?;
-        members.push((name, std::fs::read(obj)?));
-    }
+        Ok((name, std::fs::read(obj)?))
+    })?;
     ar::write(archive, &members, ar::Kind::Gnu)
 }

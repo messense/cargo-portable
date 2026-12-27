@@ -32,12 +32,18 @@ fn installed_and_generated_candidates() -> Result<()> {
     let dir = tc.target_libdir(&wasi.triple).join("self-contained");
     assert!(!collect_at(&probe, &wasi, root, None)?.prepared);
     assert!(!dir.exists());
-    files(&dir, &["crt1-command.o", "libc.a", "other.a"])?;
+    files(
+        &dir,
+        &["crt1-command.o", "libc.a", "libunwind.a", "other.a"],
+    )?;
     let report = collect_at(&probe, &wasi, root, None)?;
     check_paths(&report)?;
-    assert_eq!(report.materials.len(), 2);
+    assert_eq!(report.materials.len(), 3);
     assert_eq!(report.materials["self-contained/libc.a"].role, Role::Libc);
-    assert!(!report.gaps.is_empty());
+    let unwind = &report.materials["self-contained/libunwind.a"];
+    assert_eq!(unwind.role, Role::Unwinder);
+    assert_eq!(unwind.source.as_ref().unwrap().component, "libunwind");
+    assert!(report.gaps.iter().any(|gap| gap.contains("libunwind")));
 
     let target = Target::parse("armv7-unknown-freebsd")?;
     let key = crate::bsd_key(&target, &cache::hash(crate::bsd::database(Bsd::FreeBsd)));

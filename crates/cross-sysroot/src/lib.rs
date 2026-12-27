@@ -27,6 +27,7 @@ pub mod mingw;
 pub mod msvc_sdk;
 pub mod musl;
 mod ohos;
+mod parallel;
 pub mod profiler;
 pub mod reporter;
 mod runtime;
@@ -75,6 +76,16 @@ pub struct Sysroot {
     /// `None` for WASI. On musl it holds only what rustup's self-contained
     /// files lack (see [`musl`]).
     pub dir: Option<PathBuf>,
+}
+
+impl Sysroot {
+    /// The generated sysroot or SDK directory, or `self-contained` under
+    /// `rust_sysroot` for targets like WASI that carry no separate directory.
+    pub fn effective_dir(&self) -> PathBuf {
+        self.dir.clone().unwrap_or_else(|| {
+            toolchain::rustlib_dir(&self.rust_sysroot, &self.target.triple).join("self-contained")
+        })
+    }
 }
 
 /// Prepare (or reuse from the cache) the sysroot for `target`.
@@ -159,7 +170,7 @@ fn prepare_sysroot(
         // FreeBSD 13 sysroot that is not supported for Rust builds.
         Libc::Bsd(Bsd::FreeBsd, ..) if !standalone => bsd::check_rust_version(target)?,
         Libc::Bsd(Bsd::DragonFly, ..) if tc.needs_build_std(target)? => {
-            data::part_for(target, target.pack_part())?;
+            data::header_part_for(target)?;
         }
         Libc::Android(api) if portable_android && tc.needs_build_std(target)? => {
             android::portable_root(target, api)?;
@@ -215,7 +226,7 @@ fn prepare_sysroot(
         Libc::Msvc => Some(msvc_sdk::locate(target)?),
         Libc::Bsd(os, ..) => {
             let inputs = if os == Bsd::DragonFly {
-                let pack = data::part_for(target, target.pack_part())?;
+                let pack = data::header_part_for(target)?;
                 format!(
                     "{}-{}",
                     rust_version(tc),

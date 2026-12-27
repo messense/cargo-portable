@@ -201,6 +201,16 @@ impl CargoConfig {
         Ok(rustc)
     }
 
+    pub fn probe_toolchain(
+        &self,
+    ) -> Result<cargo_portable::cross_sysroot::toolchain::Probe<'static>> {
+        cargo_portable::Toolchain::probe_compiler(self.rustc()?)
+    }
+
+    pub fn toolchain(&self) -> Result<cargo_portable::Toolchain> {
+        Ok(self.probe_toolchain()?.into_toolchain())
+    }
+
     pub fn offline(&self) -> Option<bool> {
         let setting = |layer: &Layer| layer.value.get("net")?.get("offline")?.as_bool();
         self.cli.iter().rev().find_map(setting).or_else(|| {
@@ -350,9 +360,13 @@ fn apply_compiler_layer(
     {
         set_compiler(rustc, &layer.root, Path::new(value));
     }
-    if let Some(path) = layer.value.get("env").and_then(|v| v.get("PATH")) {
+    if let Some(path) = layer
+        .value
+        .get("env")
+        .and_then(|v| v.get(cargo_portable::env_vars::PATH))
+    {
         let force = path.get("force").and_then(Value::as_bool) == Some(true);
-        *search_path = if force || std::env::var_os("PATH").is_none() {
+        *search_path = if force || std::env::var_os(cargo_portable::env_vars::PATH).is_none() {
             let value = path
                 .as_str()
                 .or_else(|| path.get("value")?.as_str())

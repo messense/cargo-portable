@@ -47,17 +47,7 @@ pub(crate) struct Library<'a> {
 }
 
 #[cfg(test)]
-pub(crate) fn assert_shared(exports: &[Export<'_>], a: &str, b: &str) {
-    let storage = |name| {
-        exports
-            .iter()
-            .find(|e| e.name == name)
-            .unwrap()
-            .storage
-            .unwrap()
-    };
-    assert_eq!(storage(a), storage(b));
-}
+pub(crate) use tests::assert_shared;
 
 #[derive(Clone, Copy)]
 struct Span(usize, usize);

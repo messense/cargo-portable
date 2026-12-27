@@ -193,6 +193,7 @@ impl AndroidApi {
     }
 
     pub(super) fn diff(&self, new: &Self, floor: Option<u32>, changes: &mut Changes) {
+        use crate::audit::diff::ChangeDetail;
         changes.record(
             "android_declared_api",
             json!(self.declared),
@@ -201,15 +202,30 @@ impl AndroidApi {
         );
         let before: BTreeSet<_> = self.imports.iter().collect();
         let after: BTreeSet<_> = new.imports.iter().collect();
+        let detail = |r: &Import, added| ChangeDetail::AndroidImport {
+            added,
+            symbol: r.symbol,
+            library: r.library,
+            version: r.version.clone(),
+            api: r.api,
+            weak: r.weak,
+        };
         for r in before.difference(&after) {
-            changes.record("android_import", r.json(), Value::Null, false);
+            changes.record_detail(
+                "android_import",
+                r.json(),
+                Value::Null,
+                false,
+                detail(r, false),
+            );
         }
         for r in after.difference(&before) {
-            changes.record(
+            changes.record_detail(
                 "android_import",
                 Value::Null,
                 r.json(),
                 r.required() && Some(r.api) > floor,
+                detail(r, true),
             );
         }
     }

@@ -129,7 +129,7 @@ fn fingerprint(dir: &Path) -> Result<String> {
     }
     let mut hash = Sha256::new();
     visit(dir, &mut hash, &mut [0; 32768])?;
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::data::hex_encode(&hash.finalize()))
 }
 
 /// A published entry with an ownership receipt matching its relative path.
@@ -208,38 +208,155 @@ impl Entry {
     }
 }
 
-const NAMESPACES: &[&str] = &[
-    "clang",
-    "rustc",
-    "compiler-rt",
-    "data",
-    "glibc",
-    "musl",
-    "musl-runtime",
-    "android",
-    "ohos",
-    "rust-std",
-    "provenance",
-    "sources",
-    "freebsd",
-    "netbsd",
-    "openbsd",
-    "dragonfly",
-    "haiku",
-    "illumos",
-    "darwin",
-    "mingw",
-    "windows",
-    "msvc",
-    "macos-sdk",
-    "msvc-sdk",
-    "libcxx",
-    "libcxx18",
-    "libstdcxx",
-    "stub-libs",
-    "profiler",
-    "wrappers",
-];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrunePolicy {
+    PackDate,
+    GeneratorVersion,
+    Keep,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Namespace {
+    Clang,
+    Rustc,
+    CompilerRt,
+    Data,
+    Glibc,
+    Musl,
+    MuslRuntime,
+    Android,
+    Ohos,
+    RustStd,
+    Provenance,
+    Sources,
+    FreeBsd,
+    NetBsd,
+    OpenBsd,
+    DragonFly,
+    Haiku,
+    Illumos,
+    Darwin,
+    Mingw,
+    Windows,
+    Msvc,
+    MacosSdk,
+    MsvcSdk,
+    Libcxx,
+    Libcxx18,
+    Libstdcxx,
+    StubLibs,
+    Profiler,
+    Wrappers,
+}
+
+impl Namespace {
+    pub const ALL: &[Self] = &[
+        Self::Clang,
+        Self::Rustc,
+        Self::CompilerRt,
+        Self::Data,
+        Self::Glibc,
+        Self::Musl,
+        Self::MuslRuntime,
+        Self::Android,
+        Self::Ohos,
+        Self::RustStd,
+        Self::Provenance,
+        Self::Sources,
+        Self::FreeBsd,
+        Self::NetBsd,
+        Self::OpenBsd,
+        Self::DragonFly,
+        Self::Haiku,
+        Self::Illumos,
+        Self::Darwin,
+        Self::Mingw,
+        Self::Windows,
+        Self::Msvc,
+        Self::MacosSdk,
+        Self::MsvcSdk,
+        Self::Libcxx,
+        Self::Libcxx18,
+        Self::Libstdcxx,
+        Self::StubLibs,
+        Self::Profiler,
+        Self::Wrappers,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Clang => "clang",
+            Self::Rustc => "rustc",
+            Self::CompilerRt => "compiler-rt",
+            Self::Data => "data",
+            Self::Glibc => "glibc",
+            Self::Musl => "musl",
+            Self::MuslRuntime => "musl-runtime",
+            Self::Android => "android",
+            Self::Ohos => "ohos",
+            Self::RustStd => "rust-std",
+            Self::Provenance => "provenance",
+            Self::Sources => "sources",
+            Self::FreeBsd => "freebsd",
+            Self::NetBsd => "netbsd",
+            Self::OpenBsd => "openbsd",
+            Self::DragonFly => "dragonfly",
+            Self::Haiku => "haiku",
+            Self::Illumos => "illumos",
+            Self::Darwin => "darwin",
+            Self::Mingw => "mingw",
+            Self::Windows => "windows",
+            Self::Msvc => "msvc",
+            Self::MacosSdk => "macos-sdk",
+            Self::MsvcSdk => "msvc-sdk",
+            Self::Libcxx => "libcxx",
+            Self::Libcxx18 => "libcxx18",
+            Self::Libstdcxx => "libstdcxx",
+            Self::StubLibs => "stub-libs",
+            Self::Profiler => "profiler",
+            Self::Wrappers => "wrappers",
+        }
+    }
+
+    pub const fn prune_policy(self) -> PrunePolicy {
+        match self {
+            Self::Data => PrunePolicy::PackDate,
+            Self::Glibc
+            | Self::Musl
+            | Self::MuslRuntime
+            | Self::Android
+            | Self::Ohos
+            | Self::FreeBsd
+            | Self::NetBsd
+            | Self::OpenBsd
+            | Self::DragonFly
+            | Self::Haiku
+            | Self::Illumos
+            | Self::Darwin
+            | Self::Mingw
+            | Self::Msvc
+            | Self::Libcxx
+            | Self::Libcxx18
+            | Self::CompilerRt
+            | Self::Profiler => PrunePolicy::GeneratorVersion,
+            Self::Clang
+            | Self::Rustc
+            | Self::RustStd
+            | Self::Provenance
+            | Self::Sources
+            | Self::Windows
+            | Self::MacosSdk
+            | Self::MsvcSdk
+            | Self::Libstdcxx
+            | Self::StubLibs
+            | Self::Wrappers => PrunePolicy::Keep,
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|ns| ns.as_str() == name)
+    }
+}
 
 fn nested_namespace(parent: &str, key: &str) -> bool {
     // Import libraries have one additional level for the architecture.
@@ -259,10 +376,9 @@ pub fn entries() -> Result<Vec<Entry>> {
         "expected a non-symlink cache directory: {}",
         root.display()
     );
-    let mut namespaces = NAMESPACES
+    let mut namespaces = Namespace::ALL
         .iter()
-        .copied()
-        .map(String::from)
+        .map(|ns| ns.as_str().to_owned())
         .collect::<Vec<_>>();
     while let Some(namespace) = namespaces.pop() {
         let parent = root.join(&namespace);

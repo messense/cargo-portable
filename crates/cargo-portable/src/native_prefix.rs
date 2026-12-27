@@ -10,6 +10,16 @@ use sha2::{Digest, Sha256};
 
 type Manifest = HashMap<String, [u8; 32]>;
 
+pub(crate) fn lib_dirs(prefix: Option<&Path>) -> impl Iterator<Item = PathBuf> {
+    prefix
+        .into_iter()
+        .flat_map(|p| [p.join("lib"), p.join("lib64")])
+}
+
+pub(crate) fn link_search_flags(prefix: Option<&Path>) -> impl Iterator<Item = String> {
+    lib_dirs(prefix).map(|p| format!("-L{}", p.display()))
+}
+
 pub(super) fn fingerprint(prefix: &Path) -> Result<String> {
     let manifest = cache::root().ok().map(|root| {
         root.join("native-prefix-v1")
@@ -42,12 +52,7 @@ fn scan(prefix: &Path, manifest: Option<&Path>) -> Result<String> {
         // against the live file, so a lost update costs only another read.
         let _ = publish(path, &tree.current);
     }
-    Ok(tree
-        .hash
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    Ok(cross_sysroot::data::hex_encode(&tree.hash.finalize()))
 }
 
 fn publish(path: &Path, entries: &Manifest) -> io::Result<()> {
@@ -180,7 +185,7 @@ impl Tree {
                 *digest
             } else {
                 self.refresh |= id.is_some();
-                hash_file(path).with_context(|| path.display().to_string())?
+                cross_sysroot::data::hash_file(path).with_context(|| path.display().to_string())?
             };
             self.hash.update(b"f");
             self.hash.update(digest);
@@ -235,19 +240,6 @@ fn identity(m: &Metadata) -> Option<String> {
 #[cfg(not(unix))]
 fn identity(_: &Metadata) -> Option<String> {
     None
-}
-
-pub(crate) fn hash_file(path: &Path) -> io::Result<[u8; 32]> {
-    let mut file = File::open(path)?;
-    let mut hash = Sha256::new();
-    let mut buf = [0; 65536];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            return Ok(hash.finalize().into());
-        }
-        hash.update(&buf[..n]);
-    }
 }
 
 #[cfg(test)]

@@ -254,17 +254,57 @@ fn find_system(target: &impl std::fmt::Display) -> Result<Clang> {
     )
 }
 
-/// `(is Apple clang, major version)` from `clang --version`'s first line.
-pub(crate) fn parse_version(line: &str) -> Option<(bool, u32)> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClangFlavor {
+    Llvm,
+    Apple,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClangVersion {
+    pub flavor: ClangFlavor,
+    pub major: u32,
+}
+
+impl ClangVersion {
+    pub const fn is_apple(self) -> bool {
+        matches!(self.flavor, ClangFlavor::Apple)
+    }
+
+    pub const fn supports_no_default_config(self) -> bool {
+        match self.flavor {
+            ClangFlavor::Apple => self.major >= 15,
+            ClangFlavor::Llvm => self.major >= 16,
+        }
+    }
+
+    pub const fn supports_bfloat16(self) -> bool {
+        match self.flavor {
+            ClangFlavor::Apple => self.major >= 16,
+            ClangFlavor::Llvm => self.major >= 18,
+        }
+    }
+
+    pub const fn supports_float16(self) -> bool {
+        match self.flavor {
+            ClangFlavor::Apple => self.major >= 14,
+            ClangFlavor::Llvm => self.major >= 15,
+        }
+    }
+}
+
+/// Parsed flavor and major release from `clang --version`'s first line.
+pub(crate) fn parse_version(line: &str) -> Option<ClangVersion> {
     let rest = line.split("clang version ").nth(1)?;
     let major = rest.split(['.', ' ']).next()?.parse().ok()?;
-    Some((line.contains("Apple"), major))
+    let flavor = if line.contains("Apple") {
+        ClangFlavor::Apple
+    } else {
+        ClangFlavor::Llvm
+    };
+    Some(ClangVersion { flavor, major })
 }
 
 pub(super) fn version_supports_no_default_config(line: &str) -> bool {
-    match parse_version(line) {
-        Some((true, major)) => major >= 15,
-        Some((false, major)) => major >= 16,
-        None => false,
-    }
+    parse_version(line).is_some_and(ClangVersion::supports_no_default_config)
 }

@@ -1,12 +1,11 @@
 //! Measure only native runtime candidates, not SDK contents. Layout alone
 //! never establishes a source revision, license or notice.
-use std::env;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 
 use super::{Basis, Inventory, Material, Role, Source, fs, hex_sha256, verified};
-use crate::{Libc, Target, Toolchain, android, darwin, env_vars, mingw, msvc_sdk};
+use crate::{Libc, Target, Toolchain, android, darwin, mingw, msvc_sdk};
 
 impl Inventory {
     /// Returns whether the standalone compiler-rt cache applies.
@@ -33,15 +32,21 @@ impl Inventory {
                         ("libwasi-emulated-signal.a", Role::StaticRuntime),
                     ],
                 )?;
+                self.files(
+                    &dir,
+                    "self-contained",
+                    "libunwind",
+                    &[("libunwind.a", Role::Unwinder)],
+                )?;
                 self.require("self-contained/crt1-command.o");
                 self.require("self-contained/libc.a");
             }
             Libc::Mingw => self.mingw(tc, target, root)?,
             Libc::Msvc => self.msvc(target, root)?,
             Libc::Darwin => {
-                let sdk = if let Some(dir) = env::var_os(env_vars::SDKROOT) {
-                    PathBuf::from(dir)
-                } else if let Some(dir) = self.cached(root, darwin::sdk_inputs(target, &[])?.0)? {
+                let sdk = if let Some(dir) = darwin::sdk_override() {
+                    dir
+                } else if let Some(dir) = self.cached(root, darwin::sdk_key(target, &[])?)? {
                     dir
                 } else {
                     return Ok(true);
@@ -71,11 +76,11 @@ impl Inventory {
                         return Ok(true);
                     }
                 } else {
-                    if env::var_os(env_vars::ANDROID_NDK_HOME).is_none_or(|v| v.is_empty()) {
+                    let Some(dir) = android::ndk_override(api)? else {
                         self.gaps.insert("missing Android NDK".into());
                         return Ok(false);
-                    }
-                    android::locate(api)?
+                    };
+                    dir
                 };
                 self.android(target, api, &sdk, portable)?;
                 if portable {
@@ -210,8 +215,8 @@ impl Inventory {
     }
 
     fn msvc(&mut self, target: &Target, root: &Path) -> Result<()> {
-        let sdk = if env::var_os(msvc_sdk::SDK_ENV).is_some_and(|d| !d.is_empty()) {
-            msvc_sdk::locate(target)?
+        let sdk = if let Some(dir) = msvc_sdk::env_override(target)? {
+            dir
         } else {
             let Some(key) = msvc_sdk::current_key(root, msvc_sdk::arch_dir(target)?)? else {
                 self.gaps.insert("missing MSVC SDK".into());
@@ -264,12 +269,7 @@ impl Inventory {
         } else {
             "android-ndk"
         };
-        // NDK library directories use arm, unlike Clang's armv7a target and the portable pack.
-        let lib = if !portable && android::ndk_triple(target) == "armv7a-linux-androideabi" {
-            sdk.join("usr/lib/arm-linux-androideabi")
-        } else {
-            android::lib_dir(sdk, target)
-        };
+        let lib = android::sysroot_lib_dir(sdk, target, portable);
         let platform = lib.join(api.to_string());
         let prefix = format!("{provider}/{api}");
         self.files(

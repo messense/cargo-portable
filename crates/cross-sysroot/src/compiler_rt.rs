@@ -117,8 +117,7 @@ fn key(target: &Target, id: &str) -> String {
 }
 
 pub(crate) fn last_driver(target: &Target) -> Option<String> {
-    cache::read_metadata::<String>(&selection(target))
-        .filter(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    cache::read_metadata::<String>(&selection(target)).filter(|id| crate::data::is_hex_len(id, 12))
 }
 
 /// No discovery, subprocesses or cache writes, including on a cold link.
@@ -226,11 +225,7 @@ pub fn warm(tc: &crate::Toolchain, target: &Target) -> Result<()> {
 
 fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str) -> Result<()> {
     let src = dir.join("builtins");
-    for &(name, bytes) in FILES {
-        let path = src.join(name);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, bytes)?;
-    }
+    crate::runtime::write_embedded_files(&src, FILES)?;
     // Never inherit project flags (notably LTO, sanitizers or -march=native).
     let mut flags = vec![format!("--target={}", target.clang_triple())];
     if clang.supports_no_default_config() {
@@ -249,13 +244,16 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
     if target.arch() == "x86_64" {
         flags.push("-DCOMPILER_RT_HAS_FLOAT16".into());
     }
-    let major = clang::parse_version(version).map_or(0, |(_, major)| major);
-    let mut members = Vec::new();
-    let obj = src.join("temp.o");
-    for name in names.split_whitespace() {
-        if (name.ends_with("bf2") && major < 18) || (name.contains("hf") && major < 15) {
-            continue;
-        }
+    let parsed = clang::parse_version(version);
+    let has_bf16 = parsed.is_some_and(clang::ClangVersion::supports_bfloat16);
+    let has_fp16 = parsed.is_some_and(clang::ClangVersion::supports_float16);
+    let selected: Vec<_> = names
+        .split_whitespace()
+        .filter(|name| (!name.ends_with("bf2") || has_bf16) && (!name.contains("hf") || has_fp16))
+        .enumerate()
+        .collect();
+    let members = crate::parallel::try_map(selected, |(idx, name)| {
+        let obj = src.join(format!("temp_{idx}.o"));
         // Use target headers for Darwin dispatch and the BSD cache barriers.
         let mut cmd = if matches!(name, "os_version_check" | "freebsd_clear_cache")
             || (name == "clear_cache" && target.triple == "riscv64gc-unknown-openbsd")
@@ -285,12 +283,10 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
                 .arg("-o")
                 .arg(&obj),
         )?;
-        members.push((
-            format!("{}.o", name.rsplit('/').next().unwrap()),
-            fs::read(&obj)?,
-        ));
+        let bytes = fs::read(&obj)?;
         fs::remove_file(&obj)?;
-    }
+        Ok((format!("{}.o", name.rsplit('/').next().unwrap()), bytes))
+    })?;
     fs::remove_dir_all(src)?;
     let kind = if target.libc == Libc::Darwin {
         ar::Kind::Darwin
@@ -301,46 +297,4 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn elfv2_supplies_clear_cache_on_both_endiannesses() {
-        for triple in [
-            "powerpc64-unknown-linux-gnuelfv2",
-            "powerpc64le-oe-linux-gnu",
-        ] {
-            let target = Target::parse(triple).unwrap();
-            assert!(
-                sources(&target)
-                    .unwrap()
-                    .split_whitespace()
-                    .any(|s| s == "clear_cache")
-            );
-        }
-    }
-
-    #[test]
-    fn ohos_quad_helpers_share_the_sysroots_atomic_runtime() {
-        let target = Target::parse("x86_64-unknown-linux-ohos").unwrap();
-        let names: Vec<_> = sources(&target).unwrap().split_whitespace().collect();
-        assert!(names.contains(&"multc3") && names.contains(&"divtc3"));
-        assert!(!names.contains(&"atomic"));
-    }
-
-    #[test]
-    fn manifest_has_unique_targets_and_embedded_sources() {
-        let mut triples = std::collections::HashSet::new();
-        for line in TARGETS.lines() {
-            let (triple, names) = line.split_once(' ').unwrap();
-            assert!(triples.insert(triple));
-            assert!(Target::supported_triples().any(|t| t == triple), "{triple}");
-            for name in names.split_whitespace() {
-                assert!(
-                    FILES.iter().any(|(file, _)| *file == format!("{name}.c")),
-                    "{name}"
-                );
-            }
-        }
-    }
-}
+mod tests;

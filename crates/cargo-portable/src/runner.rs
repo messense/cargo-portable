@@ -73,7 +73,7 @@ impl Runner {
                 );
             }
             // Equivalent to qemu -L, without Cargo splitting a path at spaces.
-            cargo.env("QEMU_LD_PREFIX", root);
+            cargo.env(env_vars::QEMU_LD_PREFIX, root);
         } else if target.libc == Libc::Ohos {
             bail!(
                 "--runner qemu for `{triple}` requires --runtime <root> with the OpenHarmony loader"

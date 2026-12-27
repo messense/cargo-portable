@@ -6,17 +6,17 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use anyhow::{Result, ensure};
+use cargo_portable::Target;
 use cargo_portable::cross_sysroot::{
-    data::hex_sha256,
+    data::{hex_sha256, is_hex_len},
     inventory::{self, Inventory, Role, Source},
 };
-use cargo_portable::{Target, Toolchain};
 use serde_json::{Value, json};
 
 use crate::cargo_config::CargoConfig;
 
-pub(crate) fn run(target: &Target, strict: bool) -> Result<ExitCode> {
-    let probe = Toolchain::probe_compiler(CargoConfig::current()?.rustc()?)?;
+pub(crate) fn run(target: &Target, strict: bool, config: &CargoConfig) -> Result<ExitCode> {
+    let probe = config.probe_toolchain()?;
     let report = inventory::collect(&probe, target)?;
     ensure!(
         report.prepared && !report.materials.is_empty(),
@@ -125,10 +125,7 @@ fn component(
     source: Option<&Source>,
     member: Option<(usize, &str)>,
 ) -> Result<Value> {
-    ensure!(
-        digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
-        "invalid SHA-256 for {path}"
-    );
+    ensure!(is_hex_len(digest, 64), "invalid SHA-256 for {path}");
     let mut properties = vec![property("role", role)];
     let (name, identity) = match member {
         Some((ordinal, name)) => {

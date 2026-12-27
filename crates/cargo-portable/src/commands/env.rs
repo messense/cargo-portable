@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
-use cargo_portable::{Setup, Target, Toolchain, cross_sysroot, env_vars};
+use cargo_portable::{Setup, Target, cross_sysroot, env_vars};
 
 use super::cargo::cargo_dirs;
 use super::rustflags::rustflags_env;
@@ -33,8 +33,11 @@ pub(crate) fn run(
             meson::host_machine(target)?;
         }
     }
-    let (tc, clang) =
-        Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc()?)?)?;
+    let (tc, clang) = Setup::detect_with_warning(
+        &targets,
+        config.probe_toolchain()?,
+        cargo_portable::warn_clang_fallback,
+    )?;
     super::cargo::preflight_linkers(&tc, &targets, config)?;
     let (root, _) = cargo_dirs(
         &tc,
@@ -45,8 +48,11 @@ pub(crate) fn run(
         &[],
     )?;
     let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
+    for warning in s.warnings() {
+        eprintln!("cargo-portable: {warning}");
+    }
     let mut vars = s.env_vars();
-    vars.retain(|(k, _)| k != "PATH");
+    vars.retain(|(k, _)| k != env_vars::PATH);
     rustflags_env(&tc, &s.rust_targets, config, &mut vars)?;
     if env_vars::is_offline() {
         vars.push((env_vars::CARGO_NET_OFFLINE.into(), "true".into()));
@@ -125,24 +131,11 @@ fn ps_escape(s: &str) -> String {
 
 fn fish_quote(s: &str) -> String {
     // Fish interprets escaped backslashes even inside single quotes.
-    single_quote(&s.replace('\\', "\\\\"), "'\\x1f'")
+    env_vars::shell_single_quote(&s.replace('\\', "\\\\"), "'\\x1f'")
 }
 
 fn sh_quote(s: &str) -> String {
-    single_quote(s, "'\"$(printf '\\037')\"'")
-}
-
-fn single_quote(s: &str, separator: &str) -> String {
-    if s.is_empty() {
-        return "''".into();
-    }
-    if s.chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_./=:+,@".contains(c))
-    {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''").replace('\x1f', separator))
-    }
+    env_vars::shell_single_quote(s, "'\"$(printf '\\037')\"'")
 }
 
 #[cfg(test)]

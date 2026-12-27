@@ -605,7 +605,7 @@ test "$RUSTUP_AUTO_INSTALL" = 0 || exit 1
 case "$1" in
   -vV) printf 'host: test-host\nrelease: 1.98.0\nLLVM version: 22.1.8\n';;
   --print=sysroot) pwd;;
-  --print=target-list) printf 'mips-unknown-linux-gnu\ni586-unknown-linux-musl\n';;
+  --print=target-list) printf 'mips-unknown-linux-gnu\ni586-unknown-linux-musl\nriscv64-linux-android\n';;
   *) exit 1;;
 esac
 "#,
@@ -623,6 +623,9 @@ esac
             .env("CLANG", dir.join("missing-clang"))
             .env("CARGO_PORTABLE_CACHE_DIR", dir.join("cache"))
             .env_remove("CARGO_NET_OFFLINE")
+            .env_remove("CARGO_PORTABLE_ANDROID_BACKEND")
+            .env_remove("CARGO_PORTABLE_ANDROID_SYSROOT")
+            .env_remove("CARGO_PORTABLE_DATA")
             .env_remove("CARGO_PORTABLE_RUST_MINGW")
             .env_remove("CARGO_PORTABLE_MSVC_SDK")
             .env_remove("SDKROOT")
@@ -779,7 +782,7 @@ esac
         fs::copy(&clang, bin.join("clang")).unwrap();
         fs::copy(&clang, bin.join("rustc")).unwrap();
         let mut cmd = portable();
-        cmd.current_dir(&dir)
+        cmd.current_dir(dir)
             .env("PATH", &bin)
             .env_remove("RUSTC")
             .env_remove("CARGO_BUILD_RUSTC")
@@ -916,6 +919,10 @@ esac
     fs::create_dir_all(rustlib.join("src/rust/library")).unwrap();
     fs::write(rustlib.join("src/rust/library/Cargo.lock"), "").unwrap();
     assert!(run(mips, true).contains("using nightly build-std"));
+    assert!(
+        run(&["doctor", "--target=riscv64-linux-android.35"], true)
+            .contains("using nightly build-std")
+    );
     assert!(
         run(&["doctor", "--target=i586-unknown-linux-musl"], false)
             .contains("rustup target add i586-unknown-linux-musl")

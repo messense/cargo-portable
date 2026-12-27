@@ -10,6 +10,8 @@ mod standalone;
 mod wasi;
 mod wasm;
 
+pub(crate) use args::is_compile_only_flag;
+pub use diagnostics::warn_fallback;
 pub use msvc::{run_clang_cl, run_lld_link};
 pub use standalone::DriverArgs;
 pub(crate) use standalone::canonical;
@@ -94,6 +96,11 @@ pub fn standalone(
     prefix: Option<&Path>,
     replace_process: bool,
 ) -> Result<ExitCode> {
+    let warn: fn(&anyhow::Error, &Path) = if replace_process {
+        warn_fallback
+    } else {
+        |_, _| {}
+    };
     let mut libstdcxx = crate::Libstdcxx::from_env(target)?;
     let native_prefix = prefix.map(crate::resolve_native_prefix).transpose()?;
     normalize(target, &mut args, &mut libstdcxx)?;
@@ -142,7 +149,7 @@ pub fn standalone(
             wrapper: None,
             runtime_root: None,
         };
-        let clang = cross_sysroot::clang::for_driver(target, rust.as_ref(), crate::warn_fallback)?;
+        let clang = cross_sysroot::clang::for_driver(target, rust.as_ref(), warn)?;
         return compile(&settings, &clang, &args, cxx, replace_process);
     }
     let rust = match rust {
@@ -164,7 +171,7 @@ pub fn standalone(
     config.libstdcxx = libstdcxx;
     config.native_prefix = native_prefix;
     drive_link(&config, None, Some(tc), args, cxx, || {
-        cross_sysroot::clang::for_driver(target, Some(&rust), crate::warn_fallback)
+        cross_sysroot::clang::for_driver(target, Some(&rust), warn)
     })
 }
 
@@ -182,13 +189,13 @@ pub fn run(
     {
         return compile(
             &config.compile_settings(root),
-            &config.clang()?,
+            &config.clang_for_driver()?,
             &args,
             cxx,
             replace_process,
         );
     }
-    drive_link(&config, root, None, args, cxx, || config.clang())
+    drive_link(&config, root, None, args, cxx, || config.clang_for_driver())
 }
 
 fn normalize(
@@ -328,11 +335,9 @@ fn drive_link(
         .or_else(|| config.runtime_root().ok());
     let runtime_root = root.as_deref();
     // Keep explicit -L options ahead of the prefix on every driver link.
-    args.extend(
-        config
-            .native_lib_dirs()
-            .map(|p| format!("-L{}", p.display())),
-    );
+    args.extend(crate::native_prefix::link_search_flags(
+        config.native_prefix.as_deref(),
+    ));
     let step = one_step(&args);
     if step.sources.is_empty()
         || query::Query::find(&config.target, config.portable_android, &args).is_some()
@@ -367,6 +372,24 @@ fn drive_link(
         },
         |cmd| exec_compile(cmd, &settings, false),
         |objects| link(config, &objects, cxx, compiler, runtime_root, runtime),
+    )
+}
+
+fn drive_standalone_link<'a>(
+    args: &'a [String],
+    step: OneStep<'a>,
+    compile: impl Fn() -> Result<Command> + Sync,
+    link_objects: impl FnOnce(Vec<String>) -> Result<ExitCode>,
+) -> Result<ExitCode> {
+    if step.sources.is_empty() {
+        return link_objects(link_args(args.to_vec()));
+    }
+    compile_and_link(
+        args,
+        step,
+        |_, _| compile(),
+        |mut cmd| crate::run_child(&mut cmd, false),
+        link_objects,
     )
 }
 
@@ -418,8 +441,8 @@ fn compile_and_link(
     // Multiple inputs may write the same depfile. Match Clang's input order.
     if srcs.len() == 1
         || deps.enabled
-        || std::env::var_os("CARGO_MAKEFLAGS").is_some()
-        || std::env::var_os("MAKEFLAGS").is_some()
+        || std::env::var_os(crate::env_vars::CARGO_MAKEFLAGS).is_some()
+        || std::env::var_os(crate::env_vars::MAKEFLAGS).is_some()
         || args.iter().any(|a| {
             a == "-" || a.starts_with("-MF") || a.starts_with("-MJ") || a.starts_with("-save-temps")
         })
@@ -625,13 +648,7 @@ fn link<'a>(
         eprintln!("cargo-portable: note: {note}");
     }
     let mut cmd = query::linker_command(config, &linker, link::is_relocatable(&plan.body))?;
-    if crate::env_vars::is_verbose() {
-        eprintln!(
-            "cargo-portable: {} {}",
-            Path::new(cmd.get_program()).display(),
-            plan.args().collect::<Vec<_>>().join(" ")
-        );
-    }
+    diagnostics::trace_args(cmd.get_program(), plan.args());
     cmd.args(&plan.prefix);
     let capture = if config.target.libc == Libc::Darwin && config.sdkroot.is_none() {
         Some(DarwinOutput::capture(&mut cmd, &mut plan.body)?)

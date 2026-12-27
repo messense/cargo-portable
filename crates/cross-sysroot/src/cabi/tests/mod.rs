@@ -2,6 +2,18 @@ use super::*;
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::Write;
 
+pub(crate) fn assert_shared(exports: &[Export<'_>], a: &str, b: &str) {
+    let storage = |name| {
+        exports
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .storage
+            .unwrap()
+    };
+    assert_eq!(storage(a), storage(b));
+}
+
 static FIXTURE: &[u8] = include_bytes!("snapshot.cabi");
 static MINIMAL: &[u8] = include_bytes!("minimal.cabi");
 const OLD: [u64; 3] = [14, 0, 0];

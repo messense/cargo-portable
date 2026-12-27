@@ -1,5 +1,8 @@
 //! CLI argument model, usage text, and parser.
 
+mod audit;
+mod cargo;
+mod options;
 pub(crate) mod parse;
 pub(crate) mod target;
 pub(crate) mod usage;
@@ -172,11 +175,13 @@ pub(crate) enum CliAction {
         subcommand: String,
         targets: Vec<String>,
         build: BuildOptions,
+        manifest_path: Option<PathBuf>,
         rest: Vec<OsString>,
     },
     AppleBuild {
         target: apple::Target,
         build: BuildOptions,
+        manifest_path: Option<PathBuf>,
         rest: Vec<OsString>,
         user_message_format: Option<String>,
     },

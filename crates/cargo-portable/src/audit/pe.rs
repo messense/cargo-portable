@@ -56,44 +56,6 @@ fn is_arm64ec<Pe: ImageNtHeaders>(file: &PeFile<'_, Pe>, bytes: &[u8]) -> Result
     Ok(true)
 }
 
-#[cfg(test)]
-#[test]
-fn arm64ec_uses_load_config_size_not_legacy_directory_size() {
-    use object::pod::from_bytes_mut;
-    let mut bytes = [0u8; 0x400];
-    let (dos, rest) = from_bytes_mut::<pe::ImageDosHeader>(&mut bytes).unwrap();
-    dos.e_magic.set(LE, pe::IMAGE_DOS_SIGNATURE);
-    dos.e_lfanew.set(LE, size_of::<pe::ImageDosHeader>() as u32);
-    let (nt, rest) = from_bytes_mut::<pe::ImageNtHeaders64>(rest).unwrap();
-    nt.signature.set(LE, pe::IMAGE_NT_SIGNATURE);
-    nt.file_header.machine.set(LE, pe::IMAGE_FILE_MACHINE_AMD64);
-    nt.file_header
-        .characteristics
-        .set(LE, pe::IMAGE_FILE_EXECUTABLE_IMAGE);
-    nt.file_header.number_of_sections.set(LE, 1);
-    nt.file_header.size_of_optional_header.set(LE, 240);
-    nt.optional_header
-        .magic
-        .set(LE, pe::IMAGE_NT_OPTIONAL_HDR64_MAGIC);
-    nt.optional_header.number_of_rva_and_sizes.set(LE, 16);
-    nt.optional_header.image_base.set(LE, 0x140000000);
-    let (dirs, rest) = from_bytes_mut::<[pe::ImageDataDirectory; 16]>(rest).unwrap();
-    let dir = &mut dirs[pe::IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
-    dir.virtual_address.set(LE, 0x1000);
-    dir.size.set(LE, 0x40);
-    let (section, _) = from_bytes_mut::<pe::ImageSectionHeader>(rest).unwrap();
-    section.virtual_address.set(LE, 0x1000);
-    section.virtual_size.set(LE, 0x200);
-    section.pointer_to_raw_data.set(LE, 0x200);
-    section.size_of_raw_data.set(LE, 0x200);
-    bytes[0x2c8..0x2d0].copy_from_slice(&0x140001180u64.to_le_bytes());
-    bytes[0x380] = 1;
-    for (size, arch) in [(0x140u32, "arm64ec"), (0x40, "x86_64")] {
-        bytes[0x200..0x204].copy_from_slice(&size.to_le_bytes());
-        assert_eq!(Audit::parse(&bytes).unwrap().arch, arch);
-    }
-}
-
 #[derive(Debug)]
 pub struct Audit {
     pub machine: u16,
@@ -262,48 +224,6 @@ impl Audit {
     }
 }
 
-#[test]
-fn mingw_rejects_only_unambiguous_crt_mismatches() {
-    let gnu = Target::parse("i686-pc-windows-gnu").unwrap();
-    let llvm = Target::parse("i686-pc-windows-gnullvm").unwrap();
-    let msvc = Target::parse("i686-pc-windows-msvc").unwrap();
-    let mut image = Audit {
-        machine: pe::IMAGE_FILE_MACHINE_I386,
-        arch: "x86",
-        bits: 32,
-        kind: "exe",
-        subsystem: "console".into(),
-        subsystem_version: "6.0".into(),
-        imports: vec!["VCRUNTIME140.dll".into(), "libwinpthread-1.dll".into()],
-        delay_imports: vec![],
-    };
-    for target in [&gnu, &llvm, &msvc] {
-        image.check(target).unwrap();
-    }
-    image.imports.push("MSVCRT.dll".into());
-    image.check(&gnu).unwrap();
-    image.check(&msvc).unwrap();
-    assert!(image.check(&llvm).unwrap_err().to_string().contains("UCRT"));
-    for dll in ["ucrtbase.dll", "API-MS-WIN-CRT-stdio-l1-1-0.dll"] {
-        image.imports = vec![dll.into()];
-        image.check(&llvm).unwrap();
-        image.check(&msvc).unwrap();
-        assert!(
-            image
-                .check(&gnu)
-                .unwrap_err()
-                .to_string()
-                .contains("MSVCRT")
-        );
-        image.imports.push("msvcrt.dll".into());
-        image.check(&gnu).unwrap();
-        image.check(&llvm).unwrap();
-    }
-    image.imports.clear();
-    image.delay_imports.push("ucrtbase.dll".into());
-    image.check(&gnu).unwrap();
-}
-
 fn runtime(dll: &str) -> Option<&'static str> {
     let lower = dll.to_ascii_lowercase();
     let name = lower.strip_suffix(".dll")?;
@@ -363,5 +283,89 @@ impl fmt::Display for Audit {
             writeln!(f, "  runtime:      {family} ({dll})")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arm64ec_uses_load_config_size_not_legacy_directory_size() {
+        use object::pod::from_bytes_mut;
+        let mut bytes = [0u8; 0x400];
+        let (dos, rest) = from_bytes_mut::<pe::ImageDosHeader>(&mut bytes).unwrap();
+        dos.e_magic.set(LE, pe::IMAGE_DOS_SIGNATURE);
+        dos.e_lfanew.set(LE, size_of::<pe::ImageDosHeader>() as u32);
+        let (nt, rest) = from_bytes_mut::<pe::ImageNtHeaders64>(rest).unwrap();
+        nt.signature.set(LE, pe::IMAGE_NT_SIGNATURE);
+        nt.file_header.machine.set(LE, pe::IMAGE_FILE_MACHINE_AMD64);
+        nt.file_header
+            .characteristics
+            .set(LE, pe::IMAGE_FILE_EXECUTABLE_IMAGE);
+        nt.file_header.number_of_sections.set(LE, 1);
+        nt.file_header.size_of_optional_header.set(LE, 240);
+        nt.optional_header
+            .magic
+            .set(LE, pe::IMAGE_NT_OPTIONAL_HDR64_MAGIC);
+        nt.optional_header.number_of_rva_and_sizes.set(LE, 16);
+        nt.optional_header.image_base.set(LE, 0x140000000);
+        let (dirs, rest) = from_bytes_mut::<[pe::ImageDataDirectory; 16]>(rest).unwrap();
+        let dir = &mut dirs[pe::IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
+        dir.virtual_address.set(LE, 0x1000);
+        dir.size.set(LE, 0x40);
+        let (section, _) = from_bytes_mut::<pe::ImageSectionHeader>(rest).unwrap();
+        section.virtual_address.set(LE, 0x1000);
+        section.virtual_size.set(LE, 0x200);
+        section.pointer_to_raw_data.set(LE, 0x200);
+        section.size_of_raw_data.set(LE, 0x200);
+        bytes[0x2c8..0x2d0].copy_from_slice(&0x140001180u64.to_le_bytes());
+        bytes[0x380] = 1;
+        for (size, arch) in [(0x140u32, "arm64ec"), (0x40, "x86_64")] {
+            bytes[0x200..0x204].copy_from_slice(&size.to_le_bytes());
+            assert_eq!(Audit::parse(&bytes).unwrap().arch, arch);
+        }
+    }
+
+    #[test]
+    fn mingw_rejects_only_unambiguous_crt_mismatches() {
+        let gnu = Target::parse("i686-pc-windows-gnu").unwrap();
+        let llvm = Target::parse("i686-pc-windows-gnullvm").unwrap();
+        let msvc = Target::parse("i686-pc-windows-msvc").unwrap();
+        let mut image = Audit {
+            machine: pe::IMAGE_FILE_MACHINE_I386,
+            arch: "x86",
+            bits: 32,
+            kind: "exe",
+            subsystem: "console".into(),
+            subsystem_version: "6.0".into(),
+            imports: vec!["VCRUNTIME140.dll".into(), "libwinpthread-1.dll".into()],
+            delay_imports: vec![],
+        };
+        for target in [&gnu, &llvm, &msvc] {
+            image.check(target).unwrap();
+        }
+        image.imports.push("MSVCRT.dll".into());
+        image.check(&gnu).unwrap();
+        image.check(&msvc).unwrap();
+        assert!(image.check(&llvm).unwrap_err().to_string().contains("UCRT"));
+        for dll in ["ucrtbase.dll", "API-MS-WIN-CRT-stdio-l1-1-0.dll"] {
+            image.imports = vec![dll.into()];
+            image.check(&llvm).unwrap();
+            image.check(&msvc).unwrap();
+            assert!(
+                image
+                    .check(&gnu)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("MSVCRT")
+            );
+            image.imports.push("msvcrt.dll".into());
+            image.check(&gnu).unwrap();
+            image.check(&llvm).unwrap();
+        }
+        image.imports.clear();
+        image.delay_imports.push("ucrtbase.dll".into());
+        image.check(&gnu).unwrap();
     }
 }

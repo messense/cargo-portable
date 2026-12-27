@@ -367,24 +367,9 @@ impl Audit {
     /// Check an ELF object independently of its libc version requirements.
     pub fn check_arch(&self, target: &Target) -> Result<()> {
         let want = target.arch_family();
-        let big_endian = matches!(
-            target.arch(),
-            "s390x"
-                | "sparc"
-                | "sparc64"
-                | "sparcv9"
-                | "powerpc"
-                | "powerpc64"
-                | "aarch64_be"
-                | "armeb"
-                | "mips"
-                | "mips64"
-                | "mipsisa32r6"
-                | "mipsisa64r6"
-        );
         if !supports_target(target)
             || self.arch != want
-            || self.little_endian == big_endian
+            || self.little_endian == target.is_big_endian()
             || self.is_64 != target.is_64_bit()
         {
             bail!(

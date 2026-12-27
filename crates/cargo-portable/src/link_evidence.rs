@@ -18,10 +18,7 @@ pub struct Evidence {
 }
 
 pub fn digest(path: &Path) -> Result<String> {
-    Ok(crate::native_prefix::hash_file(path)?
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    Ok(cross_sysroot::data::hex_sha256_file(path)?)
 }
 
 fn record(dir: &Path, target: &Target, sha256: &str) -> PathBuf {
@@ -51,7 +48,7 @@ impl Capture {
         };
         if link::is_relocatable(args) {
             return Ok(None);
-        }
+        };
         ensure!(
             matches!(linker, link::Linker::RustLld),
             "--sbom requires rust-lld"
@@ -69,12 +66,7 @@ impl Capture {
                 output = value.map(PathBuf::from);
                 continue;
             }
-            if arg.starts_with("-T")
-                || matches!(
-                    arg.split('=').next(),
-                    Some("-script" | "--script" | "-default-script" | "--default-script")
-                )
-                || arg.starts_with('@')
+            if link::is_script_or_response_option(arg, value)
                 || (arg.trim_start_matches('-').starts_with("icf=") && !arg.ends_with("=none"))
             {
                 evidence.gaps.insert(

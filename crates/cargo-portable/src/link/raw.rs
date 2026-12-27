@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::{Command, ExitCode};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use cross_sysroot::{Bsd, Libc, Target, Toolchain};
 
 use super::{args, darwin, mingw};
@@ -89,13 +89,10 @@ fn command(tc: &Toolchain, spec: &str) -> Result<Command> {
         Libc::Wasi => tc.lld("wasm"),
         Libc::Msvc => {
             let mut cmd = tc.lld("link");
-            cmd.arg(match t.arch() {
-                "x86_64" => "/machine:x64",
-                "i686" | "i586" => "/machine:x86",
-                "aarch64" => "/machine:arm64",
-                "arm64ec" => "/machine:arm64ec",
-                _ => bail!("unsupported MSVC linker target `{spec}`"),
-            });
+            let machine = t
+                .coff_machine()
+                .with_context(|| format!("unsupported MSVC linker target `{spec}`"))?;
+            cmd.arg(format!("/machine:{machine}"));
             cmd
         }
         _ => {

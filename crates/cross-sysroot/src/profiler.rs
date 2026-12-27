@@ -5,7 +5,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result};
 
@@ -77,10 +76,7 @@ pub fn prepare(tc: &Toolchain, rust_sysroot: &Path, target: &Target) -> Result<O
     if !ported {
         return Ok(None);
     }
-    let lib = rust_sysroot
-        .join("lib/rustlib")
-        .join(&target.triple)
-        .join("lib");
+    let lib = toolchain::rustlib_dir(rust_sysroot, &target.triple);
     if fs::read_dir(&lib)
         .with_context(|| format!("cannot read {}", lib.display()))?
         .any(|e| {
@@ -104,11 +100,9 @@ pub fn prepare(tc: &Toolchain, rust_sysroot: &Path, target: &Target) -> Result<O
 /// Build the runtime even when rustc has a crate whose native objects need
 /// replacing at link time. Return the directory containing the rlib.
 pub fn cached(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
-    let vv = toolchain::output(Command::new(&tc.rustc).arg("-vV"))?;
-    let llvm = vv
-        .lines()
-        .find_map(|line| line.strip_prefix("LLVM version: "))
-        .unwrap_or("unknown");
+    let vv = toolchain::output(tc.rustc_command().arg("-vV"))?;
+    let versions = toolchain::CompilerVersions::parse(&vv);
+    let llvm = versions.llvm.as_deref().unwrap_or("unknown");
     anyhow::ensure!(
         llvm.split('.').next() == Some(LLVM_MAJOR),
         "rustc {} uses LLVM {llvm}, but cargo-portable's profile runtime for {target} needs LLVM {LLVM_MAJOR}",
@@ -129,11 +123,7 @@ pub fn cached(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
 fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let clang = clang::for_driver(target, Some(&tc.into()), |_, _| {})?;
     let work = out.join("work");
-    for &(name, bytes) in FILES {
-        let path = work.join(name);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, bytes)?;
-    }
+    crate::runtime::write_embedded_files(&work, FILES)?;
     // Never inherit project flags. These follow profiler_builtins' build.rs.
     let mut flags = clang.target_flags(target, None)?;
     flags.extend(
@@ -152,11 +142,11 @@ fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         ]
         .map(String::from),
     );
-    let cfg = toolchain::output(Command::new(&tc.rustc).args([
-        "--print=cfg",
-        "--target",
-        &target.triple,
-    ]))?;
+    let cfg =
+        toolchain::output(
+            tc.rustc_command()
+                .args(["--print=cfg", "--target", &target.triple]),
+        )?;
     if cfg.lines().any(|l| l == "target_has_atomic=\"ptr\"") {
         flags.push("-DCOMPILER_RT_HAS_ATOMICS=1".into());
     }
@@ -165,12 +155,14 @@ fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     if matches!(target.libc, Libc::Solarish(_)) {
         flags.push("-U_XOPEN_SOURCE".into());
     }
-    let mut members = Vec::new();
-    let obj = work.join("temp.o");
-    for &(name, _) in FILES {
-        if !name.ends_with(".c") && !name.ends_with(".cpp") {
-            continue;
-        }
+    let sources: Vec<_> = FILES
+        .iter()
+        .map(|&(name, _)| name)
+        .filter(|name| name.ends_with(".c") || name.ends_with(".cpp"))
+        .enumerate()
+        .collect();
+    let members = crate::parallel::try_map(sources, |(idx, name)| {
+        let obj = work.join(format!("temp_{idx}.o"));
         let mut cmd = clang.command();
         cmd.args(&flags).arg("-I").arg(work.join("include"));
         if name.ends_with(".cpp") {
@@ -178,15 +170,15 @@ fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }
         toolchain::run(cmd.arg("-c").arg(work.join(name)).arg("-o").arg(&obj))?;
         let stem = name.rsplit_once('.').unwrap().0;
-        members.push((format!("{stem}.o"), fs::read(&obj)?));
-    }
+        Ok((format!("{stem}.o"), fs::read(&obj)?))
+    })?;
     ar::write(&work.join("libprofiler-rt.a"), &members, ar::Kind::Gnu)?;
     let lib = work.join("lib.rs");
     fs::write(&lib, LIB_RS)?;
     // The crate is `#![no_core]` and bundles the archive, so it needs neither
     // the target's std nor this directory once built.
     toolchain::run(
-        Command::new(&tc.rustc)
+        tc.rustc_command()
             .env(crate::env_vars::RUSTC_BOOTSTRAP, "1")
             .args([
                 "--crate-name=profiler_builtins",
@@ -207,80 +199,4 @@ fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn requested_reads_codegen_options_like_rustc() {
-        for args in [
-            &["-Cprofile-generate"][..],
-            &["-C", "profile-generate=/tmp/pgo"],
-            &["--codegen=profile_generate"],
-            &["--codegen", "instrument-coverage"],
-            &["-Cinstrument-coverage=no", "-Cinstrument-coverage=yes"],
-            &["-Cinstrument-coverage=off", "-Cprofile-generate"],
-        ] {
-            assert!(requested(args.iter().copied()), "{args:?}");
-        }
-        for args in [
-            &[][..],
-            &["-Cprofile-use=/tmp/merged.profdata"],
-            &["-Cinstrument-coverage", "-Cinstrument-coverage=n"],
-            &["-C", "opt-level=3", "--cfg", "profile_generate"],
-            &["-Zinstrument-coverage"],
-        ] {
-            assert!(!requested(args.iter().copied()), "{args:?}");
-        }
-    }
-
-    #[test]
-    fn prepare_requires_a_build_only_for_missing_runtimes_on_ported_targets() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("sysroot");
-        // Any attempt to build the runtime fails.
-        let tc = Toolchain {
-            rustc: root.join("missing-rustc"),
-            sysroot: root.clone(),
-            target_root: None,
-            host: "x86_64-unknown-linux-gnu".into(),
-            release: "1.100.1".into(),
-            commit_date: None,
-        };
-        let target = Target::parse("armv7-unknown-linux-musleabihf").unwrap();
-        let lib = tc.target_libdir(&target.triple);
-        fs::create_dir_all(&lib).unwrap();
-        fs::write(lib.join("libprofiler_builtins-0123456789abcdef.rlib"), b"").unwrap();
-        assert_eq!(prepare(&tc, &root, &target).unwrap(), None);
-        // Without a port, rustc reports the missing crate itself.
-        let openbsd = Target::parse("x86_64-unknown-openbsd").unwrap();
-        assert_eq!(prepare(&tc, &root, &openbsd).unwrap(), None);
-        // On PowerPC only the replacement for an installed runtime is optional.
-        let ppc = Target::parse("powerpc-unknown-linux-gnu").unwrap();
-        let lib = tc.target_libdir(&ppc.triple);
-        fs::create_dir_all(&lib).unwrap();
-        assert!(prepare(&tc, &root, &ppc).is_err());
-        fs::write(lib.join("libprofiler_builtins-0123456789abcdef.rlib"), b"").unwrap();
-        assert_eq!(prepare(&tc, &root, &ppc).unwrap(), None);
-    }
-
-    #[test]
-    fn embeds_the_profile_runtime_sources() {
-        for name in [
-            "InstrProfilingRuntime.cpp",
-            "include/profile/InstrProfData.inc",
-        ] {
-            assert!(FILES.iter().any(|(file, _)| *file == name), "{name}");
-        }
-        let data = FILES
-            .iter()
-            .find(|(file, _)| *file == "include/profile/InstrProfData.inc")
-            .unwrap()
-            .1;
-        // rustc's LLVM 23 writes raw profile version 11.
-        assert!(
-            std::str::from_utf8(data)
-                .unwrap()
-                .contains("#define INSTR_PROF_RAW_VERSION 11\n")
-        );
-    }
-}
+mod tests;

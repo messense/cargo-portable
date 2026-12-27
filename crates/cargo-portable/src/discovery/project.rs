@@ -59,14 +59,15 @@ impl Project {
 
     fn dependencies(&self, t: &Target, report: &mut Report) -> Result<BTreeSet<String>> {
         let mut cmd = Command::new(crate::commands::cargo::cargo());
-        cmd.env("RUSTUP_AUTO_INSTALL", "0").args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--frozen",
-            "--filter-platform",
-            &t.triple,
-        ]);
+        cmd.env(cargo_portable::env_vars::RUSTUP_AUTO_INSTALL, "0")
+            .args([
+                "metadata",
+                "--format-version",
+                "1",
+                "--frozen",
+                "--filter-platform",
+                &t.triple,
+            ]);
         if let Some(path) = &self.manifest {
             cmd.arg("--manifest-path").arg(path);
         }
@@ -407,7 +408,7 @@ fn check_prefix(root: &Path, t: &Target, report: &mut Report) {
 }
 
 fn check_library(data: &[u8], t: &Target) -> Result<()> {
-    if data.starts_with(b"!<arch>\n") {
+    if data.starts_with(&object::archive::MAGIC) {
         let archive = ArchiveFile::parse(data)?;
         let mut checked = false;
         for member in archive.members() {

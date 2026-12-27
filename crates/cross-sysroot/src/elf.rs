@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -15,18 +15,7 @@ use crate::toolchain::{Toolchain, run};
 pub(crate) type Job<'a> = Box<dyn FnOnce() -> Result<()> + Send + 'a>;
 
 pub(crate) fn run_jobs(jobs: Vec<Job<'_>>) -> Result<()> {
-    std::thread::scope(|s| {
-        let handles: Vec<_> = jobs.into_iter().map(|j| s.spawn(j)).collect();
-        // Join even after an error so the scope doesn't discard a later panic payload.
-        let mut result = Ok(());
-        for handle in handles {
-            let job = handle
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            result = result.and(job);
-        }
-        result
-    })
+    crate::parallel::try_map(jobs, |job| job()).map(|_| ())
 }
 
 pub(crate) fn check_linker(target: &Target) -> Result<()> {
@@ -40,6 +29,71 @@ pub(crate) fn check_linker(target: &Target) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+pub(crate) fn write_input_script(out: &Path, file: &str, target: &str) -> Result<()> {
+    fs::write(out.join(file), format!("INPUT ( {target} )\n"))?;
+    Ok(())
+}
+
+pub(crate) fn write_group_script(out: &Path, file: &str, members: &str) -> Result<()> {
+    fs::write(out.join(file), format!("GROUP ( {members} )\n"))?;
+    Ok(())
+}
+
+pub(crate) fn write_lib_script(out: &Path, name: &str, soname: &str) -> Result<()> {
+    let file = format!("lib{name}.so");
+    if name == "c" {
+        write_group_script(out, &file, &format!("{soname} libc_nonshared.a"))
+    } else {
+        write_input_script(out, &file, soname)
+    }
+}
+
+/// Scratch `work/` directory and linker preflight for one ELF sysroot build.
+pub(crate) struct Workspace<'a> {
+    pub tc: &'a Toolchain,
+    pub target: &'a Target,
+    pub out: &'a Path,
+    work: PathBuf,
+}
+
+impl<'a> Workspace<'a> {
+    pub fn new(tc: &'a Toolchain, target: &'a Target, out: &'a Path) -> Result<Self> {
+        check_linker(target)?;
+        let work = out.join("work");
+        fs::create_dir_all(&work)?;
+        Ok(Self {
+            tc,
+            target,
+            out,
+            work,
+        })
+    }
+
+    pub fn work(&self) -> &Path {
+        &self.work
+    }
+
+    pub fn stubs(&self) -> Stubs<'_> {
+        Stubs {
+            tc: self.tc,
+            target: self.target,
+            work: &self.work,
+            out: self.out,
+        }
+    }
+
+    pub fn finish(&self, jobs: Vec<Job<'_>>) -> Result<()> {
+        run_jobs(jobs)?;
+        fs::remove_dir_all(&self.work)?;
+        Ok(())
+    }
+
+    pub fn clean(&self) -> Result<()> {
+        fs::remove_dir_all(&self.work)?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -119,8 +173,7 @@ impl<'a> Stubs<'a> {
         let map: String = versions.iter().map(|v| format!("{v} {{ }};\n")).collect();
         fs::write(self.work.join("gcc_s.map"), map)?;
         self.link("gcc_s", &s, "libgcc_s.so.1", Some("gcc_s.map"))?;
-        fs::write(self.out.join("libgcc_s.so"), "INPUT ( libgcc_s.so.1 )\n")?;
-        Ok(())
+        write_input_script(self.out, "libgcc_s.so", "libgcc_s.so.1")
     }
 }
 

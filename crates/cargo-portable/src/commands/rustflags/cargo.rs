@@ -178,7 +178,7 @@ pub(in crate::commands) fn linker_in_rustflags(
             env.retain(|(k, _)| *k != key && !(spaced_sysroot && *k == target_key));
             env.push((env_vars::CARGO_ENCODED_RUSTFLAGS.into(), flags.encode()?));
             if let Some(doc) = doc {
-                env.push(("CARGO_ENCODED_RUSTDOCFLAGS".into(), doc.encode()?));
+                env.push((env_vars::CARGO_ENCODED_RUSTDOCFLAGS.into(), doc.encode()?));
             }
         }
     }

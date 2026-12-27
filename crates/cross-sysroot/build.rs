@@ -11,15 +11,18 @@ fn hash_dir(dir: &Path, h: &mut DefaultHasher, embedded: &mut [(&str, String)]) 
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
-    entries.sort();
+    entries.sort_by_cached_key(|p| p.to_string_lossy().replace('\\', "/"));
     for p in entries {
         if p.is_dir() {
             // Test modules and their fixtures do not affect generated sysroots.
-            if p.ends_with("tests") {
+            if p.file_name().is_some_and(|n| n == "tests") {
                 continue;
             }
             hash_dir(&p, h, embedded);
         } else {
+            if p.file_name().is_some_and(|n| n == "tests.rs") {
+                continue;
+            }
             for (rt, files) in embedded.iter_mut() {
                 if let Ok(name) = p.strip_prefix(Path::new("src/rt").join(rt)) {
                     let name = name.to_str().unwrap().replace('\\', "/");
@@ -29,7 +32,12 @@ fn hash_dir(dir: &Path, h: &mut DefaultHasher, embedded: &mut [(&str, String)]) 
                     ));
                 }
             }
-            h.write(p.strip_prefix("src").unwrap().to_string_lossy().as_bytes());
+            let rel = p
+                .strip_prefix("src")
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            h.write(rel.as_bytes());
             h.write(&std::fs::read(&p).unwrap());
         }
     }

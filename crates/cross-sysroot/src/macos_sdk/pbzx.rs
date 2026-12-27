@@ -7,6 +7,22 @@ use flate2::read::GzDecoder;
 
 pub(super) const XZ_MAGIC: &[u8; 6] = &[0xFD, b'7', b'z', b'X', b'Z', 0x00];
 
+/// Parse the 12-byte PBZX stream header and first 16-byte chunk header from a
+/// (possibly truncated) range-request prefix, returning `(is_raw, chunk_prefix)`.
+pub(super) fn first_chunk_prefix(data: &[u8]) -> Option<(bool, &[u8])> {
+    if data.len() < 28 || &data[0..4] != b"pbzx" {
+        return None;
+    }
+    let uncomp_sz = u64::from_be_bytes(data[12..20].try_into().unwrap());
+    let comp_sz = u64::from_be_bytes(data[20..28].try_into().unwrap());
+    let rest = &data[28..];
+    let slice = usize::try_from(comp_sz)
+        .ok()
+        .and_then(|n| rest.get(..n))
+        .unwrap_or(rest);
+    Some((comp_sz == uncomp_sz, slice))
+}
+
 pub(super) fn open_payload_reader<'a>(payload: &'a [u8]) -> Result<Box<dyn Read + 'a>> {
     if payload.starts_with(b"pbzx") {
         Ok(Box::new(PbzxReader::new(payload)?))
