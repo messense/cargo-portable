@@ -122,9 +122,8 @@ struct TargetRow {
     target: String,
 }
 
-pub fn list(json: bool) -> Result<ExitCode> {
-    let tc = CargoConfig::current()
-        .and_then(|config| crate::commands::sysroot::configured_toolchain(&config));
+pub fn list(json: bool, config: Result<&CargoConfig>) -> Result<ExitCode> {
+    let tc = config.and_then(CargoConfig::toolchain);
     if let Err(e) = &tc {
         eprintln!("Rust installation status unknown: {e:#}");
     }
@@ -582,9 +581,7 @@ pub fn doctor(
             "--native-prefix requires a single build target; check each architecture separately",
         );
     }
-    let rust = config
-        .rustc()
-        .and_then(toolchain::Toolchain::probe_compiler);
+    let rust = config.probe_toolchain();
     let tc = rust.as_ref().map(|probe| probe.toolchain());
     match tc {
         Ok(tc) => {

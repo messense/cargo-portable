@@ -117,8 +117,7 @@ fn key(target: &Target, id: &str) -> String {
 }
 
 pub(crate) fn last_driver(target: &Target) -> Option<String> {
-    cache::read_metadata::<String>(&selection(target))
-        .filter(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    cache::read_metadata::<String>(&selection(target)).filter(|id| crate::data::is_hex_len(id, 12))
 }
 
 /// No discovery, subprocesses or cache writes, including on a cold link.

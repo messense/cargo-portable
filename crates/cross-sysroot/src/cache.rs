@@ -129,7 +129,7 @@ fn fingerprint(dir: &Path) -> Result<String> {
     }
     let mut hash = Sha256::new();
     visit(dir, &mut hash, &mut [0; 32768])?;
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::data::hex_encode(&hash.finalize()))
 }
 
 /// A published entry with an ownership receipt matching its relative path.

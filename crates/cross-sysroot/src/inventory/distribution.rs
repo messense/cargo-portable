@@ -19,7 +19,7 @@ fn key(target: &Target, commit: &str) -> String {
 }
 
 fn revision(id: &str) -> bool {
-    id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit())
+    crate::data::is_hex_len(id, 40)
 }
 
 pub(super) fn cached(
@@ -72,17 +72,9 @@ pub fn prepare_provenance(tc: &Toolchain, target: &Target) -> Result<()> {
         return Ok(());
     }
     cache::entry(&key, |dir| {
-        let manifest = tc
-            .sysroot
-            .join("lib/rustlib/multirust-channel-manifest.toml");
-        let channel: toml::Table = toml::from_str(
-            &fs::read_to_string(manifest).context("reading installed rustup channel manifest")?,
-        )?;
-        let dist = channel
-            .get("pkg")
-            .and_then(|p| p.get(package))
-            .and_then(|p| p.get("target"))
-            .and_then(|t| t.get(platform))
+        let channel = tc.read_channel_manifest()?;
+        let dist = Toolchain::channel_pkg_targets(&channel, package)?
+            .get(platform)
             .with_context(|| format!("missing {package} for {platform}"))?;
         let url = dist
             .get("xz_url")

@@ -56,17 +56,17 @@ pub fn run(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
             if status.success() {
                 return Ok(ExitCode::SUCCESS);
             }
-            status.code().unwrap_or(1).clamp(1, 255) as u8
+            crate::child_exit_code(status.code())
         }
         None => {
             eprintln!("cargo-portable: pkg-config was not found on PATH");
-            1
+            ExitCode::FAILURE
         }
     };
     if let Some(note) = note(&config.target.triple, &args) {
         eprintln!("{note}");
     }
-    Ok(ExitCode::from(code))
+    Ok(code)
 }
 
 /// The packages a failed query asked for, such as `fontconfig` in

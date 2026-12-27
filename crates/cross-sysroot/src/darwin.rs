@@ -77,9 +77,17 @@ fn darwin_sdk_settings(data: &[u8]) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&settings)?)
 }
 
+pub(crate) fn sdk_override() -> Option<PathBuf> {
+    std::env::var_os(env_vars::SDKROOT).map(PathBuf::from)
+}
+
+pub(crate) fn sdk_key(target: &Target, targets: &[Target]) -> Result<String> {
+    Ok(sdk_inputs(target, targets)?.0)
+}
+
 pub(crate) fn darwin_sdk(target: &Target, targets: &[Target]) -> Result<PathBuf> {
-    if let Some(root) = std::env::var_os(env_vars::SDKROOT) {
-        return Ok(root.into());
+    if let Some(root) = sdk_override() {
+        return Ok(root);
     }
     let (key, tbd, settings, minimum) = sdk_inputs(target, targets)?;
     cache::entry(&key, |out| build_darwin_sdk(&tbd, &settings, out, minimum))

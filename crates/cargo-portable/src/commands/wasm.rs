@@ -5,7 +5,6 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result};
-use cargo_portable::Toolchain;
 
 use super::cargo;
 use crate::cargo_config::CargoConfig;
@@ -20,7 +19,7 @@ pub(crate) fn run(
     args: &[OsString],
     config: &CargoConfig,
 ) -> Result<ExitCode> {
-    let tc = Toolchain::probe_compiler(config.rustc()?)?.into_toolchain();
+    let tc = config.toolchain()?;
     let mut cmd = Command::new(cargo::cargo());
     cmd.arg(subcommand);
     targets.sort();

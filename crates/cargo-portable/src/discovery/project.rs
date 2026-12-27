@@ -407,7 +407,7 @@ fn check_prefix(root: &Path, t: &Target, report: &mut Report) {
 }
 
 fn check_library(data: &[u8], t: &Target) -> Result<()> {
-    if data.starts_with(b"!<arch>\n") {
+    if data.starts_with(&object::archive::MAGIC) {
         let archive = ArchiveFile::parse(data)?;
         let mut checked = false;
         for member in archive.members() {

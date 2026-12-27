@@ -201,6 +201,16 @@ impl CargoConfig {
         Ok(rustc)
     }
 
+    pub fn probe_toolchain(
+        &self,
+    ) -> Result<cargo_portable::cross_sysroot::toolchain::Probe<'static>> {
+        cargo_portable::Toolchain::probe_compiler(self.rustc()?)
+    }
+
+    pub fn toolchain(&self) -> Result<cargo_portable::Toolchain> {
+        Ok(self.probe_toolchain()?.into_toolchain())
+    }
+
     pub fn offline(&self) -> Option<bool> {
         let setting = |layer: &Layer| layer.value.get("net")?.get("offline")?.as_bool();
         self.cli.iter().rev().find_map(setting).or_else(|| {

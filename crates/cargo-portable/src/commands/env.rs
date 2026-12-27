@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
-use cargo_portable::{Setup, Target, Toolchain, cross_sysroot, env_vars};
+use cargo_portable::{Setup, Target, cross_sysroot, env_vars};
 
 use super::cargo::cargo_dirs;
 use super::rustflags::rustflags_env;
@@ -33,8 +33,7 @@ pub(crate) fn run(
             meson::host_machine(target)?;
         }
     }
-    let (tc, clang) =
-        Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc()?)?)?;
+    let (tc, clang) = Setup::detect_with_probe(&targets, config.probe_toolchain()?)?;
     super::cargo::preflight_linkers(&tc, &targets, config)?;
     let (root, _) = cargo_dirs(
         &tc,

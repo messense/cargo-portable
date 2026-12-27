@@ -78,24 +78,32 @@ pub fn lib_dirs(root: &Path, target: &Target) -> Result<Vec<PathBuf>> {
     ])
 }
 
+pub(crate) fn env_override(target: &Target) -> Result<Option<PathBuf>> {
+    let arch = arch_dir(target)?;
+    let Some(dir) = std::env::var_os(SDK_ENV).filter(|d| !d.is_empty()) else {
+        return Ok(None);
+    };
+    let root = std::path::absolute(PathBuf::from(dir))?;
+    for d in [&root.join("crt/include"), &root.join("crt/lib").join(arch)] {
+        ensure!(
+            d.is_dir(),
+            "{SDK_ENV}={} is not an MSVC SDK for {target}: {} does not exist \
+             (expected the layout of `xwin splat` or `cargo portable fetch-msvc-sdk`)",
+            root.display(),
+            d.display()
+        );
+    }
+    Ok(Some(root))
+}
+
 /// The SDK root for `target`: `$CARGO_PORTABLE_MSVC_SDK`, or else the one
 /// `cargo portable fetch-msvc-sdk` fetched last for the target's
 /// architecture.
 pub fn locate(target: &Target) -> Result<PathBuf> {
-    let arch = arch_dir(target)?;
-    if let Some(dir) = std::env::var_os(SDK_ENV).filter(|d| !d.is_empty()) {
-        let root = std::path::absolute(PathBuf::from(dir))?;
-        for d in [&root.join("crt/include"), &root.join("crt/lib").join(arch)] {
-            ensure!(
-                d.is_dir(),
-                "{SDK_ENV}={} is not an MSVC SDK for {target}: {} does not exist \
-                 (expected the layout of `xwin splat` or `cargo portable fetch-msvc-sdk`)",
-                root.display(),
-                d.display()
-            );
-        }
+    if let Some(root) = env_override(target)? {
         return Ok(root);
     }
+    let arch = arch_dir(target)?;
     let fetch_hint = || {
         format!(
             "{target} needs Microsoft's Visual C++ runtime and Windows SDK: run \

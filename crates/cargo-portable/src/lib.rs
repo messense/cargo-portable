@@ -396,7 +396,8 @@ fn dispatch_argv0(
     Ok(None)
 }
 
-fn run_child(cmd: &mut Command, replace_process: bool) -> Result<ExitCode> {
+#[doc(hidden)]
+pub fn run_child(cmd: &mut Command, replace_process: bool) -> Result<ExitCode> {
     if replace_process {
         #[cfg(unix)]
         {

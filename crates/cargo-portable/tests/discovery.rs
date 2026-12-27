@@ -779,7 +779,7 @@ esac
         fs::copy(&clang, bin.join("clang")).unwrap();
         fs::copy(&clang, bin.join("rustc")).unwrap();
         let mut cmd = portable();
-        cmd.current_dir(&dir)
+        cmd.current_dir(dir)
             .env("PATH", &bin)
             .env_remove("RUSTC")
             .env_remove("CARGO_BUILD_RUSTC")

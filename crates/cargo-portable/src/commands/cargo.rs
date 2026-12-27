@@ -208,7 +208,7 @@ fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> 
 // rustc supplies the enclave runtime and invokes rust-lld directly.
 pub(crate) fn build_sgx(rest: &[OsString], config: &CargoConfig) -> Result<ExitCode> {
     let triple = crate::cli::FORTANIX_SGX;
-    let tc = Toolchain::probe_compiler(config.rustc()?)?.into_toolchain();
+    let tc = config.toolchain()?;
     tc.prepare_std(triple)?;
     let status = Command::new(cargo())
         .args(["build", "--target", triple])
@@ -304,8 +304,7 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         };
         capture_artifacts(&mut c, user_message_format.as_deref(), option)?;
     }
-    let (tc, clang) =
-        Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc()?)?)?;
+    let (tc, clang) = Setup::detect_with_probe(&targets, config.probe_toolchain()?)?;
     if matches!(
         cmd,
         "build" | "b" | "test" | "t" | "run" | "r" | "bench" | "install"

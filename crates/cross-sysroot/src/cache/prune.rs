@@ -10,10 +10,6 @@ use semver::Version;
 use super::Entry;
 use crate::data;
 
-fn hex(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 fn old_pack(name: &str) -> bool {
     let Some((date, rest)) = name.split_once('-') else {
         return false;
@@ -25,10 +21,10 @@ fn old_pack(name: &str) -> bool {
             rest.strip_prefix(part)
                 .and_then(|s| s.strip_prefix('-'))
                 .is_some_and(|id| {
-                    hex(id, 16)
+                    data::is_hex_len(id, 16)
                         || id
                             .strip_prefix("unverified-")
-                            .is_some_and(|hash| hex(hash, 12))
+                            .is_some_and(|hash| data::is_hex_len(hash, 12))
                 })
         })
 }
@@ -53,7 +49,7 @@ fn stale(key: &str) -> bool {
         .clone()
         .zip(fields.skip(1))
         .filter_map(|(field, hash)| {
-            if !hex(hash, 16) {
+            if !data::is_hex_len(hash, 16) {
                 return None;
             }
             Some((Version::parse(field).ok()?, hash))
@@ -78,7 +74,7 @@ impl Entry {
     /// Return logical file bytes, removing the stale entry unless previewing.
     /// Skip busy or current entries. Publication locks do not protect readers.
     pub fn try_prune(&self, dry_run: bool) -> Result<PruneOutcome> {
-        if !hex(&self.digest, 64) || !stale(&self.key) {
+        if !data::is_hex_len(&self.digest, 64) || !stale(&self.key) {
             return Ok(PruneOutcome::Kept);
         }
         let lock = self.open_lock()?;

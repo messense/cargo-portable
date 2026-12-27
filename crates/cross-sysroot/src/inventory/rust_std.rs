@@ -21,7 +21,7 @@ pub struct RustSrcProvenance {
 fn check_ids(commit: &str, llvm: &str, sha256: &str) -> Result<()> {
     for (value, len) in [(commit, 40), (llvm, 40), (sha256, 64)] {
         ensure!(
-            value.len() == len && value.bytes().all(|b| b.is_ascii_hexdigit()),
+            crate::data::is_hex_len(value, len),
             "invalid Rust distribution revision or digest"
         );
     }

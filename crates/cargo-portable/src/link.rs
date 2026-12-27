@@ -498,15 +498,19 @@ pub(crate) fn needs_library_search(args: &[String]) -> bool {
     requested_libraries(args).next().is_some() || has_opaque_inputs(args)
 }
 
+pub(crate) fn is_script_or_response_option(arg: &str, value: Option<&str>) -> bool {
+    arg.starts_with("-T")
+        || matches!(
+            arg.split('=').next(),
+            Some("-script" | "--script" | "-default-script" | "--default-script")
+        )
+        || arg.starts_with('@')
+        || value.is_some_and(|v| v.starts_with('@'))
+}
+
 pub(crate) fn has_opaque_inputs(args: &[String]) -> bool {
     args::options(args).any(|(arg, value)| {
-        arg.starts_with("-T")
-            || matches!(
-                arg.split('=').next(),
-                Some("-script" | "--script" | "-default-script" | "--default-script")
-            )
-            || arg.starts_with('@')
-            || value.is_some_and(|v| v.starts_with('@'))
+        is_script_or_response_option(arg, value)
             || (!arg.starts_with('-')
                 && !matches!(
                     Path::new(arg).extension().and_then(|ext| ext.to_str()),

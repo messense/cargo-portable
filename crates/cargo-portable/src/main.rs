@@ -48,6 +48,7 @@ fn real_main() -> Result<ExitCode> {
     }
     args.extend(std::env::args_os().skip(1));
     let (action, offline_flag) = parse_cli(args)?;
+    let mut targets_config_err = None;
     let config = match &action {
         CliAction::Cc { .. } | CliAction::Ld(_) | CliAction::Objcopy { .. } => {
             cross_sysroot::env_vars::DRIVER_CONFIG.get_or_init(|| {
@@ -69,9 +70,17 @@ fn real_main() -> Result<ExitCode> {
             Ok(config) => config,
             Err(e) => return discovery::doctor_error(spec, *json, "config", e),
         },
-        CliAction::Prepare { .. } | CliAction::Sysroot { .. } | CliAction::Env { .. } => {
-            CargoConfig::current()?
-        }
+        CliAction::Targets { .. } => match CargoConfig::current() {
+            Ok(config) => config,
+            Err(e) => {
+                targets_config_err = Some(e);
+                CargoConfig::default()
+            }
+        },
+        CliAction::Prepare { .. }
+        | CliAction::Sysroot { .. }
+        | CliAction::Env { .. }
+        | CliAction::RuntimeSbom { .. } => CargoConfig::current()?,
         CliAction::FetchMacosSdk { .. } | CliAction::FetchMsvcSdk { .. } if !offline_flag => {
             CargoConfig::current()?
         }
@@ -98,17 +107,7 @@ fn real_main() -> Result<ExitCode> {
         #[cfg(feature = "embedded-clang")]
         CliAction::Clang(args) => {
             let mut cmd = Command::new(cross_sysroot::clang::embedded()?);
-            cmd.args(args);
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::CommandExt;
-                Err(cmd.exec()).context("failed to run embedded clang")
-            }
-            #[cfg(not(unix))]
-            {
-                let status = cmd.status().context("failed to run embedded clang")?;
-                Ok(cargo_portable::child_exit_code(status.code()))
-            }
+            cargo_portable::run_child(cmd.args(args), true)
         }
         CliAction::Archive(tool, args) => cargo_portable::run_archive_cli(&tool, args),
         CliAction::Nm(args) => cargo_portable::nm::run(args),
@@ -136,14 +135,16 @@ fn real_main() -> Result<ExitCode> {
             println!("cargo-portable {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
-        CliAction::Targets { json } => discovery::list(json),
+        CliAction::Targets { json } => {
+            discovery::list(json, targets_config_err.map_or(Ok(&config), Err))
+        }
         CliAction::Doctor {
             spec,
             json,
             project,
         } => discovery::doctor(&spec, json, project.as_ref(), &config),
         CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets, &config),
-        CliAction::RuntimeSbom { target, strict } => commands::sbom::run(&target, strict),
+        CliAction::RuntimeSbom { target, strict } => commands::sbom::run(&target, strict, &config),
         CliAction::ArtifactSbom { path, strict } => commands::sbom::artifact::export(&path, strict),
         CliAction::Prepare {
             targets,

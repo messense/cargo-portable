@@ -61,6 +61,24 @@ pub fn lib_dir(root: &Path, target: &crate::Target) -> PathBuf {
     root.join("usr/lib").join(ndk_triple(target))
 }
 
+/// Library directory inside an Android sysroot (`portable` pack or NDK).
+/// NDK library directories use `arm-linux-androideabi`, unlike Clang's
+/// `armv7a-linux-androideabi` target and the portable pack.
+pub(crate) fn sysroot_lib_dir(root: &Path, target: &crate::Target, portable: bool) -> PathBuf {
+    if !portable && ndk_triple(target) == "armv7a-linux-androideabi" {
+        root.join("usr/lib/arm-linux-androideabi")
+    } else {
+        lib_dir(root, target)
+    }
+}
+
+pub(crate) fn ndk_override(api: u32) -> Result<Option<PathBuf>> {
+    if env::var_os(crate::env_vars::ANDROID_NDK_HOME).is_none_or(|v| v.is_empty()) {
+        return Ok(None);
+    }
+    locate(api).map(Some)
+}
+
 /// The Rust fallback is target-specific, independent of the pack and minSdk.
 pub fn runtime_key(target: &crate::Target) -> String {
     format!("android/{}-{}", target.triple, crate::VERSION)

@@ -205,6 +205,27 @@ impl Toolchain {
         Ok(matches!(self.rust_std(&target.triple)?, RustStd::Build))
     }
 
+    pub(crate) fn read_channel_manifest(&self) -> Result<toml::Table> {
+        let manifest = self
+            .sysroot
+            .join("lib/rustlib/multirust-channel-manifest.toml");
+        let text =
+            fs::read_to_string(manifest).context("reading installed rustup channel manifest")?;
+        Ok(toml::from_str(&text)?)
+    }
+
+    pub(crate) fn channel_pkg_targets<'a>(
+        channel: &'a toml::Table,
+        package: &str,
+    ) -> Result<&'a toml::Table> {
+        channel
+            .get("pkg")
+            .and_then(|p| p.get(package))
+            .and_then(|p| p.get("target"))
+            .and_then(toml::Value::as_table)
+            .with_context(|| format!("missing {package} targets in rustup channel manifest"))
+    }
+
     pub fn rust_std(&self, triple: &str) -> Result<RustStd> {
         if self.target_libdir(triple).is_dir() {
             return Ok(RustStd::Installed);
@@ -212,14 +233,9 @@ impl Toolchain {
         let rustlib = self.sysroot.join("lib/rustlib");
         // Consult the selected toolchain, not rustup's default channel. A
         // custom compiler without distribution metadata can still build std.
-        let manifest = rustlib.join("multirust-channel-manifest.toml");
-        if manifest.is_file() {
-            let dist: toml::Table = toml::from_str(&fs::read_to_string(&manifest)?)?;
-            let targets = dist
-                .get("pkg")
-                .and_then(|p| p.get("rust-std"))
-                .and_then(|p| p.get("target"))
-                .context("missing rust-std targets in rustup channel manifest")?;
+        if rustlib.join("multirust-channel-manifest.toml").is_file() {
+            let dist = self.read_channel_manifest()?;
+            let targets = Self::channel_pkg_targets(&dist, "rust-std")?;
             if targets
                 .get(triple)
                 .and_then(|t| t.get("available"))

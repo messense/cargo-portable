@@ -3,14 +3,10 @@
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use cargo_portable::{Target, Toolchain, cross_sysroot, env_vars};
+use cargo_portable::{Target, cross_sysroot, env_vars};
 
 use crate::cargo_config::CargoConfig;
 use crate::cli::CacheCommand;
-
-pub(crate) fn configured_toolchain(config: &CargoConfig) -> Result<Toolchain> {
-    Ok(Toolchain::probe_compiler(config.rustc()?)?.into_toolchain())
-}
 
 fn prepare_msvc_sdk(targets: &[Target]) -> Result<()> {
     use cross_sysroot::msvc_sdk;
@@ -48,7 +44,7 @@ pub(crate) fn run_prepare(
     cxx: bool,
     config: &CargoConfig,
 ) -> Result<ExitCode> {
-    let probe = Toolchain::probe_compiler(config.rustc()?)?;
+    let probe = config.probe_toolchain()?;
     let tc = probe.toolchain();
     prepare_msvc_sdk(&targets)?;
     for triple in rust_only {
@@ -150,7 +146,7 @@ pub(crate) fn run_cache(command: CacheCommand) -> Result<ExitCode> {
 }
 
 pub(crate) fn run_sysroot(targets: Vec<Target>, config: &CargoConfig) -> Result<ExitCode> {
-    let tc = configured_toolchain(config)?;
+    let tc = config.toolchain()?;
     for t in &targets {
         let sr = cross_sysroot::prepare_for_targets(&tc, t, &targets)?;
         match sr.dir {
