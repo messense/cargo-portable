@@ -30,6 +30,7 @@ The Cargo workspace contains two crates, while `tests/fixtures/` and `tests/corp
 | Module | Responsibility |
 | --- | --- |
 | [`cli.rs`](crates/cargo-portable/src/cli.rs), [`commands.rs`](crates/cargo-portable/src/commands.rs), [`commands/`](crates/cargo-portable/src/commands) | CLI parsing, Cargo passthrough, `env`, `sysroot`, `audit`, Apple static libraries, and freestanding Wasm routes. |
+| [`cli/target.rs`](crates/cargo-portable/src/cli/target.rs) | Shared target recognition for command parsing and discovery. Commands decide which targets they support. Native expansion handles universal2; Apple deployment validation runs only when a command needs it. |
 | [`setup.rs`](crates/cargo-portable/src/setup.rs), [`wrapper.rs`](crates/cargo-portable/src/wrapper.rs), [`cmake.rs`](crates/cargo-portable/src/cmake.rs), [`native_prefix.rs`](crates/cargo-portable/src/native_prefix.rs) | Target expansion, wrapper directory materialization, `toolchain.cmake` generation, and `--native-prefix` content fingerprinting. |
 | [`commands/rustflags.rs`](crates/cargo-portable/src/commands/rustflags.rs), [`commands/rustflags/`](crates/cargo-portable/src/commands/rustflags) | Rust linker, sysroot, and profiler flag assembly for Cargo and `env`. |
 | [`cc.rs`](crates/cargo-portable/src/cc.rs), [`cc/`](crates/cargo-portable/src/cc), [`libstdcxx.rs`](crates/cargo-portable/src/libstdcxx.rs) | `cc`, `c++`, `clang-cl`, `wasm-ld`, and `lld-link` drivers, standalone mode, and optional GNU `libstdc++` discovery. |

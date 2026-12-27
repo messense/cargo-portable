@@ -12,6 +12,7 @@ use serde_json::json;
 
 use crate::cargo_config::CargoConfig;
 use crate::cli::FORTANIX_SGX;
+use crate::cli::target::TargetKind;
 use crate::commands::wasm;
 use cargo_portable::apple;
 
@@ -149,20 +150,23 @@ pub fn list(json: bool) -> Result<ExitCode> {
         } else {
             spec
         };
-        let mappings: Vec<_> = if wasm::TARGETS.contains(&spec) || spec == FORTANIX_SGX {
-            vec![Mapping {
-                rust: spec.to_owned(),
-                clang: (spec == cargo_portable::DriverArgs::WASM).then(|| spec.to_owned()),
-                baseline: None,
-            }]
-        } else if let Some(platform) = apple::Platform::find(spec) {
-            vec![Mapping {
-                rust: spec.to_owned(),
-                clang: Some(platform.clang_triple()),
-                baseline: Some(format!("{} {}", platform.name, platform.floor)),
-            }]
-        } else {
-            expand_targets(&[spec])?
+        let kind = TargetKind::of(spec);
+        let mappings: Vec<_> = match kind {
+            TargetKind::Wasm(_) | TargetKind::Sgx => {
+                vec![Mapping {
+                    rust: spec.to_owned(),
+                    clang: kind.standalone_only().then(|| spec.to_owned()),
+                    baseline: None,
+                }]
+            }
+            TargetKind::Apple(_, platform) => {
+                vec![Mapping {
+                    rust: spec.to_owned(),
+                    clang: Some(platform.clang_triple()),
+                    baseline: Some(format!("{} {}", platform.name, platform.floor)),
+                }]
+            }
+            TargetKind::Native => expand_targets(&[spec])?
                 .0
                 .into_iter()
                 .map(|t| Mapping {
@@ -170,7 +174,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
                     clang: Some(t.clang_triple()),
                     rust: t.triple,
                 })
-                .collect()
+                .collect(),
         };
         let installed = tc.as_ref().ok().map(|tc| {
             mappings
@@ -200,14 +204,10 @@ pub fn list(json: bool) -> Result<ExitCode> {
                 print!("{spec:<36} {status:<13} {base:<14} {clang}");
                 if spec != rust {
                     print!(" (Rust: {rust})");
-                } else if spec == cargo_portable::DriverArgs::WASM {
-                    print!(" (Rust, standalone cc and c++)");
-                } else if cargo_portable::ios::matches_spec(spec) {
-                    print!(" (Rust staticlib, standalone cc and c++)");
-                } else if apple::Platform::find(spec).is_some() {
-                    print!(" (Rust staticlib only)");
-                } else if spec == FORTANIX_SGX {
+                } else if matches!(kind, TargetKind::Sgx) {
                     print!(" (build only, enclave ELF)");
+                } else if let Some(label) = target_label(kind) {
+                    print!(" ({label})");
                 }
                 println!();
             }
@@ -491,13 +491,15 @@ fn check_search_paths(t: &Target, native: bool, report: &mut Report) {
     }
 }
 
-/// Cargo setup never exports native wrappers for these targets. Standalone
-/// iOS C is dispatched separately and has no generated sysroot.
-pub(crate) fn rust_only(spec: &str) -> Result<Option<&str>> {
-    if apple::Platform::find(spec).is_some() {
-        return Ok(Some(apple::Target::parse(spec)?.platform.triple));
+fn target_label(kind: TargetKind<'_>) -> Option<&'static str> {
+    match kind {
+        TargetKind::Apple(..) if kind.standalone_only() => {
+            Some("Rust staticlib, standalone cc and c++")
+        }
+        TargetKind::Apple(..) => Some("Rust staticlib only"),
+        TargetKind::Wasm(_) if kind.standalone_only() => Some("Rust, standalone cc and c++"),
+        _ => None,
     }
-    Ok((wasm::TARGETS.contains(&spec) || spec == FORTANIX_SGX).then_some(spec))
 }
 
 fn report_std(report: &mut Report, triple: &str, lib: PathBuf, installed: Result<RustStd>) {
@@ -543,7 +545,7 @@ fn doctor_targets<'a>(
     spec: &'a str,
     project: Option<&Project>,
 ) -> Result<(Option<&'a str>, Vec<Target>)> {
-    let rust_only = rust_only(spec)?;
+    let rust_only = TargetKind::of(spec).rust_only()?;
     let targets = if rust_only.is_some() {
         ensure!(
             project.is_none(),
@@ -613,15 +615,7 @@ pub fn doctor(
     }
     if let Some(triple) = rust_only {
         report.target = Some(spec.to_owned());
-        let kind = if cargo_portable::ios::matches_spec(spec) {
-            "Rust staticlib, standalone cc and c++"
-        } else if spec == cargo_portable::DriverArgs::WASM {
-            "Rust, standalone cc and c++"
-        } else if apple::Platform::find(spec).is_some() {
-            "Rust staticlib only"
-        } else {
-            "Rust only"
-        };
+        let kind = target_label(TargetKind::of(spec)).unwrap_or("Rust only");
         report.add(
             Level::Info,
             "target",

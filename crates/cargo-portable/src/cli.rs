@@ -1,6 +1,7 @@
 //! CLI argument model, usage text, and parser.
 
 pub(crate) mod parse;
+pub(crate) mod target;
 pub(crate) mod usage;
 
 use std::ffi::{OsStr, OsString};

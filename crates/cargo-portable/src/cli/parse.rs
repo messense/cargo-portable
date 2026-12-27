@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use cargo_portable::{Target, UNIVERSAL2, apple};
 
+use super::target::TargetKind;
 use super::usage::*;
 use super::{
     AuditTarget, BuildOptions, CacheCommand, CargoArgs, CcTarget, CliAction, EnvExtras, EnvFormat,
@@ -15,8 +16,9 @@ use crate::{discovery, runner};
 
 fn native_targets(specs: &[String], command: &str) -> Result<(Vec<Target>, bool)> {
     for spec in specs {
-        if discovery::rust_only(spec)?.is_some() {
-            if cargo_portable::ios::matches_spec(spec) || spec == cargo_portable::DriverArgs::WASM {
+        let kind = TargetKind::of(spec);
+        if kind.rust_only()?.is_some() {
+            if kind.standalone_only() {
                 bail!(
                     "`{spec}` supports Rust only in Cargo and standalone `cc` and `c++`, not `{command}`"
                 );
@@ -312,7 +314,7 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>, offline: &mut bool) -> Resu
         let mut targets = Vec::new();
         let mut rust_only = Vec::new();
         for spec in specs {
-            if let Some(triple) = discovery::rust_only(&spec)? {
+            if let Some(triple) = TargetKind::of(&spec).rust_only()? {
                 if cxx || compiler_rt {
                     bail!(
                         "`prepare` only installs Rust components for `{spec}`; omit --cxx and --compiler-rt"
@@ -405,18 +407,18 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
             files.push(PathBuf::from(a));
             continue;
         };
-        target = Some(if apple::Platform::find(&spec).is_some() {
-            AuditTarget::Apple(apple::Target::parse(&spec)?)
-        } else if spec == super::FORTANIX_SGX {
-            bail!(
+        target = Some(match TargetKind::of(&spec) {
+            TargetKind::Apple(..) => AuditTarget::Apple(apple::Target::parse(&spec)?),
+            TargetKind::Sgx => bail!(
                 "audit --target cannot validate Fortanix SGX enclaves; omit --target to inspect the ELF before conversion to SGXS"
-            );
-        } else {
-            let t = Target::parse(&spec)?;
-            check_audit_target(&t)?;
-            AuditTarget::Image {
-                explicit_version: spec != t.triple,
-                target: t,
+            ),
+            _ => {
+                let t = Target::parse(&spec)?;
+                check_audit_target(&t)?;
+                AuditTarget::Image {
+                    explicit_version: spec != t.triple,
+                    target: t,
+                }
             }
         });
     }
@@ -616,26 +618,22 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
         return Ok(CliAction::Help(CC_USAGE));
     }
     let (spec, driver) = cargo_portable::DriverArgs::parse(args)?;
-    if spec == cargo_portable::DriverArgs::WASM {
-        return Ok(CliAction::Cc {
-            target: CcTarget::FreestandingWasm,
-            driver,
-            cxx,
-        });
-    }
-    if cargo_portable::ios::matches_spec(&spec) {
-        return Ok(CliAction::Cc {
-            target: CcTarget::Ios(apple::Target::parse(&spec)?),
-            driver,
-            cxx,
-        });
-    }
-    let (mut targets, universal) = native_targets(&[spec], if cxx { "c++" } else { "cc" })?;
-    if universal {
-        bail!("{UNIVERSAL2} is not supported here; run once per macOS target");
-    }
+    let kind = TargetKind::of(&spec);
+    let target = match kind {
+        TargetKind::Wasm(_) if kind.standalone_only() => CcTarget::FreestandingWasm,
+        TargetKind::Apple(..) if kind.standalone_only() => {
+            CcTarget::Ios(apple::Target::parse(&spec)?)
+        }
+        _ => {
+            let (mut targets, universal) = native_targets(&[spec], if cxx { "c++" } else { "cc" })?;
+            if universal {
+                bail!("{UNIVERSAL2} is not supported here; run once per macOS target");
+            }
+            CcTarget::Native(targets.pop().context("missing compiler target")?)
+        }
+    };
     Ok(CliAction::Cc {
-        target: CcTarget::Native(targets.pop().context("missing compiler target")?),
+        target,
         driver,
         cxx,
     })
@@ -755,18 +753,30 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>, offline: &mut bool) ->
             rest.push(a);
         }
     }
-    if specs.iter().any(|s| s == super::FORTANIX_SGX) {
-        if !is_build || specs.len() != 1 || native_prefix.is_some() || build.audit || build.isolated
-        {
-            bail!(
-                "Fortanix SGX supports only single-target Rust `build` without --native-prefix, --audit or --isolated"
-            );
+    let mut wasm_count = 0;
+    let mut apple_spec = None;
+    for spec in &specs {
+        match TargetKind::of(spec) {
+            TargetKind::Native => {}
+            TargetKind::Apple(spec, _) => apple_spec = Some(spec),
+            TargetKind::Wasm(_) => wasm_count += 1,
+            TargetKind::Sgx => {
+                if !is_build
+                    || specs.len() != 1
+                    || native_prefix.is_some()
+                    || build.audit
+                    || build.isolated
+                {
+                    bail!(
+                        "Fortanix SGX supports only single-target Rust `build` without --native-prefix, --audit or --isolated"
+                    );
+                }
+                return Ok(CliAction::SgxBuild { rest });
+            }
         }
-        return Ok(CliAction::SgxBuild { rest });
     }
-    let wasm = |s: &String| crate::commands::wasm::TARGETS.contains(&s.as_str());
-    if specs.iter().any(wasm) {
-        if !specs.iter().all(wasm) {
+    if wasm_count > 0 {
+        if wasm_count != specs.len() {
             bail!("build freestanding WebAssembly targets separately from other targets");
         }
         if build.audit || native_prefix.is_some() || runner.is_some() || runtime.is_some() {
@@ -781,7 +791,7 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>, offline: &mut bool) ->
             rest,
         });
     }
-    if let Some(spec) = specs.iter().find(|s| apple::Platform::find(s).is_some()) {
+    if let Some(spec) = apple_spec {
         if specs.len() != 1 {
             bail!("build each Apple static library target separately");
         }
@@ -954,6 +964,40 @@ mod tests {
                 json: false
             }
         );
+    }
+
+    #[test]
+    fn target_support_depends_on_the_command() {
+        for (spec, commands) in [
+            (
+                "x86_64-unknown-linux-gnu",
+                "build check cc c++ env sysroot prepare audit",
+            ),
+            (
+                "universal2-apple-darwin.12.0",
+                "build check env sysroot prepare audit",
+            ),
+            ("aarch64-apple-ios.15.0", "build cc c++ prepare audit"),
+            ("aarch64-apple-tvos.15.0", "build prepare audit"),
+            ("wasm32-unknown-unknown", "build check cc c++ prepare"),
+            ("wasm32v1-none", "build check prepare"),
+            ("x86_64-fortanix-unknown-sgx", "build prepare"),
+        ] {
+            for cmd in [
+                "build", "check", "cc", "c++", "env", "sysroot", "prepare", "audit",
+            ] {
+                let mut args = os(&[cmd, "--target", spec]);
+                if cmd == "audit" {
+                    args.push("app".into());
+                }
+                let result = parse_cli(args);
+                assert_eq!(
+                    result.is_ok(),
+                    commands.split_whitespace().any(|c| c == cmd),
+                    "{cmd} {spec}: {result:?}"
+                );
+            }
+        }
     }
 
     #[test]
