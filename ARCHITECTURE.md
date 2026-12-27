@@ -366,7 +366,7 @@ Link and compile driver behavior:
 - Uses `/usr/lib/amd64/ld.so.1` (x86-64), `/usr/lib/ld.so.1` (ARM64), or `/usr/lib/sparcv9/ld.so.1` (SPARC64), passes `--hash-style=sysv` (`ld.so.1` ignores `DT_GNU_HASH`), and links non-PIE executables to match `rustc`.
 - Compiles C with `x86_64-pc-solaris2.11`, `aarch64-unknown-solaris2.11`, or `sparcv9-sun-solaris2.11`, adding `-D__illumos__` on illumos as illumos GCC does.
 - `compiler-rt` supplies x87 `long double` complex multiplication, division, and integer powers. The driver adds `-lm` under `--as-needed` because `__divxc3` calls `fmaxl`, `logbl`, and `scalbnl`.
-- Rejects C++ because `libc++` supports neither OS.
+- Rejects C++ because `libc++` supports neither OS. `doctor` reports Clang for C only on both targets.
 
 ### macOS
 

@@ -410,6 +410,15 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
         );
         return Ok(());
     }
+    if let Libc::Solarish(_) = t.libc {
+        report.add(Level::Optional, "clang", format!("C: {description}"));
+        report.add(
+            Level::Optional,
+            "clang",
+            "C++ is not supported: libc++ supports neither illumos nor Solaris",
+        );
+        return Ok(());
+    }
     if t.libc != Libc::Ohos {
         report.add(Level::Optional, "clang", format!("C/C++: {description}"));
     }
@@ -422,12 +431,6 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
     }
     if t.libc == Libc::Msvc {
         report.add(Level::Optional, "clang", "C++ uses the MSVC SDK");
-    } else if let Libc::Solarish(_) = t.libc {
-        report.add(
-            Level::Optional,
-            "clang",
-            "C++ is not supported: libc++ supports neither illumos nor Solaris",
-        );
     } else if libstdcxx.is_none() {
         let pack = match compiler {
             Some(c) => match c.libcxx_pack(t) {

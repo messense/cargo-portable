@@ -638,6 +638,26 @@ esac
         true,
     );
     assert!(good.contains("glibc 2.28") && good.contains("[optional]") && good.contains("CLANG"));
+    let c_only = dir.join("c-only-clang");
+    fs::write(&c_only, "#!/bin/sh\necho 'clang version 20.1.8'\n").unwrap();
+    fs::set_permissions(&c_only, fs::Permissions::from_mode(0o755)).unwrap();
+    for target in ["x86_64-unknown-illumos", "x86_64-pc-solaris"] {
+        fs::create_dir_all(rustlib.join(target).join("lib")).unwrap();
+        let out = portable()
+            .current_dir(dir)
+            .args(["doctor", "--target", target, "--json"])
+            .env("RUSTC", &rustc)
+            .env("CLANG", &c_only)
+            .env_remove("CARGO_PORTABLE_GXX")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            text.contains("C++ is not supported") && !text.contains("C/C++:"),
+            "{text}"
+        );
+    }
     for (target, expected) in [
         ("powerpc64-unknown-linux-gnu", "requires mold"),
         ("sparc64-unknown-linux-gnu", "requires mold"),
