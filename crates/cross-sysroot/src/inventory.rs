@@ -1,4 +1,4 @@
-//! Read-only inventory of Linux runtime candidates. A cache receipt binds the
+//! Read-only inventory of native runtime candidates. A cache receipt binds the
 //! generator to local files, not to an upstream distribution or a final link.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,8 +13,11 @@ use crate::{
     Libc, Target, VERSION, ar, cache, compiler_rt, data::hex_sha256, musl, toolchain::Probe,
 };
 
+mod adapters;
 mod distribution;
 pub use distribution::prepare_provenance;
+mod linked;
+pub use linked::LinkedInput;
 mod rust_std;
 pub use rust_std::{RustSrcProvenance, RustStdProvenance};
 mod sources;
@@ -38,10 +41,13 @@ pub struct Inventory {
     /// Evidence matched to the source snapshot used to build Vega libunwind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rust_src: Option<RustSrcProvenance>,
-    /// The matching sysroot receipt and local contents passed verification.
+    /// A prepared cache (receipt checked) or installed runtime was found.
     pub prepared: bool,
     /// Keys are provider-relative paths, independent of the cache location.
     pub materials: BTreeMap<String, Material>,
+    /// Local inputs for matching link evidence. Never part of an export.
+    #[serde(skip)]
+    paths: BTreeMap<String, std::path::PathBuf>,
     /// Exact text keyed by SHA-256. Only present when available locally.
     pub notices: BTreeMap<String, String>,
     pub gaps: BTreeSet<String>,
@@ -52,7 +58,7 @@ pub struct Inventory {
 pub struct Material {
     pub role: Role,
     pub sha256: String,
-    /// Mixed archives carry attribution on each member instead.
+    /// Generated helper archives carry attribution on each member instead.
     pub source: Option<Source>,
     pub members: Vec<Member>,
 }
@@ -92,13 +98,13 @@ pub enum Basis {
     DeclaredPort,
     Vendored,
     PinnedSource,
-    /// Role inferred from Rust's distribution layout, not authenticated.
+    /// Role inferred from a toolchain or SDK layout, not authenticated.
     ToolchainLayout,
     /// File digest matched a Rust distribution manifest.
     ToolchainManifest,
 }
 
-/// Measure an existing Linux GNU or musl cache and the selected toolchain.
+/// Measure an existing runtime cache and the selected toolchain.
 /// Never installs a target, prepares a sysroot, or invokes a native compiler.
 /// Missing caches leave gaps. Reject changed caches instead of attributing
 /// their contents to the generator that originally populated them.
@@ -141,16 +147,23 @@ fn collect_at(
     let mut source_musl = false;
     let (key, glibc_floor) = match target.libc {
         Libc::Glibc(v) if !target.is_hurd() => {
-            (crate::glibc_key(tc, target, v)?, Some(v.to_string()))
+            (Some(crate::glibc_key(tc, target, v)?), Some(v.to_string()))
         }
         Libc::Musl if target.triple != musl::HEXAGON => {
             // Only a matching receipt establishes a source build. No need to
             // require nightly or rust-src merely to inspect a prepared cache.
             source_musl =
                 tc.target_root.is_some() || !tc.target_libdir(&target.triple).try_exists()?;
-            (crate::musl_key(tc, target, source_musl), None)
+            (Some(crate::musl_key(tc, target, source_musl)), None)
         }
-        _ => bail!("runtime inventory requires a Linux GNU or Rust musl target"),
+        Libc::Bsd(os @ crate::Bsd::FreeBsd, ..) => (
+            Some(crate::bsd_key(
+                target,
+                &cache::hash(crate::bsd::database(os)),
+            )),
+            None,
+        ),
+        _ => (None, None),
     };
     let prebuilt_musl = target.libc == Libc::Musl && !source_musl;
     let versions = probe.versions()?;
@@ -181,6 +194,7 @@ fn collect_at(
         rust_src: None,
         prepared: false,
         materials: BTreeMap::new(),
+        paths: BTreeMap::new(),
         notices: BTreeMap::new(),
         gaps: BTreeSet::new(),
     };
@@ -192,6 +206,9 @@ fn collect_at(
         report.musl_version = installed.musl_version;
         for (name, file) in installed.materials {
             let source = report.toolchain_source(file.role);
+            report
+                .paths
+                .insert(name.clone(), tc.target_libdir(&target.triple).join(&name));
             report.materials.insert(
                 name,
                 Material {
@@ -203,28 +220,33 @@ fn collect_at(
             );
         }
     }
-    let dir = root.join(&key);
-    if verified(&dir, key)? {
-        if let Some(dist) = rust_src {
-            dist.check(report.rust_commit.as_deref(), &dir)?;
-            ensure!(
-                dir.join("libunwind.a").is_file(),
-                "missing prepared libunwind.a"
-            );
-            report.rust_src = Some(dist);
-        }
-        let copyright = if source_musl {
-            let text = fs::read_to_string(dir.join("musl.COPYRIGHT"))?;
-            Some(report.notice(&text))
+    if let Some(key) = key {
+        let dir = root.join(&key);
+        if verified(&dir, key)? {
+            if let Some(dist) = rust_src {
+                dist.check(report.rust_commit.as_deref(), &dir)?;
+                ensure!(
+                    dir.join("libunwind.a").is_file(),
+                    "missing prepared libunwind.a"
+                );
+                report.rust_src = Some(dist);
+            }
+            let copyright = if source_musl {
+                let text = fs::read_to_string(dir.join("musl.COPYRIGHT"))?;
+                Some(report.notice(&text))
+            } else {
+                None
+            };
+            report.generated(target, &dir, "", copyright.as_deref())?;
+            report.prepared = true;
         } else {
-            None
-        };
-        report.generated(target, &dir, "", copyright.as_deref())?;
-        report.prepared = true;
-    } else {
-        report
-            .gaps
-            .insert("no matching prepared sysroot receipt".into());
+            report
+                .gaps
+                .insert("no matching prepared sysroot receipt".into());
+        }
+    } else if !report.installed(tc, target, root)? {
+        // The NDK selects its own builtins, never the standalone cache.
+        return Ok(report);
     }
     if target.libc == Libc::Musl && report.musl_version.is_none() {
         report
@@ -235,22 +257,19 @@ fn collect_at(
         let dir = path.parent().context("missing compiler-rt directory")?;
         let key = dir.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
         if verified(dir, key)? {
-            report.archive(
-                target,
-                "compiler-rt/libcompiler_rt.a",
-                Role::CompilerRt,
-                &fs::read(path)?,
-            )?;
+            let key = "compiler-rt/libcompiler_rt.a";
+            report.archive(target, key, Role::CompilerRt, &fs::read(&path)?)?;
+            report.paths.insert(key.into(), path);
         } else {
             report.gaps.insert("missing compiler-rt receipt".into());
         }
     } else if compiler_rt::sources(target).is_some() {
-        report
-            .gaps
-            .insert("optional compiler-rt archive not selected or cached".into());
+        report.gaps.insert(OPTIONAL_BUILTINS.into());
     }
     Ok(report)
 }
+
+const OPTIONAL_BUILTINS: &str = "optional compiler-rt archive not selected or cached";
 
 fn verified(dir: &Path, key: String) -> Result<bool> {
     if !dir.try_exists()? {
@@ -299,6 +318,7 @@ impl Inventory {
             );
             let key = format!("sysroot/{prefix}{name}");
             let bytes = fs::read(&path)?;
+            self.paths.insert(key.clone(), path);
             let role = match name {
                 "dso_fini.o" if self.glibc_floor.is_some() => Role::DsoFini,
                 "libc_nonshared.a" => Role::Nonshared,

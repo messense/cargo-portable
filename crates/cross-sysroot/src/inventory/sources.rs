@@ -25,7 +25,7 @@ impl Source {
         source
     }
 
-    fn new(component: &'static str, basis: Basis) -> Self {
+    pub(super) fn new(component: &'static str, basis: Basis) -> Self {
         Self {
             component,
             basis,
@@ -112,6 +112,9 @@ impl Inventory {
                 source
             }
             Role::Startup if self.glibc_floor.is_some() => self.local("glibc/linux_entry.rs"),
+            Role::Startup | Role::CrtBeginEnd if self.target.contains("-freebsd") => {
+                self.local("bsd.rs")
+            }
             Role::DsoFini => self.local("glibc/dso_fini.rs"),
             Role::CrtBeginEnd => match key {
                 "sysroot/crtbeginS.o" => self.local("elf.rs"),
@@ -155,6 +158,9 @@ impl Inventory {
                 let name = compiler_rt::sources(target)?
                     .split_whitespace()
                     .find(|n| n.rsplit('/').next() == Some(stem))?;
+                if name == "freebsd_clear_cache" {
+                    return Some(self.local("rt/builtins/freebsd_clear_cache.c"));
+                }
                 // truncxfhf2 rounds directly from extended precision in our copy.
                 let basis = if name == "truncxfhf2" {
                     Basis::DeclaredPort
@@ -181,7 +187,9 @@ impl Inventory {
                     _ if !gnu && name == STACK_CHK.name => {
                         return Some(self.local(STACK_CHK.path));
                     }
-                    "__aeabi_read_tp" if gnu => return Some(self.local("gnu_arch.rs")),
+                    "__aeabi_read_tp" if gnu || target.bsd() == Some(crate::Bsd::FreeBsd) => {
+                        return Some(self.local("gnu_arch.rs"));
+                    }
                     "atexit"
                     | "at_quick_exit"
                     | "pthread_atfork"

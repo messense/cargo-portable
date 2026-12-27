@@ -85,7 +85,7 @@ pub fn ndk_builtins(clang: &crate::clang::Clang, target: &crate::Target) -> Resu
     Ok(PathBuf::from(path.trim_end()))
 }
 
-fn local_root(target: &crate::Target, api: u32) -> Result<Option<PathBuf>> {
+pub(crate) fn local_root(target: &crate::Target, api: u32) -> Result<Option<PathBuf>> {
     let floor = minimum_api(target.arch());
     ensure!(
         (floor..=37).contains(&api),
@@ -99,7 +99,7 @@ fn local_root(target: &crate::Target, api: u32) -> Result<Option<PathBuf>> {
     .transpose()
 }
 
-fn pack_key() -> String {
+pub(crate) fn pack_key() -> String {
     format!("data/android-20261223-{}", &SHA256[..16])
 }
 

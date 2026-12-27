@@ -104,15 +104,25 @@ pub fn locate(target: &Target) -> Result<PathBuf> {
             target.arch()
         )
     };
-    let base = cache::root()?.join("msvc-sdk");
-    let Ok(id) = fs::read_to_string(base.join("current")) else {
-        bail!("{}", fetch_hint());
-    };
-    let root = base.join(format!("{}-{arch}", id.trim()));
+    let base = cache::root()?;
+    let key = current_key(&base, arch)?.with_context(fetch_hint)?;
+    let root = base.join(key);
     if !root.is_dir() {
         bail!("{}", fetch_hint());
     }
     Ok(root)
+}
+
+pub(crate) fn current_key(base: &Path, arch: &str) -> Result<Option<String>> {
+    let Ok(id) = fs::read_to_string(base.join("msvc-sdk/current")) else {
+        return Ok(None);
+    };
+    let id = id.trim();
+    ensure!(
+        !id.is_empty() && !id.contains(['/', '\\', ':']),
+        "invalid MSVC SDK id"
+    );
+    Ok(Some(format!("msvc-sdk/{id}-{arch}")))
 }
 
 #[derive(Deserialize)]

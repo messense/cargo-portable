@@ -1,6 +1,8 @@
 use super::*;
 use crate::Toolchain;
 
+mod adapters;
+
 #[test]
 fn vega_requires_matching_build_time_sources_for_llvm_attribution() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -74,6 +76,15 @@ fn vega_requires_matching_build_time_sources_for_llvm_attribution() -> Result<()
 
 #[test]
 fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
+    use object::{Architecture, BinaryFormat, Endianness, SectionKind, write::Object};
+    let sibling = |unique: &[u8]| -> Result<Vec<u8>> {
+        let mut obj = Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
+        for name in [b".text.shared".as_slice(), unique] {
+            let id = obj.add_section(vec![], name.to_vec(), SectionKind::Text);
+            obj.append_section_data(id, &[1], 1);
+        }
+        Ok(obj.write()?)
+    };
     let root = tempfile::tempdir()?;
     let probe = Toolchain::probe_read_only()?;
     let target = Target::parse("x86_64-unknown-linux-gnu.2.28")?;
@@ -94,8 +105,8 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
                 &[
                     ("ns_stat.o".into(), vec![1]),
                     ("ns_atomic.o".into(), vec![2]),
-                    ("ns_unknown.o".into(), vec![3]),
-                    ("ns_unknown.o".into(), vec![4]),
+                    ("ns_unknown.o".into(), sibling(b".text.first")?),
+                    ("ns_unknown.o".into(), sibling(b".text.second")?),
                     ("ns_cpu_model.o".into(), vec![5]),
                 ],
                 ar::Kind::Gnu,
@@ -104,6 +115,7 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     )?;
     let report = collect_at(&probe, &target, root.path(), None)?;
     assert_eq!(report.glibc_floor.as_deref(), Some("2.28"));
+    adapters::check_paths(&report)?;
     let startup = report.materials["sysroot/Scrt1.o"].source.as_ref().unwrap();
     assert_eq!(startup.path.as_deref(), Some("glibc/linux_entry.rs"));
     assert_eq!(startup.declared_license, Some("MIT"));
@@ -170,6 +182,31 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     assert_eq!(members[3].ordinal, 3);
     assert_ne!(members[2].sha256, members[3].sha256);
     assert!(report.gaps.iter().any(|gap| gap.contains("ns_unknown.o")));
+    let hit = LinkedInput {
+        sha256: archive.sha256.clone(),
+        members: BTreeMap::from([
+            ("ns_atomic.o".into(), BTreeSet::new()),
+            (
+                "ns_unknown.o".into(),
+                BTreeSet::from([".text.shared".into(), ".text.second".into()]),
+            ),
+        ]),
+    };
+    let archive_path = dir.join("libc_nonshared.a").canonicalize()?;
+    let linked = report.linked(BTreeMap::from([(archive_path, hit)]))?;
+    assert_eq!(linked.materials.len(), 1);
+    let selected = &linked.materials["sysroot/libc_nonshared.a"].members;
+    // The shared section cannot prove the first sibling contributed.
+    assert_eq!(
+        selected.iter().map(|m| m.ordinal).collect::<Vec<_>>(),
+        [1, 3]
+    );
+    assert!(
+        linked
+            .gaps
+            .iter()
+            .any(|g| g.contains("ambiguous or missing archive member"))
+    );
     fs::write(dir.join("Scrt1.o"), b"replaced")?;
     assert!(collect_at(&probe, &target, root.path(), None).is_err());
     Ok(())

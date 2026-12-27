@@ -129,6 +129,14 @@ fn glibc_key(tc: &Toolchain, target: &Target, v: GlibcVersion) -> Result<String>
     Ok(key)
 }
 
+fn bsd_key(target: &Target, inputs: &str) -> String {
+    format!(
+        "{}/{}-{VERSION}-{inputs}",
+        target.pack_part(),
+        target.spec()
+    )
+}
+
 fn prepare_sysroot(
     tc: &Toolchain,
     target: &Target,
@@ -216,11 +224,7 @@ fn prepare_sysroot(
             } else {
                 cache::hash(bsd::database(os))
             };
-            let key = format!(
-                "{}/{}-{VERSION}-{inputs}",
-                target.pack_part(),
-                target.spec()
-            );
+            let key = bsd_key(target, &inputs);
             Some(cache::entry(&key, |out| {
                 bsd::build_native(tc, target, out)?;
                 personality(out)

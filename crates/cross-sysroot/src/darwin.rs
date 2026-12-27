@@ -81,6 +81,14 @@ pub(crate) fn darwin_sdk(target: &Target, targets: &[Target]) -> Result<PathBuf>
     if let Some(root) = std::env::var_os(env_vars::SDKROOT) {
         return Ok(root.into());
     }
+    let (key, tbd, settings, minimum) = sdk_inputs(target, targets)?;
+    cache::entry(&key, |out| build_darwin_sdk(&tbd, &settings, out, minimum))
+}
+
+pub(crate) fn sdk_inputs(
+    target: &Target,
+    targets: &[Target],
+) -> Result<(String, String, Vec<u8>, MacosVersion)> {
     let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
     let settings = darwin_sdk_settings(SDK_SETTINGS)?;
     let mut key = format!(
@@ -97,7 +105,7 @@ pub(crate) fn darwin_sdk(target: &Target, targets: &[Target]) -> Result<PathBuf>
         .unwrap_or(target)
         .macos_deployment_version()?;
     key.push_str(&format!("-{minimum}-{}", cache::hash(DARWIN_ADDITIONS)));
-    cache::entry(&key, |out| build_darwin_sdk(&tbd, &settings, out, minimum))
+    Ok((key, tbd, settings, minimum))
 }
 
 /// A minimal macOS SDK with libSystem, its aliases and link-only stubs.

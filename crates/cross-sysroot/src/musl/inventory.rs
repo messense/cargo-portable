@@ -46,6 +46,10 @@ pub enum Role {
     CompilerRt,
     Personality,
     LinkStub,
+    StaticRuntime,
+    /// A CRT archive that can supply both imports and static code.
+    MixedRuntime,
+    SharedRuntime,
     Unknown,
 }
 
