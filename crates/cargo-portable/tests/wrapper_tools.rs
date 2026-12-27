@@ -137,6 +137,26 @@ fn make_tools_avoid_spaces_in_project_path() {
 }
 
 #[test]
+fn env_exports_only_documented_offline_values() {
+    let target = "x86_64-apple-darwin";
+    let project = Project::new(target);
+    for (value, enabled) in [("true", true), ("1", true), ("yes", false), ("TRUE", false)] {
+        let output = exports(
+            project
+                .env(target)
+                .arg("--json")
+                .env("CARGO_NET_OFFLINE", value),
+        );
+        let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(
+            json["env"]["CARGO_NET_OFFLINE"].as_str(),
+            enabled.then_some("true"),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn cross_nm_is_target_scoped_and_available_to_autoconf() {
     let target = "x86_64-apple-darwin";
     let project = Project::new(target);

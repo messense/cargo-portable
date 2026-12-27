@@ -343,11 +343,11 @@ fn prepare_requires_consent_before_fetching_a_shared_msvc_sdk() {
 #[test]
 fn offline_sdk_fetches_stop_before_http_and_keep_the_license_prompt() {
     let tmp = TempDir::new("offline-sdk");
-    let error = |args: &[&str]| {
+    let error = |args: &[&str], value: &str| {
         let out = Command::new(cargo_portable_bin())
             .args(args)
             .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
-            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_NET_OFFLINE", value)
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -355,9 +355,11 @@ fn offline_sdk_fetches_stop_before_http_and_keep_the_license_prompt() {
         assert!(!stderr.contains("cargo-portable: downloading"), "{stderr}");
         stderr
     };
-    assert!(error(&["fetch-msvc-sdk"]).contains("--accept-license"));
+    assert!(error(&["fetch-msvc-sdk"], "true").contains("--accept-license"));
     for command in ["fetch-msvc-sdk", "fetch-macos-sdk"] {
-        let stderr = error(&[command, "--list"]);
-        assert!(stderr.contains("offline mode"), "{stderr}");
+        for value in ["true", "1"] {
+            let stderr = error(&[command, "--list"], value);
+            assert!(stderr.contains("offline mode"), "{stderr}");
+        }
     }
 }

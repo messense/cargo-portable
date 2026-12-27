@@ -381,7 +381,7 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     // Configure scripts can bury the wrapper's stderr in config.log. Check
     // headers only on failure so pure Rust builds still work with a cold cache.
     if !status.success()
-        && env_vars::parse_flag(std::env::var_os(env_vars::CARGO_NET_OFFLINE).as_deref())
+        && env_vars::is_offline()
         && targets.iter().any(use_pack)
         && let Err(err) = s.bindgen_env()
     {

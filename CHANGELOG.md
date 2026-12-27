@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Match download policy in `env` exports and build diagnostics: only `true` and `1` enable `CARGO_NET_OFFLINE`.
 - Keep joined and separate `-iwithsysroot` include paths out of linker arguments.
 - Limit concurrent `rustc` processes when building glibc's `libc_nonshared.a` while preserving archive member order.
 - Use the selected Rust toolchain for embedded Clang during sysroot and C++ preparation, and apply download stall timeouts to SDK range requests and self-update.
