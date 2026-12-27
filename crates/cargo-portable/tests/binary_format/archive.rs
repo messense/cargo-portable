@@ -20,6 +20,59 @@ pub(super) fn object(format: BinaryFormat, name: &str) -> Vec<u8> {
     obj.write().unwrap()
 }
 
+#[test]
+fn doctor_checks_native_archive_members() {
+    use cross_sysroot::ar::{Kind, write};
+
+    let dir = TempDir::new("native archives");
+    let lib = dir.path().join("lib");
+    fs::create_dir(&lib).unwrap();
+    let mac = ("mac.o".into(), object(BinaryFormat::MachO, "mac"));
+    let win = ("win.o".into(), object(BinaryFormat::Coff, "win"));
+    write(&lib.join("mac.a"), std::slice::from_ref(&mac), Kind::Darwin).unwrap();
+    write(&lib.join("win.a"), std::slice::from_ref(&win), Kind::Gnu).unwrap();
+    write(&lib.join("mixed.a"), &[win, mac], Kind::Gnu).unwrap();
+    write(&lib.join("empty.a"), &[], Kind::Gnu).unwrap();
+    for (target, matching) in [
+        ("x86_64-apple-darwin", "mac.a"),
+        ("x86_64-pc-windows-gnu", "win.a"),
+        ("aarch64-apple-darwin", ""),
+        ("i686-pc-windows-gnu", ""),
+    ] {
+        let out = Command::new(cargo_portable_bin())
+            .current_dir(dir.path())
+            .args([
+                "doctor",
+                "--project",
+                "--json",
+                "--target",
+                target,
+                "--native-prefix",
+            ])
+            .arg(dir.path())
+            .output()
+            .unwrap();
+        // The target SDK and rust-std need not be installed for prefix checks.
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for name in ["mac.a", "win.a", "mixed.a", "empty.a"] {
+            let check = report["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| {
+                    row["check"] == "native-prefix"
+                        && row["message"].as_str().unwrap().contains(name)
+                })
+                .unwrap();
+            assert_eq!(
+                check["level"],
+                if name == matching { "ok" } else { "warning" },
+                "{target}: {check}"
+            );
+        }
+    }
+}
+
 fn run(dir: &TempDir, args: &[&str], success: bool) -> String {
     let output = Command::new(cargo_portable_bin())
         .current_dir(dir.path())

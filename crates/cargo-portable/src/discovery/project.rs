@@ -6,10 +6,11 @@ use std::{env, fs};
 
 use anyhow::{Context, Result, bail, ensure};
 use cargo_portable::{
-    Target, audit::Audit, env_vars, find_pkg_config, macho, pe, pkg_config_libdir,
+    Libc, Target, audit::Audit, env_vars, find_pkg_config, macho, pe, pkg_config_libdir,
     resolve_native_prefix, target_env_keys,
 };
 use object::read::archive::ArchiveFile;
+use object::{Architecture, BinaryFormat, FileKind, Object, ObjectKind, SubArchitecture};
 use serde_json::Value;
 
 use super::{Level, Report};
@@ -412,14 +413,60 @@ fn check_library(data: &[u8], t: &Target) -> Result<()> {
         for member in archive.members() {
             let member = member?;
             let bytes = member.data(data)?;
+            let name = || String::from_utf8_lossy(member.name()).into_owned();
             if bytes.starts_with(b"\x7fELF") {
-                Audit::parse(bytes)?
-                    .check_arch(t)
-                    .with_context(|| String::from_utf8_lossy(member.name()).into_owned())?;
+                Audit::parse(bytes)
+                    .and_then(|elf| elf.check_arch(t))
+                    .with_context(name)?;
                 checked = true;
+                continue;
             }
+            let (format, arch, sub) = match FileKind::parse(bytes) {
+                Ok(FileKind::CoffImport) => {
+                    let import = object::read::coff::ImportFile::parse(bytes).with_context(name)?;
+                    (
+                        BinaryFormat::Coff,
+                        import.architecture(),
+                        import.sub_architecture(),
+                    )
+                }
+                Ok(FileKind::Coff | FileKind::CoffBig | FileKind::MachO32 | FileKind::MachO64) => {
+                    let file = object::File::parse(bytes).with_context(name)?;
+                    ensure!(
+                        file.kind() == ObjectKind::Relocatable,
+                        "{}: expected a relocatable object",
+                        name()
+                    );
+                    (file.format(), file.architecture(), file.sub_architecture())
+                }
+                _ => continue,
+            };
+            let format_matches = matches!(
+                (format, t.libc),
+                (BinaryFormat::MachO, Libc::Darwin)
+                    | (BinaryFormat::Coff, Libc::Mingw | Libc::Msvc)
+            );
+            let arch_matches = match arch {
+                Architecture::I386 => t.arch_family() == "x86",
+                // ARM64EC can link x64 objects, but not native ARM64 ones.
+                Architecture::X86_64 => matches!(t.arch(), "x86_64" | "arm64ec"),
+                Architecture::Aarch64 if sub == Some(SubArchitecture::Arm64EC) => {
+                    t.arch() == "arm64ec"
+                }
+                Architecture::Aarch64 => t.arch() == "aarch64",
+                _ => false,
+            };
+            ensure!(
+                format_matches && arch_matches,
+                "{}: incompatible {format:?} {arch:?} object for {t}",
+                name()
+            );
+            checked = true;
         }
-        ensure!(checked, "cannot verify archive without ELF objects");
+        ensure!(
+            checked,
+            "cannot verify archive without recognized native objects"
+        );
     } else if macho::Audit::recognizes(data) {
         let errors = macho::Audit::parse(data)?.errors(Some(t), false);
         ensure!(errors.is_empty(), "{}", errors.join(", "));

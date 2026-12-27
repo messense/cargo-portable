@@ -325,6 +325,8 @@ pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
                 || a.starts_with("-MT")
                 || a.starts_with("-include")
                 || a.starts_with("-imacros")
+                || a.starts_with("-iprefix")
+                || a.starts_with("-iwithprefix")
                 || a.starts_with("-iquote")
                 || a.starts_with("-iframework")
                 || a.starts_with("-idirafter")

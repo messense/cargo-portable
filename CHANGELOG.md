@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep joined `-iprefix`, `-iwithprefix` and `-iwithprefixbefore` include paths out of linker arguments.
+- Check Mach-O and COFF members in `doctor --project --native-prefix` instead of warning that matching static archives lack ELF objects.
 - Pin LLVM builtin source URLs in runtime SBOMs and automatically cache Rust distribution evidence for installed Linux musl targets and Vega libunwind during online `prepare`.
 - Use the independent startup implementation on all GNU targets. Linux executables now run preinitializers once and honor linker-selected `DT_INIT` functions across architectures.
 - Rebase generic atomic helpers on LLVM 20.1.8.
