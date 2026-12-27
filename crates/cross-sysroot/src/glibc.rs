@@ -235,14 +235,7 @@ pub(crate) fn build_selected(
     let mut jobs: Vec<elf::Job<'_>> = vec![];
     for (&name, lib) in &libs {
         let asm = stub_asm(&lib.exports, arch.ptr64);
-        let script = cabi::version_script(lib.exports.iter().filter_map(|e| e.version));
-        let map = if script.is_empty() {
-            None
-        } else {
-            let file = format!("stub_{name}.map");
-            fs::write(work.join(&file), script)?;
-            Some(file)
-        };
+        jobs.push(stubs.stub_job(name, lib, asm, format!("stub_{name}.map"))?);
         let soname = lib.soname;
         if name != "c" && name != "ld" {
             // `-l<name>` looks for lib<name>.so.
@@ -251,9 +244,6 @@ pub(crate) fn build_selected(
                 format!("INPUT ( {soname} )\n"),
             )?;
         }
-        jobs.push(Box::new(move || {
-            stubs.link(&format!("stub_{name}"), &asm, soname, map.as_deref())
-        }));
     }
     let libc_soname = libs["c"].soname;
     let group = if hurd {

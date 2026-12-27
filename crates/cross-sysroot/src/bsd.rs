@@ -134,16 +134,14 @@ fn prepare_stubs(
     cabi::check_outputs(snapshot, needs_script, reserved)
 }
 
-/// Generate the assembly and version script from the same filtered exports.
-fn stub(os: Bsd, name: &str, exports: &[cabi::Export<'_>], ptr64: bool) -> (String, String) {
-    let script = cabi::version_script(exports.iter().filter_map(|e| e.version));
+fn stub(os: Bsd, name: &str, exports: &[cabi::Export<'_>], ptr64: bool) -> String {
     // Refer to Scrt1.o's definitions so they appear in the executable's dynsym.
     let refs: &[&str] = if os == Bsd::FreeBsd && name == "c" {
         &["__progname", "environ"]
     } else {
         &[]
     };
-    (cabi::stub_asm(exports, ptr64, refs), script)
+    cabi::stub_asm(exports, ptr64, refs)
 }
 
 /// Build a complete sysroot for a BSD `target` into `out`.
@@ -181,20 +179,11 @@ pub(crate) fn build_native(tc: &Toolchain, target: &Target, out: &Path) -> Resul
     let mut jobs: Vec<elf::Job<'_>> = vec![];
     for (name, lib) in snapshot {
         let soname = lib.soname;
-        let (asm, script) = stub(os, name, &lib.exports, ptr64);
-        let map = if script.is_empty() {
-            None
-        } else {
-            let file = format!("lib{name}.map");
-            fs::write(work.join(&file), script)?;
-            Some(file)
-        };
+        let asm = stub(os, name, &lib.exports, ptr64);
+        jobs.push(stubs.stub_job(name, &lib, asm, format!("lib{name}.map"))?);
         if needs_script(name, soname) {
             write_link_script(out, name, soname)?;
         }
-        jobs.push(Box::new(move || {
-            stubs.link(&format!("stub_{name}"), &asm, soname, map.as_deref())
-        }));
     }
     match os {
         // FreeBSD's libpthread is libthr.
@@ -758,7 +747,7 @@ mod tests {
         let db = header.inflate().unwrap();
         let mut snapshot = db.snapshot(&key, release).unwrap();
         prepare_stubs(os, &mut snapshot).unwrap();
-        stub(os, "c", &snapshot["c"].exports, t.is_64_bit()).0
+        stub(os, "c", &snapshot["c"].exports, t.is_64_bit())
     }
 
     #[test]

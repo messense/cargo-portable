@@ -27,20 +27,8 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     };
     let mut jobs: Vec<elf::Job<'_>> = vec![];
     for (name, lib) in snapshot {
-        let stem = format!("stub_{name}");
-        let soname = lib.soname;
         let asm = cabi::stub_asm(&lib.exports, ptr64, &[]);
-        let script = cabi::version_script(lib.exports.iter().filter_map(|e| e.version));
-        let map = if script.is_empty() {
-            None
-        } else {
-            let file = format!("{stem}.map");
-            fs::write(work.join(&file), script)?;
-            Some(file)
-        };
-        jobs.push(Box::new(move || {
-            stubs.link(&stem, &asm, soname, map.as_deref())
-        }));
+        jobs.push(stubs.stub_job(name, &lib, asm, format!("stub_{name}.map"))?);
     }
     // Haiku's gcc_s has the usual unwinder SONAME but no Linux version requirements.
     jobs.push(Box::new(move || {

@@ -50,7 +50,29 @@ pub(crate) struct Stubs<'a> {
     pub out: &'a Path,
 }
 
-impl Stubs<'_> {
+impl<'a> Stubs<'a> {
+    /// Use the same filtered exports for the version map as for the stub assembly.
+    pub fn stub_job(
+        self,
+        name: &str,
+        lib: &crate::cabi::Library<'a>,
+        asm: String,
+        map: String,
+    ) -> Result<Job<'a>> {
+        let script = crate::cabi::version_script(lib.exports.iter().filter_map(|e| e.version));
+        let map = if script.is_empty() {
+            None
+        } else {
+            fs::write(self.work.join(&map), script)?;
+            Some(map)
+        };
+        let stem = format!("stub_{name}");
+        let soname = lib.soname;
+        Ok(Box::new(move || {
+            self.link(&stem, &asm, soname, map.as_deref())
+        }))
+    }
+
     fn linker(&self) -> Result<Command> {
         Ok(match self.target.default_linker() {
             DefaultLinker::Mold => Command::new("mold"),
