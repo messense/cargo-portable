@@ -73,19 +73,23 @@ def matrix(portable, packages, work, arch, deb, interp, baseline, modern):
     for lib, expected in [(old, "2.28"), (Path(modern), "2.41")]:
         if not (lib / "libgcc_s.so.1").is_file():
             sys.exit(f"missing libgcc_s.so.1 in {lib}")
-        loader = [*runner, lib / Path(interp).name, "--inhibit-cache",
-                  "--library-path", f"{lib}:{work}"]
-        banner = subprocess.check_output([*loader, lib / "libc.so.6"], env={})
+        loader = [*runner, lib / Path(interp).name, "--library-path", f"{lib}:{work}"]
+        isolated = [*loader[:-2], "--inhibit-cache", *loader[-2:]]
+        banner = subprocess.check_output([*isolated, lib / "libc.so.6"], env={})
         print(banner.splitlines()[0].decode())
         if f"release version {expected}.".encode() not in banner:
             raise SystemExit(f"expected glibc {expected} in {lib}")
         for label, binary in probes.items():
-            cases = [("return", b"rust\n", 53)] if binary == rust else [
-                ("return", TRACE, 37), ("exit", TRACE, 73)
+            cases = [(isolated, "return", b"rust\n", 53)] if binary == rust else [
+                (isolated, "return", TRACE, 37), (isolated, "exit", TRACE, 73)
             ]
-            for mode, trace, status in cases:
+            # Removing one loader argument shifts the incoming x86-64 stack
+            # by eight bytes on glibc 2.28. Rust std needs aligned calls.
+            if binary == rust and deb == "amd64" and lib == old:
+                cases.append((loader, "return", b"rust\n", 53))
+            for command, mode, trace, status in cases:
                 result = subprocess.run(
-                    [*loader, "./probe", "two words", "", mode], cwd=binary.parent,
+                    [*command, "./probe", "two words", "", mode], cwd=binary.parent,
                     env={"CHECK": "a b=c"}, capture_output=True, timeout=20,
                 )
                 ok = (result.stdout, result.returncode) == (trace, status)

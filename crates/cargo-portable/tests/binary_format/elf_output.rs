@@ -899,9 +899,9 @@ fn netbsd_copy_relocations_share_unversioned_data_aliases() {
     assert_eq!(ctype.size(), 257);
 }
 
-/// A second globally loaded DSO must run its own CRT callbacks, not the first one's.
+/// The loader runs executable preinit once and each globally loaded DSO's own callbacks.
 #[test]
-fn glibc_legacy_ctors_and_dtors_are_local_to_each_dso() {
+fn glibc_preinit_runs_once_and_legacy_ctors_and_dtors_are_local_to_each_dso() {
     let spec = "x86_64-unknown-linux-gnu.2.17";
     if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
         || !target_installed("x86_64-unknown-linux-gnu")
@@ -922,11 +922,20 @@ fn glibc_legacy_ctors_and_dtors_are_local_to_each_dso() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+        String::from_utf8(out.stdout).unwrap()
     };
     fs::write(
         tmp.path().join("lib.c"),
         r#"
         #include <stdio.h>
+        #include <stdlib.h>
+        #include <pthread.h>
+        static void closed(void) { puts(NAME " closed"); }
+        static void stale(void) { abort(); }
+        __attribute__((constructor)) static void register_callbacks(void) {
+            if (atexit(closed) || at_quick_exit(stale) || pthread_atfork(stale, NULL, NULL))
+                abort();
+        }
         static void first(void) { puts(NAME "1"); }
         static void second(void) { puts(NAME "2"); }
         // Force padding after each pointer-sized CRT sentinel.
@@ -945,30 +954,117 @@ fn glibc_legacy_ctors_and_dtors_are_local_to_each_dso() {
             &format!("{name}.so"),
         ]);
     }
+    // Clang registers this destructor directly with __cxa_atexit. No C
+    // registration wrapper should be needed to get cleanup at dlclose.
+    fs::write(
+        tmp.path().join("direct.cpp"),
+        r#"
+        extern "C" int puts(const char *);
+        struct Guard { ~Guard() { puts("C++ closed"); } } guard;
+        __attribute__((destructor)) static void ordinary() { puts("ordinary"); }
+        __attribute__((destructor(101))) static void late() { puts("late"); }
+        "#,
+    )
+    .unwrap();
+    cc(&[
+        "-fPIC",
+        "-fno-exceptions",
+        "-c",
+        "direct.cpp",
+        "-o",
+        "direct.o",
+    ]);
+    cc(&["-shared", "direct.o", "-o", "direct.so"]);
+    // A libc-free image must link with -z defs and unload without a provider.
+    fs::write(tmp.path().join("empty.c"), "int value;").unwrap();
+    cc(&[
+        "-shared",
+        "-nodefaultlibs",
+        "-Wl,-z,defs",
+        "empty.c",
+        "-o",
+        "empty.so",
+    ]);
     fs::write(
         tmp.path().join("main.c"),
         r#"
+        #define _GNU_SOURCE
         #include <dlfcn.h>
         #include <stdio.h>
+        #include <stdlib.h>
+        #include <sys/wait.h>
+        #include <unistd.h>
+        static int count;
+        static void before(void) { ++count; }
+        __attribute__((used, section(".preinit_array")))
+        static void (*const preinit)(void) = before;
+        void selected(void) { puts("selected"); }
+        __attribute__((constructor)) static void init(void) { puts("ctor"); }
         int main(void) {
+            printf("preinit: %d\n", count);
+            void *empty = dlmopen(LM_ID_NEWLM, "./empty.so", RTLD_NOW);
+            if (!empty || dlsym(empty, "__cxa_finalize") || dlclose(empty)) return 1;
+            void *direct = dlopen("./direct.so", RTLD_NOW);
+            if (!direct || dlclose(direct)) return 1;
             void *a = dlopen("./a.so", RTLD_NOW | RTLD_GLOBAL);
             void *b = dlopen("./b.so", RTLD_NOW | RTLD_GLOBAL);
             puts("loaded");
-            return !a || !b || dlclose(b) || dlclose(a);
+            if (!a || !b || dlclose(b) || dlclose(a)) return 1;
+            // Neither fork nor quick_exit may call into the unloaded images.
+            pid_t pid = fork();
+            if (!pid) quick_exit(0);
+            int status;
+            return pid < 0 || waitpid(pid, &status, 0) != pid || status != 0;
         }
         "#,
     )
     .unwrap();
-    cc(&["main.c", "-ldl", "-o", "main"]);
-    let out = Command::new(tmp.path().join("main"))
-        .current_dir(tmp.path())
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        "a2\na1\nb2\nb1\nloaded\nb1\nb2\na1\na2\n"
-    );
+    cc(&["main.c", "-Wl,-init,selected", "-ldl", "-o", "main"]);
+    let run = || {
+        let out = Command::new(tmp.path().join("main"))
+            .current_dir(tmp.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "selected\nctor\npreinit: 1\nordinary\nC++ closed\nlate\na2\na1\nb2\nb1\nloaded\nb1\nb2\nb closed\na1\na2\na closed\n"
+        );
+    };
+    run();
+    let libc = cc(&["-print-file-name=libc.so.6"]);
+    assert!(Path::new(libc.trim()).is_absolute());
+    let resolved = tmp.path().join("libc-2.17.so");
+    fs::copy(libc.trim(), &resolved).unwrap();
+    fs::write(tmp.path().join("deps.rsp"), "-lc\n").unwrap();
+    fs::write(tmp.path().join("deps.ld"), "INPUT(-lc)\n").unwrap();
+    for input in [
+        "-l:libc.so.6",
+        libc.trim(),
+        resolved.to_str().unwrap(),
+        "-Wl,@deps.rsp",
+        "deps.ld",
+    ] {
+        cc(&[
+            "-shared",
+            "-nodefaultlibs",
+            "direct.o",
+            input,
+            "-o",
+            "direct.so",
+        ]);
+        run();
+    }
+    // Growing the dynamic table can move it away from its link-time address.
+    if Command::new("patchelf").arg("--version").output().is_ok() {
+        let out = Command::new("patchelf")
+            .current_dir(tmp.path())
+            .args(["--add-needed", "libm.so.6", "main"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        run();
+    }
 }
 
 /// `-Clink-arg=-fuse-ld=mold` (or wild, or `--ld-path=`) links with that linker instead of

@@ -123,6 +123,16 @@ impl<'a> Link<'a> {
             }
             // __dso_handle, needed by atexit and Rust's thread-local destructors.
             if self.start {
+                // Direct __cxa_atexit calls do not pull in the atexit wrapper.
+                // The weak finalizer needs no driver-side libc detection.
+                if self.shared {
+                    // Exported wrappers can still point to an older sysroot.
+                    let fini = sr.join("dso_fini.o");
+                    if fini.is_file() {
+                        // Reverse fini order runs crtbegin's legacy .dtors first.
+                        out.push(path(fini));
+                    }
+                }
                 let crt = if lld { sr.join("lld") } else { sr.to_owned() };
                 out.push(path(crt.join("crtbeginS.o")));
             }

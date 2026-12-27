@@ -21,6 +21,10 @@ Do not assume a fixed load address or rely on unspecified register contents.
 | x86-64 | `/lib64/ld-linux-x86-64.so.2` | [AMD64 psABI §§3.2–3.4](https://gitlab.com/x86-psABIs/x86-64-ABI/-/jobs/artifacts/master/raw/x86-64-ABI/abi.pdf?job=build): initial RSP aligned to 16, RDX carries the loader finalizer. For ordinary integer/pointer calls use RDI, RSI, RDX, RCX, R8, R9 then stack; RSP aligned to 16 before a call, RSP + 8 aligned on callee entry. |
 | AArch64 | `/lib/ld-linux-aarch64.so.1` | [AAPCS64 §§6.1, 6.4, 6.8](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst): SP aligned to 16 at public interfaces and on stack accesses through SP; integer/pointer arguments in x0–x7. Treat incoming x0 as the GNU loader finalizer convention, **not** as argc or a guarantee of AAPCS64. |
 
+Invoking the Debian 2.28 x86-64 loader explicitly can leave RSP eight bytes
+off alignment after it removes its own arguments. Preserve the incoming
+argument pointer and align RSP before the first call.
+
 The AMD64 initial stack layout is also the Linux convention assumed here on
 AArch64: a machine word for argc, argc pointers to argument strings, a null
 pointer, environment pointers, another null, then auxiliary type/value pairs
@@ -145,8 +149,13 @@ The nested Cargo workspace and manual runner stay outside default CI.
 ## Results and limits
 
 On Debian 13 with Clang/LLD 20.1.8, binutils 2.44, rustc 1.101.0 and QEMU
-10.0.13, the verified release and the checkout's local release binary gave
-the same results. The 2.28 packages were `2.28-10+deb10u1`; newer libc banners
+10.0.13, the integrated startup passed all six ELF checks, eight Debian C
+controls, eight cargo-portable C executions and five Rust executions. The
+extra x86-64 Rust case omits `--inhibit-cache` on glibc 2.28 to exercise
+the alternate stack alignment. Both
+C links emitted `PQDABML21bad` in both modes on every target and runtime.
+The table below records the v0.11.2 baseline for comparison.
+The 2.28 packages were `2.28-10+deb10u1`; newer libc banners
 were `2.41-12+deb13u6` (native) and `2.41-11` (AArch64 cross).
 
 | Architecture | Runtime | Debian C, both modes | v0.11.2 C, both modes | v0.11.2 Rust |
@@ -157,7 +166,7 @@ were `2.41-12+deb13u6` (native) and `2.41-11` (AArch64 cross).
 | AArch64 (QEMU) | 2.41 | pass | `PQDPQABML21bad` | pass |
 
 All six ELF checks passed per run. The highest Rust GLIBC need was 2.28 on
-both targets. All eight candidate C executions returned the right status but
+both targets. All eight v0.11.2 C executions returned the right status but
 repeated `PQ` after `D`, so the runner exited 1. This isolates a behavioral
 difference between links, not its internal cause.
 
@@ -168,3 +177,67 @@ init/fini tags in isolation, empty environments, privileged execution, unwind
 metadata or Rust panic paths. It checks direct executable needs, not a recursive
 dependency audit. Static linking, alternative libcs and abnormal exit are outside
 this contract.
+
+## GNU nonshared calls and provenance
+
+The x86-64 and little-endian AArch64 LP64 `Scrt1.o` started as a standalone
+entry and C handoff written against this specification and its two probes.
+The integrated handoff uses `no_std` Rust and target assembly. Other startup
+ABIs, compiler-runtime helpers and target ABI tables are outside this rewrite.
+
+The separate `libc_nonshared.a` investigation used exported and undefined ELF
+symbols, the repository's ABI snapshots and target selectors, the public C
+calls in `tests/corpus/src/glibc_probes.c`, and black-box call probes. The
+control linked the same caller against each Debian 2.28 nonshared archive.
+Substituting recording functions for its libc imports exposed the arguments
+and let the probe check distinct return values. No disassembly, external
+implementation source or implementation history supplied the wrapper bodies.
+Integration reused the project's object builder and archive machinery.
+
+| Local names | Observed interface and checks |
+| --- | --- |
+| `stat`, `lstat`, `fstat`, `fstatat` and their `64` forms | Before 2.33, pass the target layout selector before the arguments to the matching `__xstat`, `__lxstat`, `__fxstat` or `__fxstatat` family. Check symlink following, FIFO type, file descriptors, `ENOENT` and `EBADF`. |
+| `mknod`, `mknodat` | Before 2.33, pass the selector and the address of a 64-bit device number to `__xmknod` or `__xmknodat`. Check FIFO creation, `EEXIST` and both halves of `0x1234567887654321`. |
+| `atexit`, `at_quick_exit`, `pthread_atfork` | Register with `__cxa_atexit` (null argument), `__cxa_at_quick_exit` or `__register_atfork` using the caller's DSO handle. Preserve null fork callbacks and registration status. |
+| `__stack_chk_fail_local` | Calling it terminated the subprocess with `SIGABRT` through `__stack_chk_fail`. |
+
+The Debian selector pairs (stat, node) were (1, 0) on x86-64 and (0, 0) on
+AArch64. At the x86-64 2.32/2.33 link boundary the file imports switched from
+`__xstat` and `__xmknod` to `stat@GLIBC_2.33` and `mknod@GLIBC_2.33`.
+Each adapter is a hidden `ns_<name>.o` member, gated by its libc import.
+
+The archive alone did not handle unloading. With cargo-portable's CRT held
+fixed, either the Debian archive or the original archive left callbacks into
+unmapped libraries after `dlclose`. Adding `__cxa_finalize` for just that
+handle fixed both fork and quick exit. The GNU shared-library link now adds
+`dso_fini.o` alongside `crtbeginS.o`. Its weak reference to `__cxa_finalize`
+does not require libc when no provider exists. The cleanup must also
+run when C++ registers directly with `__cxa_atexit` and no archive wrapper
+is used. The following test checks destructor order with default libraries,
+`-nodefaultlibs -l:libc.so.6` and absolute paths to both `libc.so.6` and
+`libc-2.17.so`, plus libc supplied only by `-Wl,@deps.rsp` or a linker
+script. A `-nodefaultlibs -z defs` control checks for no required libraries.
+The test also checks two `RTLD_GLOBAL` libraries
+with identical helper names, and a `DT_INIT` function named `selected` that
+must precede the executable's init array. If available, `patchelf` adds a
+dependency before a repeat run to exercise dynamic table relocation.
+Run it on x86-64 Linux with the
+target, Clang and Linux header pack available:
+
+```sh
+cargo test --locked -p cargo-portable --test binary_format glibc_preinit_runs_once
+```
+
+Separate validation ran six cases (filesystem, fork and normal exit, quick
+exit, fork after unload, quick exit after unload, stack failure) across 27
+target/link/runtime combinations. These used glibc 2.41 on x86-64, AArch64,
+i686, ARM soft and hard float, powerpc64le, s390x, riscv64gc and LoongArch64,
+plus 2.28 on x86-64 and AArch64. Only x86-64 ran natively. The link floors
+were 2.28, 2.33 and 2.34 except for riscv64gc (2.29, 2.33, 2.34) and
+LoongArch64 (2.36). The two 2.28 runtimes reused the 2.28 links.
+
+The GNU/Hurd fixture cross-linked on i686 and x86-64 with the pinned nightly
+and `rust-src`. Its ELF checks found local `pthread_atfork` and imported
+`__register_atfork`. They were
+not executed. Other ABI variants and glibc releases remain unverified by
+these probes. No licensing conclusions follow from these checks.

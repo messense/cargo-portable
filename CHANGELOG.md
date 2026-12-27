@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run GNU shared-library exit handlers and C++ destructors on unload even when libc comes from a linker script or response file. This prevents later forks or quick exits from calling unloaded code.
+- Run executable preinitializers only once and honor linker-selected `DT_INIT` functions on glibc Linux x86-64 and little-endian AArch64 LP64, including glibc 2.28.
 - Inspect installed Linux musl runtime files, SHA-256 digests and the embedded musl version offline with `cross_sysroot::musl::inventory::collect`.
 - Link glibc C programs with `libm` when needed, including SQLite builds whose `ceil` probe succeeds without `-lm`.
 - Compile and link freestanding C++ with `c++ --target=wasm32-freestanding` or

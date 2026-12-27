@@ -3,6 +3,7 @@
 //! Only Vega needs Clang, for static libunwind.
 
 mod hurd;
+mod nonshared;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -381,9 +382,8 @@ fn build_gcc_s(stubs: Stubs<'_>, arch: &GnuArch) -> Result<()> {
     stubs.gcc_stub(&symbols)
 }
 
-/// `Scrt1.o` (`_start`, `_IO_stdin_used`, the ABI note and, before 2.34,
-/// `__libc_csu_init`), `crtbeginS.o` (a hidden `__dso_handle`, which
-/// executables and shared libraries both need) and the rust-lld crt objects.
+/// Build the executable entry, the hidden `__dso_handle` used by both
+/// executables and shared libraries, and the linker-specific CRT objects.
 fn build_crt(
     tc: &Toolchain,
     target: &Target,
@@ -392,6 +392,27 @@ fn build_crt(
     work: &Path,
     out: &Path,
 ) -> Result<()> {
+    let src = match arch.abilists {
+        "x86_64-linux-gnu" | "aarch64-linux-gnu" => include_str!("glibc/linux_entry.rs").to_owned(),
+        _ => other_entry_source(target, arch, want),
+    };
+    let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
+    fs::copy(obj, out.join("Scrt1.o"))?;
+    let fini = tc.compile_obj(
+        &target.triple,
+        include_str!("glibc/dso_fini.rs"),
+        work,
+        "dso_fini",
+    )?;
+    fs::copy(fini, out.join("dso_fini.o"))?;
+    elf::crtbegin(tc, target, work, out, arch.ptr64)?;
+    if target.default_linker() == DefaultLinker::RustLld {
+        lld_crt(tc, target, work, out, arch.ptr64)?;
+    }
+    Ok(())
+}
+
+fn other_entry_source(target: &Target, arch: &GnuArch, want: GlibcVersion) -> String {
     let old_init = want < GlibcVersion::new(2, 34, 0);
     let pick = |p: (&'static str, &'static str)| if old_init { p.0 } else { p.1 };
     let start = arch
@@ -445,14 +466,7 @@ pub unsafe extern "C" fn __libc_csu_init(c: i32, v: *const *const u8, e: *const 
 "#,
         );
     }
-    let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
-    fs::copy(obj, out.join("Scrt1.o"))?;
-
-    elf::crtbegin(tc, target, work, out, arch.ptr64)?;
-    if target.default_linker() == DefaultLinker::RustLld {
-        lld_crt(tc, target, work, out, arch.ptr64)?;
-    }
-    Ok(())
+    src
 }
 
 /// `lld/crtbeginS.o` and `lld/crtendS.o`, for rust-lld links. GCCs built
@@ -549,75 +563,8 @@ fn build_nonshared(
     work: &Path,
     out: &Path,
 ) -> Result<()> {
-    let (sv, mv) = (arch.stat_ver, arch.mknod_ver);
-    // (symbol, required libc function, Rust signature and body)
-    let mut funcs: Vec<(&str, &str, String)> = vec![
-        ("atexit", "__cxa_atexit", "atexit(f: extern \"C\" fn()) -> i32 { unsafe { __cxa_atexit(f, core::ptr::null_mut(), &raw const __dso_handle) } }".into()),
-        ("at_quick_exit", "__cxa_at_quick_exit", "at_quick_exit(f: extern \"C\" fn()) -> i32 { unsafe { __cxa_at_quick_exit(f, &raw const __dso_handle) } }".into()),
-        ("pthread_atfork", "__register_atfork", "pthread_atfork(p: Option<extern \"C\" fn()>, a: Option<extern \"C\" fn()>, c: Option<extern \"C\" fn()>) -> i32 { unsafe { __register_atfork(p, a, c, &raw const __dso_handle) } }".into()),
-        ("__stack_chk_fail_local", "__stack_chk_fail", "__stack_chk_fail_local() -> ! { unsafe { __stack_chk_fail() } }".into()),
-    ];
-    // Until 2.33, stat and friends were static wrappers around versioned
-    // __xstat-style functions.
-    if want <= GlibcVersion::new(2, 32, 0) {
-        for (n, call, params, args) in [
-            ("stat", "__xstat", "p: *const u8, b: *mut V", "p, b"),
-            ("lstat", "__lxstat", "p: *const u8, b: *mut V", "p, b"),
-            ("fstat", "__fxstat", "f: i32, b: *mut V", "f, b"),
-            (
-                "fstatat",
-                "__fxstatat",
-                "d: i32, p: *const u8, b: *mut V, fl: i32",
-                "d, p, b, fl",
-            ),
-            ("stat64", "__xstat64", "p: *const u8, b: *mut V", "p, b"),
-            ("lstat64", "__lxstat64", "p: *const u8, b: *mut V", "p, b"),
-            ("fstat64", "__fxstat64", "f: i32, b: *mut V", "f, b"),
-            (
-                "fstatat64",
-                "__fxstatat64",
-                "d: i32, p: *const u8, b: *mut V, fl: i32",
-                "d, p, b, fl",
-            ),
-        ] {
-            funcs.push((
-                n,
-                call,
-                format!("{n}({params}) -> i32 {{ unsafe {{ {call}({sv}, {args}) }} }}"),
-            ));
-        }
-        funcs.push(("mknod", "__xmknod", format!("mknod(p: *const u8, m: u32, d: u64) -> i32 {{ let mut d = d; unsafe {{ __xmknod({mv}, p, m, &mut d) }} }}")));
-        funcs.push(("mknodat", "__xmknodat", format!("mknodat(f: i32, p: *const u8, m: u32, d: u64) -> i32 {{ let mut d = d; unsafe {{ __xmknodat({mv}, f, p, m, &mut d) }} }}")));
-    }
-    let decls = r#"#![no_std]
-#![allow(improper_ctypes, clashing_extern_declarations)]
-use core::ffi::c_void as V;
-unsafe extern "C" {
-    static __dso_handle: u8;
-    fn __cxa_atexit(f: extern "C" fn(), a: *mut V, d: *const u8) -> i32;
-    fn __cxa_at_quick_exit(f: extern "C" fn(), d: *const u8) -> i32;
-    fn __register_atfork(p: Option<extern "C" fn()>, a: Option<extern "C" fn()>, c: Option<extern "C" fn()>, d: *const u8) -> i32;
-    fn __stack_chk_fail() -> !;
-    fn __xstat(v: i32, p: *const u8, b: *mut V) -> i32; fn __lxstat(v: i32, p: *const u8, b: *mut V) -> i32;
-    fn __fxstat(v: i32, f: i32, b: *mut V) -> i32; fn __fxstatat(v: i32, d: i32, p: *const u8, b: *mut V, fl: i32) -> i32;
-    fn __xstat64(v: i32, p: *const u8, b: *mut V) -> i32; fn __lxstat64(v: i32, p: *const u8, b: *mut V) -> i32;
-    fn __fxstat64(v: i32, f: i32, b: *mut V) -> i32; fn __fxstatat64(v: i32, d: i32, p: *const u8, b: *mut V, fl: i32) -> i32;
-    fn __xmknod(v: i32, p: *const u8, m: u32, d: *mut u64) -> i32;
-    fn __xmknodat(v: i32, f: i32, p: *const u8, m: u32, d: *mut u64) -> i32;
-}
-"#;
-    let mut sources: BTreeMap<String, String> = BTreeMap::new();
-    for (name, needs, body) in funcs {
-        if !libc.contains(needs) {
-            continue;
-        }
-        sources.insert(
-            name.to_string(),
-            format!(
-                "{decls}core::arch::global_asm!(\".hidden {name}\");\n#[unsafe(no_mangle)]\npub extern \"C\" fn {body}\n"
-            ),
-        );
-    }
+    let mut sources = nonshared::sources(arch, want, libc);
+
     // compiler-rt helpers that clang-built C calls and rustc's
     // compiler_builtins lacks.
     sources.insert("atomic".into(), crate::ATOMIC_RT.into());
