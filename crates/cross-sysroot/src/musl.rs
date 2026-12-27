@@ -22,9 +22,9 @@ pub const HEXAGON: &str = "hexagon-unknown-linux-musl";
 use crate::elf::{self, Stubs};
 use crate::target::Target;
 use crate::toolchain::Toolchain;
-use crate::{ARM_SYNC_RT, ATOMIC_RT, ar, glibc};
+use crate::{ar, runtime};
 
-const STACK_CHK_FAIL_LOCAL: &str = r#"#![no_std]
+pub(crate) const STACK_CHK_FAIL_LOCAL: &str = r#"#![no_std]
 unsafe extern "C" {
     fn __stack_chk_fail() -> !;
 }
@@ -102,24 +102,24 @@ pub(crate) fn build_nonshared(
     let arm = crate::target::arm_or_thumb(target.arch());
     let x86 = matches!(target.arch(), "i686" | "i586");
     let mut members = Vec::new();
-    let mut add = |name: &str, src: &str| -> Result<()> {
+    let mut add = |runtime::Helper { name, src, .. }: runtime::Helper| -> Result<()> {
         let obj = tc.compile_obj(&target.triple, src, work, name)?;
         members.push((format!("{name}.o"), fs::read(&obj)?));
         Ok(())
     };
-    add("atomic", ATOMIC_RT)?;
+    add(runtime::ATOMIC)?;
     if x86 || matches!(target.arch(), "x86_64" | "aarch64") {
-        add("long_double", include_str!("rt/long_double.rs"))?;
+        add(runtime::LONG_DOUBLE)?;
     }
     if arm {
-        add("eh_personality", glibc::ARM_EH_PERSONALITY)?;
-        add("arm_sync", ARM_SYNC_RT)?;
+        add(runtime::ARM_EH)?;
+        add(runtime::ARM_SYNC)?;
     }
     // i386's libunwind.a calls the hidden __stack_chk_fail_local, which
     // libc.a has but a shared libc cannot export. Static links still take
     // libc.a's, which comes first.
     if x86 {
-        add("stack_chk_fail_local", STACK_CHK_FAIL_LOCAL)?;
+        add(runtime::STACK_CHK)?;
     }
     ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
 }

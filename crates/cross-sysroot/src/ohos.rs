@@ -60,13 +60,7 @@ pub(super) fn prepare(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
             &out.join("libunwind.a"),
         )?;
         fs::remove_dir_all(work)?;
-        crate::runtime_archive(
-            tc,
-            target,
-            out,
-            "personality",
-            include_str!("rt/personality.rs"),
-        )
+        crate::runtime_archive(tc, target, out, crate::runtime::PERSONALITY)
     })
 }
 

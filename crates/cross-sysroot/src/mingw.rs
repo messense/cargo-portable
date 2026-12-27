@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::{ATOMIC_RT, Target, Toolchain, VERSION, ar, cache, clang, data, download, toolchain};
+use crate::{Target, Toolchain, VERSION, ar, cache, clang, data, download, toolchain};
 
 pub(crate) fn cache_key(tc: &Toolchain, target: &Target) -> String {
     format!(
@@ -32,7 +32,7 @@ pub(crate) fn build(
     personality: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
     download::mingw_libs(tc, &target.triple, out)?;
-    crate::runtime_archive(tc, target, out, "atomic", ATOMIC_RT)?;
+    crate::runtime_archive(tc, target, out, crate::runtime::ATOMIC)?;
     if target.is_gnullvm() {
         personality(out)?;
     }

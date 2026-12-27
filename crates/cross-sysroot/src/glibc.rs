@@ -428,23 +428,24 @@ fn build_nonshared(
 
     // compiler-rt helpers that clang-built C calls and rustc's
     // compiler_builtins lacks.
-    sources.insert("atomic".into(), crate::ATOMIC_RT.into());
+    use crate::runtime::{self, Helper};
+    let mut add = |helper: Helper| {
+        sources.insert(helper.name.into(), helper.src.into());
+    };
+    add(runtime::ATOMIC);
     let a = target.arch();
     if matches!(a, "x86_64" | "i686" | "i586") {
-        sources.insert("cpu_model".into(), include_str!("rt/cpu_model.rs").into());
+        add(runtime::CPU_MODEL);
     } else if a.starts_with("aarch64") || arm_or_thumb(a) {
-        sources.insert(
-            "clear_cache".into(),
-            include_str!("rt/clear_cache.rs").into(),
-        );
+        add(runtime::CLEAR_CACHE);
     }
     // On 32-bit ARM, compiler_builtins' unwind tables name Rust's personality
     // routine, which C programs linked without std lack. Nothing unwinds
     // through those helpers, so a weak one that fails (_URC_FAILURE) is
     // enough; std's own definition wins in Rust programs.
     if arm_or_thumb(a) {
-        sources.insert("eh_personality".into(), ARM_EH_PERSONALITY.into());
-        sources.insert("arm_sync".into(), crate::ARM_SYNC_RT.into());
+        add(runtime::ARM_EH);
+        add(runtime::ARM_SYNC);
     }
     for (name, asm) in arch.nonshared_asm {
         sources.insert(

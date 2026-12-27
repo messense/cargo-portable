@@ -89,7 +89,9 @@ fn atomic_rt_compiles_with_hidden_elf_symbols_and_no_libc_deps() {
         }
         let sub = dir.join(triple);
         fs::create_dir_all(&sub).unwrap();
-        let obj_path = tc.compile_obj(triple, ATOMIC_RT, &sub, "atomic").unwrap();
+        let obj_path = tc
+            .compile_obj(triple, runtime::ATOMIC.src, &sub, "atomic")
+            .unwrap();
         let bytes = fs::read(&obj_path).unwrap();
         let obj = object::File::parse(bytes.as_slice()).unwrap();
 
@@ -141,7 +143,7 @@ fn emutls_shares_state_across_elf_objects() -> Result<()> {
     let tc = Toolchain::detect()?;
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
-    let runtime = tc.compile_obj(&tc.host, EMUTLS_RT, dir, "emutls")?;
+    let runtime = tc.compile_obj(&tc.host, runtime::EMUTLS.src, dir, "emutls")?;
     ar::write(
         &dir.join("libcompiler_rt.a"),
         &[("emutls.o".into(), fs::read(runtime)?)],
@@ -184,7 +186,9 @@ fn atomic_rt_host_behavior_aligned_misaligned_16byte_and_concurrent() {
     let tc = Toolchain::detect().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let atomic_obj = tc.compile_obj(&tc.host, ATOMIC_RT, dir, "atomic").unwrap();
+    let atomic_obj = tc
+        .compile_obj(&tc.host, runtime::ATOMIC.src, dir, "atomic")
+        .unwrap();
     let harness = dir.join("harness.rs");
     let exe = dir.join(if cfg!(windows) {
         "harness.exe"

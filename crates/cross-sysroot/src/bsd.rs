@@ -217,22 +217,23 @@ fn build_nonshared(
     work: &Path,
     out: &Path,
 ) -> Result<()> {
-    let mut members = vec![("atomic", crate::ATOMIC_RT)];
+    use crate::runtime;
+    let mut members = vec![runtime::ATOMIC];
     if os == Bsd::FreeBsd && target.arch() == "aarch64" {
-        members.push(("clear_cache", include_str!("rt/clear_cache.rs")));
+        members.push(runtime::CLEAR_CACHE);
     }
     // OpenBSD's cc links these from libcompiler_rt.a, as does rustc's
     // compiler_builtins, and its libc.so has no linker script to group
     // a libc_nonshared.a.
     let name = if os == Bsd::OpenBsd {
-        members.push(("emutls", crate::EMUTLS_RT));
+        members.push(runtime::EMUTLS);
         "libcompiler_rt.a"
     } else {
         "libc_nonshared.a"
     };
     let mut members = members
         .into_iter()
-        .map(|(m, src)| {
+        .map(|runtime::Helper { name: m, src, .. }| {
             let obj = tc.compile_obj(&target.triple, src, work, m)?;
             Ok((format!("{m}.o"), fs::read(obj)?))
         })

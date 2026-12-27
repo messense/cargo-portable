@@ -29,6 +29,7 @@ pub mod musl;
 mod ohos;
 pub mod profiler;
 pub mod reporter;
+mod runtime;
 pub mod solarish;
 mod stub_libs;
 pub mod target;
@@ -62,10 +63,6 @@ pub const VERSION: &str = concat!(
     "-",
     env!("CROSS_SYSROOT_SRC_HASH")
 );
-
-pub(crate) static ATOMIC_RT: &str = include_str!("rt/atomic.rs");
-pub(crate) static ARM_SYNC_RT: &str = include_str!("rt/arm_sync.rs");
-pub(crate) static EMUTLS_RT: &str = include_str!("rt/emutls.rs");
 
 /// A prepared sysroot for one target.
 #[derive(Clone, Debug)]
@@ -177,15 +174,7 @@ fn prepare_sysroot(
     } else {
         tc
     };
-    let personality = |out: &Path| {
-        runtime_archive(
-            tc,
-            target,
-            out,
-            "personality",
-            include_str!("rt/personality.rs"),
-        )
-    };
+    let personality = |out: &Path| runtime_archive(tc, target, out, runtime::PERSONALITY);
     let dir = match target.libc {
         Libc::Glibc(v) => {
             // Check the Rust floor even when a standalone link warmed the cache.
@@ -280,8 +269,7 @@ pub(crate) fn runtime_archive(
     tc: &Toolchain,
     target: &Target,
     out: &Path,
-    name: &str,
-    src: &str,
+    runtime::Helper { name, src, .. }: runtime::Helper,
 ) -> Result<()> {
     let work = out.join("work");
     fs::create_dir_all(&work)?;

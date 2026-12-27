@@ -1,5 +1,8 @@
 //! Attribution follows the producers, not the ABI that a file implements.
 use super::{Basis, Inventory, Role, Source, Target, compiler_rt, hex_sha256, musl};
+use crate::runtime::{
+    ARM_EH, ARM_SYNC, ATOMIC, CLEAR_CACHE, CPU_MODEL, LONG_DOUBLE, PERSONALITY, STACK_CHK,
+};
 
 const LLVM_19: (&str, &str) = ("19.1.7", "cd708029e0b2869e80abe31ddb175f7c35361f90");
 const LLVM_20: (&str, &str) = ("20.1.8", "87f0227cb60147a26a1eeb4fb06e3b505e9c7261");
@@ -145,8 +148,8 @@ impl Inventory {
     ) -> Option<Source> {
         let stem = name.strip_suffix(".o")?;
         let mut source = match role {
-            Role::Personality if stem == "personality" => {
-                return Some(self.local("rt/personality.rs"));
+            Role::Personality if stem == PERSONALITY.name => {
+                return Some(self.local(PERSONALITY.path));
             }
             Role::CompilerRt => {
                 let name = compiler_rt::sources(target)?
@@ -168,20 +171,16 @@ impl Inventory {
             Role::Nonshared => {
                 let gnu = self.glibc_floor.is_some();
                 let name = if gnu { stem.strip_prefix("ns_")? } else { stem };
+                if let Some(helper) = [ARM_SYNC, LONG_DOUBLE, ARM_EH]
+                    .into_iter()
+                    .find(|h| h.name == name)
+                {
+                    return Some(self.local(helper.path));
+                }
                 match name {
-                    "atomic" | "cpu_model" | "clear_cache" => {
-                        let (release, file) = match name {
-                            "atomic" => (LLVM_20, name),
-                            "cpu_model" => (LLVM_19, "cpu_model/x86"),
-                            _ => (LLVM_19, name),
-                        };
-                        Source::builtin(Basis::DeclaredPort, format!("rt/{name}.rs"), release, file)
+                    _ if !gnu && name == STACK_CHK.name => {
+                        return Some(self.local(STACK_CHK.path));
                     }
-                    "arm_sync" | "long_double" => {
-                        return Some(self.local(&format!("rt/{name}.rs")));
-                    }
-                    "eh_personality" => return Some(self.local("glibc.rs")),
-                    "stack_chk_fail_local" if !gnu => return Some(self.local("musl.rs")),
                     "__aeabi_read_tp" if gnu => return Some(self.local("gnu_arch.rs")),
                     "atexit"
                     | "at_quick_exit"
@@ -201,7 +200,16 @@ impl Inventory {
                     {
                         return Some(self.local("glibc/nonshared.rs"));
                     }
-                    _ => return None,
+                    _ => {
+                        let (helper, release, file) = [
+                            (ATOMIC, LLVM_20, ATOMIC.name),
+                            (CPU_MODEL, LLVM_19, "cpu_model/x86"),
+                            (CLEAR_CACHE, LLVM_19, CLEAR_CACHE.name),
+                        ]
+                        .into_iter()
+                        .find(|(h, ..)| h.name == name)?;
+                        Source::builtin(Basis::DeclaredPort, helper.path.into(), release, file)
+                    }
                 }
             }
             _ => return None,
