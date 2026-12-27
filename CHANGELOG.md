@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use Cargo's configured Rust toolchain for standalone `strip` and `objcopy`, including prefixed aliases.
 - Avoid invalidating cached sysroots on future edits to runtime inventory tests.
 - Match download policy in `env` exports and build diagnostics: only `true` and `1` enable `CARGO_NET_OFFLINE`.
 - Keep joined and separate `-iwithsysroot` include paths out of linker arguments.

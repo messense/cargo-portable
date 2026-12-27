@@ -49,7 +49,7 @@ fn real_main() -> Result<ExitCode> {
     args.extend(std::env::args_os().skip(1));
     let (action, offline_flag) = parse_cli(args)?;
     let config = match &action {
-        CliAction::Cc { .. } | CliAction::Ld(_) => {
+        CliAction::Cc { .. } | CliAction::Ld(_) | CliAction::Objcopy { .. } => {
             cross_sysroot::env_vars::DRIVER_CONFIG.get_or_init(|| {
                 cross_sysroot::env_vars::DriverConfig {
                     rustc: || CargoConfig::driver()?.rustc(),

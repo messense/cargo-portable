@@ -2,6 +2,39 @@ use super::*;
 use object::{BinaryFormat, Object};
 
 #[test]
+fn standalone_object_tools_use_cargo_rustc() {
+    let dir = TempDir::new("object tool config");
+    let root = dir.path();
+    fs::create_dir(root.join(".cargo")).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "build.rustc='./selected-rustc'",
+    )
+    .unwrap();
+    for tool in ["strip", "objcopy"] {
+        let alias = wrappers::tool_link(root, &format!("x86_64-linux-gnu-{tool}"));
+        for exe in [cargo_portable_bin(), &alias] {
+            let mut cmd = Command::new(exe);
+            cmd.current_dir(root)
+                .env_remove("RUSTC")
+                .env_remove("CARGO_BUILD_RUSTC");
+            if exe == cargo_portable_bin() {
+                cmd.arg(tool);
+            }
+            cmd.arg("--version");
+            let out = cmd.output().unwrap();
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("selected-rustc"),
+                "{out:?}"
+            );
+            let out = cmd.env("RUSTC", "rustc").output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+        }
+    }
+}
+
+#[test]
 fn host_objcopy_and_strip_edit_objects_without_target_setup() {
     let dir = TempDir::new("host tools");
     let root = dir.path();
