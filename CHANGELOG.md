@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check `mold` availability before building `sparcv9-sun-solaris` linker stubs, matching other SPARC64 targets.
+- Compile supplemental `compiler-rt` builtins, `profiler_builtins`, source `libunwind`, and Hexagon builtins in parallel with bounded worker threads while preserving deterministic archive member order.
 - Distinguish same-named musl archive members by their contributing ELF sections in artifact SBOMs.
 - Record native runtime sections with `build --sbom` for Linux GNU and musl using rust-lld. Verify the resulting CycloneDX file offline with `sbom --artifact`. Extend `sbom --runtime` to FreeBSD, WASI, Windows GNU and MSVC, macOS and Android.
 - Reject incomplete runtime inventories with `cargo portable sbom --runtime --strict`. Online `prepare` shares Rust source lookups across targets and falls back to Rust's Gitiles mirror when GitHub is unavailable.
@@ -9,7 +11,7 @@
 - Stop advertising C++ support in `doctor` for illumos and Solaris.
 - Reject missing iOS `cc` and `c++` option operands before appending compiler and linker flags.
 - Use Cargo's configured Rust toolchain for standalone `strip` and `objcopy`, including prefixed aliases.
-- Avoid invalidating cached sysroots on future edits to runtime inventory tests.
+- Avoid invalidating cached sysroots on edits to any `cross-sysroot` unit tests, and normalize source hash paths across hosts.
 - Match download policy in `env` exports and build diagnostics: only `true` and `1` enable `CARGO_NET_OFFLINE`.
 - Keep joined and separate `-iwithsysroot` include paths out of linker arguments.
 - Limit concurrent `rustc` processes when building glibc's `libc_nonshared.a` while preserving archive member order.
