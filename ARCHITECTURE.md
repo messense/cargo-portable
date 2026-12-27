@@ -549,6 +549,8 @@ The generator reads dynamic exports from `libc`, `libm`, `libpthread`, `libutil`
 
 ## Testing
 
+[`scripts/check-standalone.py`](scripts/check-standalone.py) is an [opt-in Linux corpus](scripts/README.md#standalone-corpus-opt-in-linux) outside Cargo and CI. It verifies SHA-256 pins before extraction and uses standalone target-prefixed tools to build zlib, libpng against that zlib, curl without TLS, fmt with CMake and Ninja, and SQLite with its own math library detection. Each executable must pass `audit --target aarch64-unknown-linux-gnu.2.17` before QEMU checks its output.
+
 [`scripts/ci-test.sh`](scripts/ci-test.sh) builds and runs the end-to-end fixtures in `tests/fixtures/` and `tests/corpus/`. Every executed binary must exit 0 and match the expected output in [`scripts/ci/run-fixture.sh`](scripts/ci/run-fixture.sh), shared by [`scripts/ci/bsd-run.sh`](scripts/ci/bsd-run.sh).
 
 ### End-to-end fixtures and integration suites
