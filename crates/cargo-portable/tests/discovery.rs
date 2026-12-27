@@ -56,6 +56,15 @@ fn runtime_sbom_requires_verified_inputs_and_reports_archive_members() {
         cargo_portable::cross_sysroot::data::hex_sha256(&std::fs::read(&path).unwrap())
     );
     assert_eq!(archive["components"][0]["licenses"][0]["expression"], "MIT");
+    // Member ordinals enter SBOM identities, so rustc completion order must not leak through.
+    let members = archive["components"].as_array().unwrap();
+    assert!(members.len() > 1);
+    assert!(
+        members
+            .iter()
+            .map(|m| m["name"].as_str().unwrap())
+            .is_sorted()
+    );
     assert_eq!(out.stdout, export().stdout);
     std::fs::write(path, b"changed").unwrap();
     let changed = export();

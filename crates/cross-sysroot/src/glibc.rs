@@ -462,18 +462,23 @@ fn build_nonshared(
             format!("#![no_std]\ncore::arch::global_asm!({asm:?}, options(raw));\n"),
         );
     }
-    let objs = std::thread::scope(|s| {
-        let handles: Vec<_> = sources
-            .iter()
-            .map(|(name, src)| {
-                s.spawn(move || tc.compile_obj(&target.triple, src, work, &format!("ns_{name}")))
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap())
-            .collect::<Result<Vec<_>>>()
-    })?;
+    // Assign each source its archive slot before workers start. Only taking the
+    // next job needs the lock; rustc processes run independently.
+    let mut objs = vec![std::path::PathBuf::new(); sources.len()];
+    let pending = std::sync::Mutex::new(sources.iter().zip(&mut objs));
+    let workers = std::thread::available_parallelism().map_or(4, usize::from);
+    let mut jobs: Vec<elf::Job<'_>> = Vec::new();
+    for _ in 0..workers.min(sources.len()) {
+        jobs.push(Box::new(|| {
+            loop {
+                let Some(((name, src), slot)) = pending.lock().unwrap().next() else {
+                    return Ok(());
+                };
+                *slot = tc.compile_obj(&target.triple, src, work, &format!("ns_{name}"))?;
+            }
+        }));
+    }
+    elf::run_jobs(jobs)?;
     let members = objs
         .iter()
         .map(|o| {
