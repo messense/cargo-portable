@@ -59,9 +59,19 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     assert_eq!(wrapper.notice_sha256, startup.notice_sha256);
     let atomic = members[1].source.as_ref().unwrap();
     assert_eq!(atomic.basis, Basis::DeclaredPort);
-    assert!(atomic.version.is_none());
-    assert!(atomic.upstream_revision.is_none() && atomic.upstream_url.is_none());
-    assert!(report.gaps.iter().any(|gap| gap.contains("rt/atomic.rs")));
+    assert_eq!(atomic.version.as_deref(), Some("20.1.8"));
+    assert_eq!(
+        atomic.upstream_revision,
+        Some("87f0227cb60147a26a1eeb4fb06e3b505e9c7261")
+    );
+    assert!(
+        atomic
+            .upstream_url
+            .as_deref()
+            .unwrap()
+            .ends_with("/atomic.c")
+    );
+    assert!(!report.gaps.iter().any(|gap| gap.contains("rt/atomic.rs")));
     let cpu = members[4].source.as_ref().unwrap();
     assert_eq!(cpu.version.as_deref(), Some("19.1.7"));
     assert_eq!(cpu.path.as_deref(), Some("rt/cpu_model.rs"));

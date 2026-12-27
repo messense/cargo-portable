@@ -3,6 +3,12 @@ deployment version. Keep these lists narrow: the sysroot, Rust and explicit
 libraries already provide most builtins. In particular, do not add a second
 atomic lock table on targets with an existing atomic runtime.
 
+`atomic.rs` rebases the generic dispatch and pointer hash on
+[LLVM 20.1.8 atomic.c](https://github.com/llvm/llvm-project/blob/87f0227cb60147a26a1eeb4fb06e3b505e9c7261/compiler-rt/lib/builtins/atomic.c).
+This is the current port base, not a claim about the original unversioned port.
+Local adaptations include 64 cache-line-aligned locks, sequentially consistent
+operations, volatile byte copies, ARMv5 loads and the wide integer ABI adapters.
+
 To refresh `builtins/`, copy the same relative paths from LLVM's
 `compiler-rt/lib/builtins` (llvmorg-20.1.8, license in LICENSE.TXT), except:
 

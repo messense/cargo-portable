@@ -139,24 +139,21 @@ impl Inventory {
                     "atomic" | "cpu_model" | "clear_cache" => {
                         let mut source = Source::new("compiler-rt", Basis::DeclaredPort);
                         source.path = Some(format!("rt/{name}.rs"));
-                        if name == "atomic" {
-                            self.gaps
-                                .insert("rt/atomic.rs: unknown exact compiler-rt revision".into());
-                        } else {
-                            // llvmorg-19.1.7 is the base of the Rust ports, not the
-                            // version of the separately vendored C builtins.
-                            const REV: &str = "cd708029e0b2869e80abe31ddb175f7c35361f90";
-                            let file = if name == "cpu_model" {
-                                "cpu_model/x86.c"
-                            } else {
-                                "clear_cache.c"
-                            };
-                            source.version = Some("19.1.7".into());
-                            source.upstream_revision = Some(REV);
-                            source.upstream_url = Some(format!(
-                                "https://github.com/llvm/llvm-project/blob/{REV}/compiler-rt/lib/builtins/{file}"
-                            ));
-                        }
+                        const LLVM_19: &str = "cd708029e0b2869e80abe31ddb175f7c35361f90";
+                        let (version, rev, file) = match name {
+                            "atomic" => (
+                                "20.1.8",
+                                "87f0227cb60147a26a1eeb4fb06e3b505e9c7261",
+                                "atomic.c",
+                            ),
+                            "cpu_model" => ("19.1.7", LLVM_19, "cpu_model/x86.c"),
+                            _ => ("19.1.7", LLVM_19, "clear_cache.c"),
+                        };
+                        source.version = Some(version.into());
+                        source.upstream_revision = Some(rev);
+                        source.upstream_url = Some(format!(
+                            "https://github.com/llvm/llvm-project/blob/{rev}/compiler-rt/lib/builtins/{file}"
+                        ));
                         source
                     }
                     "arm_sync" | "long_double" => {

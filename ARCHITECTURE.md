@@ -184,7 +184,7 @@ Several runtime archives supplement target libraries across families:
 
 [`inventory/sources.rs`](crates/cross-sysroot/src/inventory/sources.rs) distinguishes generated code, declared ports, vendored builtins, pinned sources and roles inferred from Rust's layout. Mixed archives carry ordered per-member hashes and attribution. Notice references address exact text by SHA-256. Neither a glibc compatibility floor nor rustc's LLVM version identifies runtime sources. The inventory does not claim that a linker selected any candidate.
 
-The `cpu_model` and `clear_cache` Rust ports record their LLVM 19.1.7 base commit and upstream C source URL separately from the local Rust path. The original `atomic` revision is unknown. The supplemental archive uses the [vendored C sources](crates/cross-sysroot/src/rt/README.md) with their own versions, even when a member has the same name as a Rust port.
+The `cpu_model` and `clear_cache` Rust ports record their LLVM 19.1.7 base commit and upstream C source URL separately from the local Rust path. The `atomic` port uses LLVM 20.1.8 for generic dispatch and lock selection. The supplemental archive uses the [vendored C sources](crates/cross-sysroot/src/rt/README.md) with their own versions, even when a member has the same name as a Rust port.
 
 The generator and inventory use `glibc::uses_linux_entry` to identify the Linux LP64 entry implementation. The inventory records the project notice for that entry, the GNU nonshared wrappers and the separate `dso_fini.o` finalizer. It attributes the ordinary `crtbeginS.o` to `elf.rs` and the rust-lld pair to `glibc/lld_begin.rs` and `glibc/lld_end.rs`. Attribution remains unresolved for other GNU entry implementations.
 

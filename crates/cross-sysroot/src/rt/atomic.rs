@@ -2,8 +2,8 @@
 //! C++ code calls when an operation cannot be lowered to a native lock-free
 //! instruction (for example 64-bit atomics on 32-bit x86 where
 //! `alignof(uint64_t)` is 4, 64-bit atomics on ARMv5, and 16-byte atomics).
-//! Based on LLVM's compiler-rt `atomic.c` (Apache-2.0 WITH LLVM-exception);
-//! rustc's `compiler_builtins` lacks these helpers.
+//! Rebased on LLVM compiler-rt `atomic.c` at llvmorg-20.1.8
+//! (Apache-2.0 WITH LLVM-exception). See README.md for local differences.
 #![no_std]
 
 #[cfg(target_has_atomic = "64")]
@@ -90,7 +90,10 @@ struct LockGuard(&'static AtomicU32);
 impl LockGuard {
     #[inline]
     fn acquire(ptr: usize) -> Self {
-        let idx = ((ptr >> 3) ^ (ptr >> 9)) & (LOCK_COUNT - 1);
+        // compiler-rt lock_for_pointer: group a 16-byte region and mix in
+        // higher address bits. All generic and sized operations share it.
+        let region = ptr >> 4;
+        let idx = (region ^ (region >> 16)) & (LOCK_COUNT - 1);
         let lock = &LOCKS[idx].0;
         while lock
             .compare_exchange_weak(0, 1, Ordering::SeqCst, Ordering::Relaxed)
@@ -111,8 +114,6 @@ impl Drop for LockGuard {
     }
 }
 
-// The native matches below cover exactly these sizes. Use unreachable_unchecked
-// for the excluded cases: unreachable! can leave a libcore panic dependency.
 #[inline]
 fn is_lock_free(size: usize, ptr: *const u8) -> bool {
     let supported = match size {
@@ -146,20 +147,6 @@ unsafe fn eq_bytes(a: *const u8, b: *const u8, size: usize) -> bool {
 }
 
 #[inline]
-unsafe fn swap_bytes(ptr: *mut u8, val: *const u8, ret: *mut u8, size: usize) {
-    let mut i = 0;
-    while i < size {
-        unsafe {
-            let old = ptr.add(i).read_volatile();
-            let new = val.add(i).read_volatile();
-            ptr.add(i).write_volatile(new);
-            ret.add(i).write_volatile(old);
-        }
-        i += 1;
-    }
-}
-
-#[inline]
 unsafe fn read_bytes<const N: usize>(src: *const u8) -> [u8; N] {
     let mut buf = [0u8; N];
     let mut i = 0;
@@ -184,49 +171,44 @@ pub unsafe extern "C" fn __atomic_is_lock_free(size: usize, ptr: *const u8) -> b
     is_lock_free(size, ptr)
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __atomic_load(size: usize, src: *const u8, dest: *mut u8, _model: i32) {
-    if is_lock_free(size, src) {
-        unsafe {
-            match size {
-                1 => dest.write(__atomic_load_1(src, _model)),
-                2 => dest
-                    .cast::<u16>()
-                    .write_unaligned(__atomic_load_2(src.cast(), _model)),
-                4 => dest
-                    .cast::<u32>()
-                    .write_unaligned(__atomic_load_4(src.cast(), _model)),
-                #[cfg(target_has_atomic = "64")]
-                8 => dest
-                    .cast::<u64>()
-                    .write_unaligned((&*src.cast::<AtomicU64>()).load(Ordering::SeqCst)),
-                _ => core::hint::unreachable_unchecked(),
-            }
+// LLVM's LOCK_FREE_CASES, using the same primitives as the sized ABI. The
+// operand buffers need not share the atomic object's alignment.
+macro_rules! lock_free_cases {
+    ($size:expr, $ptr:expr, $action:ident) => {
+        match $size {
+            1 => return $action!(u8, AtomicU8, __atomic_load_1),
+            2 if is_lock_free(2, $ptr) => return $action!(u16, AtomicU16, __atomic_load_2),
+            4 if is_lock_free(4, $ptr) => return $action!(u32, AtomicU32, __atomic_load_4),
+            #[cfg(target_has_atomic = "64")]
+            8 if is_lock_free(8, $ptr) => return $action!(u64, AtomicU64, __atomic_load_8),
+            _ => {}
         }
-        return;
+    };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __atomic_load(size: usize, src: *const u8, dest: *mut u8, model: i32) {
+    macro_rules! load {
+        ($ty:ty, $atomic:ty, $load:ident) => {
+            unsafe { dest.cast::<$ty>().write_unaligned($load(src.cast(), model)) }
+        };
     }
+    lock_free_cases!(size, src, load);
     let _guard = LockGuard::acquire(src as usize);
     unsafe { copy_bytes(dest, src, size) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __atomic_store(size: usize, dest: *mut u8, src: *const u8, _model: i32) {
-    if is_lock_free(size, dest) {
-        unsafe {
-            match size {
-                1 => (&*dest.cast::<AtomicU8>()).store(src.read(), Ordering::SeqCst),
-                2 => (&*dest.cast::<AtomicU16>())
-                    .store(src.cast::<u16>().read_unaligned(), Ordering::SeqCst),
-                4 => (&*dest.cast::<AtomicU32>())
-                    .store(src.cast::<u32>().read_unaligned(), Ordering::SeqCst),
-                #[cfg(target_has_atomic = "64")]
-                8 => (&*dest.cast::<AtomicU64>())
-                    .store(src.cast::<u64>().read_unaligned(), Ordering::SeqCst),
-                _ => core::hint::unreachable_unchecked(),
+    macro_rules! store {
+        ($ty:ty, $atomic:ty, $load:ident) => {
+            unsafe {
+                (&*dest.cast::<$atomic>())
+                    .store(src.cast::<$ty>().read_unaligned(), Ordering::SeqCst)
             }
-        }
-        return;
+        };
     }
+    lock_free_cases!(size, dest, store);
     let _guard = LockGuard::acquire(dest as usize);
     unsafe { copy_bytes(dest, src, size) };
 }
@@ -239,36 +221,25 @@ pub unsafe extern "C" fn __atomic_exchange(
     ret: *mut u8,
     _model: i32,
 ) {
-    if is_lock_free(size, ptr) {
-        unsafe {
-            match size {
-                1 => {
-                    let old = (&*ptr.cast::<AtomicU8>()).swap(val.read(), Ordering::SeqCst);
-                    ret.write(old);
-                }
-                2 => {
-                    let old = (&*ptr.cast::<AtomicU16>())
-                        .swap(val.cast::<u16>().read_unaligned(), Ordering::SeqCst);
-                    ret.cast::<u16>().write_unaligned(old);
-                }
-                4 => {
-                    let old = (&*ptr.cast::<AtomicU32>())
-                        .swap(val.cast::<u32>().read_unaligned(), Ordering::SeqCst);
-                    ret.cast::<u32>().write_unaligned(old);
-                }
-                #[cfg(target_has_atomic = "64")]
-                8 => {
-                    let old = (&*ptr.cast::<AtomicU64>())
-                        .swap(val.cast::<u64>().read_unaligned(), Ordering::SeqCst);
-                    ret.cast::<u64>().write_unaligned(old);
-                }
-                _ => core::hint::unreachable_unchecked(),
+    macro_rules! exchange {
+        ($ty:ty, $atomic:ty, $load:ident) => {
+            unsafe {
+                let old = (&*ptr.cast::<$atomic>())
+                    .swap(val.cast::<$ty>().read_unaligned(), Ordering::SeqCst);
+                ret.cast::<$ty>().write_unaligned(old)
             }
-        }
-        return;
+        };
     }
+    lock_free_cases!(size, ptr, exchange);
     let _guard = LockGuard::acquire(ptr as usize);
-    unsafe { swap_bytes(ptr, val, ret, size) };
+    // Preserve the input if the caller reuses its buffer for the result.
+    for i in 0..size {
+        unsafe {
+            let old = ptr.add(i).read_volatile();
+            ptr.add(i).write_volatile(val.add(i).read_volatile());
+            ret.add(i).write_volatile(old);
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -281,36 +252,27 @@ pub unsafe extern "C" fn __atomic_compare_exchange(
     _failure: i32,
 ) -> bool {
     macro_rules! cas_native {
-        ($ty:ty, $atomic:ty) => {{
-            let exp = expected.cast::<$ty>().read_unaligned();
-            let des = desired.cast::<$ty>().read_unaligned();
-            match (&*ptr.cast::<$atomic>()).compare_exchange(
-                exp,
-                des,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            ) {
-                Ok(_) => true,
-                Err(cur) => {
-                    expected.cast::<$ty>().write_unaligned(cur);
-                    false
+        ($ty:ty, $atomic:ty, $load:ident) => {
+            unsafe {
+                let exp = expected.cast::<$ty>().read_unaligned();
+                let des = desired.cast::<$ty>().read_unaligned();
+                match (&*ptr.cast::<$atomic>()).compare_exchange(
+                    exp,
+                    des,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    Ok(_) => true,
+                    Err(cur) => {
+                        expected.cast::<$ty>().write_unaligned(cur);
+                        false
+                    }
                 }
-            }
-        }};
-    }
-
-    if is_lock_free(size, ptr) {
-        return unsafe {
-            match size {
-                1 => cas_native!(u8, AtomicU8),
-                2 => cas_native!(u16, AtomicU16),
-                4 => cas_native!(u32, AtomicU32),
-                #[cfg(target_has_atomic = "64")]
-                8 => cas_native!(u64, AtomicU64),
-                _ => core::hint::unreachable_unchecked(),
             }
         };
     }
+
+    lock_free_cases!(size, ptr, cas_native);
     let _guard = LockGuard::acquire(ptr as usize);
     unsafe {
         if eq_bytes(ptr, expected, size) {
