@@ -29,7 +29,9 @@ wrappers or the separate shared-object finalizer are required.
 Inputs: repository architecture, driver ordering, existing runtime tests and
 ELF metadata/data from the baseline at `4dd27353` (no disassembly). A source
 declaration search also showed the generator signature, word-size expression,
-two leading marker declarations and two hook declarations. No previous callback
-bodies or upstream CRT sources were consulted for design. This is a single
+two leading marker declarations and two hook declarations. Integration research
+included the generator's introductory comment and the separate `dso_fini.rs`
+assembly conventions. No previous callback bodies or upstream CRT sources
+were consulted for design. This is a single
 author workflow, not blind or separated-team clean-room certification. It
 makes no licensing determination.
