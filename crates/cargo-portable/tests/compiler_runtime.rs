@@ -253,6 +253,31 @@ int main(void) {
 }
 
 #[test]
+fn gnu_linux_entry_runs_preinit_once_before_init() {
+    check_c(
+        "gnu-init",
+        &[
+            "armv5te-unknown-linux-gnueabi",
+            "armv7-unknown-linux-gnueabihf",
+            "i686-unknown-linux-gnu",
+            "powerpc64le-unknown-linux-gnu",
+            "riscv64gc-unknown-linux-gnu",
+            "s390x-unknown-linux-gnu",
+            "loongarch64-unknown-linux-gnu",
+        ],
+        r#"
+static int sequence;
+static void early(void) { sequence = 10 * sequence + 1; }
+__attribute__((used,section(".preinit_array"))) static void (*const p)(void) = early;
+void selected(void) { sequence = 10 * sequence + 2; }
+__attribute__((constructor)) static void init(void) { sequence = 10 * sequence + 3; }
+int main(void) { return sequence != 123; }
+"#,
+        &["-Wl,-init,selected"],
+    );
+}
+
+#[test]
 fn armv5_legacy_atomics() {
     check_c(
         "armv5-sync",

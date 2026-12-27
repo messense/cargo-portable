@@ -241,7 +241,7 @@ impl Inventory {
                 if role == Role::Libc {
                     self.musl_version = musl::inventory::archive_version(&bytes);
                 }
-                let source = self.generated_source(target, role, &key, copyright);
+                let source = self.generated_source(role, &key, copyright);
                 if source.is_none() {
                     self.gaps.insert(format!("unidentified material: {key}"));
                 }

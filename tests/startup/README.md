@@ -182,8 +182,11 @@ this contract.
 
 The x86-64 and little-endian AArch64 LP64 `Scrt1.o` started as a standalone
 entry and C handoff written against this specification and its two probes.
-The integrated handoff uses `no_std` Rust and target assembly. Other startup
-ABIs, compiler-runtime helpers and target ABI tables are outside this rewrite.
+The integrated handoff uses `no_std` Rust and target assembly. All GNU ports
+now use the shared entry, with a separate PowerPC startup table and libc-led
+initialization on Hurd. The reference matrix above still covers only x86-64
+and little-endian AArch64 LP64. Compiler-runtime helpers and target ABI tables
+are outside this rewrite.
 
 The separate `libc_nonshared.a` investigation used exported and undefined ELF
 symbols, the repository's ABI snapshots and target selectors, the public C

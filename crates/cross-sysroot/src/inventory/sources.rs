@@ -55,18 +55,8 @@ impl Inventory {
         source
     }
 
-    fn unresolved_crt(&mut self, path: &str) -> Source {
-        self.gaps.insert(format!(
-            "{path}: GNU CRT upstream attribution and terms unresolved"
-        ));
-        let mut source = Source::new("cross-sysroot", Basis::Generated);
-        source.path = Some(path.into());
-        source
-    }
-
     pub(super) fn generated_source(
         &mut self,
-        target: &Target,
         role: Role,
         key: &str,
         copyright: Option<&str>,
@@ -79,13 +69,7 @@ impl Inventory {
                 source.notice_sha256 = copyright.map(str::to_owned);
                 source
             }
-            Role::Startup if self.glibc_floor.is_some() => {
-                if crate::glibc::uses_linux_entry(target.gnu_arch().ok()?) {
-                    self.local("glibc/linux_entry.rs")
-                } else {
-                    self.unresolved_crt("gnu_arch.rs + glibc.rs")
-                }
-            }
+            Role::Startup if self.glibc_floor.is_some() => self.local("glibc/linux_entry.rs"),
             Role::DsoFini => self.local("glibc/dso_fini.rs"),
             Role::CrtBeginEnd => match key {
                 "sysroot/crtbeginS.o" => self.local("elf.rs"),

@@ -276,7 +276,7 @@ pub(crate) fn build_selected(
     } else {
         jobs.push(Box::new(|| build_gcc_s(stubs, arch)));
     }
-    jobs.push(Box::new(|| build_crt(tc, target, arch, want, work, out)));
+    jobs.push(Box::new(|| build_crt(tc, target, arch, work, out)));
     let libc_symbols = &libc_symbols;
     jobs.push(Box::new(move || {
         build_nonshared(tc, target, arch, want, libc_symbols, work, out)
@@ -382,26 +382,21 @@ fn build_gcc_s(stubs: Stubs<'_>, arch: &GnuArch) -> Result<()> {
     stubs.gcc_stub(&symbols)
 }
 
-pub(crate) fn uses_linux_entry(arch: &GnuArch) -> bool {
-    matches!(arch.abilists, "x86_64-linux-gnu" | "aarch64-linux-gnu")
-}
-
 /// Build the executable entry, the hidden `__dso_handle` used by both
 /// executables and shared libraries, and the linker-specific CRT objects.
 fn build_crt(
     tc: &Toolchain,
     target: &Target,
     arch: &GnuArch,
-    want: GlibcVersion,
     work: &Path,
     out: &Path,
 ) -> Result<()> {
-    let src = if uses_linux_entry(arch) {
-        include_str!("glibc/linux_entry.rs").to_owned()
-    } else {
-        other_entry_source(target, arch, want)
-    };
-    let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
+    let obj = tc.compile_obj(
+        &target.triple,
+        include_str!("glibc/linux_entry.rs"),
+        work,
+        "Scrt1",
+    )?;
     fs::copy(obj, out.join("Scrt1.o"))?;
     let fini = tc.compile_obj(
         &target.triple,
@@ -424,63 +419,6 @@ fn build_crt(
         }
     }
     Ok(())
-}
-
-fn other_entry_source(target: &Target, arch: &GnuArch, want: GlibcVersion) -> String {
-    let old_init = want < GlibcVersion::new(2, 34, 0);
-    let pick = |p: (&'static str, &'static str)| if old_init { p.0 } else { p.1 };
-    let start = arch
-        .start
-        .replace("INIT_LOAD", pick(arch.init_load))
-        .replace("INIT_LIT", pick(arch.init_lit));
-    let abi_tag = if target.is_hurd() {
-        "1, 0, 0, 0"
-    } else {
-        "0, 3, 2, 0"
-    };
-    let extra = format!(
-        "
-.section .rodata.cst4,\"aM\",%progbits,4
-.balign 4
-.globl _IO_stdin_used
-.type _IO_stdin_used, %object
-.size _IO_stdin_used, 4
-_IO_stdin_used: .long 0x20001
-.section .note.ABI-tag,\"a\",%note
-.balign 4
-.long 4, 16, 1
-.asciz \"GNU\"
-.long {abi_tag}
-.section .note.GNU-stack,\"\",%progbits
-"
-    );
-    let mut src = format!(
-        "#![no_std]\ncore::arch::global_asm!({:?}, options(raw));\n",
-        format!("{start}{extra}")
-    );
-    if old_init {
-        // __libc_start_main before 2.34 expects the executable to run its own
-        // init arrays through this callback (glibc's csu/elf-init.c).
-        src.push_str(
-            r#"
-type F = unsafe extern "C" fn(i32, *const *const u8, *const *const u8);
-unsafe extern "C" {
-    static __preinit_array_start: F; static __preinit_array_end: F;
-    static __init_array_start: F; static __init_array_end: F;
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __libc_csu_init(c: i32, v: *const *const u8, e: *const *const u8) {
-    unsafe {
-        let mut p = &raw const __preinit_array_start;
-        while p < &raw const __preinit_array_end { (*p)(c, v, e); p = p.add(1); }
-        let mut p = &raw const __init_array_start;
-        while p < &raw const __init_array_end { (*p)(c, v, e); p = p.add(1); }
-    }
-}
-"#,
-        );
-    }
-    src
 }
 
 /// `libc_nonshared.a`: the statically linked part of glibc, one archive member
