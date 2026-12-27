@@ -14,6 +14,10 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
         |dir| {
             fs::write(dir.join("Scrt1.o"), b"startup")?;
             fs::write(dir.join("dso_fini.o"), b"finalizer")?;
+            fs::create_dir(dir.join("lld"))?;
+            fs::write(dir.join("crtbeginS.o"), b"ordinary")?;
+            fs::write(dir.join("lld/crtbeginS.o"), b"begin")?;
+            fs::write(dir.join("lld/crtendS.o"), b"end")?;
             ar::write(
                 &dir.join("libc_nonshared.a"),
                 &[
@@ -21,6 +25,7 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
                     ("ns_atomic.o".into(), vec![2]),
                     ("ns_unknown.o".into(), vec![3]),
                     ("ns_unknown.o".into(), vec![4]),
+                    ("ns_cpu_model.o".into(), vec![5]),
                 ],
                 ar::Kind::Gnu,
             )
@@ -31,6 +36,15 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     let startup = report.materials["sysroot/Scrt1.o"].source.as_ref().unwrap();
     assert_eq!(startup.path.as_deref(), Some("glibc/linux_entry.rs"));
     assert_eq!(startup.declared_license, Some("MIT"));
+    for (key, path) in [
+        ("sysroot/crtbeginS.o", "elf.rs"),
+        ("sysroot/lld/crtbeginS.o", "glibc/lld_begin.rs"),
+        ("sysroot/lld/crtendS.o", "glibc/lld_end.rs"),
+    ] {
+        let source = report.materials[key].source.as_ref().unwrap();
+        assert_eq!(source.path.as_deref(), Some(path), "{key}");
+        assert_eq!(source.declared_license, Some("MIT"));
+    }
     let fini = &report.materials["sysroot/dso_fini.o"];
     assert_eq!(fini.role, Role::DsoFini);
     assert_eq!(
@@ -46,6 +60,27 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     let atomic = members[1].source.as_ref().unwrap();
     assert_eq!(atomic.basis, Basis::DeclaredPort);
     assert!(atomic.version.is_none());
+    assert!(atomic.upstream_revision.is_none() && atomic.upstream_url.is_none());
+    assert!(report.gaps.iter().any(|gap| gap.contains("rt/atomic.rs")));
+    let cpu = members[4].source.as_ref().unwrap();
+    assert_eq!(cpu.version.as_deref(), Some("19.1.7"));
+    assert_eq!(cpu.path.as_deref(), Some("rt/cpu_model.rs"));
+    assert_eq!(
+        cpu.upstream_revision,
+        Some("cd708029e0b2869e80abe31ddb175f7c35361f90")
+    );
+    assert!(
+        cpu.upstream_url
+            .as_deref()
+            .unwrap()
+            .ends_with("/cpu_model/x86.c")
+    );
+    assert!(
+        !report
+            .gaps
+            .iter()
+            .any(|gap| gap.contains("rt/cpu_model.rs"))
+    );
     assert_eq!(
         report.notices[atomic.notice_sha256.as_ref().unwrap()],
         include_str!("../rt/LICENSE.TXT")

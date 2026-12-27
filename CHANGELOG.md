@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Identify the separate rust-lld `crtbeginS.o` and `crtendS.o` sources in the Linux GNU runtime inventory.
+- Report the LLVM 19.1.7 commit and upstream source URLs for the `cpu_model` and `clear_cache` Rust ports in the offline runtime inventory.
 - Inspect prepared Linux GNU and musl runtime candidates, archive members, available notices and attribution gaps offline with `cross_sysroot::inventory::collect`.
 - Run GNU shared-library exit handlers and C++ destructors on unload even when libc comes from a linker script or response file. This prevents later forks or quick exits from calling unloaded code.
 - Run executable preinitializers only once and honor linker-selected `DT_INIT` functions on glibc Linux x86-64 and little-endian AArch64 LP64, including glibc 2.28.

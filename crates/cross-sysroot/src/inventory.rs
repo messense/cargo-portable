@@ -62,6 +62,11 @@ pub struct Source {
     pub basis: Basis,
     pub path: Option<String>,
     pub version: Option<String>,
+    /// Upstream commit of the source used for a port, not the local implementation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_revision: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_url: Option<String>,
     pub archive_sha256: Option<&'static str>,
     pub declared_license: Option<&'static str>,
     pub notice_sha256: Option<String>,
@@ -236,7 +241,7 @@ impl Inventory {
                 if role == Role::Libc {
                     self.musl_version = musl::inventory::archive_version(&bytes);
                 }
-                let source = self.generated_source(target, role, prefix, copyright);
+                let source = self.generated_source(target, role, &key, copyright);
                 if source.is_none() {
                     self.gaps.insert(format!("unidentified material: {key}"));
                 }

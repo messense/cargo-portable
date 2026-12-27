@@ -8,6 +8,8 @@ impl Source {
             basis,
             path: None,
             version: None,
+            upstream_revision: None,
+            upstream_url: None,
             archive_sha256: None,
             declared_license: None,
             notice_sha256: None,
@@ -66,7 +68,7 @@ impl Inventory {
         &mut self,
         target: &Target,
         role: Role,
-        prefix: &str,
+        key: &str,
         copyright: Option<&str>,
     ) -> Option<Source> {
         Some(match role {
@@ -85,8 +87,12 @@ impl Inventory {
                 }
             }
             Role::DsoFini => self.local("glibc/dso_fini.rs"),
-            Role::CrtBeginEnd if prefix == "lld/" => self.unresolved_crt("glibc.rs"),
-            Role::CrtBeginEnd => self.local("elf.rs"),
+            Role::CrtBeginEnd => match key {
+                "sysroot/crtbeginS.o" => self.local("elf.rs"),
+                "sysroot/lld/crtbeginS.o" => self.local("glibc/lld_begin.rs"),
+                "sysroot/lld/crtendS.o" => self.local("glibc/lld_end.rs"),
+                _ => return None,
+            },
             Role::LinkStub => Source::new("cross-sysroot", Basis::Generated),
             Role::Unwinder => {
                 self.gaps
@@ -133,11 +139,24 @@ impl Inventory {
                     "atomic" | "cpu_model" | "clear_cache" => {
                         let mut source = Source::new("compiler-rt", Basis::DeclaredPort);
                         source.path = Some(format!("rt/{name}.rs"));
-                        if name != "atomic" {
-                            source.version = Some("19".into());
+                        if name == "atomic" {
+                            self.gaps
+                                .insert("rt/atomic.rs: unknown exact compiler-rt revision".into());
+                        } else {
+                            // llvmorg-19.1.7 is the base of the Rust ports, not the
+                            // version of the separately vendored C builtins.
+                            const REV: &str = "cd708029e0b2869e80abe31ddb175f7c35361f90";
+                            let file = if name == "cpu_model" {
+                                "cpu_model/x86.c"
+                            } else {
+                                "clear_cache.c"
+                            };
+                            source.version = Some("19.1.7".into());
+                            source.upstream_revision = Some(REV);
+                            source.upstream_url = Some(format!(
+                                "https://github.com/llvm/llvm-project/blob/{REV}/compiler-rt/lib/builtins/{file}"
+                            ));
                         }
-                        self.gaps
-                            .insert(format!("rt/{name}.rs: unknown exact compiler-rt revision"));
                         source
                     }
                     "arm_sync" | "long_double" => {
