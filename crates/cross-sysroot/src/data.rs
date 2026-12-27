@@ -95,9 +95,57 @@ pub const PARTS: &[(&str, &str)] = &[
     ),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PackPart {
+    Linux,
+    Darwin,
+    Windows,
+    Wasi,
+    FreeBsd,
+    NetBsd,
+    OpenBsd,
+    Libcxx,
+    Libcxx18,
+    Illumos,
+    Haiku,
+    IllumosArm64,
+    Ohos,
+    Hurd,
+    DragonFly,
+}
+
+impl PackPart {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Darwin => "darwin",
+            Self::Windows => "windows",
+            Self::Wasi => "wasi",
+            Self::FreeBsd => "freebsd",
+            Self::NetBsd => "netbsd",
+            Self::OpenBsd => "openbsd",
+            Self::Libcxx => "libcxx",
+            Self::Libcxx18 => "libcxx18",
+            Self::Illumos => "illumos",
+            Self::Haiku => "haiku",
+            Self::IllumosArm64 => "illumos-arm64",
+            Self::Ohos => "ohos",
+            Self::Hurd => "hurd",
+            Self::DragonFly => "dragonfly",
+        }
+    }
+}
+
 /// The tarball name of a part.
 pub fn asset(part: &str) -> String {
     format!("cross-sysroot-data-{PACK_VERSION}-{part}.tar.xz")
+}
+
+pub(crate) fn header_part_for(target: &Target) -> Result<PathBuf> {
+    let part = target
+        .header_pack_part()
+        .with_context(|| format!("{target} has no header pack part"))?;
+    part_for(target, part.as_str())
 }
 
 pub(crate) fn part_for(target: &Target, name: &str) -> Result<PathBuf> {

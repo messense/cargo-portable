@@ -41,7 +41,7 @@ pub(super) fn target_flags_for(
             ]);
         }
         Libc::Msvc => crate::msvc_sdk::locate(target)?,
-        _ => data::part_for(target, target.pack_part())?,
+        _ => data::header_part_for(target)?,
     };
     let libc = if libc.is_absolute() {
         libc
@@ -91,13 +91,8 @@ pub(super) fn target_flags_for(
         // libc++ and user code need the public MSan interface even when
         // Clang ships without compiler-rt. Prefer the driver's own headers.
         let dir = cache::entry(&format!("glibc/msan-{}", crate::VERSION), |out| {
-            let include = out.join("sanitizer");
-            std::fs::create_dir(&include)?;
             static HEADERS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sanitizer.rs"));
-            for &(name, bytes) in HEADERS {
-                std::fs::write(include.join(name), bytes)?;
-            }
-            Ok(())
+            crate::runtime::write_embedded_files(&out.join("sanitizer"), HEADERS)
         })?;
         flags.extend(["-idirafter".into(), dir.display().to_string()]);
     }

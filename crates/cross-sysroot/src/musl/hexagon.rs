@@ -123,21 +123,21 @@ fn builtins(target: &Target, clang: &clang::Clang, src: &Path, lib: &Path) -> Re
         ]
         .map(|f| rt.join(f)),
     );
-    let mut members = Vec::new();
-    let obj = rt.join("builtin.o");
-    for path in files {
-        let mut cmd = command(clang, target);
-        cmd.args(["-ffreestanding", "-nostdlibinc", "-Os", "-c"]);
-        if let Some(headers) = &clang.zig_builtins {
-            cmd.arg("-isystem").arg(headers);
-        }
-        toolchain::run(cmd.arg(&path).arg("-o").arg(&obj))?;
-        let name = path.with_extension("o");
-        members.push((
-            name.file_name().unwrap().to_string_lossy().into_owned(),
-            fs::read(&obj)?,
-        ));
-    }
+    let members =
+        crate::parallel::try_map(files.into_iter().enumerate().collect(), |(idx, path)| {
+            let obj = rt.join(format!("builtin_{idx}.o"));
+            let mut cmd = command(clang, target);
+            cmd.args(["-ffreestanding", "-nostdlibinc", "-Os", "-c"]);
+            if let Some(headers) = &clang.zig_builtins {
+                cmd.arg("-isystem").arg(headers);
+            }
+            toolchain::run(cmd.arg(&path).arg("-o").arg(&obj))?;
+            let name = path.with_extension("o");
+            Ok((
+                name.file_name().unwrap().to_string_lossy().into_owned(),
+                fs::read(&obj)?,
+            ))
+        })?;
     ar::write(&lib.join("libcompiler_rt.a"), &members, ar::Kind::Gnu)
 }
 

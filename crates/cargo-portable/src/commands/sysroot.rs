@@ -149,17 +149,7 @@ pub(crate) fn run_sysroot(targets: Vec<Target>, config: &CargoConfig) -> Result<
     let tc = config.toolchain()?;
     for t in &targets {
         let sr = cross_sysroot::prepare_for_targets(&tc, t, &targets)?;
-        match sr.dir {
-            Some(d) => println!("{}", d.display()),
-            None => println!(
-                "{}",
-                sr.rust_sysroot
-                    .join("lib/rustlib")
-                    .join(&t.triple)
-                    .join("lib/self-contained")
-                    .display()
-            ),
-        }
+        println!("{}", sr.effective_dir().display());
     }
     Ok(ExitCode::SUCCESS)
 }

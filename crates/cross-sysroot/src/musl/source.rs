@@ -136,22 +136,7 @@ pub(super) fn build(target: &Target, clang: &clang::Clang, src: &Path, lib: &Pat
         }
         run(cmd.arg("-c").arg(path).arg("-o").arg(obj(i)))
     };
-    std::thread::scope(|scope| -> Result<()> {
-        let mut workers = Vec::new();
-        for start in 0..4 {
-            let jobs = files.iter().enumerate().skip(start).step_by(4);
-            workers.push(scope.spawn(move || -> Result<()> {
-                for (i, path) in jobs {
-                    compile(i, path)?;
-                }
-                Ok(())
-            }));
-        }
-        for worker in workers {
-            worker.join().unwrap()?;
-        }
-        Ok(())
-    })?;
+    crate::parallel::try_map((0..files.len()).collect(), |i| compile(i, &files[i]))?;
     let mut members = Vec::new();
     for (i, path) in files.iter().enumerate() {
         let name = path.with_extension("o");

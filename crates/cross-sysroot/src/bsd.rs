@@ -103,16 +103,6 @@ pub fn check_native_target(target: &Target) -> Result<()> {
     select(target, os).map(|_| ())
 }
 
-fn write_link_script(out: &Path, name: &str, soname: &str) -> Result<()> {
-    let script = if name == "c" {
-        format!("GROUP ( {soname} libc_nonshared.a )\n")
-    } else {
-        format!("INPUT ( {soname} )\n")
-    };
-    fs::write(out.join(format!("lib{name}.so")), script)?;
-    Ok(())
-}
-
 fn needs_script(name: &str, soname: &str) -> bool {
     name != "ld" && soname != format!("lib{name}.so")
 }
@@ -156,22 +146,14 @@ pub(crate) fn build_native(tc: &Toolchain, target: &Target, out: &Path) -> Resul
         return dragonfly::build(tc, target, out);
     }
     let (header, key, release) = select(target, os)?;
-    elf::check_linker(target)?;
+    let ws = elf::Workspace::new(tc, target, out)?;
+    let work = ws.work();
     let db = header.inflate()?;
     let mut snapshot = db.snapshot(&key, release)?;
     prepare_stubs(os, &mut snapshot)?;
     let ptr64 = target.is_64_bit();
 
-    let work_dir = out.join("work");
-    let work = work_dir.as_path();
-    fs::create_dir_all(work)?;
-
-    let stubs = Stubs {
-        tc,
-        target,
-        work,
-        out,
-    };
+    let stubs = ws.stubs();
     let thr_soname = (os == Bsd::FreeBsd)
         .then(|| snapshot.get("thr").context("missing FreeBSD libthr"))
         .transpose()?
@@ -182,15 +164,12 @@ pub(crate) fn build_native(tc: &Toolchain, target: &Target, out: &Path) -> Resul
         let asm = stub(os, name, &lib.exports, ptr64);
         jobs.push(stubs.stub_job(name, &lib, asm, format!("lib{name}.map"))?);
         if needs_script(name, soname) {
-            write_link_script(out, name, soname)?;
+            elf::write_lib_script(out, name, soname)?;
         }
     }
     match os {
         // FreeBSD's libpthread is libthr.
-        Bsd::FreeBsd => fs::write(
-            out.join("libpthread.so"),
-            format!("INPUT ( {} )\n", thr_soname.unwrap()),
-        )?,
+        Bsd::FreeBsd => elf::write_input_script(out, "libpthread.so", thr_soname.unwrap())?,
         // OpenBSD has no librt or libdl: both are in libc.
         Bsd::OpenBsd => {
             for l in ["rt", "dl"] {
@@ -205,9 +184,7 @@ pub(crate) fn build_native(tc: &Toolchain, target: &Target, out: &Path) -> Resul
     jobs.push(Box::new(|| build_nonshared(tc, target, os, work, out)));
     jobs.push(Box::new(|| build_unwinder(stubs, os)));
     jobs.push(Box::new(|| build_crt(tc, target, os, ptr64, work, out)));
-    elf::run_jobs(jobs)?;
-    fs::remove_dir_all(work)?;
-    Ok(())
+    ws.finish(jobs)
 }
 
 fn build_nonshared(

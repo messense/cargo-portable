@@ -201,9 +201,8 @@ pub(crate) fn build_selected(
         }
     }
 
-    let work_dir = out.join("work");
-    let work = work_dir.as_path();
-    fs::create_dir_all(work)?;
+    let ws = elf::Workspace::new(tc, target, out)?;
+    let work = ws.work();
     // i386 Hurd binaries request /lib/ld.so, a symlink to ld.so.1.
     let ldso_name = if arch.ldso == "/lib/ld.so" {
         "ld.so.1"
@@ -220,12 +219,7 @@ pub(crate) fn build_selected(
         .filter(|e| e.kind == Kind::Function)
         .map(|e| e.name)
         .collect();
-    let stubs = Stubs {
-        tc,
-        target,
-        work,
-        out,
-    };
+    let stubs = ws.stubs();
     for name in ["pthread", "dl", "rt", "util"] {
         if !libs.contains_key(name) {
             // Merged into libc since 2.34, but rustc still passes -lpthread etc.
@@ -236,13 +230,9 @@ pub(crate) fn build_selected(
     for (&name, lib) in &libs {
         let asm = stub_asm(&lib.exports, arch.ptr64);
         jobs.push(stubs.stub_job(name, lib, asm, format!("stub_{name}.map"))?);
-        let soname = lib.soname;
         if name != "c" && name != "ld" {
             // `-l<name>` looks for lib<name>.so.
-            fs::write(
-                out.join(format!("lib{name}.so")),
-                format!("INPUT ( {soname} )\n"),
-            )?;
+            elf::write_input_script(out, &format!("lib{name}.so"), lib.soname)?;
         }
     }
     let libc_soname = libs["c"].soname;
@@ -254,9 +244,10 @@ pub(crate) fn build_selected(
     } else {
         libc_soname.to_owned()
     };
-    fs::write(
-        out.join("libc.so"),
-        format!("GROUP ( {group} libc_nonshared.a AS_NEEDED ( {ldso_name} ) )\n"),
+    elf::write_group_script(
+        out,
+        "libc.so",
+        &format!("{group} libc_nonshared.a AS_NEEDED ( {ldso_name} )"),
     )?;
 
     if target.triple.contains("-vega-") {
@@ -273,9 +264,7 @@ pub(crate) fn build_selected(
         build_nonshared(tc, target, arch, want, libc_symbols, work, out)
     }));
 
-    elf::run_jobs(jobs)?;
-    fs::remove_dir_all(work)?;
-    Ok(())
+    ws.finish(jobs)
 }
 
 /// `libgcc_s.so.1` stub exporting the GCC unwinder ABI with GCC's symbol
@@ -453,23 +442,9 @@ fn build_nonshared(
             format!("#![no_std]\ncore::arch::global_asm!({asm:?}, options(raw));\n"),
         );
     }
-    // Assign each source its archive slot before workers start. Only taking the
-    // next job needs the lock; rustc processes run independently.
-    let mut objs = vec![std::path::PathBuf::new(); sources.len()];
-    let pending = std::sync::Mutex::new(sources.iter().zip(&mut objs));
-    let workers = std::thread::available_parallelism().map_or(4, usize::from);
-    let mut jobs: Vec<elf::Job<'_>> = Vec::new();
-    for _ in 0..workers.min(sources.len()) {
-        jobs.push(Box::new(|| {
-            loop {
-                let Some(((name, src), slot)) = pending.lock().unwrap().next() else {
-                    return Ok(());
-                };
-                *slot = tc.compile_obj(&target.triple, src, work, &format!("ns_{name}"))?;
-            }
-        }));
-    }
-    elf::run_jobs(jobs)?;
+    let objs = crate::parallel::try_map(sources.into_iter().collect(), |(name, src)| {
+        tc.compile_obj(&target.triple, &src, work, &format!("ns_{name}"))
+    })?;
     runtime::write(&out.join("libc_nonshared.a"), &objs)
 }
 

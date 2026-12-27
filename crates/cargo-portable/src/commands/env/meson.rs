@@ -12,20 +12,21 @@ pub(super) fn host_machine(target: &Target) -> Result<String> {
         Libc::Mingw => "windows",
         _ => bail!("env --meson does not support target `{target}`"),
     };
-    let (family, endian) = match target.arch_family() {
-        "powerpc" => ("ppc", "big"),
-        "powerpc64" if target.arch() == "powerpc64le" => ("ppc64", "little"),
-        "powerpc64" => ("ppc64", "big"),
-        "s390x" => ("s390x", "big"),
-        "arm" if target.arch().starts_with("armeb") => ("arm", "big"),
-        "aarch64" if target.arch() == "aarch64_be" => ("aarch64", "big"),
-        family @ ("aarch64" | "arm" | "x86" | "x86_64" | "riscv64" | "loongarch64") => {
-            (family, "little")
+    let family = match target.arch_family() {
+        "powerpc" => "ppc",
+        "powerpc64" => "ppc64",
+        family @ ("s390x" | "aarch64" | "arm" | "x86" | "x86_64" | "riscv64" | "loongarch64") => {
+            family
         }
         _ => bail!(
             "env --meson does not support architecture `{}`",
             target.arch()
         ),
+    };
+    let endian = if target.is_big_endian() {
+        "big"
+    } else {
+        "little"
     };
     Ok(format!(
         "[host_machine]\nsystem = '{system}'\ncpu_family = '{family}'\ncpu = '{}'\nendian = '{endian}'\n",

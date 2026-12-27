@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::cabi::{self, Export, Header, Kind};
-use crate::elf::{self, Stubs};
+use crate::elf;
 use crate::target::{Libc, Solarish, Target};
 use crate::toolchain::Toolchain;
 
@@ -73,6 +73,8 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         "x86_64" => "amd64",
         arch => arch,
     };
+    let ws = elf::Workspace::new(tc, target, out)?;
+    let work = ws.work();
     let db = Header::parse(ABI, "illumos")?.inflate()?;
     let snapshot = db.snapshot(isa, [0, 0, 0])?;
     let reserved: &[&str] = if isa == "aarch64" {
@@ -82,39 +84,22 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     };
     cabi::check_outputs(&snapshot, |_, _| true, reserved)?;
 
-    let work_dir = out.join("work");
-    let work = work_dir.as_path();
-    fs::create_dir_all(work)?;
-
-    let stubs = Stubs {
-        tc,
-        target,
-        work,
-        out,
-    };
+    let stubs = ws.stubs();
     let mut jobs: Vec<elf::Job<'_>> = vec![];
     if isa == "aarch64" {
         // Braich's libposix4.so is a symlink to librt.so.1.
-        fs::write(out.join("libposix4.so"), "INPUT ( librt.so.1 )\n")?;
+        elf::write_input_script(out, "libposix4.so", "librt.so.1")?;
         // rustc requests -lssp, but this libc exports both stack protector symbols.
-        fs::write(out.join("libssp.so"), "INPUT ( libc.so.1 )\n")?;
+        elf::write_input_script(out, "libssp.so", "libc.so.1")?;
     }
     for (name, lib) in snapshot {
-        let soname = lib.soname;
-        let script = if name == "c" {
-            format!("GROUP ( {soname} libc_nonshared.a )\n")
-        } else {
-            format!("INPUT ( {soname} )\n")
-        };
-        fs::write(out.join(format!("lib{name}.so")), script)?;
+        elf::write_lib_script(out, name, lib.soname)?;
         let asm = if name == "c" {
-            libc_stub(lib.exports, solaris)
+            libc_stub(lib.exports.clone(), solaris)
         } else {
             cabi::stub_asm(&lib.exports, true, &[])
         };
-        jobs.push(Box::new(move || {
-            stubs.link(&format!("stub_{name}"), &asm, soname, None)
-        }));
+        jobs.push(stubs.stub_job(name, &lib, asm, format!("stub_{name}.map"))?);
     }
     jobs.push(Box::new(|| {
         crate::runtime::archive(
@@ -140,9 +125,7 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         fs::copy(obj, out.join("crtbegin.o"))?;
         Ok(())
     }));
-    elf::run_jobs(jobs)?;
-    fs::remove_dir_all(work)?;
-    Ok(())
+    ws.finish(jobs)
 }
 
 /// illumos' `crt1.o` (usr/src/lib/crt): `_start` passes argc, argv and

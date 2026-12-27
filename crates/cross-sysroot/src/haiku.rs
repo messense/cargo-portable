@@ -6,25 +6,20 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::cabi::{self, Header};
-use crate::elf::{self, Stubs};
+use crate::elf;
 use crate::{Target, Toolchain};
 
 pub(crate) static ABI: &[u8] = include_bytes!("../data/haiku.cabi");
 
 pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let ptr64 = target.arch() == "x86_64";
+    let ws = elf::Workspace::new(tc, target, out)?;
+    let work = ws.work();
     let db = Header::parse(ABI, "haiku")?.inflate()?;
     let snapshot = db.snapshot(target.arch(), [0, 0, 0])?;
     cabi::check_outputs(&snapshot, |_, _| false, &["haiku.map"])?;
 
-    let work = out.join("work");
-    fs::create_dir_all(&work)?;
-    let stubs = Stubs {
-        tc,
-        target,
-        work: &work,
-        out,
-    };
+    let stubs = ws.stubs();
     let mut jobs: Vec<elf::Job<'_>> = vec![];
     for (name, lib) in snapshot {
         let asm = cabi::stub_asm(&lib.exports, ptr64, &[]);
@@ -37,17 +32,16 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
             elf::function(&mut asm, name);
         }
         stubs.link("gcc_s", &asm, "libgcc_s.so.1", None)?;
-        fs::write(out.join("libgcc_s.so"), "INPUT ( libgcc_s.so.1 )\n")?;
-        Ok(())
+        elf::write_input_script(out, "libgcc_s.so", "libgcc_s.so.1")
     }));
     jobs.push(Box::new(|| {
-        elf::frame_crt(tc, target, &work, out, ptr64, &elf::dso_handle(ptr64))?;
+        elf::frame_crt(tc, target, work, out, ptr64, &elf::dso_handle(ptr64))?;
         fs::write(
             out.join("haiku.map"),
             "{ global: _gSharedObjectHaikuABI; _gSharedObjectHaikuVersion; };\n",
         )?;
         for (name, src) in [("start_dyn", START), ("init_term_dyn", VERSION_GLUE)] {
-            let obj = tc.compile_obj(&target.triple, src, &work, name)?;
+            let obj = tc.compile_obj(&target.triple, src, work, name)?;
             fs::copy(obj, out.join(format!("{name}.o")))?;
         }
         Ok(())
@@ -56,15 +50,13 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         crate::runtime::archive(
             tc,
             &target.triple,
-            &work,
+            work,
             &out.join("libc_nonshared.a"),
             &[crate::runtime::ATOMIC],
             &[],
         )
     }));
-    elf::run_jobs(jobs)?;
-    fs::remove_dir_all(work)?;
-    Ok(())
+    ws.finish(jobs)
 }
 
 // src/system/glue/start_dyn.c: runtime_loader calls the entry as a C function.

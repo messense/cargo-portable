@@ -225,11 +225,7 @@ pub fn warm(tc: &crate::Toolchain, target: &Target) -> Result<()> {
 
 fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str) -> Result<()> {
     let src = dir.join("builtins");
-    for &(name, bytes) in FILES {
-        let path = src.join(name);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, bytes)?;
-    }
+    crate::runtime::write_embedded_files(&src, FILES)?;
     // Never inherit project flags (notably LTO, sanitizers or -march=native).
     let mut flags = vec![format!("--target={}", target.clang_triple())];
     if clang.supports_no_default_config() {
@@ -248,13 +244,16 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
     if target.arch() == "x86_64" {
         flags.push("-DCOMPILER_RT_HAS_FLOAT16".into());
     }
-    let major = clang::parse_version(version).map_or(0, |(_, major)| major);
-    let mut members = Vec::new();
-    let obj = src.join("temp.o");
-    for name in names.split_whitespace() {
-        if (name.ends_with("bf2") && major < 18) || (name.contains("hf") && major < 15) {
-            continue;
-        }
+    let parsed = clang::parse_version(version);
+    let has_bf16 = parsed.is_some_and(clang::ClangVersion::supports_bfloat16);
+    let has_fp16 = parsed.is_some_and(clang::ClangVersion::supports_float16);
+    let selected: Vec<_> = names
+        .split_whitespace()
+        .filter(|name| (!name.ends_with("bf2") || has_bf16) && (!name.contains("hf") || has_fp16))
+        .enumerate()
+        .collect();
+    let members = crate::parallel::try_map(selected, |(idx, name)| {
+        let obj = src.join(format!("temp_{idx}.o"));
         // Use target headers for Darwin dispatch and the BSD cache barriers.
         let mut cmd = if matches!(name, "os_version_check" | "freebsd_clear_cache")
             || (name == "clear_cache" && target.triple == "riscv64gc-unknown-openbsd")
@@ -284,12 +283,10 @@ fn build(dir: &Path, target: &Target, clang: &Clang, names: &str, version: &str)
                 .arg("-o")
                 .arg(&obj),
         )?;
-        members.push((
-            format!("{}.o", name.rsplit('/').next().unwrap()),
-            fs::read(&obj)?,
-        ));
+        let bytes = fs::read(&obj)?;
         fs::remove_file(&obj)?;
-    }
+        Ok((format!("{}.o", name.rsplit('/').next().unwrap()), bytes))
+    })?;
     fs::remove_dir_all(src)?;
     let kind = if target.libc == Libc::Darwin {
         ar::Kind::Darwin

@@ -46,13 +46,18 @@ pub(crate) struct CompilerVersions {
 }
 
 impl CompilerVersions {
-    fn parse(vv: &str) -> Self {
+    pub(crate) fn parse(vv: &str) -> Self {
         let known = |key| version_field(vv, key).filter(|s| !s.is_empty() && s != "unknown");
         Self {
             commit: known("commit-hash:"),
             llvm: known("LLVM version:"),
         }
     }
+}
+
+/// Target library directory (`<root>/lib/rustlib/<triple>/lib`).
+pub fn rustlib_dir(root: &Path, triple: &str) -> PathBuf {
+    root.join("lib/rustlib").join(triple).join("lib")
 }
 
 impl Probe<'_> {
@@ -68,11 +73,7 @@ impl Probe<'_> {
         if let Some(versions) = self.versions.get() {
             return Ok(versions);
         }
-        let vv = output(
-            Command::new(&self.tc.rustc)
-                .env("RUSTUP_AUTO_INSTALL", "0")
-                .arg("-vV"),
-        )?;
+        let vv = output(self.tc.rustc_command().arg("-vV"))?;
         Ok(self.versions.get_or_init(|| CompilerVersions::parse(&vv)))
     }
 }
@@ -189,14 +190,15 @@ impl Toolchain {
             .join(exe)
     }
 
+    pub(crate) fn rustc_command(&self) -> Command {
+        let mut cmd = Command::new(&self.rustc);
+        cmd.env("RUSTUP_AUTO_INSTALL", "0");
+        cmd
+    }
+
     /// The target's standard library directory (`lib/rustlib/<target>/lib`).
     pub fn target_libdir(&self, triple: &str) -> PathBuf {
-        self.target_root
-            .as_ref()
-            .unwrap_or(&self.sysroot)
-            .join("lib/rustlib")
-            .join(triple)
-            .join("lib")
+        rustlib_dir(self.target_root.as_ref().unwrap_or(&self.sysroot), triple)
     }
 
     /// Check the active distribution without installing components or writing
@@ -268,30 +270,12 @@ impl Toolchain {
                 return Ok(RustStd::Install(name.to_owned()));
             }
         }
-        if !(triple.contains("-linux-gnu")
-            || triple.ends_with("-hurd-gnu")
-            || triple.contains("-linux-musl")
-            || matches!(
-                triple,
-                "riscv64-linux-android"
-                    | "aarch64-unknown-illumos"
-                    | "loongarch64-unknown-linux-ohos"
-            )
-            || triple.ends_with("-haiku")
-            || triple.ends_with("bsd")
-            || triple.ends_with("-dragonfly")
-            || triple.ends_with("-netbsd-eabihf"))
-            || !crate::Target::supported_triples().any(|t| t == triple)
-        {
+        if !crate::Target::parse(triple).is_ok_and(|t| t.supports_build_std()) {
             return self
                 .check_target_installed(triple)
                 .map(|()| RustStd::Installed);
         }
-        let targets = output(
-            Command::new(&self.rustc)
-                .env("RUSTUP_AUTO_INSTALL", "0")
-                .arg("--print=target-list"),
-        )?;
+        let targets = output(self.rustc_command().arg("--print=target-list"))?;
         anyhow::ensure!(
             targets.lines().any(|t| t == triple),
             "rustc {} does not recognize `{triple}`",
@@ -353,7 +337,7 @@ impl Toolchain {
 
     /// Sysroot generation itself needs core before the user's Cargo can run.
     fn build_std(&self, triple: &str) -> Result<PathBuf> {
-        let id = crate::cache::hash(output(Command::new(&self.rustc).arg("-vV"))?.as_bytes());
+        let id = crate::cache::hash(output(self.rustc_command().arg("-vV"))?.as_bytes());
         crate::cache::entry(&format!("rust-std/{triple}-{id}-v5"), |out| {
             crate::reporter::status(format_args!("building std for {triple}"));
             let work = out.join("work");
@@ -412,7 +396,7 @@ rustflags = ["-Cembed-bitcode=yes", "-Cpanic=abort"]
                     "target",
                 ]),
             )?;
-            let lib = out.join("lib/rustlib").join(triple).join("lib");
+            let lib = rustlib_dir(out, triple);
             fs::create_dir_all(&lib)?;
             // Cargo's output layout varies across nightlies. Use the reported
             // artifacts, including split metadata required by newer rustc.
@@ -454,7 +438,7 @@ rustflags = ["-Cembed-bitcode=yes", "-Cpanic=abort"]
     /// full assembler for every architecture Rust supports.
     pub fn compile_obj(&self, triple: &str, src: &str, dir: &Path, name: &str) -> Result<PathBuf> {
         let rs = dir.join(format!("{name}.rs"));
-        let mut cmd = Command::new(&self.rustc);
+        let mut cmd = self.rustc_command();
         // SPARC targets still gate global_asm!. Only enable the feature for
         // this generated object, never the user's build.
         if triple.starts_with("sparc") {

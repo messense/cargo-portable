@@ -5,7 +5,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result};
 
@@ -77,10 +76,7 @@ pub fn prepare(tc: &Toolchain, rust_sysroot: &Path, target: &Target) -> Result<O
     if !ported {
         return Ok(None);
     }
-    let lib = rust_sysroot
-        .join("lib/rustlib")
-        .join(&target.triple)
-        .join("lib");
+    let lib = toolchain::rustlib_dir(rust_sysroot, &target.triple);
     if fs::read_dir(&lib)
         .with_context(|| format!("cannot read {}", lib.display()))?
         .any(|e| {
@@ -104,11 +100,9 @@ pub fn prepare(tc: &Toolchain, rust_sysroot: &Path, target: &Target) -> Result<O
 /// Build the runtime even when rustc has a crate whose native objects need
 /// replacing at link time. Return the directory containing the rlib.
 pub fn cached(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
-    let vv = toolchain::output(Command::new(&tc.rustc).arg("-vV"))?;
-    let llvm = vv
-        .lines()
-        .find_map(|line| line.strip_prefix("LLVM version: "))
-        .unwrap_or("unknown");
+    let vv = toolchain::output(tc.rustc_command().arg("-vV"))?;
+    let versions = toolchain::CompilerVersions::parse(&vv);
+    let llvm = versions.llvm.as_deref().unwrap_or("unknown");
     anyhow::ensure!(
         llvm.split('.').next() == Some(LLVM_MAJOR),
         "rustc {} uses LLVM {llvm}, but cargo-portable's profile runtime for {target} needs LLVM {LLVM_MAJOR}",
@@ -129,11 +123,7 @@ pub fn cached(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
 fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let clang = clang::for_driver(target, Some(&tc.into()), |_, _| {})?;
     let work = out.join("work");
-    for &(name, bytes) in FILES {
-        let path = work.join(name);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, bytes)?;
-    }
+    crate::runtime::write_embedded_files(&work, FILES)?;
     // Never inherit project flags. These follow profiler_builtins' build.rs.
     let mut flags = clang.target_flags(target, None)?;
     flags.extend(
@@ -152,11 +142,11 @@ fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         ]
         .map(String::from),
     );
-    let cfg = toolchain::output(Command::new(&tc.rustc).args([
-        "--print=cfg",
-        "--target",
-        &target.triple,
-    ]))?;
+    let cfg =
+        toolchain::output(
+            tc.rustc_command()
+                .args(["--print=cfg", "--target", &target.triple]),
+        )?;
     if cfg.lines().any(|l| l == "target_has_atomic=\"ptr\"") {
         flags.push("-DCOMPILER_RT_HAS_ATOMICS=1".into());
     }
@@ -165,12 +155,14 @@ fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     if matches!(target.libc, Libc::Solarish(_)) {
         flags.push("-U_XOPEN_SOURCE".into());
     }
-    let mut members = Vec::new();
-    let obj = work.join("temp.o");
-    for &(name, _) in FILES {
-        if !name.ends_with(".c") && !name.ends_with(".cpp") {
-            continue;
-        }
+    let sources: Vec<_> = FILES
+        .iter()
+        .map(|&(name, _)| name)
+        .filter(|name| name.ends_with(".c") || name.ends_with(".cpp"))
+        .enumerate()
+        .collect();
+    let members = crate::parallel::try_map(sources, |(idx, name)| {
+        let obj = work.join(format!("temp_{idx}.o"));
         let mut cmd = clang.command();
         cmd.args(&flags).arg("-I").arg(work.join("include"));
         if name.ends_with(".cpp") {
@@ -178,15 +170,15 @@ fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }
         toolchain::run(cmd.arg("-c").arg(work.join(name)).arg("-o").arg(&obj))?;
         let stem = name.rsplit_once('.').unwrap().0;
-        members.push((format!("{stem}.o"), fs::read(&obj)?));
-    }
+        Ok((format!("{stem}.o"), fs::read(&obj)?))
+    })?;
     ar::write(&work.join("libprofiler-rt.a"), &members, ar::Kind::Gnu)?;
     let lib = work.join("lib.rs");
     fs::write(&lib, LIB_RS)?;
     // The crate is `#![no_core]` and bundles the archive, so it needs neither
     // the target's std nor this directory once built.
     toolchain::run(
-        Command::new(&tc.rustc)
+        tc.rustc_command()
             .env(crate::env_vars::RUSTC_BOOTSTRAP, "1")
             .args([
                 "--crate-name=profiler_builtins",

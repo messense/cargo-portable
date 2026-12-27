@@ -255,10 +255,7 @@ impl Config {
     /// The target's standard library directory, holding `compiler_builtins`
     /// and the `self-contained` crt objects.
     pub fn target_libdir(&self) -> PathBuf {
-        self.rust_sysroot
-            .join("lib/rustlib")
-            .join(&self.target.triple)
-            .join("lib")
+        cross_sysroot::toolchain::rustlib_dir(&self.rust_sysroot, &self.target.triple)
     }
 }
 

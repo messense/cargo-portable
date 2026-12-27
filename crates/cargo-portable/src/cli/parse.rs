@@ -777,13 +777,9 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>, offline: &mut bool) ->
     let mut wasm_count = 0;
     let mut apple_spec = None;
     if build.sbom {
-        use cargo_portable::cross_sysroot::Libc;
         for spec in &specs {
             let t = Target::parse(spec)?;
-            if !t.triple.contains("-linux-")
-                || !matches!(t.libc, Libc::Glibc(_) | Libc::Musl)
-                || t.triple.starts_with("hexagon-")
-            {
+            if !t.supports_artifact_sbom() {
                 bail!("--sbom requires a Linux GNU or musl target using rust-lld");
             }
         }

@@ -534,25 +534,108 @@ impl Target {
         self.triple == "wasm32-wasip1-threads"
     }
 
+    /// Typed header-pack part when the target's C headers come from the data pack.
+    pub(crate) fn header_pack_part(&self) -> Option<crate::data::PackPart> {
+        use crate::data::PackPart;
+        Some(match self.libc {
+            Libc::Android(_) | Libc::Msvc => return None,
+            Libc::Ohos => PackPart::Ohos,
+            Libc::Glibc(_) if self.is_hurd() => PackPart::Hurd,
+            Libc::Glibc(_) | Libc::Musl => PackPart::Linux,
+            Libc::Darwin => PackPart::Darwin,
+            Libc::Mingw => PackPart::Windows,
+            Libc::Wasi => PackPart::Wasi,
+            Libc::Bsd(Bsd::FreeBsd, ..) => PackPart::FreeBsd,
+            Libc::Bsd(Bsd::NetBsd, ..) => PackPart::NetBsd,
+            Libc::Bsd(Bsd::OpenBsd, ..) => PackPart::OpenBsd,
+            Libc::Bsd(Bsd::DragonFly, ..) => PackPart::DragonFly,
+            Libc::Solarish(_) if self.arch() == "aarch64" => PackPart::IllumosArm64,
+            Libc::Haiku => PackPart::Haiku,
+            Libc::Solarish(_) => PackPart::Illumos,
+        })
+    }
+
     /// The part of the header pack with the target's C headers. MSVC
     /// targets have none: their headers come with the MSVC SDK.
     pub fn pack_part(&self) -> &'static str {
+        if let Some(part) = self.header_pack_part() {
+            return part.as_str();
+        }
         match self.libc {
             Libc::Android(_) => "android",
-            Libc::Ohos => "ohos",
             Libc::Msvc => "msvc",
-            Libc::Glibc(_) if self.is_hurd() => "hurd",
-            Libc::Glibc(_) | Libc::Musl => "linux",
-            Libc::Darwin => "darwin",
-            Libc::Mingw => "windows",
-            Libc::Wasi => "wasi",
-            Libc::Bsd(Bsd::FreeBsd, ..) => "freebsd",
-            Libc::Bsd(Bsd::NetBsd, ..) => "netbsd",
-            Libc::Bsd(Bsd::OpenBsd, ..) => "openbsd",
-            Libc::Bsd(Bsd::DragonFly, ..) => "dragonfly",
-            Libc::Solarish(_) if self.arch() == "aarch64" => "illumos-arm64",
-            Libc::Haiku => "haiku",
-            Libc::Solarish(_) => "illumos",
+            _ => unreachable!(),
+        }
+    }
+
+    /// Whether the target architecture uses big-endian byte ordering.
+    pub fn is_big_endian(&self) -> bool {
+        matches!(
+            self.arch(),
+            "s390x"
+                | "sparc"
+                | "sparc64"
+                | "sparcv9"
+                | "powerpc"
+                | "powerpc64"
+                | "aarch64_be"
+                | "armeb"
+                | "mips"
+                | "mips64"
+                | "mipsisa32r6"
+                | "mipsisa64r6"
+        )
+    }
+
+    /// Verify that C++ compilation is supported for this target.
+    pub fn check_cxx_supported(&self) -> Result<()> {
+        if self.bsd() == Some(Bsd::DragonFly) {
+            bail!("C++ is not supported for {self}");
+        }
+        if self.is_hurd() {
+            bail!("GNU/Hurd support is limited to Rust and C");
+        }
+        if self.libc == Libc::Haiku {
+            bail!("C++ is not supported for {self}");
+        }
+        if matches!(self.libc, Libc::Solarish(_)) {
+            bail!("C++ is not supported for {self}: libc++ supports neither illumos nor Solaris");
+        }
+        Ok(())
+    }
+
+    /// Whether C++ compilation is supported for this target.
+    pub fn supports_cxx(&self) -> bool {
+        self.check_cxx_supported().is_ok()
+    }
+
+    /// Whether `Toolchain::build_std` can compile `std` from `rust-src` when
+    /// `rustup` ships no prebuilt `rust-std` component for this target.
+    pub fn supports_build_std(&self) -> bool {
+        (matches!(
+            self.libc,
+            Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Haiku
+        ) || matches!(
+            self.triple.as_str(),
+            "riscv64-linux-android" | "aarch64-unknown-illumos" | "loongarch64-unknown-linux-ohos"
+        )) && Self::supported_triples().any(|t| t == self.triple)
+    }
+
+    /// Whether `cargo portable build --sbom` can record linked ELF runtime sections.
+    pub fn supports_artifact_sbom(&self) -> bool {
+        !self.is_hurd()
+            && matches!(self.libc, Libc::Glibc(_) | Libc::Musl)
+            && self.triple != crate::musl::HEXAGON
+    }
+
+    /// COFF `/machine:` linker identifier for Windows targets.
+    pub fn coff_machine(&self) -> Option<&'static str> {
+        match self.arch() {
+            "x86_64" => Some("x64"),
+            "i686" | "i586" => Some("x86"),
+            "aarch64" => Some("arm64"),
+            "arm64ec" => Some("arm64ec"),
+            _ => None,
         }
     }
 

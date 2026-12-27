@@ -75,3 +75,16 @@ pub(crate) fn write(path: &Path, objects: &[PathBuf]) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     ar::write(path, &members, ar::Kind::Gnu)
 }
+
+/// Materialize `include!(concat!(env!("OUT_DIR"), "/..."))` source tables.
+pub(crate) fn write_embedded_files(dir: &Path, files: &[(&str, &[u8])]) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    for &(name, bytes) in files {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, bytes)?;
+    }
+    Ok(())
+}

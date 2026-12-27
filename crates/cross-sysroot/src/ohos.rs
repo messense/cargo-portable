@@ -14,7 +14,7 @@ pub(super) const TRIPLES: [&str; 4] = [
 ];
 
 pub(super) fn prepare(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
-    let pack = data::part_for(target, target.pack_part())?;
+    let pack = data::header_part_for(target)?;
     let cc = clang::find_with_probe(target, Some(&tc.into()))
         .context("OpenHarmony startup and libunwind require Clang")?;
     let id = cache::hash_parts([
@@ -25,15 +25,10 @@ pub(super) fn prepare(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
     ]);
     let key = format!("ohos/{}-{id}-{}", target.triple, crate::VERSION);
     cache::entry(&key, |out| {
-        let work = out.join("work");
-        fs::create_dir(&work)?;
+        let ws = elf::Workspace::new(tc, target, out)?;
+        let work = ws.work();
         let sources = pack.join("ohos");
-        let stubs = elf::Stubs {
-            tc,
-            target,
-            work: &work,
-            out,
-        };
+        let stubs = ws.stubs();
         let abi = if target.is_64_bit() { "lp64" } else { "arm" };
         let symbols = fs::read_to_string(sources.join(format!("{abi}.symbols")))?;
         let mut asm = String::from(".text\n");
@@ -50,16 +45,16 @@ pub(super) fn prepare(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
         }
         stubs.link("stub_c", &asm, "libc.so", None)?;
         startup(&cc, target, &sources.join("musl"), out)?;
-        elf::crtbegin(tc, target, &work, out, target.is_64_bit())?;
-        musl::build_nonshared(tc, target, &work, out)?;
+        elf::crtbegin(tc, target, work, out, target.is_64_bit())?;
+        musl::build_nonshared(tc, target, work, out)?;
         unwind::build_from_source(
             &cc,
             target,
             &sources.join("libunwind"),
-            &work,
+            work,
             &out.join("libunwind.a"),
         )?;
-        fs::remove_dir_all(work)?;
+        ws.clean()?;
         crate::runtime_archive(tc, target, out, crate::runtime::PERSONALITY)
     })
 }

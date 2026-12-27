@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::Result;
 use semver::Version;
 
-use super::Entry;
+use super::{Entry, Namespace, PrunePolicy};
 use crate::data;
 
 fn old_pack(name: &str) -> bool {
@@ -33,13 +33,16 @@ fn stale(key: &str) -> bool {
     let Some((namespace, name)) = key.split_once('/') else {
         return false;
     };
-    match namespace {
-        "data" => return old_pack(name),
-        "mingw" if name.starts_with("implib/") => return false,
-        "glibc" | "musl" | "musl-runtime" | "android" | "ohos" | "freebsd" | "netbsd"
-        | "openbsd" | "dragonfly" | "haiku" | "illumos" | "darwin" | "mingw" | "msvc"
-        | "libcxx" | "libcxx18" | "compiler-rt" | "profiler" => (),
-        _ => return false,
+    let Some(ns) = Namespace::parse(namespace) else {
+        return false;
+    };
+    match ns.prune_policy() {
+        PrunePolicy::PackDate => return old_pack(name),
+        PrunePolicy::Keep => return false,
+        PrunePolicy::GeneratorVersion if ns == Namespace::Mingw && name.starts_with("implib/") => {
+            return false;
+        }
+        PrunePolicy::GeneratorVersion => (),
     }
 
     // VERSION is a release followed by a 16-digit source hash. Rust releases,

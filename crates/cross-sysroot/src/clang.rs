@@ -15,7 +15,9 @@ use anyhow::{Result, bail};
 
 use crate::{Libc, Target, cache, data, libcxx::Pack};
 
-pub(crate) use discovery::parse_version;
+#[cfg(test)]
+use discovery::ClangFlavor;
+pub(crate) use discovery::{ClangVersion, parse_version};
 pub use discovery::{
     find, find_read_only, find_read_only_with_probe, find_with_probe, for_driver, for_setup,
     for_toolchain, for_triple_driver, for_triple_driver as for_apple_driver,
@@ -122,7 +124,7 @@ impl Clang {
         self.version()
             .ok()
             .and_then(|v| parse_version(&v))
-            .is_none_or(|(apple, major)| apple || major < 21)
+            .is_none_or(|v| v.is_apple() || v.major < 21)
     }
 
     /// `clang --version`'s first line, for cache keys.
@@ -202,30 +204,23 @@ impl Clang {
 
     /// Select a compatible libc++ without downloading it.
     pub fn libcxx_pack(&self, target: &Target) -> Result<Pack> {
-        if target.bsd() == Some(crate::Bsd::DragonFly) {
-            bail!("C++ is not supported for {target}");
-        }
-        if target.is_hurd() {
-            bail!("GNU/Hurd support is limited to Rust and C");
-        }
-        if target.libc == Libc::Haiku {
-            bail!("C++ is not supported for {target}");
-        }
-        if let Libc::Solarish(_) = target.libc {
-            bail!("C++ is not supported for {target}: libc++ supports neither illumos nor Solaris");
-        }
+        target.check_cxx_supported()?;
         let line = self.version()?;
-        if let Some((apple, major)) = parse_version(&line) {
-            let (min, current) = if apple { (15, 17) } else { (16, 20) };
-            if major < min {
-                let kind = if apple { "Apple clang" } else { "clang" };
+        if let Some(ver) = parse_version(&line) {
+            let (min, current) = if ver.is_apple() { (15, 17) } else { (16, 20) };
+            if ver.major < min {
+                let kind = if ver.is_apple() {
+                    "Apple clang"
+                } else {
+                    "clang"
+                };
                 bail!(
                     "compiling C++ for {target} needs {kind} {min} or newer for libc++, but {} is `{line}`; \
                      install a newer clang or zig, or set CLANG to one",
                     self.exe.display()
                 );
             }
-            if major < current {
+            if ver.major < current {
                 return Ok(Pack::V18);
             }
         }
@@ -258,17 +253,32 @@ mod tests {
     fn parses_clang_versions() {
         assert_eq!(
             parse_version("Ubuntu clang version 18.1.3 (1ubuntu1)"),
-            Some((false, 18))
+            Some(ClangVersion {
+                flavor: ClangFlavor::Llvm,
+                major: 18,
+            })
         );
         assert_eq!(
             parse_version("Debian clang version 19.1.7 (3+b1)"),
-            Some((false, 19))
+            Some(ClangVersion {
+                flavor: ClangFlavor::Llvm,
+                major: 19,
+            })
         );
         assert_eq!(
             parse_version("Apple clang version 17.0.0 (clang-1700.0.13.5)"),
-            Some((true, 17))
+            Some(ClangVersion {
+                flavor: ClangFlavor::Apple,
+                major: 17,
+            })
         );
-        assert_eq!(parse_version("clang version 20.1.8"), Some((false, 20)));
+        assert_eq!(
+            parse_version("clang version 20.1.8"),
+            Some(ClangVersion {
+                flavor: ClangFlavor::Llvm,
+                major: 20,
+            })
+        );
         assert_eq!(parse_version("something else"), None);
     }
 

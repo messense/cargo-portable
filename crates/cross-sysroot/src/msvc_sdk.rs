@@ -799,35 +799,28 @@ fn extract_cab(data: &[u8], files: &[(String, PathBuf)], out: &Path) -> Result<(
         ensure!(buf.len() >= need, "truncated cabinet folder");
         Ok(buf)
     };
-    std::thread::scope(|s| {
-        let handles: Vec<_> = wanted
-            .iter()
-            .zip(&folders)
-            .filter(|(w, _)| !w.is_empty())
-            .map(|(w, &folder)| {
-                s.spawn(move || -> Result<()> {
-                    let need = w.iter().map(|(o, n, _)| o + n).max().unwrap_or(0);
-                    let buf = inflate(folder, need)?;
-                    for &(offset, size, to) in w {
-                        let contents = &buf[offset..offset + size];
-                        if to.starts_with("sdk/lib") {
-                            let file = to.file_name().unwrap().to_string_lossy();
-                            write_lib(&out.join(to.parent().unwrap()), &file, contents)?;
-                        } else {
-                            let to = out.join(to);
-                            fs::create_dir_all(to.parent().unwrap())?;
-                            fs::write(to, contents)?;
-                        }
-                    }
-                    Ok(())
-                })
-            })
-            .collect();
-        handles.into_iter().try_for_each(|h| {
-            h.join()
-                .map_err(|_| anyhow::anyhow!("cabinet thread panicked"))?
-        })
-    })
+    let tasks: Vec<_> = wanted
+        .iter()
+        .zip(&folders)
+        .filter(|(w, _)| !w.is_empty())
+        .collect();
+    crate::parallel::try_map(tasks, |(w, &folder)| {
+        let need = w.iter().map(|(o, n, _)| o + n).max().unwrap_or(0);
+        let buf = inflate(folder, need)?;
+        for &(offset, size, to) in w {
+            let contents = &buf[offset..offset + size];
+            if to.starts_with("sdk/lib") {
+                let file = to.file_name().unwrap().to_string_lossy();
+                write_lib(&out.join(to.parent().unwrap()), &file, contents)?;
+            } else {
+                let to = out.join(to);
+                fs::create_dir_all(to.parent().unwrap())?;
+                fs::write(to, contents)?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
