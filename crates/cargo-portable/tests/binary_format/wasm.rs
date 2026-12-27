@@ -235,8 +235,121 @@ fn standalone_freestanding_c() {
 }
 
 #[test]
-fn freestanding_c_is_standalone_only() {
-    for flags in [["-c", "example.cpp"], ["-xc++", "example.c"]] {
+fn standalone_freestanding_cpp() {
+    let dir = TempDir::new("wasm c++");
+    let root = dir.path();
+    let triple = "wasm32-unknown-unknown";
+    let Ok(clang) = cross_sysroot::clang::for_triple_driver(triple, None, |_, _| {}) else {
+        eprintln!("skipping: no clang");
+        return;
+    };
+    if !clang
+        .command()
+        .current_dir(root)
+        .args(["-target", triple, "-x", "c++", "-c", "-", "-o", "empty.o"])
+        .output()
+        .unwrap()
+        .status
+        .success()
+    {
+        eprintln!("skipping: clang lacks wasm32 C++ backend");
+        return;
+    }
+    fs::write(
+        root.join("diff.cpp"),
+        r#"
+        #include <stdint.h>
+        #include <stddef.h>
+        #if __STDC_HOSTED__ || !defined(__wasm32__) || defined(__wasi__)
+        #error expected freestanding wasm32
+        #endif
+        #if defined(__EXCEPTIONS) || defined(__GXX_RTTI)
+        #error expected runtime-free defaults
+        #endif
+        #if __has_include(<vector>) || __has_include(<stdio.h>)
+        #error unexpected host or standard library headers
+        #endif
+        template<typename T> T subtract(T a, T b) { return a - b; }
+        // Dynamic local initialization must not introduce __cxa_guard helpers.
+        extern "C" int32_t difference(int32_t a, int32_t b) {
+            static int32_t offset = subtract<int32_t>(a, a);
+            return subtract<int32_t>(a, b) + offset;
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(root.join("stdio.h"), "#error host C header").unwrap();
+    fs::write(root.join("vector"), "#error host C++ header").unwrap();
+    let driver = |command: &str, target: &str| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.current_dir(root)
+            .env("CPATH", root)
+            .env("C_INCLUDE_PATH", root)
+            .env("CPLUS_INCLUDE_PATH", root)
+            .args([command, "--offline", "--target", target]);
+        cmd
+    };
+    for target in ["wasm32-freestanding", triple] {
+        for (mode, output) in [("-E", "diff.ii"), ("-S", "diff.s"), ("-c", "diff.o")] {
+            let out = driver("c++", target)
+                .args(["-Werror", "-std=c++17", mode, "diff.cpp", "-o", output])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert!(root.join(output).metadata().unwrap().len() > 0);
+        }
+        let out = driver("c++", target)
+            .env("CLANG", root.join("no-clang"))
+            .args(["diff.o", "-Wl,--export=difference", "-o", "object.wasm"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        check_difference(&root.join("object.wasm"));
+    }
+    fs::copy(root.join("diff.cpp"), root.join("diff.c")).unwrap();
+    fs::write(
+        root.join("plain.c"),
+        "#ifdef __cplusplus\n#error expected C\n#endif\nint plain(void) { return 0; }",
+    )
+    .unwrap();
+    for (command, inputs) in [
+        ("c++", vec!["diff.cpp"]),
+        ("c++", vec!["-Wno-deprecated", "diff.c"]),
+        ("cc", vec!["diff.cpp"]),
+        ("cc", vec!["-x", "c++", "diff.c", "-xnone", "plain.c"]),
+        ("cc", vec!["-xc++-cpp-output", "diff.ii"]),
+    ] {
+        let out = driver(command, triple)
+            .args(["-Werror"])
+            .args(inputs)
+            .args(["-Wl,--export=difference", "-o", "source.wasm"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        check_difference(&root.join("source.wasm"));
+    }
+    fs::write(
+        root.join("bare.cpp"),
+        "template<typename T> T value() { return T(42); }\nint answer() { return value<int>(); }",
+    )
+    .unwrap();
+    for flag in ["-nostdinc", "-nostdinc++", "-nostdlibinc"] {
+        let out = driver("c++", triple)
+            .args(["-Werror", flag, "bare.cpp", "-r", "-o", "partial.o"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
+    }
+    let out = driver("c++", triple)
+        .args(["diff.o", "-lc++", "-o", "bad.wasm"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+}
+
+#[test]
+fn freestanding_c_and_cpp_are_standalone_only() {
+    for flags in [["-c", "example.mm"], ["-xobjective-c", "example.c"]] {
         let out = Command::new(cargo_portable_bin())
             .args(["cc", "--target=wasm32-freestanding"])
             .args(flags)
@@ -244,15 +357,11 @@ fn freestanding_c_is_standalone_only() {
             .unwrap();
         assert!(
             !out.status.success()
-                && String::from_utf8_lossy(&out.stderr).contains("only C and assembly"),
+                && String::from_utf8_lossy(&out.stderr).contains("only C, C++ and assembly"),
             "{out:?}"
         );
     }
-    for (command, target) in [
-        ("build", "wasm32-freestanding"),
-        ("c++", "wasm32-freestanding"),
-        ("cc", "wasm32v1-none"),
-    ] {
+    for (command, target) in [("build", "wasm32-freestanding"), ("cc", "wasm32v1-none")] {
         let out = Command::new(cargo_portable_bin())
             .args([command, "--target", target])
             .output()

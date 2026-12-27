@@ -200,7 +200,7 @@ pub fn list(json: bool) -> Result<ExitCode> {
                 if spec != rust {
                     print!(" (Rust: {rust})");
                 } else if spec == cargo_portable::DriverArgs::WASM {
-                    print!(" (Rust, standalone cc)");
+                    print!(" (Rust, standalone cc and c++)");
                 } else if cargo_portable::ios::matches_spec(spec) {
                     print!(" (Rust staticlib, standalone cc and c++)");
                 } else if apple::Platform::find(spec).is_some() {
@@ -546,7 +546,7 @@ fn doctor_targets<'a>(
     let targets = if rust_only.is_some() {
         ensure!(
             project.is_none(),
-            "`{spec}` supports Rust only; --project checks require a native toolchain"
+            "`{spec}` has no native Cargo wrappers; --project checks require a native toolchain"
         );
         Vec::new()
     } else {
@@ -615,7 +615,7 @@ pub fn doctor(
         let kind = if cargo_portable::ios::matches_spec(spec) {
             "Rust staticlib, standalone cc and c++"
         } else if spec == cargo_portable::DriverArgs::WASM {
-            "Rust, standalone cc"
+            "Rust, standalone cc and c++"
         } else if apple::Platform::find(spec).is_some() {
             "Rust staticlib only"
         } else {

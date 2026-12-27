@@ -234,7 +234,7 @@ Only the standalone drivers accept these short names alongside [Rust triples](ta
 | `aarch64-windows-gnu` | `aarch64-pc-windows-gnullvm` (UCRT) |
 | `x86_64-windows-msvc` | `x86_64-pc-windows-msvc` |
 | `wasm32-wasi`, `wasm32-wasi-musl` | `wasm32-wasip1` |
-| `wasm32-freestanding` (`cc` only) | `wasm32-unknown-unknown` |
+| `wasm32-freestanding` | `wasm32-unknown-unknown` |
 
 For `cc-rs` builds targeting `x86_64-pc-windows-gnullvm`, use the wrappers from `cargo portable env` rather than a standalone `x86_64-windows-gnu-clang` link. `cc-rs` can append `--target=x86_64-pc-windows-gnu`, which conflicts with the standalone link's UCRT selection.
 
@@ -246,7 +246,7 @@ For `cc-rs` builds targeting `x86_64-pc-windows-gnullvm`, use the wrappers from 
 
 Compile-only invocations (`-c`, `-S`, `-E`) require target headers only and skip the linker sysroot. Multiple source files in one command compile in parallel up to the available CPU count and link in argument order.
 
-Standalone links require a host Rust toolchain. They skip target `rust-std` setup for macOS, iOS, Windows MSVC, and Android with the NDK. On [iOS](targets.md#ios-static-libraries), C++, Apple headers and links require an external SDK selected by `-isysroot` or `SDKROOT`.
+Standalone links require a host Rust toolchain. They skip target `rust-std` setup for freestanding WebAssembly, static Hexagon C, macOS, iOS, Windows MSVC, and Android with the NDK. On [iOS](targets.md#ios-static-libraries), C++, Apple headers and links require an external SDK selected by `-isysroot` or `SDKROOT`.
 
 Relocatable links (`-r`) of sources and objects also skip setup on ELF, WASI, and portable Android. WASI links skip setup with `-nostdlib` or both `-nostartfiles` and `-nodefaultlibs`. In these cases, named libraries, linker scripts, and unrecognized inputs trigger normal target preparation. Preparation does not add library search paths to portable Android partial links. Other links prepare the Rust target for startup objects, compiler helpers, or runtime libraries.
 

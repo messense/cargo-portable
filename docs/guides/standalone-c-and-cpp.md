@@ -52,6 +52,7 @@ cargo portable c++ --target aarch64-unknown-linux-gnu.2.17 hello.o -o hello-cxx
 Direct `-c`, `-S`, and `-E` commands need a compiler and target headers. They skip the linker sysroot and don't need the target's Rust standard library (`rust-std`). Linking uses the host Rust toolchain and usually its `rust-lld` linker.
 
 - For direct macOS, Windows MSVC, Android NDK and [iOS](#compile-c-for-ios) links, skip `rustup target add`. The SDK or built-in stubs supply the link inputs. [Static Hexagon C links](c-and-cpp.md#build-a-static-hexagon-linux-executable) build their own runtime instead.
+- Freestanding WebAssembly links use the host `rust-lld` without target `rust-std` or a default C or C++ runtime.
 - To combine sources or objects on ELF, WASI, or portable Android targets without installing `rust-std`, use `-r` without libraries or linker scripts. Portable Android still needs its headers for source files. If you link libraries during a partial link, pass `-L` for their directories, especially on musl and portable Android.
 - For a WASI program that supplies its own startup code and runtime, use `-nostdlib` without library requests or linker scripts to skip `rust-std`.
 - For other direct links, including the Linux examples and portable Android, `cargo-portable` prepares the Rust target for startup code or runtime libraries. It installs missing published targets automatically. To install the example target yourself, run `rustup target add aarch64-unknown-linux-gnu` without `.2.17`. [Targets without prebuilt std](../reference/targets.md#targets-without-prebuilt-std) require nightly Rust and `rust-src`.
@@ -201,9 +202,25 @@ int32_t difference(int32_t a, int32_t b) { return a - b; }
 cargo portable cc --target=wasm32-freestanding -O2 diff.c -Wl,--export=difference -o diff.wasm
 ```
 
-Use Clang with a WebAssembly backend. The driver uses `-ffreestanding` and Clang's built-in headers for preprocessing (`-E`), assembly output (`-S`) and compilation (`-c`). Pass `-I` for your own headers instead of setting `CPATH` or `C_INCLUDE_PATH`.
+Use Clang with a WebAssembly backend. The driver uses `-ffreestanding` and Clang's built-in headers for preprocessing (`-E`), assembly output (`-S`) and compilation (`-c`). Pass `-I` for your own headers instead of setting `CPATH`, `C_INCLUDE_PATH` or `CPLUS_INCLUDE_PATH`.
 
-To link separately, pass an object instead of `diff.c`. The driver passes `--no-entry` to `rust-lld` by default. Export each function you need explicitly. The driver adds no startup objects, libc, compiler runtime or target `rust-std`. Supply any required helper functions yourself. For libc or C++, choose a WASI target instead.
+To link separately, pass an object instead of `diff.c`. The driver passes `--no-entry` to `rust-lld` by default. Export each function you need explicitly. The driver adds no startup objects, libc, compiler runtime or target `rust-std`. Supply any required helper functions yourself.
+
+For freestanding C++, save this as `diff.cpp`:
+
+```cpp
+template<typename T> T subtract(T a, T b) { return a - b; }
+extern "C" int difference(int a, int b) { return subtract(a, b); }
+```
+
+```sh
+cargo portable c++ --target=wasm32-freestanding -O2 diff.cpp -Wl,--export=difference -o diff.wasm
+# Or compile and link separately.
+cargo portable c++ --target=wasm32-freestanding -c diff.cpp -o diff.o
+cargo portable c++ --target=wasm32-freestanding diff.o -Wl,--export=difference -o diff.wasm
+```
+
+Use `extern "C"` for unmangled exports. C++ defaults disable exceptions, RTTI and thread-safe local static guards. Explicit compiler flags can override these defaults, but you must provide any required runtime helpers. No C++ standard library headers or libc++ are supplied. Use a WASI target for libc or the C++ standard library.
 
 ## Compile C for iOS
 

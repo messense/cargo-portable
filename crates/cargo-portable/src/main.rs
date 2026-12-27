@@ -219,7 +219,7 @@ fn real_main() -> Result<ExitCode> {
             cxx,
         } => match target {
             cli::CcTarget::Native(target) => driver.run(&target, cxx),
-            cli::CcTarget::FreestandingWasm => driver.run_wasm(),
+            cli::CcTarget::FreestandingWasm => driver.run_wasm_driver(cxx),
             cli::CcTarget::Ios(target) => driver.run_ios_driver(&target, cxx),
         },
         CliAction::CargoPassthrough {

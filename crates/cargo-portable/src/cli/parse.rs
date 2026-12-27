@@ -17,7 +17,9 @@ fn native_targets(specs: &[String], command: &str) -> Result<(Vec<Target>, bool)
     for spec in specs {
         if discovery::rust_only(spec)?.is_some() {
             if cargo_portable::ios::matches_spec(spec) || spec == cargo_portable::DriverArgs::WASM {
-                bail!("`{spec}` supports Rust only in Cargo and standalone `cc`, not `{command}`");
+                bail!(
+                    "`{spec}` supports Rust only in Cargo and standalone `cc` and `c++`, not `{command}`"
+                );
             }
             bail!("`{spec}` supports Rust only; `{command}` requires a native toolchain");
         }
@@ -241,7 +243,9 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
         for spec in specs {
             if let Some(triple) = discovery::rust_only(&spec)? {
                 if cxx || compiler_rt {
-                    bail!("`{spec}` supports Rust only; omit --cxx and --compiler-rt");
+                    bail!(
+                        "`prepare` only installs Rust components for `{spec}`; omit --cxx and --compiler-rt"
+                    );
                 }
                 if !rust_only.iter().any(|t| t == triple) {
                     rust_only.push(triple.to_owned());
@@ -535,7 +539,7 @@ fn parse_cc(args: Vec<OsString>, cxx: bool) -> Result<CliAction> {
         return Ok(CliAction::Help(CC_USAGE));
     }
     let (spec, driver) = cargo_portable::DriverArgs::parse(args)?;
-    if !cxx && spec == cargo_portable::DriverArgs::WASM {
+    if spec == cargo_portable::DriverArgs::WASM {
         return Ok(CliAction::Cc {
             target: CcTarget::FreestandingWasm,
             driver,
@@ -1532,6 +1536,19 @@ mod tests {
             ]))
             .is_err()
         );
+    }
+
+    #[test]
+    fn standalone_freestanding_wasm_drivers() {
+        for command in ["cc", "c++"] {
+            for target in ["wasm32-freestanding", "wasm32-unknown-unknown"] {
+                assert!(matches!(
+                    parse_cli(os(&[command, "--target", target, "diff.cpp"])).unwrap(),
+                    CliAction::Cc { target: CcTarget::FreestandingWasm, cxx, .. }
+                        if cxx == (command == "c++")
+                ));
+            }
+        }
     }
 
     #[test]
