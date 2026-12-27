@@ -36,6 +36,8 @@ pub use audit::{apple, ios, macho, pe};
 pub use cc::DriverArgs;
 pub use libstdcxx::Libstdcxx;
 #[doc(hidden)]
+pub use link::run_ld_cli;
+#[doc(hidden)]
 pub use objcopy::standalone as run_objcopy_cli;
 pub use pkg_config::{find_real as find_pkg_config, libdir as pkg_config_libdir};
 pub use setup::{RustTarget, Setup, expand_targets, target_env_keys};
@@ -343,13 +345,16 @@ fn dispatch_argv0(
         )
         .map(Some);
     }
-    if let Some((_, suffix)) = name.rsplit_once('-')
-        && let Some(tool) = ["strip", "objcopy"]
+    if let Some((spec, suffix)) = name.rsplit_once('-')
+        && let Some(tool) = ["strip", "objcopy", "ld"]
             .into_iter()
             .find(|t| suffix.eq_ignore_ascii_case(t))
         && let Some(prefix) = prefix
     {
         prefix.push(tool.into());
+        if tool == "ld" && !spec.eq_ignore_ascii_case("portable") {
+            prefix.push(format!("--target={}", spec.to_ascii_lowercase()).into());
+        }
         return Ok(None);
     }
     if let Some((spec, suffix)) = name.rsplit_once('-')

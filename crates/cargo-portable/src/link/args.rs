@@ -194,7 +194,7 @@ pub(crate) fn requested_libraries(args: &[String]) -> impl Iterator<Item = &str>
 }
 
 // Linker-only operands are not driver options for the compile/link split.
-fn takes_linker_value(flag: &str) -> bool {
+pub(super) fn takes_linker_value(flag: &str) -> bool {
     matches!(
         flag,
         "-m" | "-defsym"

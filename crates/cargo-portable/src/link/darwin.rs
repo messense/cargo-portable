@@ -87,22 +87,29 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     )
 }
 
+pub(super) fn ios_platform(target: &crate::apple::Target) -> &'static str {
+    if target.platform.triple == crate::ios::DEVICE {
+        "ios"
+    } else {
+        "ios-simulator"
+    }
+}
+
+pub(super) fn arch_name(cpu: &str) -> &str {
+    if cpu == "aarch64" { "arm64" } else { cpu }
+}
+
 pub(crate) fn ios_args(
     target: &crate::apple::Target,
     sdk: &Path,
     args: &[String],
     cxx: bool,
 ) -> Result<Vec<String>> {
-    let platform = if target.platform.triple == crate::ios::DEVICE {
-        "ios"
-    } else {
-        "ios-simulator"
-    };
     platform_args(
         args,
         sdk,
         target.platform.arch(),
-        platform,
+        ios_platform(target),
         target.version.to_string(),
         None,
         cxx,
@@ -120,11 +127,7 @@ fn platform_args(
 ) -> Result<Vec<String>> {
     let (_, libs) = defaults(args);
     let mut user = Vec::new();
-    let mut arch = if cpu == "aarch64" {
-        "arm64".to_string()
-    } else {
-        cpu.to_string()
-    };
+    let mut arch = arch_name(cpu).to_string();
     let mut it = LinkArgs::new(args);
     while let Some(arg) = it.next() {
         let a = match arg {

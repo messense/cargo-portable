@@ -60,7 +60,10 @@ fn real_main() -> Result<ExitCode> {
                 | "fetch-macos-sdk"
         )
     );
-    let driver = matches!(args.get(cmd).and_then(|s| s.to_str()), Some("cc" | "c++"));
+    let driver = matches!(
+        args.get(cmd).and_then(|s| s.to_str()),
+        Some("cc" | "c++" | "ld")
+    );
     let mut offline_flag = !driver
         && args
             .iter()
@@ -75,8 +78,10 @@ fn real_main() -> Result<ExitCode> {
     }
     let action = parse_cli(args)?;
     let config = match &action {
-        CliAction::Cc { driver, .. } => {
-            offline_flag = driver.offline;
+        CliAction::Cc { .. } | CliAction::Ld(_) => {
+            if let CliAction::Cc { driver, .. } = &action {
+                offline_flag = driver.offline;
+            }
             cross_sysroot::env_vars::DRIVER_CONFIG.get_or_init(|| {
                 cross_sysroot::env_vars::DriverConfig {
                     rustc: || CargoConfig::driver()?.rustc(),
@@ -132,6 +137,7 @@ fn real_main() -> Result<ExitCode> {
         }
         CliAction::Archive(tool, args) => cargo_portable::run_archive_cli(&tool, args),
         CliAction::Nm(args) => cargo_portable::nm::run(args),
+        CliAction::Ld(args) => cargo_portable::run_ld_cli(args),
         CliAction::Objcopy { strip, args } => cargo_portable::run_objcopy_cli(strip, args),
         CliAction::UsageError => {
             eprint!("{USAGE}");

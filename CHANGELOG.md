@@ -6,6 +6,7 @@
 - Compile and link freestanding C++ with `c++ --target=wasm32-freestanding` or
   `c++ --target=wasm32-unknown-unknown`, with runtime-free defaults and no libc++, CRT or target `rust-std`.
 - Skip repeated `rustup which rustc` calls for standalone links and shared-LLVM embedded compiles with a confirmed default or fully named `RUSTUP_TOOLCHAIN` on Unix.
+- Run `rust-lld` directly with `cargo portable ld`, `portable-ld` or `<target>-ld` without installing target `rust-std` or adding runtime libraries.
 - Default standalone `ar` to GNU indexes for COFF objects without a recognized index. Use `lib` or `ar --format=coff` for MSVC.
 - Use UCRT for standalone `x86_64-windows-gnu` and `x86-windows-gnu` like Zig.
   Use `x86_64-pc-windows-gnu` or `i686-pc-windows-gnu` to retain MSVCRT.

@@ -250,6 +250,20 @@ Standalone links require a host Rust toolchain. They skip target `rust-std` setu
 
 Relocatable links (`-r`) of sources and objects also skip setup on ELF, WASI, and portable Android. WASI links skip setup with `-nostdlib` or both `-nostartfiles` and `-nodefaultlibs`. In these cases, named libraries, linker scripts, and unrecognized inputs trigger normal target preparation. Preparation does not add library search paths to portable Android partial links. Other links prepare the Rust target for startup objects, compiler helpers, or runtime libraries.
 
+## `cargo portable ld`
+
+Run the host Rust toolchain's `rust-lld` directly. The default target is the host.
+
+```text
+cargo portable ld [-target <target> | --target <target>] [raw linker args]
+```
+
+`-target` and `--target` accept the same short names and Rust triples as `cc`, with a space or `=` before the value. A link to `cargo-portable` named `portable-ld` accepts the same arguments. A name such as `aarch64-linux-gnu-ld` supplies the target.
+
+Pass linker arguments, not compiler options such as `-Wl,`. Put the target on the command line. LLD reads `@response` files itself. ELF and MinGW use GNU syntax. macOS and iOS use Darwin syntax. MSVC uses `lld-link` syntax. WebAssembly targets, including WASI, use `wasm-ld` syntax to produce core modules.
+
+Unlike `cc`, `ld` does not prepare a sysroot, install target `rust-std`, or add startup objects, libraries or search paths. Supply any required inputs and entry point yourself. Targets that need a different linker, such as 32-bit SPARC, are not supported.
+
 ## `cargo portable clang`
 
 Run [bundled Clang](compilers.md#bundled-clang-and-embedded-headers) directly without compiler discovery, sysroot setup, or linker configuration. Requires the `embedded-clang` feature, enabled in `x86_64` and `aarch64` releases for GNU/Linux, macOS, and Windows.

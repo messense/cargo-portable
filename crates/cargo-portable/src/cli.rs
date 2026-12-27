@@ -99,6 +99,7 @@ pub(crate) enum CliAction {
     Clang(Vec<OsString>),
     Archive(String, Vec<OsString>),
     Nm(Vec<OsString>),
+    Ld(Vec<OsString>),
     Objcopy {
         strip: bool,
         args: Vec<OsString>,

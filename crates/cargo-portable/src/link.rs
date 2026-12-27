@@ -15,6 +15,7 @@ mod mingw;
 mod mold;
 mod msvc;
 mod plan;
+mod raw;
 mod stubs;
 mod wasi;
 
@@ -26,6 +27,7 @@ pub(crate) use args::{
 pub use mingw::missing_libs;
 pub(crate) use mold::mold_command;
 pub use msvc::{msvc_libpaths, msvc_static_crt};
+pub use raw::run_ld_cli;
 
 /// What the link driver knows beyond the command line.
 pub struct LinkEnv<'a> {
@@ -426,12 +428,14 @@ pub fn select_linker<'a>(target: &Target, args: &'a [String]) -> (Linker<'a>, Op
         }
         "mold" => (Linker::Mold(requested), None),
         "wild" => {
-            let emulation = match target.arch() {
-                "x86_64" if !target.triple.ends_with("gnux32") => "elf_x86_64",
-                "aarch64" => "aarch64linux",
-                "riscv64" | "riscv64gc" => "elf64lriscv",
-                "loongarch64" => "elf64loongarch",
-                arch => return fallback(format!("wild does not support {arch}")),
+            let Some(emulation) = raw::elf_emulation(target).filter(|_| {
+                target.is_64_bit()
+                    && matches!(
+                        target.arch(),
+                        "x86_64" | "aarch64" | "riscv64" | "riscv64gc" | "loongarch64"
+                    )
+            }) else {
+                return fallback(format!("wild does not support {}", target.arch()));
             };
             (Linker::Wild(requested, emulation), None)
         }

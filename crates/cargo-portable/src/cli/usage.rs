@@ -17,6 +17,7 @@ usage:
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
   cargo portable <cc|c++> [--target <target>] [--native-prefix <dir>] [clang/gcc args]
+  cargo portable ld [-target <target> | --target <target>] [raw linker args]
   cargo portable clang [clang args] (with the embedded-clang feature)
   cargo portable ar [--format=<format>] <operation> <archive> [files...]
   cargo portable ranlib [--format=<format>] <archive>...

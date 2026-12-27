@@ -92,6 +92,7 @@ pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
             _ => Ok(CliAction::Archive(cmd, args)),
         },
         "nm" => Ok(CliAction::Nm(args)),
+        "ld" => Ok(CliAction::Ld(args)),
         "objcopy" | "strip" => Ok(CliAction::Objcopy {
             strip: cmd == "strip",
             args,
@@ -132,7 +133,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
     match topic.as_str() {
         "self" => Ok(CliAction::Help(SELF_UPDATE_USAGE)),
-        "clang" | "strip" | "objcopy" => parse_cli(vec![topic.into(), "--help".into()]),
+        "clang" | "ld" | "strip" | "objcopy" => parse_cli(vec![topic.into(), "--help".into()]),
         "env" => Ok(CliAction::Help(ENV_USAGE)),
         "targets" => Ok(CliAction::Help(TARGETS_USAGE)),
         "doctor" => Ok(CliAction::Help(DOCTOR_USAGE)),

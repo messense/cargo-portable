@@ -4,7 +4,7 @@ icon: lucide/file-code
 
 # Cross-compile standalone C and C++ projects
 
-Use `cargo portable cc` and `cargo portable c++` from a shell, Make, or CMake. You need no `Cargo.toml` or Rust source. If your build uses `zig cc`, check the [supported short target names and CPU flags](../reference/cli.md#cargo-portable-cc-and-cargo-portable-c) before switching. Other `cargo portable` commands still use [Rust triples](../reference/targets.md).
+Use `cargo portable cc` and `cargo portable c++` from a shell, Make, or CMake. You need no `Cargo.toml` or Rust source. If your build uses `zig cc`, check the [supported short target names and CPU flags](../reference/cli.md#cargo-portable-cc-and-cargo-portable-c) before switching. The [standalone linker](../reference/cli.md#cargo-portable-ld) accepts the same short target names. Cargo builds still use [Rust triples](../reference/targets.md).
 
 ## Choose the target and compiler
 

@@ -10,6 +10,7 @@ mod elf_audit;
 mod elf_output;
 mod haiku;
 mod ios_cc;
+mod ld;
 mod macho;
 mod meson;
 mod nm;
