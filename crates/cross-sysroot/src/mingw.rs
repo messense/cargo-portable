@@ -1,11 +1,13 @@
 //! MinGW sysroot preparation, import libraries, and COFF object patching.
 
+mod dist;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::{Target, Toolchain, VERSION, ar, cache, clang, data, download, toolchain};
+use crate::{Target, Toolchain, VERSION, ar, cache, clang, data, toolchain};
 
 pub(crate) fn cache_key(tc: &Toolchain, target: &Target) -> String {
     format!(
@@ -21,7 +23,7 @@ pub fn imports_available(tc: &Toolchain, target: &Target) -> Result<bool> {
     if cache::root()?.join(cache_key(tc, target)).is_dir() {
         return Ok(true);
     }
-    let (libs, crt) = download::mingw_sources(&target.triple)?;
+    let (libs, crt) = dist::mingw_sources(&target.triple)?;
     Ok(libs.is_some() && (target.triple != "i686-pc-windows-gnu" || crt.is_some()))
 }
 
@@ -31,7 +33,7 @@ pub(crate) fn build(
     out: &Path,
     personality: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
-    download::mingw_libs(tc, &target.triple, out)?;
+    dist::mingw_libs(tc, &target.triple, out)?;
     crate::runtime_archive(tc, target, out, crate::runtime::ATOMIC)?;
     if target.is_gnullvm() {
         personality(out)?;
@@ -358,41 +360,4 @@ fn patch_coff_rsend(mut end: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn coff_rs_object_patches_make_ctors_writable_and_rename_eh_frame() {
-        use object::read::coff::CoffFile;
-        use object::write::{Object as WriteObject, SectionKind};
-        use object::{
-            Architecture, BinaryFormat, Endianness, Object, ObjectSection, SectionFlags, pe,
-        };
-
-        let mut begin_obj =
-            WriteObject::new(BinaryFormat::Coff, Architecture::I386, Endianness::Little);
-        let ctors = begin_obj.add_section(
-            Vec::new(),
-            b".ctors.65535".to_vec(),
-            SectionKind::ReadOnlyData,
-        );
-        begin_obj.append_section_data(ctors, &[1, 2, 3, 4], 4);
-        let patched_begin = patch_coff_rsbegin(begin_obj.write().unwrap()).unwrap();
-        let parsed_begin =
-            CoffFile::<_, pe::ImageFileHeader>::parse(patched_begin.as_slice()).unwrap();
-        let sec = parsed_begin.section_by_name(".ctors.65535").unwrap();
-        let SectionFlags::Coff { characteristics } = sec.flags() else {
-            panic!("expected COFF section flags");
-        };
-        assert_ne!(characteristics & pe::IMAGE_SCN_MEM_WRITE, 0);
-
-        let mut end_obj =
-            WriteObject::new(BinaryFormat::Coff, Architecture::I386, Endianness::Little);
-        let eh = end_obj.add_section(Vec::new(), b".eh_frame".to_vec(), SectionKind::ReadOnlyData);
-        end_obj.append_section_data(eh, &[0, 0, 0, 0], 4);
-        let patched_end = patch_coff_rsend(end_obj.write().unwrap()).unwrap();
-        let parsed_end = CoffFile::<_, pe::ImageFileHeader>::parse(patched_end.as_slice()).unwrap();
-        assert!(parsed_end.section_by_name(".eh_frame").is_none());
-        assert!(parsed_end.section_by_name(".eh_frame$z").is_some());
-    }
-}
+mod tests;

@@ -1,5 +1,8 @@
 //! CLI argument model, usage text, and parser.
 
+mod audit;
+mod cargo;
+mod options;
 pub(crate) mod parse;
 pub(crate) mod target;
 pub(crate) mod usage;

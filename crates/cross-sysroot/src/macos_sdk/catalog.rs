@@ -6,10 +6,10 @@ use std::io::Read;
 use anyhow::{Context, Result};
 use flate2::read::{GzDecoder, ZlibDecoder};
 
-use super::pbzx::XZ_MAGIC;
+use super::cpio::{self, S_IFDIR, S_IFMT, split_sdk_entry, strip_leading_dot_slash};
+use super::pbzx::{self, XZ_MAGIC};
 use super::xar::{decompress_xar_toc, find_xar_payloads, parse_xar_header};
 use super::xml::{XmlCursor, XmlTag, xml_unescape};
-use super::{S_IFDIR, S_IFMT, cpio, split_sdk_entry, strip_leading_dot_slash};
 use crate::{cache, download};
 
 /// Apple's public merged macOS Software Update catalog URL.
@@ -276,13 +276,10 @@ pub(super) fn probe_sdk_version_from_payload_head(
     } else if encoding.contains("zlib") {
         read_partial_prefix(ZlibDecoder::new(payload_head), 4096)
     } else if payload_head.starts_with(b"pbzx") {
-        if payload_head.len() < 28 {
+        let Some((is_raw, chunk_head)) = pbzx::first_chunk_prefix(payload_head) else {
             return Ok(None);
-        }
-        let uncomp_sz = u64::from_be_bytes(payload_head[12..20].try_into().unwrap());
-        let comp_sz = u64::from_be_bytes(payload_head[20..28].try_into().unwrap());
-        let chunk_head = &payload_head[28..];
-        if comp_sz == uncomp_sz {
+        };
+        if is_raw {
             chunk_head[..chunk_head.len().min(4096)].to_vec()
         } else {
             read_partial_prefix(lzma_rust2::XzReader::new(chunk_head, false), 4096)

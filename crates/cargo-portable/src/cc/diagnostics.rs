@@ -169,25 +169,6 @@ fn archive_symbols<'a>(
     symbols
 }
 
-#[test]
-fn glibc_hints_only_cover_newer_exports_referenced_by_the_selected_archive() {
-    let target = cross_sysroot::Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap();
-    let stderr = "rust-lld: error: undefined symbol: getentropy\n>>> referenced by main.o\n\n\
-        rust-lld: error: undefined symbol: arc4random\n>>> referenced by obj in archive other/libstdc++.a\n\n\
-        rust-lld: error: undefined symbol: malloc\n>>> referenced by obj in archive gcc 14/libstdc++.a\n\n\
-        rust-lld: error: undefined symbol: __libc_single_threaded\n>>> referenced by obj in archive gcc 14/libstdc++.a\n\n\
-        rust-lld: error: undefined symbol: __isoc23_strtoul\n>>> referenced by obj in archive cache/stub/libstdc++.a";
-    let symbols = archive_symbols(
-        stderr,
-        std::path::Path::new("gcc 14/libstdc++.a"),
-        &["cache/stub".into()],
-    );
-    let newer = cross_sysroot::glibc::newer_exports(&target, symbols).unwrap();
-    assert_eq!(newer.len(), 2);
-    assert_eq!(newer["__libc_single_threaded"].to_string(), "2.32");
-    assert_eq!(newer["__isoc23_strtoul"].to_string(), "2.38");
-}
-
 pub(super) fn exec_lld(
     cmd: Command,
     config: &Config,
@@ -276,4 +257,28 @@ pub(super) fn exec_lld(
         }
     }
     Ok(crate::child_exit_code(status.code()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glibc_hints_only_cover_newer_exports_referenced_by_the_selected_archive() {
+        let target = cross_sysroot::Target::parse("x86_64-unknown-linux-gnu.2.17").unwrap();
+        let stderr = "rust-lld: error: undefined symbol: getentropy\n>>> referenced by main.o\n\n\
+            rust-lld: error: undefined symbol: arc4random\n>>> referenced by obj in archive other/libstdc++.a\n\n\
+            rust-lld: error: undefined symbol: malloc\n>>> referenced by obj in archive gcc 14/libstdc++.a\n\n\
+            rust-lld: error: undefined symbol: __libc_single_threaded\n>>> referenced by obj in archive gcc 14/libstdc++.a\n\n\
+            rust-lld: error: undefined symbol: __isoc23_strtoul\n>>> referenced by obj in archive cache/stub/libstdc++.a";
+        let symbols = archive_symbols(
+            stderr,
+            std::path::Path::new("gcc 14/libstdc++.a"),
+            &["cache/stub".into()],
+        );
+        let newer = cross_sysroot::glibc::newer_exports(&target, symbols).unwrap();
+        assert_eq!(newer.len(), 2);
+        assert_eq!(newer["__libc_single_threaded"].to_string(), "2.32");
+        assert_eq!(newer["__isoc23_strtoul"].to_string(), "2.38");
+    }
 }

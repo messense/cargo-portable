@@ -143,7 +143,7 @@ fn real_main() -> Result<ExitCode> {
             json,
             project,
         } => discovery::doctor(&spec, json, project.as_ref(), &config),
-        CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets, &config),
+        CliAction::Sysroot { targets } => commands::sysroot::run(targets, &config),
         CliAction::RuntimeSbom { target, strict } => commands::sbom::run(&target, strict, &config),
         CliAction::ArtifactSbom { path, strict } => commands::sbom::artifact::export(&path, strict),
         CliAction::Prepare {
@@ -151,8 +151,8 @@ fn real_main() -> Result<ExitCode> {
             rust_only,
             compiler_rt,
             cxx,
-        } => commands::sysroot::run_prepare(targets, rust_only, compiler_rt, cxx, &config),
-        CliAction::Cache(command) => commands::sysroot::run_cache(command),
+        } => commands::prepare::run(targets, rust_only, compiler_rt, cxx, &config),
+        CliAction::Cache(command) => commands::cache::run(command),
         CliAction::Audit {
             target,
             sysroot,
@@ -169,20 +169,14 @@ fn real_main() -> Result<ExitCode> {
             version,
             catalog_url,
             list,
-        } => commands::sysroot::run_fetch_macos_sdk(version, catalog_url, list),
+        } => commands::sdk::fetch_macos(version, catalog_url, list),
         CliAction::FetchMsvcSdk {
             arches,
             crt_version,
             sdk_version,
             accept_license,
             list,
-        } => commands::sysroot::run_fetch_msvc_sdk(
-            arches,
-            crt_version,
-            sdk_version,
-            accept_license,
-            list,
-        ),
+        } => commands::sdk::fetch_msvc(arches, crt_version, sdk_version, accept_license, list),
         CliAction::Env {
             targets,
             native_prefix,
