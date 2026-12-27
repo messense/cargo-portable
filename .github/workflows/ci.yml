@@ -343,7 +343,7 @@ jobs:
         with:
           components: llvm-tools
           targets: >-
-            i686-unknown-linux-musl, i586-unknown-linux-gnu, armv5te-unknown-linux-gnueabi,
+            i686-unknown-linux-musl, i586-unknown-linux-gnu, s390x-unknown-linux-gnu, armv5te-unknown-linux-gnueabi,
             armv7-unknown-linux-gnueabi, thumbv7neon-unknown-linux-gnueabihf, arm-unknown-linux-musleabi,
             armv7-unknown-linux-musleabihf, x86_64-unknown-linux-gnux32, powerpc-unknown-linux-gnu,
             i686-unknown-freebsd, x86_64-unknown-netbsd, x86_64-unknown-illumos, x86_64-pc-solaris
@@ -355,12 +355,16 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            qemu-user libc6-{armhf,armel,i386,powerpc}-cross libgcc-s1-{armhf,armel,i386,powerpc}-cross
+            qemu-user libc6-{armhf,armel,i386,powerpc,s390x}-cross libgcc-s1-{armhf,armel,i386,powerpc,s390x}-cross
       - uses: actions/download-artifact@v8
         with:
           name: header-pack
           path: .cache/pack/
       - run: cargo build --release --locked
+      - name: Check legacy rust-lld callbacks on 32-bit and big-endian GNU targets
+        run: |
+          bash scripts/check-lld-crt.sh target/release/cargo-portable i586-unknown-linux-gnu qemu-i386 -L /usr/i686-linux-gnu
+          bash scripts/check-lld-crt.sh target/release/cargo-portable s390x-unknown-linux-gnu qemu-s390x -L /usr/s390x-linux-gnu
       - run: scripts/ci-test.sh pgo binaries/pgo
       - uses: actions/upload-artifact@v7
         with:
