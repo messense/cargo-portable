@@ -1,5 +1,4 @@
-//! Optional standalone probe cache. Let rustup select the toolchain on each
-//! invocation; neither the proxy's timestamp nor the cwd identifies it.
+//! Optional standalone probe cache. Only reuse a proxy selection confirmed by rustup.
 
 use std::fs;
 use std::io::Read;
@@ -12,6 +11,8 @@ use object::{FileKind, LittleEndian, macho};
 
 use super::{Probe, Toolchain, output, which};
 use crate::{cache, env_vars};
+
+mod selection;
 
 fn native(exe: &Path) -> Option<()> {
     let mut file = fs::File::open(exe).ok()?;
@@ -84,14 +85,7 @@ fn managed_compiler(rustc: &Path) -> Option<PathBuf> {
         {
             return None;
         }
-        exe = output(
-            Command::new(std::path::absolute(rustup).ok()?)
-                .env("RUSTUP_AUTO_INSTALL", "0")
-                .args(["which", "rustc"]),
-        )
-        .ok()?
-        .trim()
-        .into();
+        exe = selection::resolve(&rustup, &home, &toolchains)?;
     }
 
     // Exclude linked toolchains, arbitrary launchers and non-rustup installs.

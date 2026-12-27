@@ -78,6 +78,15 @@ fn standalone_linker_tracks_rustup_and_custom_compiler_selection() {
         );
         let out = cc.output().unwrap();
         assert!(out.status.success(), "{out:?}");
+        // Adding a project override after warming the default must still
+        // reach rustup. An explicit toolchain takes precedence over that file.
+        cc.env_remove("RUSTUP_TOOLCHAIN");
+        let default = cc.output().unwrap();
+        if default.status.success() {
+            fs::write(root.join("rust-toolchain.toml"), "[invalid").unwrap();
+            let invalid = cc.output().unwrap();
+            assert!(!invalid.status.success(), "{invalid:?}");
+        }
         cc.env("RUSTUP_TOOLCHAIN", "missing-portable-test-toolchain");
         let out = cc.output().unwrap();
         assert!(
