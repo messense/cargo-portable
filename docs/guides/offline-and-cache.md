@@ -49,11 +49,47 @@ When you invoke `cargo-portable cc` or `cargo-portable c++` directly, system Cla
 
 GitHub release binaries embed the Linux and macOS C header packs, so builds using those headers work offline even with an empty cache. Source builds download header packs on demand unless you supply local files or a mirror.
 
+## Verify a Linux release and header pack offline
+
+Use this example on an x86-64 GNU/Linux host for a locked Rust project with C dependencies and a glibc 2.28 floor. It uses a separate Linux pack so you can check its digest independently. If you use the embedded pack instead, omit the pack download, its checksum line and the `CARGO_PORTABLE_DATA` export.
+
+On a connected host, stage the [release](https://github.com/messense/cargo-portable/releases/tag/v0.11.2) and [header pack](https://github.com/messense/cargo-portable/releases/tag/data-20261224) in an empty directory. Run these commands from the project root.
+
+```sh
+set -eu
+mkdir inputs
+gh release download v0.11.2 -R messense/cargo-portable -D inputs -p cargo-portable-x86_64-unknown-linux-gnu.tar.xz
+gh release download data-20261224 -R messense/cargo-portable -D inputs -p cross-sysroot-data-20261224-linux.tar.xz
+cargo fetch --locked
+```
+
+Transfer the project, archives, pinned Rust toolchain with target `rust-std` and populated Cargo home to the offline runner. Keep the expected digests in trusted CI configuration. Use a clean project checkout and a trusted `inputs` directory containing only the archives. An unpacked `parts/linux` marker takes precedence over the tarball.
+
+```sh
+set -eu
+sha256sum -c <<'EOF'
+a56d354731c72855a3da11438e630354d766bdb7895df9973ac574316b5a806a  inputs/cargo-portable-x86_64-unknown-linux-gnu.tar.xz
+bab0fde75e3f73247725cec65f4c015906f071238e0e6164edd2b57b9e3fbced  inputs/cross-sysroot-data-20261224-linux.tar.xz
+EOF
+work=$(mktemp -d)
+tar -xJf inputs/cargo-portable-x86_64-unknown-linux-gnu.tar.xz -C "$work"
+export PATH="$work/cargo-portable-x86_64-unknown-linux-gnu:$PATH"
+unset CARGO_PORTABLE_DATA CARGO_PORTABLE_DATA_URL CARGO_PORTABLE_DATA_UNVERIFIED
+export CARGO_PORTABLE_DATA="$PWD/inputs"
+export CARGO_PORTABLE_CACHE_DIR="$work/cache"
+export CARGO_NET_OFFLINE=true
+target=x86_64-unknown-linux-gnu.2.28
+cargo portable prepare --offline --target "$target"
+cargo portable build --frozen --release --target "$target"
+```
+
+Audit the executable with `cargo portable audit --target "$target" target/x86_64-unknown-linux-gnu/release/my-app`. Replace `my-app` with your binary name. Review [Linux runtime provenance](../explanation/trust-and-sdks.md#linux-runtime-provenance) before packaging it. Enforce network isolation on the runner if build scripts must also stay offline.
+
 ## Use local assets or an internal mirror
 
-To warm a cache without internet access using `cargo portable prepare --offline`, supply local archives or point at an internal mirror:
+Supply local archives for `prepare --offline`. To use an internal mirror, warm the cache while the mirror is reachable without `--offline`.
 
-- **Local header packs (`CARGO_PORTABLE_DATA`):** Point at a directory containing pinned `.tar.xz` header pack parts (or unpacked part directories). Pinned tarballs populate the standard cache; keep `CARGO_PORTABLE_DATA` set when using custom or unpacked packs.
+- **Local header packs (`CARGO_PORTABLE_DATA`):** Verify local files yourself. The loader accepts custom tarballs and unpacked parts. Pinned tarballs populate the standard cache. Keep `CARGO_PORTABLE_DATA` set when using custom or unpacked packs.
 - **Internal mirror (`CARGO_PORTABLE_DATA_URL`):** Set one or more comma-separated base URLs. `cargo-portable` verifies pinned SHA-256 digests and falls back to the next URL on mismatch. Set `CARGO_PORTABLE_DATA_UNVERIFIED=1` only when hosting custom modified header packs.
 - **Target-specific archives:** For Windows MinGW, source-built musl, OpenHarmony, and portable Android, see [Pinned offline assets](../reference/environment.md#pinned-offline-assets).
 

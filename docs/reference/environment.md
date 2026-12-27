@@ -24,7 +24,7 @@ Use these variables for air-gapped caches, internal mirrors, or custom sysroots.
 
 | Variable | Effect |
 | --- | --- |
-| `CARGO_PORTABLE_DATA` | Directory containing header pack `.tar.xz` parts, unpacked header parts, or the pinned Android sysroot archive, used instead of downloading. Takes precedence over embedded packs. |
+| `CARGO_PORTABLE_DATA` | Trusted local header directory. Unpacked parts take precedence over `.tar.xz` parts. Both override embedded packs and mirrors. Local header tarballs need not match the compiled-in digest. The portable Android sysroot archive still requires its pinned hash. |
 | `CARGO_PORTABLE_DATA_URL` | One or more comma-separated base URLs tried in order when downloading header packs or the Android sysroot. A SHA-256 mismatch falls back to the next mirror. Takes precedence over embedded packs. |
 | `CARGO_PORTABLE_DATA_UNVERIFIED` | Set to `1` to disable SHA-256 verification for custom header packs via `CARGO_PORTABLE_DATA_URL`. Android archives always require the pinned hash. |
 | `CARGO_PORTABLE_ANDROID_SYSROOT` | Trusted unpacked portable Android sysroot. Overrides the managed cache, archive, and mirrors. |

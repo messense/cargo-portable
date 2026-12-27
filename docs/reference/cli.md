@@ -352,6 +352,8 @@ See [Audit output and rules](audit.md) for per-format rules and JSON schemas, an
 
 Print third-party license notices bundled in the `cargo-portable` binary. Every build includes notices for vendored ABI data and LLVM `compiler-rt` ports; official release binaries built with `embedded-notices` also include Rust dependency licenses and source links.
 
+This command does not inspect your artifact or identify linked runtime code. See [Linux runtime provenance](../explanation/trust-and-sdks.md#linux-runtime-provenance).
+
 ```text
 cargo portable --licenses
 ```
