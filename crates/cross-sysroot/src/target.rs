@@ -612,13 +612,24 @@ impl Target {
     /// Whether `Toolchain::build_std` can compile `std` from `rust-src` when
     /// `rustup` ships no prebuilt `rust-std` component for this target.
     pub fn supports_build_std(&self) -> bool {
-        (matches!(
-            self.libc,
-            Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Haiku
-        ) || matches!(
-            self.triple.as_str(),
+        Self::triple_supports_build_std(&self.triple)
+    }
+
+    pub(crate) fn triple_supports_build_std(triple: &str) -> bool {
+        if !Self::supported_triples().any(|t| t == triple) {
+            return false;
+        }
+        // Rust component names omit Android's required API suffix, so check
+        // individual triples before parsing targets supported by libc family.
+        matches!(
+            triple,
             "riscv64-linux-android" | "aarch64-unknown-illumos" | "loongarch64-unknown-linux-ohos"
-        )) && Self::supported_triples().any(|t| t == self.triple)
+        ) || Self::parse(triple).is_ok_and(|t| {
+            matches!(
+                t.libc,
+                Libc::Glibc(_) | Libc::Musl | Libc::Bsd(..) | Libc::Haiku
+            )
+        })
     }
 
     /// Whether `cargo portable build --sbom` can record linked ELF runtime sections.

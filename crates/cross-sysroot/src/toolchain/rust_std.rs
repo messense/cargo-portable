@@ -93,7 +93,7 @@ impl Toolchain {
                 return Ok(RustStd::Install(name.to_owned()));
             }
         }
-        if !crate::Target::parse(triple).is_ok_and(|t| t.supports_build_std()) {
+        if !crate::Target::triple_supports_build_std(triple) {
             return self
                 .check_target_installed(triple)
                 .map(|()| RustStd::Installed);

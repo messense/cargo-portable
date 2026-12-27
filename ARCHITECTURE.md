@@ -302,6 +302,7 @@ Standalone `cc` accepts `hexagon-linux-musl` as `hexagon-unknown-linux-musl` wit
 
 **Portable backend (`CARGO_PORTABLE_ANDROID_BACKEND=portable`, mandatory for `riscv64-linux-android`)**:
 
+- Rust standard library selection uses the bare `riscv64-linux-android` triple. The user-facing target still requires an explicit API level for sysroot selection and linking.
 - [`scripts/build-android-sysroot.sh`](scripts/build-android-sysroot.sh) builds one link-only pack (`cross-sysroot-android-<date>.tar.xz`) from pinned AOSP and LLVM sources. For each ABI it builds static `libunwind.a` at the minimum API, then generates versioned stubs and Bionic startup objects for each API level (`21..=37`, or `35..=37` for RISC-V). [`scripts/android-api.py`](scripts/android-api.py) derives the audit table from those stubs.
 - `CARGO_PORTABLE_ANDROID_SYSROOT` overrides the cached pack with a local build directory.
 - Portable C++ uses the wrapper's Bionic root for both user code and the static libc++/libc++abi build. The runtime cache distinguishes the API level and sysroot path. `CXXSTDLIB` selects `c++` instead of cc-rs's NDK-only `c++_shared`.

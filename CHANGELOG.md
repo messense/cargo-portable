@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Select nightly `build-std` for RISC-V Android when no prebuilt Rust standard library is available.
 - Check `mold` availability before building `sparcv9-sun-solaris` linker stubs, matching other SPARC64 targets.
 - Compile supplemental `compiler-rt` builtins, `profiler_builtins`, source `libunwind`, and Hexagon builtins in parallel with bounded worker threads while preserving deterministic archive member order.
 - Distinguish same-named musl archive members by their contributing ELF sections in artifact SBOMs.
