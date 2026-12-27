@@ -583,8 +583,10 @@ fn parse_env(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
             extras.meson = true;
         } else if a == "--bindgen" {
             extras.bindgen = true;
-        } else if let Some(v) = raw_option_value(&a, "--manifest-path", &mut it)? {
-            manifest_path = Some(PathBuf::from(v));
+        } else if let Some(path) = option_value(&a, "--manifest-path", &mut it)? {
+            if manifest_path.replace(PathBuf::from(path)).is_some() {
+                bail!("pass --manifest-path only once");
+            }
         } else {
             bail!(
                 "unexpected argument `{}` for `env`\n\n{ENV_USAGE}",
@@ -1402,6 +1404,29 @@ mod tests {
                 targets: vec![Target::parse("x86_64-unknown-linux-musl").unwrap()],
             }
         );
+    }
+
+    #[test]
+    fn env_and_doctor_require_one_nonempty_manifest_when_given() {
+        for command in [&["env"][..], &["doctor", "--project"]] {
+            let parse = |flags: &[&str]| {
+                let mut args = os(command);
+                args.push("--target=wasm32-wasip1".into());
+                args.extend(os(flags));
+                parse_cli(args).unwrap_err().to_string()
+            };
+            assert_eq!(
+                parse(&["--manifest-path=A", "--manifest-path", "B"]),
+                "pass --manifest-path only once"
+            );
+            for flags in [
+                &["--manifest-path="][..],
+                &["--manifest-path", ""],
+                &["--manifest-path", "--"],
+            ] {
+                assert_eq!(parse(flags), "--manifest-path needs a value");
+            }
+        }
     }
 
     #[test]

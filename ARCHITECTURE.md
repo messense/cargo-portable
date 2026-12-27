@@ -104,7 +104,7 @@ An omitted target or `native` defaults to the binary's build target. Static Linu
 
 Standalone ARMv7 hard-float GNU and musl drivers keep their target and deployment pin when cc-rs appends the matching unversioned `arm` triple. Conflicting ABIs and pins still fail.
 
-Command parsers consume `--offline` alongside other options so it cannot be stripped from an operand. Cargo commands forward their flags, including `--frozen`, and stop interpreting options at `--`. Startup applies the parsed policy before running the command. Downloads, environment exports and build diagnostics use `env_vars::is_offline` (exactly `true` or `1`). `prepare`, `sysroot` and `env` reuse the configuration loaded at startup even when it contains no layers.
+Command parsers consume `--offline` alongside other options so it cannot be stripped from an operand. `env` and `doctor --project` accept at most one nonempty `--manifest-path`. Cargo commands forward their flags, including `--frozen`, and stop interpreting options at `--`. Startup applies the parsed policy before running the command. Downloads, environment exports and build diagnostics use `env_vars::is_offline` (exactly `true` or `1`). `prepare`, `sysroot` and `env` reuse the configuration loaded at startup even when it contains no layers.
 
 Standalone drivers register lazy Cargo settings at CLI startup. `Toolchain::probe_for_driver` resolves `rustc` and `download::offline` checks `net.offline` from the same cached configuration. `--offline` or `CARGO_NET_OFFLINE` takes precedence. System Clang compiles using cached headers skip Cargo config entirely. Config errors stop downloads, and generated wrappers and library callers retain their environment-only policy.
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reject empty and repeated `env --manifest-path` values before invoking Cargo.
 - Stop advertising C++ support in `doctor` for illumos and Solaris.
 - Reject missing iOS `cc` and `c++` option operands before appending compiler and linker flags.
 - Use Cargo's configured Rust toolchain for standalone `strip` and `objcopy`, including prefixed aliases.
