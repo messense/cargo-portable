@@ -20,6 +20,7 @@ pub mod env_vars;
 pub mod glibc;
 mod gnu_arch;
 mod haiku;
+pub mod inventory;
 pub mod libcxx;
 pub mod macos_sdk;
 pub mod mingw;
@@ -109,26 +110,40 @@ pub fn prepare_native(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
     prepare_sysroot(tc, target, &[], true)
 }
 
+fn musl_key(tc: &Toolchain, target: &Target, source: bool) -> String {
+    let provider = if source { "source" } else { "rustup" };
+    format!(
+        "musl/{}-{provider}-{}-{VERSION}",
+        target.triple,
+        rust_version(tc)
+    )
+}
+
+fn glibc_key(tc: &Toolchain, target: &Target, v: GlibcVersion) -> Result<String> {
+    let mut key = format!(
+        "glibc/{}-{v}-{VERSION}-{}",
+        target.native_triple(),
+        glibc::abi_hash(target)?
+    );
+    // Vega's static unwinder comes from this toolchain's rust-src.
+    if target.triple.contains("-vega-") {
+        key.push_str(&format!("-{}", rust_version(tc)));
+    }
+    Ok(key)
+}
+
 fn prepare_sysroot(
     tc: &Toolchain,
     target: &Target,
     targets: &[Target],
     standalone: bool,
 ) -> Result<Sysroot> {
-    let musl_key = |source: bool| {
-        let provider = if source { "source" } else { "rustup" };
-        format!(
-            "musl/{}-{provider}-{}-{VERSION}",
-            target.triple,
-            rust_version(tc)
-        )
-    };
     if target.libc == Libc::Musl
         && (download::offline()?
             || std::env::var_os(env_vars::CARGO_PORTABLE_MUSL_SOURCE).is_some())
         && tc.needs_build_std(target)?
     {
-        musl::preflight_source(target, &musl_key(true))?;
+        musl::preflight_source(target, &musl_key(tc, target, true))?;
     }
     // These packs are required even for Rust-only links. Populate the normal
     // cache before building std, but only after checking toolchain support.
@@ -175,15 +190,7 @@ fn prepare_sysroot(
         Libc::Glibc(v) => {
             // Check the Rust floor even when a standalone link warmed the cache.
             let selection = glibc::selection(target, standalone)?;
-            let mut key = format!(
-                "glibc/{}-{v}-{VERSION}-{}",
-                target.native_triple(),
-                glibc::abi_hash(target)?
-            );
-            // Vega's static unwinder comes from this toolchain's rust-src.
-            if target.triple.contains("-vega-") {
-                key.push_str(&format!("-{}", rust_version(tc)));
-            }
+            let key = glibc_key(tc, target, v)?;
             Some(cache::entry(&key, |out| {
                 glibc::build_selected(tc, target, out, selection)?;
                 personality(out)
@@ -192,7 +199,7 @@ fn prepare_sysroot(
         // The stub libc.so comes from rustup's libc.a, which a toolchain
         // update can change.
         Libc::Musl => {
-            let key = musl_key(tc.target_root.is_some());
+            let key = musl_key(tc, target, tc.target_root.is_some());
             Some(cache::entry(&key, |out| {
                 musl::build(tc, target, out)?;
                 personality(out)

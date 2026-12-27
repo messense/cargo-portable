@@ -70,6 +70,23 @@ metadata. A missing or ambiguous version in `libc.a` yields `null`. The LLVM
 version describes rustc, not the runtime archives. This inventory does not
 cover source-built musl, identify patches or establish what an executable linked.
 
+## Inspect a prepared Linux runtime
+
+Use the same Rust toolchain, cache, `CLANG` setting and target pin as preparation:
+
+```sh
+cargo run --offline --locked -p cross-sysroot --example runtime-inventory -- x86_64-unknown-linux-gnu.2.28
+```
+
+`inventory::collect` covers GNU and Rust musl targets, including source-built
+musl. The experimental JSON lists candidate files, ordered members of mixed
+archives, SHA-256 digests and the evidence for each attribution. `notices`
+maps digests to available texts. `gaps` lists missing cache entries and
+unresolved provenance, including Rust-supplied runtime revisions and notices.
+The collector rejects files that disagree with their local cache fingerprint.
+It neither authenticates the cache nor determines which objects a binary
+contains. This is not a redistribution notice bundle.
+
 ## Maintaining data and header packs
 
 - **Refreshing illumos ARM64 header pack:** run

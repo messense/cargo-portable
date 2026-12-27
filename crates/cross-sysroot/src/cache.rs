@@ -14,7 +14,7 @@ use crate::env_vars;
 mod prune;
 pub use prune::PruneOutcome;
 
-const RECEIPT: &str = ".cargo-portable-v1";
+pub(crate) const RECEIPT: &str = ".cargo-portable-v1";
 
 /// `$CARGO_PORTABLE_CACHE_DIR`, or the platform cache dir + `cargo-portable`.
 pub fn root() -> Result<PathBuf> {
@@ -140,6 +140,30 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Read one published entry without enumerating unrelated cache namespaces.
+    pub(crate) fn read(dir: PathBuf, key: String) -> Result<Option<Self>> {
+        let receipt = dir.join(RECEIPT);
+        // Another prune may remove the entry at any point in the scan.
+        match receipt.symlink_metadata() {
+            Ok(meta) if !meta.is_file() => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+            Ok(_) => (),
+        }
+        let text = match fs::read_to_string(receipt) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        Ok(text
+            .split_once('\n')
+            .filter(|(owner, _)| *owner == key)
+            .map(|(_, digest)| Self {
+                key,
+                dir,
+                digest: digest.to_owned(),
+            }))
+    }
+
     pub fn key(&self) -> &str {
         &self.key
     }
@@ -259,26 +283,8 @@ pub fn entries() -> Result<Vec<Entry>> {
                 namespaces.push(key);
                 continue;
             }
-            let receipt = item.path().join(RECEIPT);
-            // Another prune may remove the entry at any point in the scan.
-            match receipt.symlink_metadata() {
-                Ok(meta) if !meta.is_file() => continue,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
-                Ok(_) => (),
-            }
-            let text = match fs::read_to_string(receipt) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                result => result?,
-            };
-            if let Some((owner, digest)) = text.split_once('\n')
-                && owner == key
-            {
-                entries.push(Entry {
-                    key,
-                    dir: item.path(),
-                    digest: digest.to_owned(),
-                });
+            if let Some(entry) = Entry::read(item.path(), key)? {
+                entries.push(entry);
             }
         }
     }

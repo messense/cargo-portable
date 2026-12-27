@@ -33,15 +33,32 @@ pub struct Material {
     pub role: Role,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Role {
     Libc,
     Startup,
+    DsoFini,
     CrtBeginEnd,
     Unwinder,
+    Nonshared,
+    CompilerRt,
+    Personality,
+    LinkStub,
     Unknown,
+}
+
+impl Role {
+    pub(crate) fn runtime(name: &str) -> Self {
+        match name {
+            "libc.a" => Self::Libc,
+            "crt1.o" | "Scrt1.o" | "rcrt1.o" | "crti.o" | "crtn.o" => Self::Startup,
+            "crtbegin.o" | "crtbeginS.o" | "crtend.o" | "crtendS.o" => Self::CrtBeginEnd,
+            "libunwind.a" => Self::Unwinder,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 /// Inspect installed files without preparing a sysroot or installing a target.
@@ -69,16 +86,10 @@ pub fn collect(probe: &Probe<'_>, target: &Target) -> Result<Inventory> {
             .into_string()
             .map_err(|_| anyhow::anyhow!("non-UTF-8 runtime filename in {}", dir.display()))?;
         let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let role = match name.as_str() {
-            "libc.a" => {
-                musl_version = archive_version(&bytes);
-                Role::Libc
-            }
-            "crt1.o" | "Scrt1.o" | "rcrt1.o" | "crti.o" | "crtn.o" => Role::Startup,
-            "crtbegin.o" | "crtbeginS.o" | "crtend.o" | "crtendS.o" => Role::CrtBeginEnd,
-            "libunwind.a" => Role::Unwinder,
-            _ => Role::Unknown,
-        };
+        let role = Role::runtime(&name);
+        if role == Role::Libc {
+            musl_version = archive_version(&bytes);
+        }
         materials.insert(
             format!("self-contained/{name}"),
             Material {
@@ -100,7 +111,7 @@ pub fn collect(probe: &Probe<'_>, target: &Target) -> Result<Inventory> {
 
 // Member names and section placement vary with the build. Only trust a
 // single, bounded ELF data definition, never arbitrary strings in the archive.
-fn archive_version(bytes: &[u8]) -> Option<String> {
+pub(crate) fn archive_version(bytes: &[u8]) -> Option<String> {
     let mut version = None;
     for (_, member) in ar::parse(bytes).ok()? {
         let file = object::File::parse(member.as_slice()).ok()?;

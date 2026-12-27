@@ -124,7 +124,7 @@ pub(crate) fn build_nonshared(
     ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
 }
 
-const SHA256: &str = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4";
+pub(crate) const SHA256: &str = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4";
 
 fn read_source(path: &Path) -> Result<Vec<u8>> {
     let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
@@ -201,6 +201,7 @@ fn build_runtime(key: &str, build: impl FnOnce(&Path, &Path) -> Result<()>) -> R
 // as native dependencies, then generate the usual libc stub from the archive.
 fn source_runtime(target: &Target, out: &Path) -> Result<()> {
     let runtime = build_runtime(&runtime_key(target), |src, lib| {
+        fs::copy(src.join("COPYRIGHT"), lib.join("musl.COPYRIGHT"))?;
         source::build(target, &crate::clang::find(target)?, src, lib)
     })?;
     for file in fs::read_dir(runtime)? {

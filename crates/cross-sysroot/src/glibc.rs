@@ -382,6 +382,10 @@ fn build_gcc_s(stubs: Stubs<'_>, arch: &GnuArch) -> Result<()> {
     stubs.gcc_stub(&symbols)
 }
 
+pub(crate) fn uses_linux_entry(arch: &GnuArch) -> bool {
+    matches!(arch.abilists, "x86_64-linux-gnu" | "aarch64-linux-gnu")
+}
+
 /// Build the executable entry, the hidden `__dso_handle` used by both
 /// executables and shared libraries, and the linker-specific CRT objects.
 fn build_crt(
@@ -392,9 +396,10 @@ fn build_crt(
     work: &Path,
     out: &Path,
 ) -> Result<()> {
-    let src = match arch.abilists {
-        "x86_64-linux-gnu" | "aarch64-linux-gnu" => include_str!("glibc/linux_entry.rs").to_owned(),
-        _ => other_entry_source(target, arch, want),
+    let src = if uses_linux_entry(arch) {
+        include_str!("glibc/linux_entry.rs").to_owned()
+    } else {
+        other_entry_source(target, arch, want)
     };
     let obj = tc.compile_obj(&target.triple, &src, work, "Scrt1")?;
     fs::copy(obj, out.join("Scrt1.o"))?;

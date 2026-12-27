@@ -1,0 +1,106 @@
+use super::*;
+use crate::Toolchain;
+
+#[test]
+fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let probe = Toolchain::probe_read_only()?;
+    let target = Target::parse("x86_64-unknown-linux-gnu.2.28")?;
+    let key = crate::glibc_key(probe.toolchain(), &target, target.glibc().unwrap())?;
+    let dir = cache::checked_entry(
+        root.path(),
+        &key,
+        |_| Ok(()),
+        |dir| {
+            fs::write(dir.join("Scrt1.o"), b"startup")?;
+            fs::write(dir.join("dso_fini.o"), b"finalizer")?;
+            ar::write(
+                &dir.join("libc_nonshared.a"),
+                &[
+                    ("ns_stat.o".into(), vec![1]),
+                    ("ns_atomic.o".into(), vec![2]),
+                    ("ns_unknown.o".into(), vec![3]),
+                    ("ns_unknown.o".into(), vec![4]),
+                ],
+                ar::Kind::Gnu,
+            )
+        },
+    )?;
+    let report = collect_at(&probe, &target, root.path())?;
+    assert_eq!(report.glibc_floor.as_deref(), Some("2.28"));
+    let startup = report.materials["sysroot/Scrt1.o"].source.as_ref().unwrap();
+    assert_eq!(startup.path.as_deref(), Some("glibc/linux_entry.rs"));
+    assert_eq!(startup.declared_license, Some("MIT"));
+    let fini = &report.materials["sysroot/dso_fini.o"];
+    assert_eq!(fini.role, Role::DsoFini);
+    assert_eq!(
+        fini.source.as_ref().unwrap().path.as_deref(),
+        Some("glibc/dso_fini.rs")
+    );
+    let archive = &report.materials["sysroot/libc_nonshared.a"];
+    assert!(archive.source.is_none());
+    let members = &archive.members;
+    let wrapper = members[0].source.as_ref().unwrap();
+    assert_eq!(wrapper.path.as_deref(), Some("glibc/nonshared.rs"));
+    assert_eq!(wrapper.notice_sha256, startup.notice_sha256);
+    let atomic = members[1].source.as_ref().unwrap();
+    assert_eq!(atomic.basis, Basis::DeclaredPort);
+    assert!(atomic.version.is_none());
+    assert_eq!(
+        report.notices[atomic.notice_sha256.as_ref().unwrap()],
+        include_str!("../rt/LICENSE.TXT")
+    );
+    assert!(members[2].source.is_none() && members[3].source.is_none());
+    assert_eq!(members[3].ordinal, 3);
+    assert_ne!(members[2].sha256, members[3].sha256);
+    assert!(report.gaps.iter().any(|gap| gap.contains("ns_unknown.o")));
+    fs::write(dir.join("Scrt1.o"), b"replaced")?;
+    assert!(collect_at(&probe, &target, root.path()).is_err());
+    Ok(())
+}
+
+#[test]
+fn source_musl_keeps_copyright_separate_from_local_crt() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut tc = Toolchain::detect_read_only()?;
+    tc.target_root = Some(root.path().join("private"));
+    let probe = Probe::from(&tc);
+    let target = Target::parse("thumbv7neon-unknown-linux-musleabihf")?;
+    let key = crate::musl_key(&tc, &target, true);
+    assert!(
+        collect_at(&probe, &target, root.path())?
+            .materials
+            .is_empty()
+    );
+    assert!(!root.path().join(&key).exists());
+    cache::checked_entry(
+        root.path(),
+        &key,
+        |_| Ok(()),
+        |dir| {
+            fs::write(dir.join("musl.COPYRIGHT"), "example copyright\n")?;
+            fs::write(dir.join("crtbeginS.o"), b"local")?;
+            fs::write(dir.join("Scrt1.o"), b"musl")?;
+            Ok(())
+        },
+    )?;
+    let report = collect_at(&probe, &target, root.path())?;
+    let startup = report.materials["sysroot/Scrt1.o"].source.as_ref().unwrap();
+    assert_eq!(startup.basis, Basis::PinnedSource);
+    assert_eq!(startup.archive_sha256, Some(musl::SHA256));
+    assert_eq!(
+        report.notices[startup.notice_sha256.as_ref().unwrap()],
+        "example copyright\n"
+    );
+    let local = report.materials["sysroot/crtbeginS.o"]
+        .source
+        .as_ref()
+        .unwrap();
+    assert_eq!(local.basis, Basis::Generated);
+    assert_eq!(
+        report.notices[local.notice_sha256.as_ref().unwrap()],
+        include_str!("../rt/LICENSE-MIT")
+    );
+    assert!(report.musl_version.is_none());
+    Ok(())
+}

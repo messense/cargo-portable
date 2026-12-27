@@ -178,6 +178,14 @@ Several runtime archives supplement target libraries across families:
 - [`rt/personality.rs`](crates/cross-sysroot/src/rt/personality.rs) builds `libportable_personality.a`, a lazy fallback archive providing a weak Rust EH personality routine for final C links that pull in `compiler_builtins` helpers such as RISC-V `__divti3`.
 - [`unwind.rs`](crates/cross-sysroot/src/unwind.rs) compiles static `libunwind` from `rust-src` with Clang for targets that lack a shared `libgcc_s` (Vega and DragonFly BSD).
 
+### Linux runtime inventory
+
+[`inventory::collect`](crates/cross-sysroot/src/inventory.rs) measures Linux GNU and Rust musl runtime candidates without preparing a sysroot. It shares cache keys with preparation, checks local receipts and fingerprints, and uses the standalone compiler-rt selection without running Clang. Missing entries leave gaps. A receipt checks local consistency, not upstream authenticity. Source-built musl retains `COPYRIGHT` from the pinned tarball alongside its runtime.
+
+[`inventory/sources.rs`](crates/cross-sysroot/src/inventory/sources.rs) distinguishes generated code, declared ports, vendored builtins, pinned sources and roles inferred from Rust's layout. Mixed archives carry ordered per-member hashes and attribution. Notice references address exact text by SHA-256. Neither a glibc compatibility floor nor rustc's LLVM version identifies runtime sources. The inventory does not claim that a linker selected any candidate.
+
+The generator and inventory use `glibc::uses_linux_entry` to identify the Linux LP64 entry implementation. The inventory records the project notice for that entry, the GNU nonshared wrappers and the separate `dso_fini.o` finalizer. Attribution remains unresolved for other GNU entry implementations and the linker-specific CRT pair under `lld/`.
+
 ### Linux glibc
 
 After an LLD failure, `cc/diagnostics.rs` matches undefined references to the selected GCC archive. `glibc::newer_exports` checks default exports in target ABI snapshots, without imposing a floor on unused archive members.

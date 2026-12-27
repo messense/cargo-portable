@@ -76,7 +76,7 @@ const BUILTIN_FLAGS: &[&str] = &[
     "-DNDEBUG",
 ];
 
-fn sources(target: &Target) -> Option<&'static str> {
+pub(crate) fn sources(target: &Target) -> Option<&'static str> {
     // Both ELFv2 variants need the same sources, compiled for their own endianness.
     let abi = match crate::gnu_arch::linux_abi(target.native_triple()) {
         "powerpc64-unknown-linux-gnuelfv2" => "powerpc64le-unknown-linux-gnu",
