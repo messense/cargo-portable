@@ -58,7 +58,7 @@ Direct `-c`, `-S`, and `-E` commands need a compiler and target headers. They sk
 - For other direct links, including the Linux examples and portable Android, `cargo-portable` prepares the Rust target for startup code or runtime libraries. It installs missing published targets automatically. To install the example target yourself, run `rustup target add aarch64-unknown-linux-gnu` without `.2.17`. [Targets without prebuilt std](../reference/targets.md#targets-without-prebuilt-std) require nightly Rust and `rust-src`.
 - `cargo portable env` and `cargo portable prepare` also support Rust builds. They prepare the Rust target even when you only use the generated tools for C or C++.
 
-On x86-64, standalone C and C++ drivers also support [older ABI versions](../reference/targets.md#standard-targets): `x86_64-linux-gnu.2.12` and `x86_64-unknown-freebsd.13`. Use the version suffix on the direct compiler command. Rust builds still require glibc 2.17 or FreeBSD 14 or later.
+On x86-64, standalone C and C++ drivers also support [glibc 2.12 through 2.16 and FreeBSD 13](../reference/targets.md#standard-targets). Use the version suffix on the direct compiler command, for example `--target=x86_64-linux-gnu.2.13` or `--target=x86_64-unknown-freebsd.13`. Rust builds still require glibc 2.17 or FreeBSD 14 or later.
 
 The first build can download header packs and build `libc++` and `libc++abi` in the cache. To [prepare for offline use](offline-and-cache.md) before compiling or linking prebuilt objects, run this online with the same compiler:
 

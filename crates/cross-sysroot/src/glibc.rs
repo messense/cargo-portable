@@ -121,14 +121,19 @@ pub fn newer_exports<'a>(
 pub(crate) fn selection(target: &Target, standalone: bool) -> Result<(Header<'static>, [u64; 3])> {
     let arch = target.gnu_arch()?;
     let want = target.glibc().context("not a glibc target")?;
-    let floor = arch.floor(&target.triple);
-    let supported = |version| {
-        version >= floor
-            || (standalone
-                && target.triple == "x86_64-unknown-linux-gnu"
-                && version == GlibcVersion::new(2, 12, 0))
+    let legacy = standalone && target.triple == "x86_64-unknown-linux-gnu";
+    let floor = if legacy {
+        GlibcVersion::new(2, 12, 0)
+    } else {
+        arch.floor(&target.triple)
     };
-    if !supported(want) {
+    if want < floor {
+        if legacy {
+            bail!(
+                "glibc {want} is older than {floor}, the oldest standalone ABI for {}",
+                target.triple
+            );
+        }
         bail!(
             "glibc {want} is older than {}, the oldest the Rust standard library supports on {}",
             floor,
@@ -141,7 +146,7 @@ pub(crate) fn selection(target: &Target, standalone: bool) -> Result<(Header<'st
     if !header.releases.contains(&release) {
         let list: Vec<_> = versions(&header)?
             .iter()
-            .filter(|&&v| supported(v))
+            .filter(|&&v| v >= floor)
             .map(ToString::to_string)
             .collect();
         bail!(

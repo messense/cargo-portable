@@ -257,8 +257,25 @@ def hurd_snapshots(files, release):
     return snapshots
 
 
-def centos6_snapshot(mirrors):
-    """The glibc 2.12 source lists are incomplete. Read the original 6.0 DSOs."""
+# Early source lists are incomplete. Read each release's x86-64 DSOs instead.
+LEGACY = {
+    12: ('lib64', '241678cb766384b7fe31fe0ad0ba4394ede629148084e46ec849ae613c52393a',
+         'https://vault.centos.org/6.0/os/x86_64/Packages/glibc-2.12-1.7.el6.x86_64.rpm'),
+    13: ('lib/x86_64-linux-gnu', '7b460541152714ff27ce5ccc2857e31ec81a51fde73f9d4a7f15ebd6c0fdfefc',
+         'https://old-releases.ubuntu.com/ubuntu/pool/main/e/eglibc/libc6_2.13-0ubuntu13_amd64.deb'),
+    14: ('lib64', 'c735d3e0f87786c85284040da7f3d5a479f35b2eed40391b0a504878383e969f',
+         'https://ftp.gwdg.de/pub/opensuse/discontinued/distribution/12.1/repo/oss/suse/x86_64/'
+         'glibc-2.14.1-14.12.5.x86_64.rpm'),
+    15: ('lib64', 'c2f1f6dae3e47ed138f4916b45b6f2072bc9fb328b5bc8003b18b604e576aa3d',
+         'https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/17/Everything/'
+         'x86_64/os/Packages/g/glibc-2.15-37.fc17.x86_64.rpm'),
+    16: ('lib64', 'dd8f87fbb1ac054df5860b0b90c2fcd89c42ff59fd1c289033c376258047aae7',
+         'https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/18/Everything/'
+         'x86_64/os/Packages/g/glibc-2.16-24.fc18.x86_64.rpm'),
+}
+
+
+def legacy_snapshot(mirrors, directory, digest, url):
     from elftools.elf.elffile import ELFFile
     from . import bsd, glibc_references
 
@@ -266,14 +283,13 @@ def centos6_snapshot(mirrors):
         raise ValueError(f'{port}/{lib}: untyped export {name}')
 
     target = 'x86_64-linux-gnu'
-    rpm = 'glibc-2.12-1.7.el6.x86_64.rpm'
-    digest = '241678cb766384b7fe31fe0ad0ba4394ede629148084e46ec849ae613c52393a'
-    bases = mirrors or ['https://vault.centos.org/6.0/os/x86_64/Packages']
+    base, filename = url.rsplit('/', 1)
+    urls = [f"{root.rstrip('/')}/{filename}" for root in mirrors or [base]]
     libs = {}
     with TemporaryDirectory() as tmp:
-        glibc_references.unpack([f"{base.rstrip('/')}/{rpm}" for base in bases], digest, tmp)
+        glibc_references.unpack(urls, digest, tmp)
         for lib, soname in {**SONAMES, 'ld': LINUX[target][1]}.items():
-            path = (Path(tmp) / 'lib64' / soname).resolve(strict=True)
+            path = (Path(tmp) / directory / soname).resolve(strict=True)
             if not path.is_relative_to(Path(tmp).resolve()):
                 raise ValueError(f'{soname} resolves outside the package')
             with path.open('rb') as stream:
@@ -281,11 +297,13 @@ def centos6_snapshot(mirrors):
                 public = [e for e in exports if e.name != e.version
                           and re.fullmatch(r'GLIBC_\d+\.\d+(?:\.\d+)?', e.version or '')]
                 libs[lib] = Library(soname, public)
-    return {(target, (2, 12, 0)): libs}
+    return libs
 
 
 def generate(mirrors):
-    linux, hurd = centos6_snapshot(mirrors), {}
+    linux = {('x86_64-linux-gnu', (2, minor, 0)): legacy_snapshot(mirrors, *package)
+             for minor, package in LEGACY.items()}
+    hurd = {}
     seen = set()
     hurd_url, hurd_digest = HURD['SOURCES']['glibc']
     for filename, digest in pins('glibc').items():

@@ -32,7 +32,7 @@
 - Compile and link C++ with the Android NDK's Clang and libc++.
 - Build C++ without an NDK using the portable Android backend's static libc++.
 - Compile and link OpenHarmony C++ executables and shared libraries without an SDK.
-- Support `--target=x86_64-linux-gnu.2.12` in standalone `cc` and `c++`.
+- Support glibc 2.12 through 2.16 in standalone `cc` and `c++` with explicit pins such as `--target=x86_64-linux-gnu.2.14`.
   Rust builds still require glibc 2.17 or newer on x86-64.
 - Target FreeBSD 13 on x86-64 with standalone `cc` and `c++` using `--target=x86_64-unknown-freebsd.13`.
   Rust builds still require FreeBSD 14 or later.

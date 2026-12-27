@@ -10,9 +10,9 @@ For freestanding WebAssembly, Fortanix SGX, and Apple static libraries, `doctor`
 
 ## Standard targets
 
-Standalone `cc` and `c++` also accept `--target=x86_64-linux-gnu.2.12` or `--target=x86_64-unknown-linux-gnu.2.12` for the CentOS 6 glibc ABI. Versions 2.13 through 2.16 are unavailable. The x86-64 default and Rust minimum remain 2.17. Cargo builds, `env`, `prepare`, `sysroot` and `doctor` use the Rust minimum.
+Standalone `cc` and `c++` also accept glibc 2.12 through 2.16 on x86-64. Both `--target=x86_64-linux-gnu.2.14` and `--target=x86_64-unknown-linux-gnu.2.14` select glibc 2.14. The x86-64 default and Rust minimum remain 2.17. Cargo builds, `env`, `prepare`, `sysroot` and `doctor` use the Rust minimum.
 
-The pin controls the glibc version macro and link symbols, not the kernel or third-party libraries. `clock_gettime` needs `-lrt` on glibc 2.12. The corresponding audit target is `x86_64-unknown-linux-gnu.2.12`.
+The pin controls the glibc version macro and link symbols, not the kernel or third-party libraries. Before glibc 2.17, `clock_gettime` needs `-lrt`. The corresponding audit target is the full triple with the same suffix, for example `x86_64-unknown-linux-gnu.2.14`.
 
 Targets with prebuilt standard libraries distributed by `rustup` (installed automatically on first use unless offline):
 

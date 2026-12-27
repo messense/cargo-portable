@@ -2,31 +2,57 @@ use super::*;
 use crate::gnu_arch::GNU_ARCHES;
 
 #[test]
-fn legacy_glibc_is_an_exact_native_only_pin() -> Result<()> {
-    let target = Target::parse("x86_64-unknown-linux-gnu.2.12")?;
-    assert!(check_version(&target).is_err());
-    check_native_version(&target)?;
+fn legacy_glibc_pins_are_native_only() -> Result<()> {
     for spec in [
         "x86_64-unknown-linux-gnu.2.11",
-        "x86_64-unknown-linux-gnu.2.13",
-        "x86_64-unknown-linux-gnuasan.2.12",
-        "x86_64-unknown-linux-gnux32.2.12",
-        "aarch64-unknown-linux-gnu.2.12",
+        "x86_64-unknown-linux-gnu.2.14.1",
+        "x86_64-unknown-linux-gnuasan.2.16",
+        "x86_64-unknown-linux-gnux32.2.16",
+        "x86_64-oe-linux-gnu.2.16",
+        "aarch64-unknown-linux-gnu.2.16",
     ] {
         assert!(
             check_native_version(&Target::parse(spec)?).is_err(),
             "{spec}"
         );
     }
-    let (header, release) = selection(&target, true)?;
-    let db = header.inflate()?;
-    let libs = db.snapshot("x86_64-linux-gnu", release)?;
-    let libc = stub_asm(&libs["c"].exports, true);
-    assert!(libc.contains("memcpy@@GLIBC_2.2.5"));
-    assert!(!libc.contains("clock_gettime@"));
-    assert!(libc.contains("__secure_getenv@@GLIBC_2.2.5"));
-    assert!(!libs["c"].exports.iter().any(|e| e.name == "secure_getenv"));
-    assert!(stub_asm(&libs["rt"].exports, true).contains("clock_gettime@@GLIBC_2.2.5"));
+    let db = Header::parse(LINUX, "linux-gnu")?.inflate()?;
+    for minor in 12..=16 {
+        let target = Target::parse(&format!("x86_64-unknown-linux-gnu.2.{minor}"))?;
+        assert!(check_version(&target).is_err());
+        let (_, release) = selection(&target, true)?;
+        let libs = db.snapshot("x86_64-linux-gnu", release)?;
+        let libc = &libs["c"].exports;
+        let default_version = |name: &str| {
+            libc.iter()
+                .find(|e| e.name == name && e.default)
+                .and_then(|e| e.version)
+        };
+        let memcpy = if minor < 14 {
+            "GLIBC_2.2.5"
+        } else {
+            "GLIBC_2.14"
+        };
+        assert_eq!(default_version("memcpy"), Some(memcpy));
+        for (name, since) in [
+            ("prlimit", 13),
+            ("syncfs", 14),
+            ("process_vm_readv", 15),
+            ("aligned_alloc", 16),
+        ] {
+            assert_eq!(
+                default_version(name),
+                (minor >= since)
+                    .then(|| format!("GLIBC_2.{since}"))
+                    .as_deref(),
+                "{target}: {name}"
+            );
+        }
+        assert!(!libc.iter().any(|e| e.name == "clock_gettime"));
+        assert_eq!(default_version("__secure_getenv"), Some("GLIBC_2.2.5"));
+        assert!(!libc.iter().any(|e| e.name == "secure_getenv"));
+        assert!(stub_asm(&libs["rt"].exports, true).contains("clock_gettime@@GLIBC_2.2.5"));
+    }
     Ok(())
 }
 
@@ -40,14 +66,10 @@ fn linux_release_matrix_matches_rust_abi_floors_and_loader_sonames() -> Result<(
     }
     assert!(header.targets.iter().eq(floors.keys()));
     for (target, floor) in &floors {
-        assert_eq!(
-            header.cell(target, [2, 12, 0]).is_ok(),
-            *target == "x86_64-linux-gnu"
-        );
-        for minor in 17..=44 {
+        for minor in 12..=44 {
             assert_eq!(
                 header.cell(target, [2, minor, 0]).is_ok(),
-                minor >= u64::from(floor.minor),
+                *target == "x86_64-linux-gnu" || minor >= u64::from(floor.minor),
                 "{target} 2.{minor}"
             );
         }
