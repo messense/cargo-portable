@@ -107,7 +107,9 @@ Command parsers consume `--offline` alongside other options so it cannot be stri
 
 Standalone drivers register lazy Cargo settings at CLI startup. `Toolchain::probe_for_driver` resolves `rustc` and `download::offline` checks `net.offline` from the same cached configuration. `--offline` or `CARGO_NET_OFFLINE` takes precedence. System Clang compiles using cached headers skip Cargo config entirely. Config errors stop downloads, and generated wrappers and library callers retain their environment-only policy.
 
-`cc/args.rs` groups options with their operands for target parsing, probe detection and phase splitting. `cc/query.rs` shares linker selection with actual links. Program queries skip target setup, using config-free links for `ar`, `ranlib` and `nm` or LLVM tools on `PATH` for WebAssembly. Sysroot queries report the selected SDK or link directory. Library and builtins probes inspect the target link plan without compiling inputs or invoking the linker. The Android NDK driver handles its own probes.
+`cc/args.rs` classifies driver options by phase and operand count for target parsing, probe detection and phase splitting. Exact options take precedence over joined prefixes. `-F` and `-arch` apply to both phases. `link/args.rs` owns linker operand counts and interprets forwarded `-Wl,` and `-Xlinker` values after the split.
+
+`cc/query.rs` shares linker selection with actual links. Program queries skip target setup, using config-free links for `ar`, `ranlib` and `nm` or LLVM tools on `PATH` for WebAssembly. Sysroot queries report the selected SDK or link directory. Library and builtins probes inspect the target link plan without compiling inputs or invoking the linker. The Android NDK driver handles its own probes.
 
 Preparation avoids unnecessary target `rust-std` downloads whenever possible:
 

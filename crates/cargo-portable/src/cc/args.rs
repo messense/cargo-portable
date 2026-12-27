@@ -26,11 +26,7 @@ pub(super) fn groups(args: &[String]) -> impl Iterator<Item = (usize, &[String])
 }
 
 pub(super) fn operands(a: &str) -> usize {
-    if takes_target_value(a) || takes_compile_value(a) {
-        1
-    } else {
-        link_operands(a)
-    }
+    classify(a).1
 }
 
 /// Rewrite individual flags without interpreting their operands as options.
@@ -98,42 +94,81 @@ pub(super) fn no_object(a: &str) -> bool {
         || a.starts_with("--print-")
 }
 
-/// Compile options whose value is the next argument.
-fn takes_compile_value(a: &str) -> bool {
-    matches!(
-        a,
-        "-x" | "-I"
-            | "-B"
-            | "-Xclang"
-            | "-MJ"
-            | "--sysroot"
-            | "-ivfsoverlay"
-            | "-mllvm"
-            | "-Xpreprocessor"
-            | "-Xassembler"
-            | "-resource-dir"
-            | "-isystem-after"
-            | "-iprefix"
-            | "-iwithprefix"
-            | "-iwithprefixbefore"
-            | "-iwithsysroot"
-            | "-D"
-            | "-U"
-            | "-F"
-            | "-include"
-            | "-include-pch"
-            | "-imacros"
-            | "-isystem"
-            | "-iquote"
-            | "-idirafter"
-            | "-iframework"
-            | "-iframeworkwithsysroot"
-            | "-isysroot"
-            | "-MF"
-            | "-MT"
-            | "-MQ"
-            | "-arch"
-    )
+enum Phase {
+    Compile,
+    Link,
+    Both,
+    Target,
+}
+
+/// Driver phase and number of following operands. Forwarded linker arguments
+/// stay opaque here; the linker interprets them after the split.
+fn classify(a: &str) -> (Phase, usize) {
+    if !a.starts_with('-') {
+        return (Phase::Both, 0);
+    }
+    if takes_target_value(a) {
+        return (Phase::Target, 1);
+    }
+    if a.starts_with("--target=") {
+        return (Phase::Target, 0);
+    }
+    let n = link_operands(a);
+    if n != 0 {
+        return match a {
+            "-F" | "-arch" => (Phase::Both, n),
+            _ => (Phase::Link, n),
+        };
+    }
+    // Exact options must win over shorter joined prefixes such as -include.
+    match a {
+        // Leave joined spellings to link policy: e.g. Hexagon must reject
+        // -Bshareable and -Bdynamic before filtering driver search paths.
+        "-B" | "-I" | "-D" | "-U" => return (Phase::Compile, 1),
+        "-Xclang"
+        | "-mllvm"
+        | "-Xpreprocessor"
+        | "-Xassembler"
+        | "--sysroot"
+        | "-resource-dir"
+        | "-include-pch"
+        | "-isystem-after"
+        | "-iframeworkwithsysroot"
+        | "-iwithprefixbefore" => return (Phase::Compile, 1),
+        "-MD" | "-MMD" | "-MP" | "-nostdinc" | "-nostdinc++" | "-nobuiltininc" | "-nostdlibinc" => {
+            return (Phase::Compile, 0);
+        }
+        _ => {}
+    }
+    for prefix in [
+        "-x",
+        "-MJ",
+        "-MF",
+        "-MQ",
+        "-MT",
+        "-ivfsoverlay",
+        "-include",
+        "-imacros",
+        "-iprefix",
+        "-iwithprefix",
+        "-iwithsysroot",
+        "-iquote",
+        "-iframework",
+        "-idirafter",
+        "-isysroot",
+        "-isystem",
+    ] {
+        if a.starts_with(prefix) {
+            return (Phase::Compile, usize::from(a == prefix));
+        }
+    }
+    if a.starts_with("--sysroot=") || a.starts_with("-resource-dir=") {
+        (Phase::Compile, 0)
+    } else if is_link_only(a) {
+        (Phase::Link, 0)
+    } else {
+        (Phase::Both, 0)
+    }
 }
 
 /// `args` without any `--target`: ours names the target, and cc-rs's can
@@ -142,8 +177,7 @@ pub(super) fn clang_args(args: &[String], linking: bool) -> Vec<&str> {
     let mut out = Vec::new();
     for (_, group) in groups(args) {
         let a = group[0].as_str();
-        if !takes_target_value(a) && !a.starts_with("--target=") && (linking || !selects_linker(a))
-        {
+        if !matches!(classify(a).0, Phase::Target) && (linking || !selects_linker(a)) {
             out.extend(group.iter().map(String::as_str));
         }
     }
@@ -242,10 +276,6 @@ pub(super) fn one_step(args: &[String]) -> OneStep<'_> {
                 Some(lang)
             }
             .filter(|&v| v != "none");
-        } else if takes_compile_value(a) {
-            out.compile.extend(group.iter().map(String::as_str));
-        } else if operands(a) > 0 {
-            continue;
         } else if a == "-"
             || (!a.starts_with('-')
                 && (language.is_some()
@@ -255,8 +285,8 @@ pub(super) fn one_step(args: &[String]) -> OneStep<'_> {
                         .is_some_and(|e| SOURCE_EXTS.contains(&e))))
         {
             out.sources.push((i, language));
-        } else if a.starts_with('-') && !a.starts_with("--target=") && !is_link_only(a) {
-            out.compile.push(a);
+        } else if a.starts_with('-') && matches!(classify(a).0, Phase::Compile | Phase::Both) {
+            out.compile.extend(group.iter().map(String::as_str));
         }
     }
     out
@@ -303,38 +333,14 @@ pub(super) fn link_args(args: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
-        match a.as_str() {
-            _ if takes_target_value(&a)
-                || (takes_compile_value(&a) && !matches!(a.as_str(), "-F" | "-arch")) =>
-            {
-                it.next();
+        match classify(&a) {
+            (Phase::Compile | Phase::Target, n) => {
+                it.by_ref().take(n).for_each(drop);
             }
-            _ if operands(&a) > 0 => {
-                let n = operands(&a);
+            (Phase::Link | Phase::Both, n) => {
                 out.push(a);
                 out.extend(it.by_ref().take(n));
             }
-            "-MD" | "-MMD" | "-MP" | "-nostdinc" | "-nostdinc++" | "-nobuiltininc"
-            | "-nostdlibinc" => {}
-            _ if a.starts_with("-x")
-                || a.starts_with("-MJ")
-                || a.starts_with("--sysroot=")
-                || a.starts_with("-ivfsoverlay")
-                || a.starts_with("-resource-dir=")
-                || a.starts_with("-MF")
-                || a.starts_with("-MQ")
-                || a.starts_with("-MT")
-                || a.starts_with("-include")
-                || a.starts_with("-imacros")
-                || a.starts_with("-iprefix")
-                || a.starts_with("-iwithprefix")
-                || a.starts_with("-iwithsysroot")
-                || a.starts_with("-iquote")
-                || a.starts_with("-iframework")
-                || a.starts_with("-idirafter")
-                || a.starts_with("-isysroot")
-                || a.starts_with("-isystem") => {}
-            _ => out.push(a),
         }
     }
     out

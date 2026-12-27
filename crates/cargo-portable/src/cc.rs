@@ -942,6 +942,10 @@ mod tests {
             "-iwithsysroot",
             "looks-like-source.c",
             "-iwithsysroot/SDK Headers",
+            "-isystem-after",
+            "-shared",
+            "-iwithprefixbefore",
+            "before.c",
             "-iquote/dir",
             "-iframework/Frameworks",
             "-includeconfig.h",
@@ -956,7 +960,10 @@ mod tests {
             "-o",
             "app",
         ]);
-        assert!(one_step(&args).sources.is_empty());
+        let step = one_step(&args);
+        assert!(step.sources.is_empty());
+        assert!(step.compile.contains(&"-shared"));
+        assert!(!step.compile.contains(&"-includefoo"));
         assert_eq!(
             link_args(args),
             s(&["src.c.o", "-Xlinker", "-includefoo", "-o", "app"])
