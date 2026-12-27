@@ -1,7 +1,27 @@
 //! Attribution follows the producers, not the ABI that a file implements.
 use super::{Basis, Inventory, Role, Source, Target, compiler_rt, hex_sha256, musl};
 
+const LLVM_19: (&str, &str) = ("19.1.7", "cd708029e0b2869e80abe31ddb175f7c35361f90");
+const LLVM_20: (&str, &str) = ("20.1.8", "87f0227cb60147a26a1eeb4fb06e3b505e9c7261");
+const LLVM_22: (&str, &str) = ("22.1.0", "4434dabb69916856b824f68a64b029c67175e532");
+
 impl Source {
+    fn builtin(
+        basis: Basis,
+        path: String,
+        (version, rev): (&str, &'static str),
+        file: &str,
+    ) -> Self {
+        let mut source = Self::new("compiler-rt", basis);
+        source.path = Some(path);
+        source.version = Some(version.into());
+        source.upstream_revision = Some(rev);
+        source.upstream_url = Some(format!(
+            "https://github.com/llvm/llvm-project/blob/{rev}/compiler-rt/lib/builtins/{file}.c"
+        ));
+        source
+    }
+
     fn new(component: &'static str, basis: Basis) -> Self {
         Self {
             component,
@@ -98,10 +118,19 @@ impl Inventory {
             },
             Role::LinkStub => Source::new("cross-sysroot", Basis::Generated),
             Role::Unwinder => {
-                self.gaps
-                    .insert("rust-src libunwind: unknown revision and notice".into());
                 let mut source = Source::new("libunwind", Basis::Generated);
                 source.path = Some("rust-src/src/llvm-project/libunwind".into());
+                if let Some(dist) = &self.rust_src {
+                    source.basis = Basis::ToolchainManifest;
+                    source.upstream_url = Some(format!(
+                        "https://github.com/rust-lang/llvm-project/tree/{}/libunwind",
+                        dist.llvm_revision
+                    ));
+                    source.declared_license = Some("Apache-2.0 WITH LLVM-exception");
+                } else {
+                    self.gaps
+                        .insert("rust-src libunwind: unverified source revision".into());
+                }
                 source
             }
             _ => return None,
@@ -123,41 +152,30 @@ impl Inventory {
                 let name = compiler_rt::sources(target)?
                     .split_whitespace()
                     .find(|n| n.rsplit('/').next() == Some(stem))?;
-                let mut source = Source::new("compiler-rt", Basis::Vendored);
-                source.path = Some(format!("rt/builtins/{name}.c"));
-                source.version = Some(
-                    if name == "clear_cache" {
-                        "22.1.0"
-                    } else {
-                        "20.1.8"
-                    }
-                    .into(),
-                );
-                source
+                // truncxfhf2 rounds directly from extended precision in our copy.
+                let basis = if name == "truncxfhf2" {
+                    Basis::DeclaredPort
+                } else {
+                    Basis::Vendored
+                };
+                let release = if name == "clear_cache" {
+                    LLVM_22
+                } else {
+                    LLVM_20
+                };
+                Source::builtin(basis, format!("rt/builtins/{name}.c"), release, name)
             }
             Role::Nonshared => {
                 let gnu = self.glibc_floor.is_some();
                 let name = if gnu { stem.strip_prefix("ns_")? } else { stem };
                 match name {
                     "atomic" | "cpu_model" | "clear_cache" => {
-                        let mut source = Source::new("compiler-rt", Basis::DeclaredPort);
-                        source.path = Some(format!("rt/{name}.rs"));
-                        const LLVM_19: &str = "cd708029e0b2869e80abe31ddb175f7c35361f90";
-                        let (version, rev, file) = match name {
-                            "atomic" => (
-                                "20.1.8",
-                                "87f0227cb60147a26a1eeb4fb06e3b505e9c7261",
-                                "atomic.c",
-                            ),
-                            "cpu_model" => ("19.1.7", LLVM_19, "cpu_model/x86.c"),
-                            _ => ("19.1.7", LLVM_19, "clear_cache.c"),
+                        let (release, file) = match name {
+                            "atomic" => (LLVM_20, name),
+                            "cpu_model" => (LLVM_19, "cpu_model/x86"),
+                            _ => (LLVM_19, name),
                         };
-                        source.version = Some(version.into());
-                        source.upstream_revision = Some(rev);
-                        source.upstream_url = Some(format!(
-                            "https://github.com/llvm/llvm-project/blob/{rev}/compiler-rt/lib/builtins/{file}"
-                        ));
-                        source
+                        Source::builtin(Basis::DeclaredPort, format!("rt/{name}.rs"), release, file)
                     }
                     "arm_sync" | "long_double" => {
                         return Some(self.local(&format!("rt/{name}.rs")));

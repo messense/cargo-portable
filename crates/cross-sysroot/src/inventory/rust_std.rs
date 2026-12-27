@@ -7,7 +7,50 @@ use serde::{Deserialize, Serialize};
 
 use crate::musl::inventory::Inventory;
 
-/// Generated from an authenticated rust-std archive by scripts/rust-std-provenance.py.
+/// Trusted distribution evidence for the libunwind tree in rust-src.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct RustSrcProvenance {
+    pub rust_commit: String,
+    pub archive_sha256: String,
+    pub llvm_revision: String,
+    pub files: BTreeMap<String, String>,
+}
+
+fn check_ids(commit: &str, llvm: &str, sha256: &str) -> Result<()> {
+    for (value, len) in [(commit, 40), (llvm, 40), (sha256, 64)] {
+        ensure!(
+            value.len() == len && value.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid Rust distribution revision or digest"
+        );
+    }
+    Ok(())
+}
+
+impl RustSrcProvenance {
+    pub(super) fn check(&self, commit: Option<&str>, dir: &std::path::Path) -> Result<()> {
+        check_ids(&self.rust_commit, &self.llvm_revision, &self.archive_sha256)?;
+        ensure!(
+            commit == Some(&self.rust_commit),
+            "rust-src compiler commit mismatch"
+        );
+        let files: BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(dir.join("libunwind.sources.json"))?)?;
+        ensure!(
+            files.contains_key("src/libunwind.cpp") && files == self.files,
+            "rust-src libunwind source mismatch"
+        );
+        let license = crate::data::hex_sha256(&std::fs::read(dir.join("libunwind.LICENSE"))?);
+        ensure!(
+            files.get("LICENSE.TXT") == Some(&license),
+            "rust-src libunwind license mismatch"
+        );
+        Ok(())
+    }
+}
+
+/// Distribution evidence for a prebuilt musl runtime in rust-std.
 /// The caller must trust the manifest, including its recipe and LLVM revision.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -25,16 +68,7 @@ pub struct RustStdProvenance {
 
 impl RustStdProvenance {
     pub(super) fn check(&self, installed: &Inventory) -> Result<()> {
-        for (value, len) in [
-            (&self.rust_commit, 40),
-            (&self.llvm_revision, 40),
-            (&self.archive_sha256, 64),
-        ] {
-            ensure!(
-                value.len() == len && value.bytes().all(|b| b.is_ascii_hexdigit()),
-                "invalid rust-std revision or digest"
-            );
-        }
+        check_ids(&self.rust_commit, &self.llvm_revision, &self.archive_sha256)?;
         ensure!(
             self.target == installed.target
                 && installed.rust_commit.as_ref() == Some(&self.rust_commit),

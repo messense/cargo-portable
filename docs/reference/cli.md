@@ -133,6 +133,8 @@ cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--
 | `--cxx` | Download `libc++` sources and compile `libc++` and `libc++abi` for each target. Omit for Rust-only targets. |
 | `--offline` | Prepare using local inputs only without network requests. |
 
+Online `prepare` also caches [Rust distribution provenance](#rust-distribution-provenance) for installed Linux musl targets and Vega libunwind. This can download an additional Rust archive even when the target is already installed.
+
 MSVC targets require an existing SDK unless you accept Microsoft's license with [`CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true`](environment.md#common-cargo-portable-variables). If any requested MSVC architecture lacks a cached SDK, online `prepare` then fetches all requested MSVC architectures together. `--offline` and a nonempty `CARGO_PORTABLE_MSVC_SDK` each disable this fetch.
 
 ## `cargo portable sbom --runtime`
@@ -140,7 +142,7 @@ MSVC targets require an existing SDK unless you accept Microsoft's license with 
 Print a [CycloneDX 1.6](https://cyclonedx.org/docs/1.6/json/) JSON document to stdout for one prepared Linux GNU or Rust musl target. The inventory covers available native runtime files. It does not identify which files an application linked or generate license notices.
 
 ```text
-cargo portable sbom --runtime --target <spec> [--rust-std-provenance <file>] [--offline]
+cargo portable sbom --runtime --target <spec> [--offline]
 ```
 
 Use the same target spec, Rust toolchain, cache and `CLANG` setting as `prepare`. The command always works offline, even without `--offline`. It does not prepare files or run a native compiler or linker. Without `--runtime`, `cargo portable` forwards `sbom` to Cargo except for help.
@@ -161,17 +163,18 @@ Each property has a `name` with the `cargo-portable:` prefix and a string `value
 
 ### Rust distribution provenance
 
-`--rust-std-provenance <file>` accepts a trusted JSON manifest for a prebuilt Linux musl target. The command checks the target, compiler commit, embedded musl version and every installed `self-contained` file. Any mismatch fails the export. Without a manifest, the command reports the observed files and leaves their source revisions and licenses unresolved.
+Run `prepare` online once for the selected Rust compiler and target. Keep the cache for offline export:
 
-| Manifest field | Contents |
-| --- | --- |
-| `target`, `rust_commit` | Rust target triple and full Rust commit ID. |
-| `archive_sha256` | SHA-256 of the `rust-std` `.tar.xz` archive. The report records `rust_std_archive_sha256`. |
-| `files` | Map from `self-contained/<name>` to lowercase SHA-256. |
-| `musl_version`, `musl_recipe` | Base version and repository-relative path to the build recipe at `rust_commit`. The recipe identifies downstream patches. |
-| `llvm_revision` | Full `src/llvm-project` commit for compiler-rt and libunwind. The report records `rust_std_llvm_revision`. |
+```sh
+cargo portable prepare --compiler-rt --target x86_64-unknown-linux-musl
+cargo portable sbom --runtime --target x86_64-unknown-linux-musl > runtime.cdx.json
+```
 
-The repository helper `scripts/rust-std-provenance.py` requires Python 3.11 or newer and `gpgv`. It verifies the original channel TOML with its adjacent `.asc` signature and the supplied Rust release keyring. It checks the archive digest and commit before hashing the runtime files. The operator supplies `--musl-version`, `--musl-recipe` and `--llvm-revision` after reviewing the [matching Rust build sources](../explanation/trust-and-sdks.md#static-musl-targets). Rust's signature does not cover these declarations or the generated JSON. Protect the manifest alongside other trusted build inputs.
+On a cache miss, `prepare` downloads `rust-std` for prebuilt musl or `rust-src` for Vega from `static.rust-lang.org`. It checks the archive SHA-256 against the installed rustup manifest and the archive commit against `rustc`. It trusts the installed manifest without separately verifying a release signature. It queries `api.github.com` for the LLVM submodule revision at that Rust commit and checks that the musl recipe exists for musl targets. This does not establish which recipe ran.
+
+Export checks every installed musl `self-contained` file and the version embedded in `libc.a`. For Vega it checks the libunwind sources and license recorded at build time. The `rust_std_archive_sha256` and `rust_std_llvm_revision` properties identify the matched archive and LLVM revision for musl. Vega uses `rust_src_archive_sha256` and `rust_src_llvm_revision`.
+
+If evidence cannot be obtained, online `prepare` warns and continues. `prepare --offline` skips the lookup. Missing evidence leaves gaps; a mismatch with cached evidence fails export. Retry `prepare` online to fill missing entries.
 
 Matching files use `toolchain_manifest` as their basis. License expressions describe the projects' declared licenses. The musl `COPYRIGHT` file includes additional file-specific terms.
 

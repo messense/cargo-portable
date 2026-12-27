@@ -1,10 +1,9 @@
 //! Pre-build CycloneDX inventory. Containment does not imply linkage.
 
 use std::io::{self, Write};
-use std::path::Path;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use cargo_portable::cross_sysroot::{
     data::hex_sha256,
     inventory::{self, Inventory, Role, Source},
@@ -14,15 +13,9 @@ use serde_json::{Value, json};
 
 use crate::cargo_config::CargoConfig;
 
-pub(crate) fn run(target: &Target, provenance: Option<&Path>) -> Result<ExitCode> {
+pub(crate) fn run(target: &Target) -> Result<ExitCode> {
     let probe = Toolchain::probe_compiler(CargoConfig::current()?.rustc()?)?;
-    let report = if let Some(path) = provenance {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let evidence = serde_json::from_slice(&bytes).context("invalid rust-std provenance")?;
-        inventory::collect_with_rust_std(&probe, target, evidence)?
-    } else {
-        inventory::collect(&probe, target)?
-    };
+    let report = inventory::collect(&probe, target)?;
     ensure!(
         report.prepared && !report.materials.is_empty(),
         "no prepared runtime for {target}; run `cargo portable prepare --target {target}` with the same toolchain and cache"
@@ -61,6 +54,10 @@ fn document(report: &Inventory) -> Result<Value> {
     if let Some(dist) = &report.rust_std {
         properties.push(property("rust_std_archive_sha256", &dist.archive_sha256));
         properties.push(property("rust_std_llvm_revision", &dist.llvm_revision));
+    }
+    if let Some(dist) = &report.rust_src {
+        properties.push(property("rust_src_archive_sha256", &dist.archive_sha256));
+        properties.push(property("rust_src_llvm_revision", &dist.llvm_revision));
     }
     properties.extend(report.gaps.iter().map(|gap| property("gap", gap)));
     let mut components = Vec::new();

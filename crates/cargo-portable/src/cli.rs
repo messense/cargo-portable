@@ -117,7 +117,6 @@ pub(crate) enum CliAction {
     },
     RuntimeSbom {
         target: Target,
-        rust_std_provenance: Option<PathBuf>,
     },
     Audit {
         target: Option<AuditTarget>,

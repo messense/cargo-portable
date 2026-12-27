@@ -79,6 +79,9 @@ pub(crate) fn run_prepare(
             )
         };
         cargo_portable::wrapper::Config::new(&tc, &sr, None).stub_lib_dirs(archive.as_deref())?;
+        if let Err(err) = cross_sysroot::inventory::prepare_provenance(&tc, target) {
+            eprintln!("warning: runtime provenance unavailable for {target}: {err:#}");
+        }
         println!("prepared {target}");
     }
     Ok(ExitCode::SUCCESS)

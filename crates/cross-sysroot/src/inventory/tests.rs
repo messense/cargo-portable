@@ -2,6 +2,77 @@ use super::*;
 use crate::Toolchain;
 
 #[test]
+fn vega_requires_matching_build_time_sources_for_llvm_attribution() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let probe = Toolchain::probe_read_only()?;
+    let Some(commit) = &probe.versions()?.commit else {
+        return Ok(());
+    };
+    let target = Target::parse("x86_64-vega-linux-gnu")?;
+    let key = crate::glibc_key(probe.toolchain(), &target, target.glibc().unwrap())?;
+    let files = BTreeMap::from([
+        ("src/libunwind.cpp".into(), hex_sha256(b"source")),
+        ("include/unwind.h".into(), hex_sha256(b"header")),
+        ("LICENSE.TXT".into(), hex_sha256(b"license")),
+    ]);
+    cache::checked_entry(
+        root.path(),
+        &key,
+        |_| Ok(()),
+        |dir| {
+            fs::write(dir.join("libunwind.a"), b"archive")?;
+            fs::write(
+                dir.join("libunwind.sources.json"),
+                serde_json::to_vec(&files)?,
+            )?;
+            fs::write(dir.join("libunwind.LICENSE"), b"license")?;
+            Ok(())
+        },
+    )?;
+    let report = collect_at(&probe, &target, root.path(), None)?;
+    assert!(report.gaps.iter().any(|gap| gap.contains("libunwind")));
+    assert!(
+        report.materials["sysroot/libunwind.a"]
+            .source
+            .as_ref()
+            .unwrap()
+            .declared_license
+            .is_none()
+    );
+    let export = |files| {
+        collect_at(
+            &probe,
+            &target,
+            root.path(),
+            Some(Evidence::Src(RustSrcProvenance {
+                rust_commit: commit.clone(),
+                archive_sha256: "a".repeat(64),
+                llvm_revision: "b".repeat(40),
+                files,
+            })),
+        )
+    };
+    let report = export(files.clone())?;
+    assert_eq!(report.materials.len(), 1);
+    let source = report.materials["sysroot/libunwind.a"]
+        .source
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        source.declared_license,
+        Some("Apache-2.0 WITH LLVM-exception")
+    );
+    assert_eq!(
+        report.notices[source.notice_sha256.as_ref().unwrap()],
+        "license"
+    );
+    let mut changed = files;
+    changed.insert("include/unwind.h".into(), hex_sha256(b"modified"));
+    assert!(export(changed).is_err());
+    Ok(())
+}
+
+#[test]
 fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     let root = tempfile::tempdir()?;
     let probe = Toolchain::probe_read_only()?;

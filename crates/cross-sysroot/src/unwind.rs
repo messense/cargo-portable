@@ -1,10 +1,12 @@
 //! Static LLVM unwinder for targets without a shared libgcc_s.
 
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
 
-use crate::{Target, Toolchain, ar, clang, toolchain::run};
+use crate::{Target, Toolchain, ar, clang, data::hex_sha256, toolchain::run};
 
 pub(crate) fn build(tc: &Toolchain, target: &Target, work: &Path, archive: &Path) -> Result<()> {
     let root = tc
@@ -14,7 +16,47 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, work: &Path, archive: &Path
         root.is_dir(),
         "{target} requires rust-src with LLVM libunwind"
     );
-    build_from_source(&clang::find(target)?, target, &root, work, archive)
+    let clang = clang::find(target)?;
+    if !target.triple.contains("-vega-") {
+        return build_from_source(&clang, target, &root, work, archive);
+    }
+
+    // Compile the bytes we measured. A later rustup update must not change
+    // the provenance of an already cached archive.
+    let snapshot = work.join("libunwind");
+    let mut files = BTreeMap::new();
+    let mut pending = vec![String::new()];
+    while let Some(dir) = pending.pop() {
+        fs::create_dir(snapshot.join(&dir))?;
+        for entry in fs::read_dir(root.join(&dir))? {
+            let entry = entry?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("non-UTF-8 libunwind path"))?;
+            let path = format!("{dir}{name}");
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(format!("{path}/"));
+            } else {
+                ensure!(kind.is_file(), "unexpected libunwind input: {path}");
+                let bytes = fs::read(entry.path())?;
+                fs::write(snapshot.join(&path), &bytes)?;
+                files.insert(path, hex_sha256(&bytes));
+            }
+        }
+    }
+    fs::write(
+        archive.with_extension("sources.json"),
+        serde_json::to_vec(&files)?,
+    )?;
+    if files.contains_key("LICENSE.TXT") {
+        fs::copy(
+            snapshot.join("LICENSE.TXT"),
+            archive.with_extension("LICENSE"),
+        )?;
+    }
+    build_from_source(&clang, target, &snapshot, work, archive)
 }
 
 pub(super) fn build_from_source(

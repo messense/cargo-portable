@@ -219,6 +219,7 @@ const NAMESPACES: &[&str] = &[
     "android",
     "ohos",
     "rust-std",
+    "provenance",
     "sources",
     "freebsd",
     "netbsd",

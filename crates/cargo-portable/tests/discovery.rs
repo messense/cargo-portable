@@ -63,8 +63,8 @@ fn runtime_sbom_requires_verified_inputs_and_reports_archive_members() {
 }
 
 #[test]
-fn musl_sbom_binds_source_declarations_to_every_installed_file() {
-    use cross_sysroot::{Target, Toolchain, musl};
+fn musl_sbom_without_cached_evidence_leaves_licenses_unresolved() {
+    use cross_sysroot::{Target, Toolchain};
     let target = Target::parse("x86_64-unknown-linux-musl").unwrap();
     let probe = Toolchain::probe_read_only().unwrap();
     if probe
@@ -74,43 +74,19 @@ fn musl_sbom_binds_source_declarations_to_every_installed_file() {
     {
         return;
     }
-    let installed = musl::inventory::collect(&probe, &target).unwrap();
-    let (Some(commit), Some(version)) = (installed.rust_commit, installed.musl_version) else {
-        return;
-    };
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path().join("cache");
-    let path = temp.path().join("rust std.json");
     let prepared = portable()
         .env("CARGO_PORTABLE_CACHE_DIR", &cache)
         .args(["sysroot", "--offline", "--target", &target.triple])
         .output()
         .unwrap();
     assert!(prepared.status.success(), "{prepared:?}");
-    let export = |evidence: &serde_json::Value| {
-        std::fs::write(&path, evidence.to_string()).unwrap();
-        portable()
-            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
-            .args([
-                "sbom",
-                "--runtime",
-                "--target",
-                &target.triple,
-                "--rust-std-provenance",
-            ])
-            .arg(&path)
-            .output()
-            .unwrap()
-    };
-    let mut evidence = serde_json::json!({
-        "target": target.triple, "rust_commit": commit, "musl_version": version,
-        "archive_sha256": "a".repeat(64), "llvm_revision": "b".repeat(40),
-        "musl_recipe": "build/musl.sh", "files": {}
-    });
-    for (name, file) in installed.materials {
-        evidence["files"][name] = file.sha256.into();
-    }
-    let out = export(&evidence);
+    let out = portable()
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args(["sbom", "--runtime", "--target", &target.triple])
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
     let bom: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let libc = bom["components"]
@@ -119,11 +95,8 @@ fn musl_sbom_binds_source_declarations_to_every_installed_file() {
         .iter()
         .find(|c| c["name"] == "self-contained/libc.a")
         .unwrap();
-    assert_eq!(libc["licenses"][0]["expression"], "MIT");
-    evidence["files"]["self-contained/libc.a"] = "0".repeat(64).into();
-    let changed = export(&evidence);
-    assert!(!changed.status.success() && changed.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&changed.stderr).contains("digest mismatch"));
+    assert!(libc.get("licenses").is_none());
+    assert!(!cache.join("provenance").exists());
 }
 
 #[test]

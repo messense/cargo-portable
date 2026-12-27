@@ -204,7 +204,6 @@ fn parse_self(args: Vec<OsString>) -> Result<CliAction> {
 fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
     let mut runtime = false;
     let mut spec = None;
-    let mut rust_std_provenance = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
@@ -213,10 +212,6 @@ fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
             runtime = true;
         } else if arg == "--offline" {
             // Inventory collection is always offline.
-        } else if let Some(path) = option_value(&arg, "--rust-std-provenance", &mut args)? {
-            if rust_std_provenance.replace(PathBuf::from(path)).is_some() {
-                bail!("pass --rust-std-provenance only once");
-            }
         } else if let Some(value) = option_value(&arg, "--target", &mut args)? {
             if spec.replace(os_to_utf8(&value, "--target")?).is_some() {
                 bail!("pass exactly one --target to sbom --runtime");
@@ -234,7 +229,6 @@ fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
     let spec = spec.context("pass --target to sbom --runtime")?;
     Ok(CliAction::RuntimeSbom {
         target: Target::parse(&spec)?,
-        rust_std_provenance,
     })
 }
 
@@ -988,6 +982,8 @@ mod tests {
         for args in [
             &["sbom", "--runtime"][..],
             &["sbom", "--runtime", target, target],
+            &["sbom", "--runtime", target, "--rust-std-provenance=a"],
+            &["sbom", "--runtime", target, "--rust-src-provenance=b"],
             &["sbom", "--runtime", target, "--unknown"],
             &["sbom", "--runtime=true", target],
             &["sbom", "--target", "--runtime"],

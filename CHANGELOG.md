@@ -2,9 +2,9 @@
 
 ## Unreleased
 
+- Pin LLVM builtin source URLs in runtime SBOMs and automatically cache Rust distribution evidence for installed Linux musl targets and Vega libunwind during online `prepare`.
 - Use the independent startup implementation on all GNU targets. Linux executables now run preinitializers once and honor linker-selected `DT_INIT` functions across architectures.
 - Rebase generic atomic helpers on LLVM 20.1.8.
-- Match installed musl runtime files to reviewed Rust distribution provenance with `sbom --runtime --rust-std-provenance <file>`.
 - Export prepared Linux GNU and musl runtime candidates offline as CycloneDX 1.6 JSON with `cargo portable sbom --runtime --target <spec>`.
 - Identify the separate rust-lld `crtbeginS.o` and `crtendS.o` sources in the Linux GNU runtime inventory.
 - Report the LLVM 19.1.7 commit and upstream source URLs for the `cpu_model` and `clear_cache` Rust ports in the offline runtime inventory.

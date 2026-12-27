@@ -13,8 +13,10 @@ use crate::{
     Libc, Target, VERSION, ar, cache, compiler_rt, data::hex_sha256, musl, toolchain::Probe,
 };
 
+mod distribution;
+pub use distribution::prepare_provenance;
 mod rust_std;
-pub use rust_std::RustStdProvenance;
+pub use rust_std::{RustSrcProvenance, RustStdProvenance};
 mod sources;
 #[cfg(test)]
 mod tests;
@@ -30,9 +32,12 @@ pub struct Inventory {
     pub rust_commit: Option<String>,
     pub rustc_llvm_version: Option<String>,
     pub musl_version: Option<String>,
-    /// Caller-supplied build evidence matched against every installed file.
+    /// Distribution evidence matched against every installed runtime file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rust_std: Option<RustStdProvenance>,
+    /// Evidence matched to the source snapshot used to build Vega libunwind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rust_src: Option<RustSrcProvenance>,
     /// The matching sysroot receipt and local contents passed verification.
     pub prepared: bool,
     /// Keys are provider-relative paths, independent of the cache location.
@@ -89,7 +94,7 @@ pub enum Basis {
     PinnedSource,
     /// Role inferred from Rust's distribution layout, not authenticated.
     ToolchainLayout,
-    /// File digest matched the caller's reviewed Rust distribution manifest.
+    /// File digest matched a Rust distribution manifest.
     ToolchainManifest,
 }
 
@@ -108,14 +113,25 @@ pub fn collect_with_rust_std(
     target: &Target,
     evidence: RustStdProvenance,
 ) -> Result<Inventory> {
-    collect_at(probe, target, &cache::root()?, Some(evidence))
+    collect_at(
+        probe,
+        target,
+        &cache::root()?,
+        Some(Evidence::Std(evidence)),
+    )
+}
+
+#[derive(Serialize, serde::Deserialize)]
+enum Evidence {
+    Std(RustStdProvenance),
+    Src(RustSrcProvenance),
 }
 
 fn collect_at(
     probe: &Probe<'_>,
     target: &Target,
     root: &Path,
-    evidence: Option<RustStdProvenance>,
+    evidence: Option<Evidence>,
 ) -> Result<Inventory> {
     let tc = probe.toolchain();
     ensure!(
@@ -137,11 +153,22 @@ fn collect_at(
         _ => bail!("runtime inventory requires a Linux GNU or Rust musl target"),
     };
     let prebuilt_musl = target.libc == Libc::Musl && !source_musl;
-    ensure!(
-        evidence.is_none() || prebuilt_musl,
-        "rust-std provenance requires an installed Linux musl target"
-    );
     let versions = probe.versions()?;
+    let evidence = match evidence {
+        None if prebuilt_musl || target.triple.contains("-vega-") => {
+            distribution::cached(root, target, versions.commit.as_deref())?
+        }
+        other => other,
+    };
+    let (rust_std, rust_src) = match evidence {
+        None => (None, None),
+        Some(Evidence::Std(dist)) if prebuilt_musl => (Some(dist), None),
+        Some(Evidence::Src(dist)) if target.triple.contains("-vega-") => (None, Some(dist)),
+        Some(Evidence::Std(_)) => {
+            bail!("rust-std provenance requires an installed Linux musl target")
+        }
+        Some(Evidence::Src(_)) => bail!("rust-src provenance requires a Vega target"),
+    };
     let mut report = Inventory {
         generator: VERSION,
         target: target.triple.clone(),
@@ -150,7 +177,8 @@ fn collect_at(
         rust_commit: versions.commit.clone(),
         rustc_llvm_version: versions.llvm.clone(),
         musl_version: None,
-        rust_std: evidence,
+        rust_std,
+        rust_src: None,
         prepared: false,
         materials: BTreeMap::new(),
         notices: BTreeMap::new(),
@@ -177,6 +205,14 @@ fn collect_at(
     }
     let dir = root.join(&key);
     if verified(&dir, key)? {
+        if let Some(dist) = rust_src {
+            dist.check(report.rust_commit.as_deref(), &dir)?;
+            ensure!(
+                dir.join("libunwind.a").is_file(),
+                "missing prepared libunwind.a"
+            );
+            report.rust_src = Some(dist);
+        }
         let copyright = if source_musl {
             let text = fs::read_to_string(dir.join("musl.COPYRIGHT"))?;
             Some(report.notice(&text))
@@ -246,6 +282,11 @@ impl Inventory {
             if name == cache::RECEIPT || name == "musl.COPYRIGHT" {
                 continue;
             }
+            if target.triple.contains("-vega-")
+                && matches!(name, "libunwind.sources.json" | "libunwind.LICENSE")
+            {
+                continue;
+            }
             let kind = entry.file_type()?;
             if kind.is_dir() && prefix.is_empty() && name == "lld" {
                 self.generated(target, &path, "lld/", copyright)?;
@@ -276,7 +317,14 @@ impl Inventory {
                 if role == Role::Libc {
                     self.musl_version = musl::inventory::archive_version(&bytes);
                 }
-                let source = self.generated_source(role, &key, copyright);
+                let mut source = self.generated_source(role, &key, copyright);
+                if let Some(src) = &mut source
+                    && role == Role::Unwinder
+                    && dir.join("libunwind.LICENSE").try_exists()?
+                {
+                    src.notice_sha256 =
+                        Some(self.notice(&fs::read_to_string(dir.join("libunwind.LICENSE"))?));
+                }
                 if source.is_none() {
                     self.gaps.insert(format!("unidentified material: {key}"));
                 }
