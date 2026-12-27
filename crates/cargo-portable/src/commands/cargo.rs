@@ -304,7 +304,11 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         };
         capture_artifacts(&mut c, user_message_format.as_deref(), option)?;
     }
-    let (tc, clang) = Setup::detect_with_probe(&targets, config.probe_toolchain()?)?;
+    let (tc, clang) = Setup::detect_with_warning(
+        &targets,
+        config.probe_toolchain()?,
+        cargo_portable::warn_clang_fallback,
+    )?;
     if matches!(
         cmd,
         "build" | "b" | "test" | "t" | "run" | "r" | "bench" | "install"
@@ -329,6 +333,9 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         )?
     };
     let mut s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
+    for warning in s.warnings() {
+        eprintln!("cargo-portable: {warning}");
+    }
     // Even on the host triple, Linux C code uses the pack's libc headers.
     let use_pack = |t: &Target| {
         t.triple != tc.host
@@ -444,7 +451,7 @@ pub(crate) fn target_args<'a>(
 // A command-line build.build-dir overrides the environment. Keep OUT_DIR and
 // fingerprints under the deployment pin even when a config file sets it.
 pub(crate) fn build_dir_args(cmd: &mut Command, dir: &Path, args: &[OsString]) -> Result<()> {
-    cmd.env("CARGO_BUILD_BUILD_DIR", dir);
+    cmd.env(env_vars::CARGO_BUILD_BUILD_DIR, dir);
     let end = args.iter().position(|s| s == "--").unwrap_or(args.len());
     cmd.args(&args[..end]);
     if cargo_configs(args).next().is_some() {

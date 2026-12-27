@@ -59,14 +59,15 @@ impl Project {
 
     fn dependencies(&self, t: &Target, report: &mut Report) -> Result<BTreeSet<String>> {
         let mut cmd = Command::new(crate::commands::cargo::cargo());
-        cmd.env("RUSTUP_AUTO_INSTALL", "0").args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--frozen",
-            "--filter-platform",
-            &t.triple,
-        ]);
+        cmd.env(cargo_portable::env_vars::RUSTUP_AUTO_INSTALL, "0")
+            .args([
+                "metadata",
+                "--format-version",
+                "1",
+                "--frozen",
+                "--filter-platform",
+                &t.triple,
+            ]);
         if let Some(path) = &self.manifest {
             cmd.arg("--manifest-path").arg(path);
         }

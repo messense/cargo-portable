@@ -90,11 +90,11 @@ fn preflight(args: &[OsString], manifest: Option<&Path>) -> Result<()> {
 pub(crate) fn build(
     target: &apple::Target,
     options: BuildOptions,
+    manifest: Option<&Path>,
     args: &[OsString],
     format: Option<&str>,
     config: &CargoConfig,
 ) -> Result<ExitCode> {
-    let manifest = cargo_flag_value(args, "--manifest-path").map(Path::new);
     preflight(args, manifest)?;
     let tc = config.toolchain()?;
     let triple = target.platform.triple;

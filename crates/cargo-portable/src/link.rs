@@ -109,27 +109,55 @@ pub(crate) fn expand_args(args: Vec<OsString>, darwin: bool) -> Result<Vec<Strin
     expand_files(args, darwin, true)
 }
 
+/// Expand only existing `@file` response files in already-decoded linker arguments,
+/// leaving literal `@rpath` or non-existent `@` tokens untouched for `ld64`.
+pub(super) fn expand_existing_response_files(args: Vec<String>) -> Result<Vec<String>> {
+    if !args.iter().any(|arg| arg.starts_with('@')) {
+        return Ok(args);
+    }
+    let mut out = Vec::with_capacity(args.len());
+    for arg in args {
+        expand_token(arg, ResponseMode::ExistingOnly, 0, &mut out)?;
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Copy)]
+enum ResponseMode {
+    Driver { darwin: bool },
+    ExistingOnly,
+}
+
+fn expand_token(a: String, mode: ResponseMode, depth: usize, out: &mut Vec<String>) -> Result<()> {
+    if let Some(file) = a.strip_prefix('@') {
+        let should_expand = match mode {
+            ResponseMode::Driver { darwin } => {
+                // Only the Darwin driver accepts dyld paths in place of @files.
+                let dyld = darwin
+                    && matches!(
+                        file.split('/').next(),
+                        Some("rpath" | "loader_path" | "executable_path")
+                    );
+                !dyld || Path::new(file).try_exists()?
+            }
+            // Process substitution (e.g. @/dev/fd/63) is a pipe, while overlong
+            // @loader_path/... strings must fall back to literal arguments.
+            ResponseMode::ExistingOnly => Path::new(file).exists(),
+        };
+        if should_expand {
+            anyhow::ensure!(depth < 32, "too many nested response files");
+            for arg in read_response(file)? {
+                expand_token(arg, mode, depth + 1, out)?;
+            }
+            return Ok(());
+        }
+    }
+    out.push(a);
+    Ok(())
+}
+
 fn expand_files(args: Vec<OsString>, darwin: bool, nested: bool) -> Result<Vec<String>> {
     let mut out = Vec::new();
-    fn expand(a: String, darwin: bool, depth: usize, out: &mut Vec<String>) -> Result<()> {
-        if let Some(file) = a.strip_prefix('@') {
-            // Only the Darwin driver accepts dyld paths in place of @files.
-            let dyld = darwin
-                && matches!(
-                    file.split('/').next(),
-                    Some("rpath" | "loader_path" | "executable_path")
-                );
-            if !dyld || Path::new(file).try_exists()? {
-                anyhow::ensure!(depth < 32, "too many nested response files");
-                for arg in read_response(file)? {
-                    expand(arg, darwin, depth + 1, out)?;
-                }
-                return Ok(());
-            }
-        }
-        out.push(a);
-        Ok(())
-    }
     for a in args {
         let a = a
             .into_string()
@@ -137,7 +165,7 @@ fn expand_files(args: Vec<OsString>, darwin: bool, nested: bool) -> Result<Vec<S
         if !nested && let Some(file) = a.strip_prefix('@') {
             out.extend(read_response(file)?);
         } else {
-            expand(a, darwin, 0, &mut out)?;
+            expand_token(a, ResponseMode::Driver { darwin }, 0, &mut out)?;
         }
     }
     Ok(out)
@@ -264,7 +292,8 @@ fn is_driver_only(a: &str) -> bool {
             | "-static-libgcc"
             | "-static-libstdc++"
             | "-fno-use-linker-plugin"
-    ) || selects_linker(a)
+    ) || crate::cc::is_compile_only_flag(a)
+        || selects_linker(a)
         || suppresses_link_defaults(a)
         || a.starts_with("--unwindlib=")
         || a.starts_with("--rtlib=")
@@ -274,7 +303,6 @@ fn is_driver_only(a: &str) -> bool {
         // pick the subsystem, so gnu_common translates them first.
         || a.starts_with("-m")
         || a.starts_with("-g")
-        || a.starts_with("--target=")
         || a.starts_with("-O")
         || (a.starts_with("-f") && a != "-flavor" && a != "-framework")
         || a.starts_with("-W")

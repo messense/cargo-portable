@@ -6,6 +6,50 @@ use serde_json::{Value, json};
 pub use super::macho::diff::macho;
 use super::{elf, pe};
 
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum ChangeDetail {
+    Added(String),
+    Removed(String),
+    Replaced {
+        from: String,
+        to: String,
+    },
+    UnknownMinMacos {
+        to: String,
+    },
+    Runtime {
+        library: String,
+        from: Option<String>,
+        to: Option<String>,
+    },
+    AndroidImport {
+        added: bool,
+        symbol: &'static str,
+        library: &'static str,
+        version: Option<String>,
+        api: u32,
+        weak: bool,
+    },
+}
+
+impl ChangeDetail {
+    fn generic(from: &Value, to: &Value) -> Self {
+        match (from, to) {
+            (Value::Null, v) => Self::Added(v.to_string()),
+            (v, Value::Null) => Self::Removed(v.to_string()),
+            (Value::String(old), Value::String(new)) => Self::Replaced {
+                from: old.clone(),
+                to: new.clone(),
+            },
+            (old, new) => Self::Replaced {
+                from: old.to_string(),
+                to: new.to_string(),
+            },
+        }
+    }
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct Change {
     pub field: &'static str,
@@ -13,6 +57,15 @@ pub struct Change {
     pub from: Value,
     pub to: Value,
     pub regression: bool,
+    #[serde(skip)]
+    detail: ChangeDetail,
+}
+
+impl Change {
+    #[doc(hidden)]
+    pub fn detail(&self) -> &ChangeDetail {
+        &self.detail
+    }
 }
 
 #[derive(Default)]
@@ -24,12 +77,27 @@ pub(super) struct Changes {
 impl Changes {
     pub(super) fn record(&mut self, field: &'static str, from: Value, to: Value, regression: bool) {
         if from != to {
+            let detail = ChangeDetail::generic(&from, &to);
+            self.record_detail(field, from, to, regression, detail);
+        }
+    }
+
+    pub(super) fn record_detail(
+        &mut self,
+        field: &'static str,
+        from: Value,
+        to: Value,
+        regression: bool,
+        detail: ChangeDetail,
+    ) {
+        if from != to {
             self.items.push(Change {
                 field,
                 arch: self.arch,
                 from,
                 to,
                 regression,
+                detail,
             });
         }
     }
@@ -110,11 +178,16 @@ pub fn elf(old: &elf::Audit, new: &elf::Audit) -> Vec<Change> {
         let before = previous.get(key);
         let after = current.get(key);
         let value = |floor: &RuntimeFloor<'_>| json!({"library": key.0, "name": floor.name});
-        changes.record(
+        changes.record_detail(
             "runtime",
             before.map_or(Value::Null, value),
             after.map_or(Value::Null, value),
             after.map(|f| &f.version) > before.map(|f| &f.version),
+            ChangeDetail::Runtime {
+                library: key.0.to_owned(),
+                from: before.map(|f| f.name.to_owned()),
+                to: after.map(|f| f.name.to_owned()),
+            },
         );
     }
     let missing = |a: &elf::Audit| a.interpreter.is_none() && a.requires_interpreter;

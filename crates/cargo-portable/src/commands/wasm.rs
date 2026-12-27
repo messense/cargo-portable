@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 
 use super::cargo;
 use crate::cargo_config::CargoConfig;
-use crate::cli::{BuildOptions, cargo_flag_value};
+use crate::cli::BuildOptions;
 
 pub(crate) const TARGETS: [&str; 2] = [cargo_portable::DriverArgs::WASM, "wasm32v1-none"];
 
@@ -16,6 +16,7 @@ pub(crate) fn run(
     subcommand: &str,
     mut targets: Vec<String>,
     options: BuildOptions,
+    manifest: Option<&Path>,
     args: &[OsString],
     config: &CargoConfig,
 ) -> Result<ExitCode> {
@@ -28,7 +29,6 @@ pub(crate) fn run(
         tc.prepare_std(triple)?;
     }
     let isolated = if options.isolated {
-        let manifest = cargo_flag_value(args, "--manifest-path").map(Path::new);
         let (root, _) = cargo::cargo_dirs(
             &tc,
             None,

@@ -32,19 +32,19 @@ pub fn run(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     let custom = config
         .native_prefix
         .as_ref()
-        .and_then(|_| setting("PKG_CONFIG"));
+        .and_then(|_| setting(crate::env_vars::PKG_CONFIG));
     let code = match find_real(custom) {
         Some(exe) => {
             let mut cmd = Command::new(&exe);
             if let Some(prefix) = &config.native_prefix {
                 for key in [
-                    "PKG_CONFIG_LIBDIR",
-                    "PKG_CONFIG_PATH",
-                    "PKG_CONFIG_SYSROOT_DIR",
+                    crate::env_vars::PKG_CONFIG_LIBDIR,
+                    crate::env_vars::PKG_CONFIG_PATH,
+                    crate::env_vars::PKG_CONFIG_SYSROOT_DIR,
                 ] {
                     if let Some(value) = setting(key) {
                         cmd.env(key, value);
-                    } else if key == "PKG_CONFIG_LIBDIR" {
+                    } else if key == crate::env_vars::PKG_CONFIG_LIBDIR {
                         cmd.env(key, libdir(prefix)?);
                     }
                 }
@@ -115,7 +115,7 @@ pub fn find_real(custom: Option<OsString>) -> Option<PathBuf> {
     {
         return Some(exe);
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::var_os(crate::env_vars::PATH).unwrap_or_default();
     std::env::split_paths(&path).find_map(|dir| {
         ["pkg-config", "pkgconf"].iter().find_map(|name| {
             let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));

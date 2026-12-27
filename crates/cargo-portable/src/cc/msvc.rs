@@ -1,13 +1,12 @@
 //! MSVC `clang-cl` and `lld-link` driver helpers.
 
 use std::ffi::OsString;
-use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use anyhow::Result;
 use cross_sysroot::{Libc, Target};
 
-use super::diagnostics::exec_lld;
+use super::diagnostics::{exec_lld, trace_command};
 use crate::link::{self, LinkEnv, Linker};
 use crate::wrapper::Config;
 
@@ -16,7 +15,7 @@ mod response;
 /// Use Clang's native CL frontend for cc-rs and CMake. Pass our GNU-only
 /// SDK flags through /clang: without reinterpreting the caller's CL flags.
 pub fn run_clang_cl(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
-    let clang = config.clang()?;
+    let clang = config.clang_for_driver()?;
     let mut cmd = clang.command();
     cmd.arg("--driver-mode=cl");
     if let Some(prefix) = &config.native_prefix {
@@ -105,14 +104,7 @@ pub fn run_lld_link(config: &Config, mut args: Vec<OsString>) -> Result<ExitCode
         // LNK4099: Microsoft's static runtime names PDBs it does not ship.
         .args(["/Brepro", "/ignore:4099"])
         .args(link::msvc_libpaths(&env, &linker)?);
-    if crate::env_vars::is_verbose() {
-        let rendered: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
-        eprintln!(
-            "cargo-portable: {} {}",
-            Path::new(cmd.get_program()).display(),
-            rendered.join(" ")
-        );
-    }
+    trace_command(&cmd);
     exec_link(cmd, config, &linker)
 }
 
@@ -139,9 +131,9 @@ pub(super) fn exec_link(
         alias = tempfile::tempdir()?;
         let name = format!("llvm-mt{}", std::env::consts::EXE_SUFFIX);
         crate::wrapper::link_exe(&mt, &alias.path().join(name))?;
-        let path = std::env::var_os("PATH");
+        let path = std::env::var_os(crate::env_vars::PATH);
         cmd.env(
-            "PATH",
+            crate::env_vars::PATH,
             crate::setup::join_path_env(&[], path.as_deref(), &[alias.path().to_owned()])?,
         );
     }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result, bail, ensure};
-use cargo_portable::{Libc, Target, UNIVERSAL2, env_vars, expand_targets};
+use cargo_portable::{Libc, Target, env_vars, expand_targets};
 use cross_sysroot::target::DefaultLinker;
 use cross_sysroot::toolchain::RustStd;
 use cross_sysroot::{cache, clang, glibc, toolchain};
@@ -11,10 +11,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::cargo_config::CargoConfig;
-use crate::cli::FORTANIX_SGX;
 use crate::cli::target::TargetKind;
-use crate::commands::wasm;
-use cargo_portable::apple;
 
 mod msvc;
 mod project;
@@ -49,29 +46,40 @@ struct Check {
     message: String,
 }
 
+impl Check {
+    fn format_text(&self) -> String {
+        if matches!(self.check, "rust-lld" | "target" | "baseline") && self.level == "info" {
+            self.message.clone()
+        } else {
+            format!("[{}] {}", self.level, self.message)
+        }
+    }
+}
+
 #[derive(Default)]
 struct Report {
     target: Option<String>,
-    checks: Option<Vec<Check>>,
+    checks: Vec<Check>,
+    json: bool,
     blocked: bool,
 }
 
 impl Report {
+    fn new(json: bool) -> Self {
+        Self {
+            json,
+            ..Self::default()
+        }
+    }
+
     fn add(&mut self, level: Level, check: &'static str, message: impl Into<String>) {
         self.blocked |= level == Level::Blocker;
-        let message = message.into();
-        if let Some(checks) = &mut self.checks {
-            checks.push(Check {
-                target: self.target.clone(),
-                level: level.label(),
-                check,
-                message,
-            });
-        } else if matches!(check, "rust-lld" | "target" | "baseline") && level == Level::Info {
-            println!("{message}");
-        } else {
-            println!("[{}] {message}", level.label());
-        }
+        self.checks.push(Check {
+            target: self.target.clone(),
+            level: level.label(),
+            check,
+            message: message.into(),
+        });
     }
 
     fn required(&mut self, check: &'static str, result: Result<()>) {
@@ -80,9 +88,22 @@ impl Report {
         }
     }
 
+    fn render(&self) -> String {
+        if self.json {
+            json!({"ok": !self.blocked, "checks": self.checks}).to_string()
+        } else {
+            self.checks
+                .iter()
+                .map(Check::format_text)
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    }
+
     fn finish(self) -> ExitCode {
-        if let Some(checks) = self.checks {
-            println!("{}", json!({"ok": !self.blocked, "checks": checks}));
+        let rendered = self.render();
+        if !rendered.is_empty() {
+            println!("{rendered}");
         }
         if self.blocked {
             ExitCode::FAILURE
@@ -134,12 +155,7 @@ pub fn list(json: bool, config: Result<&CargoConfig>) -> Result<ExitCode> {
         );
     }
     let mut rows = Vec::new();
-    for spec in Target::supported_triples()
-        .chain([UNIVERSAL2])
-        .chain(apple::PLATFORMS.iter().map(|p| p.triple))
-        .chain(wasm::TARGETS)
-        .chain([FORTANIX_SGX])
-    {
+    for spec in TargetKind::supported_specs() {
         // Show a usable example for targets without a default API.
         let android_spec;
         let spec = if cross_sysroot::android::TRIPLES.contains(&spec) {
@@ -203,9 +219,7 @@ pub fn list(json: bool, config: Result<&CargoConfig>) -> Result<ExitCode> {
                 print!("{spec:<36} {status:<13} {base:<14} {clang}");
                 if spec != rust {
                     print!(" (Rust: {rust})");
-                } else if matches!(kind, TargetKind::Sgx) {
-                    print!(" (build only, enclave ELF)");
-                } else if let Some(label) = target_label(kind) {
+                } else if let Some(label) = kind.list_label() {
                     print!(" ({label})");
                 }
                 println!();
@@ -452,33 +466,36 @@ fn check_clang(t: &Target, rust: Option<&toolchain::Probe<'_>>, report: &mut Rep
 
 fn check_search_paths(t: &Target, native: bool, report: &mut Report) {
     for (key, resource) in [
-        ("CPATH", "headers"),
-        ("C_INCLUDE_PATH", "C headers"),
-        ("CPLUS_INCLUDE_PATH", "C++ headers"),
-        ("OBJC_INCLUDE_PATH", "Objective-C headers"),
-        ("OBJCPLUS_INCLUDE_PATH", "Objective-C++ headers"),
-        ("LIBRARY_PATH", "libraries"),
-        ("COMPILER_PATH", "compiler tools"),
-        ("GCC_EXEC_PREFIX", "compiler tools and headers"),
-        ("PKG_CONFIG_PATH", "pkg-config packages"),
-        ("PKG_CONFIG_LIBDIR", "pkg-config packages"),
-        ("PKG_CONFIG_SYSROOT_DIR", "pkg-config headers and libraries"),
-        ("CMAKE_PREFIX_PATH", "CMake packages"),
-        ("CMAKE_INCLUDE_PATH", "CMake headers"),
-        ("CMAKE_LIBRARY_PATH", "CMake libraries"),
+        (env_vars::CPATH, "headers"),
+        (env_vars::C_INCLUDE_PATH, "C headers"),
+        (env_vars::CPLUS_INCLUDE_PATH, "C++ headers"),
+        (env_vars::OBJC_INCLUDE_PATH, "Objective-C headers"),
+        (env_vars::OBJCPLUS_INCLUDE_PATH, "Objective-C++ headers"),
+        (env_vars::LIBRARY_PATH, "libraries"),
+        (env_vars::COMPILER_PATH, "compiler tools"),
+        (env_vars::GCC_EXEC_PREFIX, "compiler tools and headers"),
+        (env_vars::PKG_CONFIG_PATH, "pkg-config packages"),
+        (env_vars::PKG_CONFIG_LIBDIR, "pkg-config packages"),
+        (
+            env_vars::PKG_CONFIG_SYSROOT_DIR,
+            "pkg-config headers and libraries",
+        ),
+        (env_vars::CMAKE_PREFIX_PATH, "CMake packages"),
+        (env_vars::CMAKE_INCLUDE_PATH, "CMake headers"),
+        (env_vars::CMAKE_LIBRARY_PATH, "CMake libraries"),
     ] {
         if std::env::var_os(key).is_none_or(|v| v.is_empty()) {
             continue;
         }
         // Only these settings go through pkg-config-rs or cmake-rs. Clang
         // reads CPATH directly, even if CPATH_<target> is also set.
-        let remedy = if key.starts_with("PKG_CONFIG_") || key == "CMAKE_PREFIX_PATH" {
+        let remedy = if key.starts_with("PKG_CONFIG_") || key == env_vars::CMAKE_PREFIX_PATH {
             let keys = cargo_portable::target_env_keys(key, t, native);
             if keys[..3].iter().any(|k| std::env::var_os(k).is_some()) {
                 continue;
             }
             format!("set {} for target dependencies", keys[1])
-        } else if matches!(key, "COMPILER_PATH" | "GCC_EXEC_PREFIX") {
+        } else if matches!(key, env_vars::COMPILER_PATH | env_vars::GCC_EXEC_PREFIX) {
             "select the compiler with CLANG if needed".to_owned()
         } else {
             "use --native-prefix for target headers and libraries".to_owned()
@@ -490,17 +507,6 @@ fn check_search_paths(t: &Target, native: bool, report: &mut Report) {
                 "{key} may expose host {resource} to {t}; unset {key} for this build and {remedy}"
             ),
         );
-    }
-}
-
-fn target_label(kind: TargetKind<'_>) -> Option<&'static str> {
-    match kind {
-        TargetKind::Apple(..) if kind.standalone_only() => {
-            Some("Rust staticlib, standalone cc and c++")
-        }
-        TargetKind::Apple(..) => Some("Rust staticlib only"),
-        TargetKind::Wasm(_) if kind.standalone_only() => Some("Rust, standalone cc and c++"),
-        _ => None,
     }
 }
 
@@ -536,8 +542,7 @@ pub fn doctor_error(
     }
     let mut report = Report {
         target: Some(spec.to_owned()),
-        checks: Some(Vec::new()),
-        ..Report::default()
+        ..Report::new(true)
     };
     report.add(Level::Blocker, check, format!("{error:#}"));
     Ok(report.finish())
@@ -570,10 +575,7 @@ pub fn doctor(
         Ok(targets) => targets,
         Err(e) => return doctor_error(spec, json, "target", e),
     };
-    let mut report = Report {
-        checks: json.then(Vec::new),
-        ..Report::default()
-    };
+    let mut report = Report::new(json);
     if targets.len() > 1 && project.is_some_and(|p| p.prefix.is_some()) {
         report.add(
             Level::Warning,
@@ -615,7 +617,7 @@ pub fn doctor(
     }
     if let Some(triple) = rust_only {
         report.target = Some(spec.to_owned());
-        let kind = target_label(TargetKind::of(spec)).unwrap_or("Rust only");
+        let kind = TargetKind::of(spec).doctor_label();
         report.add(
             Level::Info,
             "target",
@@ -720,4 +722,39 @@ pub fn doctor(
         }
     }
     Ok(report.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_renders_text_and_json_with_blocker_state() {
+        let mut text = Report::new(false);
+        text.add(Level::Ok, "rustc", "rustc 1.98.0");
+        text.add(Level::Info, "rust-lld", "rust-lld: /sysroot/bin/rust-lld");
+        text.target = Some("x86_64-unknown-linux-gnu.2.17".into());
+        text.add(
+            Level::Info,
+            "target",
+            "Target: x86_64-unknown-linux-gnu.2.17",
+        );
+        text.add(Level::Info, "sdk", "Downloading SDK");
+        assert!(!text.blocked);
+        assert_eq!(
+            text.render(),
+            "[ok] rustc 1.98.0\nrust-lld: /sysroot/bin/rust-lld\nTarget: x86_64-unknown-linux-gnu.2.17\n[info] Downloading SDK"
+        );
+
+        let mut json_report = Report::new(true);
+        json_report.target = Some("sparcv9-sun-solaris".into());
+        json_report.required("mold", Err(anyhow::anyhow!("mold missing")));
+        assert!(json_report.blocked);
+        let parsed: serde_json::Value = serde_json::from_str(&json_report.render()).unwrap();
+        assert_eq!(parsed["ok"], false);
+        assert_eq!(parsed["checks"][0]["target"], "sparcv9-sun-solaris");
+        assert_eq!(parsed["checks"][0]["level"], "blocker");
+        assert_eq!(parsed["checks"][0]["check"], "mold");
+        assert_eq!(parsed["checks"][0]["message"], "mold missing");
+    }
 }

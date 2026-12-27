@@ -360,9 +360,13 @@ fn apply_compiler_layer(
     {
         set_compiler(rustc, &layer.root, Path::new(value));
     }
-    if let Some(path) = layer.value.get("env").and_then(|v| v.get("PATH")) {
+    if let Some(path) = layer
+        .value
+        .get("env")
+        .and_then(|v| v.get(cargo_portable::env_vars::PATH))
+    {
         let force = path.get("force").and_then(Value::as_bool) == Some(true);
-        *search_path = if force || std::env::var_os("PATH").is_none() {
+        *search_path = if force || std::env::var_os(cargo_portable::env_vars::PATH).is_none() {
             let value = path
                 .as_str()
                 .or_else(|| path.get("value")?.as_str())

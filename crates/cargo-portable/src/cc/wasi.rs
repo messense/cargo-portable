@@ -32,11 +32,11 @@ pub(super) fn component_linker(config: &Config) -> Option<Command> {
             .filter(|d| d.is_dir())
         {
             let mut paths = vec![gcc_ld];
-            if let Some(existing) = std::env::var_os("PATH") {
+            if let Some(existing) = std::env::var_os(crate::env_vars::PATH) {
                 paths.extend(std::env::split_paths(&existing));
             }
             if let Ok(joined) = std::env::join_paths(paths) {
-                c.env("PATH", joined);
+                c.env(crate::env_vars::PATH, joined);
             }
         }
         c
@@ -79,23 +79,13 @@ pub(super) fn build_wasm_ld_command(
 pub fn run_wasm_ld(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
     let expanded = link::expand_response_files(args.clone())?;
     let libcxx_dir = if requests_libcxx(&expanded, &config.target) {
-        let clang = config.clang()?;
+        let clang = config.clang_for_driver()?;
         Some(cross_sysroot::libcxx::prepare(&clang, &config.target)?)
     } else {
         None
     };
     let mut cmd = build_wasm_ld_command(config, &args, libcxx_dir.as_deref());
     cmd.args(config.link_runtime(config.runtime_root().ok().as_deref(), &expanded, None));
-    if crate::env_vars::is_verbose() {
-        let rendered: Vec<_> = cmd
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        eprintln!(
-            "cargo-portable: {} {}",
-            Path::new(cmd.get_program()).display(),
-            rendered.join(" ")
-        );
-    }
+    super::diagnostics::trace_command(&cmd);
     crate::run_child(&mut cmd, false)
 }

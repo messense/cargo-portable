@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use super::{LinkArg, LinkArgs, LinkEnv, defaults, is_driver_only, read_response};
+use super::{LinkArg, LinkArgs, LinkEnv, defaults, expand_existing_response_files, is_driver_only};
 
 pub(super) fn plugin_lto(args: &[String]) -> bool {
     LinkArgs::new(args).any(|arg| plugin_option(arg.as_str()).is_some())
@@ -43,32 +43,6 @@ fn push_darwin_arg(out: &mut Vec<String>, arg: String) {
         return;
     }
     out.push(arg);
-}
-
-// Expand once, before interpreting any linker options. Pass the same tokens
-// to ld64. Literal @rpath, @loader_path etc. are not response files.
-fn expand_darwin_args(args: Vec<String>) -> Result<Vec<String>> {
-    fn expand(args: Vec<String>, expanded: &mut Vec<String>, depth: u32) -> Result<()> {
-        anyhow::ensure!(depth <= 32, "too many nested linker response files");
-        for arg in args {
-            // Process substitution (e.g. @/dev/fd/63) is a pipe. Leaving it
-            // to ld64 would let it introduce unseen dependency requests.
-            if let Some(file) = arg.strip_prefix('@')
-                && Path::new(file).exists()
-            {
-                expand(read_response(file)?, expanded, depth + 1)?;
-            } else {
-                expanded.push(arg);
-            }
-        }
-        Ok(())
-    }
-    if !args.iter().any(|arg| arg.starts_with('@')) {
-        return Ok(args);
-    }
-    let mut expanded = Vec::with_capacity(args.len());
-    expand(args, &mut expanded, 0)?;
-    Ok(expanded)
 }
 
 pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
@@ -142,7 +116,6 @@ fn platform_args(
             // rust-lld may not read; the SDK comes from LinkEnv instead.
             // -iframework only adds a header search path.
             it.value();
-        } else if a.starts_with("--sysroot=") {
         } else if let Some(v) = a.strip_prefix("-mmacosx-version-min=") {
             if macos.is_some() {
                 min = v.to_string();
@@ -167,17 +140,13 @@ fn platform_args(
                         .into(),
                 );
             }
-        } else if matches!(
-            a,
-            "-pie" | "-no-pie" | "-nostdinc" | "-nostdinc++" | "-nostdlibinc" | "-nobuiltininc"
-        ) || is_driver_only(a)
-        {
+        } else if matches!(a, "-pie" | "-no-pie") || is_driver_only(a) {
         } else {
             push_darwin_arg(&mut user, a.into());
         }
     }
     if macos.is_none_or(|env| env.sdkroot.is_none()) {
-        user = expand_darwin_args(user)?;
+        user = expand_existing_response_files(user)?;
     }
     if macos.is_none_or(|env| env.target.macos_version.is_some()) {
         // ld64 uses the last platform version. Drop overrides after unpacking
@@ -304,5 +273,5 @@ fn darwin_preserves_literal_arguments_when_stat_fails() {
         "-rpath".to_owned(),
         format!("@loader_path/{}", "x".repeat(4096)),
     ];
-    assert_eq!(expand_darwin_args(args.clone()).unwrap(), args);
+    assert_eq!(expand_existing_response_files(args.clone()).unwrap(), args);
 }

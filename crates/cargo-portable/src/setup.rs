@@ -9,10 +9,7 @@ use cross_sysroot::{Libc, Target, Toolchain, clang::Clang, toolchain::Probe};
 
 use crate::cmake::write_cmake_toolchain;
 use crate::universal2::UNIVERSAL2;
-use crate::{
-    Libstdcxx, Tool, env_vars, native_prefix, pkg_config, resolve_native_prefix, warn_fallback,
-    wrapper,
-};
+use crate::{Libstdcxx, Tool, env_vars, native_prefix, pkg_config, resolve_native_prefix, wrapper};
 
 /// Parse target specs, expanding `universal2-apple-darwin` into both macOS
 /// targets and deduplicating by triple while preserving order.
@@ -117,6 +114,7 @@ pub struct Setup {
     non_utf8_path: Option<OsString>,
     bindgen_targets: Vec<BindgenTarget>,
     clang: Option<Clang>,
+    warnings: Vec<&'static str>,
 }
 
 impl Setup {
@@ -129,18 +127,36 @@ impl Setup {
         targets: &[Target],
         rust: Probe<'_>,
     ) -> Result<(Toolchain, Option<Clang>)> {
-        let clang = Self::compiler(&rust, targets)?;
+        Self::detect_with_warning(targets, rust, |_, _| {})
+    }
+
+    #[doc(hidden)]
+    pub fn detect_with_warning(
+        targets: &[Target],
+        rust: Probe<'_>,
+        warn: impl FnMut(&anyhow::Error, &Path),
+    ) -> Result<(Toolchain, Option<Clang>)> {
+        let clang = Self::compiler(&rust, targets, warn)?;
         Ok((rust.into_toolchain(), clang))
     }
 
-    fn compiler(rust: &Probe<'_>, targets: &[Target]) -> Result<Option<Clang>> {
+    fn compiler(
+        rust: &Probe<'_>,
+        targets: &[Target],
+        warn: impl FnMut(&anyhow::Error, &Path),
+    ) -> Result<Option<Clang>> {
         // NDK targets have their own compiler even in a mixed invocation.
         for t in targets {
             if !matches!(t.libc, Libc::Android(_)) || cross_sysroot::android::portable_for(t)? {
-                return cross_sysroot::clang::for_toolchain(t, rust, warn_fallback);
+                return cross_sysroot::clang::for_toolchain(t, rust, warn);
             }
         }
         Ok(None)
+    }
+
+    #[doc(hidden)]
+    pub fn warnings(&self) -> &[&'static str] {
+        &self.warnings
     }
 
     /// Prepare sysroots and wrappers under `wrapper_root`, linking to the
@@ -156,7 +172,7 @@ impl Setup {
         wrapper_root: &Path,
         prefix: Option<&Path>,
     ) -> Result<Self> {
-        let clang = Self::compiler(&tc.into(), targets)?;
+        let clang = Self::compiler(&tc.into(), targets, |_, _| {})?;
         Self::prepare_resolved(tc, targets, wrapper_root, prefix, clang)
     }
 
@@ -179,7 +195,7 @@ impl Setup {
         wrapper_root: &Path,
         exe: &Path,
     ) -> Result<Self> {
-        let clang = Self::compiler(&tc.into(), targets)?;
+        let clang = Self::compiler(&tc.into(), targets, |_, _| {})?;
         Self::prepare_tools(tc, targets, wrapper_root, exe, None, clang)
     }
 
@@ -196,7 +212,8 @@ impl Setup {
             "--native-prefix requires exactly one target"
         );
         let native_prefix = prefix.map(resolve_native_prefix).transpose()?;
-        let wrapper_root = wrapper::make_root(wrapper_root)?;
+        let (wrapper_root, root_warning) = wrapper::make_root(wrapper_root)?;
+        let warnings: Vec<&'static str> = root_warning.into_iter().collect();
         let mut rust_targets = Vec::with_capacity(targets.len());
         let (mut env, mut cmake_env, mut bindgen_targets) = (Vec::new(), Vec::new(), Vec::new());
         check_macos_versions(targets)?;
@@ -295,13 +312,14 @@ impl Setup {
                 mt.as_deref(),
             )?;
             let cmake_var = (
-                format!("CMAKE_TOOLCHAIN_FILE_{lower}"),
+                format!("{}_{lower}", env_vars::CMAKE_TOOLCHAIN_FILE),
                 cmake.display().to_string(),
             );
             // CMake cannot configure for Windows clang without the resource
             // compiler and runtime the file names. A prefix also needs
             // the toolchain file to confine discovery to target roots.
-            if !android && (native_prefix.is_none() || !overridden("CMAKE_TOOLCHAIN_FILE")) {
+            if !android && (native_prefix.is_none() || !overridden(env_vars::CMAKE_TOOLCHAIN_FILE))
+            {
                 if t.libc == Libc::Msvc || native_prefix.is_some() {
                     env.push(cmake_var);
                 } else {
@@ -316,7 +334,7 @@ impl Setup {
                 pkg_config_env_for_target(&tc.host, t, sysroot_root, &dir, libdir, |k| {
                     std::env::var_os(k).is_some()
                 });
-            if native_prefix.is_none() || !overridden("BINDGEN_EXTRA_CLANG_ARGS") {
+            if native_prefix.is_none() || !overridden(env_vars::BINDGEN_EXTRA_CLANG_ARGS) {
                 bindgen_targets.push(BindgenTarget {
                     target: t.clone(),
                     sdkroot: config.sdkroot,
@@ -353,9 +371,9 @@ impl Setup {
             env.extend(pkg_config_env);
             // For MSVC targets, cmake-rs looks for Visual Studio unless told
             // to use Ninja (or NMake), the one generator left elsewhere.
-            let generator = format!("CMAKE_GENERATOR_{lower}");
+            let generator = format!("{}_{lower}", env_vars::CMAKE_GENERATOR);
             if t.libc == Libc::Msvc
-                && std::env::var_os("CMAKE_GENERATOR").is_none()
+                && std::env::var_os(env_vars::CMAKE_GENERATOR).is_none()
                 && std::env::var_os(&generator).is_none()
             {
                 env.push((generator, "Ninja".into()));
@@ -381,11 +399,11 @@ impl Setup {
         if !path_prepend.is_empty() || !path_append.is_empty() {
             let joined = join_path_env(
                 &path_prepend,
-                std::env::var_os("PATH").as_deref(),
+                std::env::var_os(env_vars::PATH).as_deref(),
                 &path_append,
             )?;
             match joined.into_string() {
-                Ok(path) => env.push(("PATH".into(), path)),
+                Ok(path) => env.push((env_vars::PATH.into(), path)),
                 Err(path) => non_utf8_path = Some(path),
             }
         }
@@ -398,6 +416,7 @@ impl Setup {
             non_utf8_path,
             bindgen_targets,
             clang,
+            warnings,
         })
     }
 
@@ -432,7 +451,7 @@ impl Setup {
     /// Apply this setup's environment variables to a command.
     pub fn apply(&self, cmd: &mut Command) {
         if let Some(path) = &self.non_utf8_path {
-            cmd.env("PATH", path);
+            cmd.env(env_vars::PATH, path);
         }
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
     }
@@ -515,29 +534,14 @@ pub(crate) fn join_path_env(
 fn format_bindgen_env(target: &Target, args: &[String]) -> (String, String) {
     let lower = env_vars::tool_target_suffix(&target.triple);
     (
-        format!("BINDGEN_EXTRA_CLANG_ARGS_{lower}"),
+        format!("{}_{lower}", env_vars::BINDGEN_EXTRA_CLANG_ARGS),
         join_bindgen_args(args),
     )
 }
 
-/// Quote one argument for POSIX `shlex::split` (which bindgen uses to parse
-/// `BINDGEN_EXTRA_CLANG_ARGS_*`).
-fn posix_quote(s: &str) -> String {
-    if s.is_empty() {
-        return "''".into();
-    }
-    if s.chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_./=:+,@".contains(c))
-    {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    }
-}
-
 fn join_bindgen_args(args: &[String]) -> String {
     args.iter()
-        .map(|a| posix_quote(a))
+        .map(|a| env_vars::posix_quote(a))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -574,24 +578,26 @@ fn pkg_config_env_for_target(
             .iter()
             .any(|k| is_env_set(k))
     };
-    let custom_libdir = configured("PKG_CONFIG_LIBDIR");
+    let custom_libdir = configured(env_vars::PKG_CONFIG_LIBDIR);
     if custom_libdir && native_libdir.is_none() {
         return Vec::new();
     }
     // Only LIBDIR replaces pkg-config's default host search directories.
     let overlay = native_libdir.is_some();
     let libdir = (
-        format!("PKG_CONFIG_LIBDIR_{lower}"),
+        format!("{}_{lower}", env_vars::PKG_CONFIG_LIBDIR),
         native_libdir.unwrap_or_default(),
     );
-    if !overlay && (configured("PKG_CONFIG_PATH") || configured("PKG_CONFIG_SYSROOT_DIR")) {
+    if !overlay
+        && (configured(env_vars::PKG_CONFIG_PATH) || configured(env_vars::PKG_CONFIG_SYSROOT_DIR))
+    {
         return vec![libdir];
     }
     let mut env = Vec::new();
     // Installed .pc files already contain the final absolute prefix.
     if !overlay {
         env.push((
-            format!("PKG_CONFIG_SYSROOT_DIR_{lower}"),
+            format!("{}_{lower}", env_vars::PKG_CONFIG_SYSROOT_DIR),
             sysroot.unwrap_or(wrapper_dir).display().to_string(),
         ));
     }
@@ -600,9 +606,9 @@ fn pkg_config_env_for_target(
     }
     // Our pkg-config explains a library it cannot find, unless the user
     // chose another pkg-config.
-    if !configured("PKG_CONFIG") {
+    if !configured(env_vars::PKG_CONFIG) {
         env.push((
-            format!("PKG_CONFIG_{lower}"),
+            format!("{}_{lower}", env_vars::PKG_CONFIG),
             wrapper_dir
                 .join(Tool::PkgConfig.exe_name())
                 .display()
@@ -769,6 +775,7 @@ mod tests {
                 cxx_includes: vec![],
             }],
             clang: None,
+            warnings: vec![],
         };
         let vars = setup_no_clang.bindgen_env().unwrap();
         assert_eq!(vars.len(), 1);

@@ -817,6 +817,7 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>, offline: &mut bool) ->
             subcommand: subcommand.to_owned(),
             targets: specs,
             build,
+            manifest_path,
             rest,
         });
     }
@@ -833,6 +834,7 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>, offline: &mut bool) ->
         return Ok(CliAction::AppleBuild {
             target: apple::Target::parse(spec)?,
             build,
+            manifest_path,
             rest,
             user_message_format,
         });

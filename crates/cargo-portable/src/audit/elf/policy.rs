@@ -6,10 +6,15 @@ use cross_sysroot::Bsd;
 impl Audit {
     /// Deployment risks that depend on runtime or application configuration.
     pub fn warnings(&self, target: &Target) -> Vec<String> {
+        self.warnings_for(target, false)
+    }
+
+    /// Deployment warnings, including unversioned release-pin notices when `explicit_version` is true.
+    pub fn warnings_for(&self, target: &Target, explicit_version: bool) -> Vec<String> {
         if self.check_arch(target).is_err() {
             return Vec::new();
         }
-        match target.libc {
+        let mut warnings = match target.libc {
             Libc::Android(pin) => {
                 let mut warnings = self.android.warnings(pin);
                 if self.matches_interpreter(cross_sysroot::android::linker(target)) {
@@ -34,7 +39,16 @@ impl Audit {
                 })
                 .collect(),
             _ => Vec::new(),
+        };
+        if explicit_version
+            && matches!(target.bsd(), Some(Bsd::NetBsd | Bsd::OpenBsd))
+            && self.check(target).is_ok()
+        {
+            warnings.push(format!(
+                "cannot verify the release pin for {target}: C library symbols are unversioned"
+            ));
         }
+        warnings
     }
 
     fn matches_interpreter(&self, expected: &str) -> bool {

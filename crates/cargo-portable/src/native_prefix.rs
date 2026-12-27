@@ -10,6 +10,16 @@ use sha2::{Digest, Sha256};
 
 type Manifest = HashMap<String, [u8; 32]>;
 
+pub(crate) fn lib_dirs(prefix: Option<&Path>) -> impl Iterator<Item = PathBuf> {
+    prefix
+        .into_iter()
+        .flat_map(|p| [p.join("lib"), p.join("lib64")])
+}
+
+pub(crate) fn link_search_flags(prefix: Option<&Path>) -> impl Iterator<Item = String> {
+    lib_dirs(prefix).map(|p| format!("-L{}", p.display()))
+}
+
 pub(super) fn fingerprint(prefix: &Path) -> Result<String> {
     let manifest = cache::root().ok().map(|root| {
         root.join("native-prefix-v1")

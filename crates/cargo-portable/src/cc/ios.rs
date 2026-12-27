@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, ensure};
 use cross_sysroot::{Toolchain, clang};
 
-use super::{DriverArgs, args, compile_and_link};
-use crate::{apple, env_vars, ios, link, run_child};
+use super::{DriverArgs, args, drive_standalone_link, warn_fallback};
+use crate::{apple, env_vars, ios, link, native_prefix, run_child};
 
 impl DriverArgs {
     pub fn run_ios(self, target: &apple::Target) -> Result<ExitCode> {
@@ -27,8 +27,7 @@ impl DriverArgs {
             .filter(|p| !p.is_empty())
             .map(PathBuf::from);
         let mut flags = Vec::new();
-        let mut builtin_headers = true;
-        let mut cxx_headers = cxx;
+        let mut headers = args::HeaderFlags::new(cxx);
         let mut link_cxx = cxx;
         if cxx && let Some(name) = args::take_stdlib(&mut self.args) {
             ensure!(
@@ -54,8 +53,7 @@ impl DriverArgs {
                 ),
                 "{flag} conflicts with {target}"
             );
-            builtin_headers &= !matches!(flag, "-nostdinc" | "-nobuiltininc");
-            cxx_headers &= !matches!(flag, "-nostdinc" | "-nostdinc++" | "-nostdlibinc");
+            headers.observe(flag);
             link_cxx &= flag != "-nostdlib++";
             if matches!(flag, "-isysroot" | "--sysroot") {
                 sdk = Some(
@@ -92,9 +90,7 @@ impl DriverArgs {
             .as_deref()
             .map(crate::resolve_native_prefix)
             .transpose()?;
-        let search_paths = prefix
-            .iter()
-            .flat_map(|dir| ["lib", "lib64"].map(|sub| format!("-L{}", dir.join(sub).display())));
+        let search_paths = native_prefix::link_search_flags(prefix.as_deref());
         if let Some(query) = super::query::Query::driver_query(&flags) {
             let mut query_flags = flags.clone();
             query_flags.extend(search_paths);
@@ -118,20 +114,22 @@ impl DriverArgs {
             .env_remove(platform.deployment_env);
             if let Some(root) = &sdk {
                 cmd.arg("-isysroot").arg(root);
-                if cxx_headers {
-                    let headers = root.join("usr/include/c++/v1");
+                if headers.cxx {
+                    let include = root.join("usr/include/c++/v1");
                     ensure!(
-                        headers.is_dir(),
+                        include.is_dir(),
                         "{hint} SDK lacks libc++ headers at {}",
-                        headers.display()
+                        include.display()
                     );
-                    cmd.arg("-isystem").arg(headers);
+                    cmd.arg("-isystem").arg(include);
                 }
             } else {
                 // Keep Clang's builtin headers but never search host libc headers.
                 cmd.arg("-nostdlibinc");
             }
-            if builtin_headers && let Some(dir) = &clang.zig_builtins {
+            if headers.builtin
+                && let Some(dir) = &clang.zig_builtins
+            {
                 cmd.arg("-isystem").arg(dir);
             }
             if let Some(dir) = &prefix {
@@ -140,7 +138,7 @@ impl DriverArgs {
             Ok(cmd)
         };
         if args::is_compile_only(&flags) {
-            let clang = clang::for_apple_driver(platform.triple, None, crate::warn_fallback)?;
+            let clang = clang::for_apple_driver(platform.triple, None, warn_fallback)?;
             return run_child(compile(&clang)?.args(args::clang_args(&flags, false)), true);
         }
         let sdk = sdk.as_deref().with_context(|| {
@@ -157,7 +155,7 @@ impl DriverArgs {
         }
         let rust = Toolchain::probe_for_driver()?;
         let step = args::one_step(&flags);
-        let driver = || clang::for_apple_driver(platform.triple, Some(&rust), crate::warn_fallback);
+        let driver = || clang::for_apple_driver(platform.triple, Some(&rust), warn_fallback);
         let availability = link::defaults(&flags).1
             && !link::is_relocatable(&flags)
             && sdk.join("usr/include/dispatch/dispatch.h").is_file();
@@ -200,15 +198,10 @@ impl DriverArgs {
             }
             run_child(&mut cmd, false)
         };
-        if object_only {
-            return link(args::link_args(flags));
-        }
-        let clang = clang.as_ref().context("missing clang")?;
-        compile_and_link(
+        drive_standalone_link(
             &flags,
             step,
-            |_, _| compile(clang),
-            |mut cmd| run_child(&mut cmd, false),
+            || compile(clang.as_ref().context("missing clang")?),
             link,
         )
     }

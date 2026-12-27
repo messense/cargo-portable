@@ -178,6 +178,36 @@ fn classify(a: &str) -> (Phase, usize) {
     }
 }
 
+/// Zero-operand driver options that apply only to compilation or target selection.
+pub(crate) fn is_compile_only_flag(a: &str) -> bool {
+    matches!(classify(a), (Phase::Compile | Phase::Target, 0))
+}
+
+/// Tracks `-nostdinc`, `-nobuiltininc`, `-nostdlibinc`, and `-nostdinc++`
+/// across standalone driver invocations (`cc/ios.rs` and `cc/wasm.rs`).
+#[derive(Clone, Copy)]
+pub(super) struct HeaderFlags {
+    pub(super) builtin: bool,
+    pub(super) libc: bool,
+    pub(super) cxx: bool,
+}
+
+impl HeaderFlags {
+    pub(super) fn new(cxx: bool) -> Self {
+        Self {
+            builtin: true,
+            libc: true,
+            cxx,
+        }
+    }
+
+    pub(super) fn observe(&mut self, flag: &str) {
+        self.builtin &= !matches!(flag, "-nostdinc" | "-nobuiltininc");
+        self.libc &= !matches!(flag, "-nostdinc" | "-nostdlibinc");
+        self.cxx &= !matches!(flag, "-nostdinc" | "-nostdinc++" | "-nostdlibinc");
+    }
+}
+
 /// `args` without any `--target`: ours names the target, and cc-rs's can
 /// differ (it passes `arm-unknown-linux-gnueabihf` for armv7).
 pub(super) fn clang_args(args: &[String], linking: bool) -> Vec<&str> {

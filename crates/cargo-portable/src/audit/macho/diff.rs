@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 use super::{DeploymentAudit, Imports, Slice};
-use crate::audit::diff::{Change, Changes};
+use crate::audit::diff::{Change, ChangeDetail, Changes};
 
 fn slices(audit: &DeploymentAudit) -> Result<BTreeMap<&'static str, (&Slice, &Imports)>> {
     let mut by_arch = BTreeMap::new();
@@ -28,13 +28,25 @@ pub fn macho(old: &DeploymentAudit, new: &DeploymentAudit) -> Result<Vec<Change>
             changes.record("slice", json!(arch), Value::Null, true);
             continue;
         };
-        changes.record(
-            "min_macos",
-            json!(a.min_macos.map(|v| v.to_string())),
-            json!(b.min_macos.map(|v| v.to_string())),
-            a.min_macos
-                .is_some_and(|x| b.min_macos.is_none_or(|y| y > x)),
-        );
+        match (a.min_macos, b.min_macos) {
+            (None, Some(v)) => {
+                let to = v.to_string();
+                changes.record_detail(
+                    "min_macos",
+                    Value::Null,
+                    json!(to),
+                    false,
+                    ChangeDetail::UnknownMinMacos { to },
+                );
+            }
+            _ => changes.record(
+                "min_macos",
+                json!(a.min_macos.map(|v| v.to_string())),
+                json!(b.min_macos.map(|v| v.to_string())),
+                a.min_macos
+                    .is_some_and(|x| b.min_macos.is_none_or(|y| y > x)),
+            ),
+        }
         changes.libraries("dylibs", &a.dylibs, &b.dylibs);
         changes.record("rpaths", json!(a.rpaths), json!(b.rpaths), false);
 

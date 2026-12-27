@@ -26,6 +26,7 @@ pub const CARGO_PORTABLE_I686_RUST_STD: &str = "CARGO_PORTABLE_I686_RUST_STD";
 pub const CARGO_PORTABLE_UNIVERSAL2: &str = "CARGO_PORTABLE_UNIVERSAL2";
 
 pub const CARGO_NET_OFFLINE: &str = "CARGO_NET_OFFLINE";
+pub const CARGO_BUILD_BUILD_DIR: &str = "CARGO_BUILD_BUILD_DIR";
 pub const CARGO_ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
 pub const CLANG: &str = "CLANG";
 pub(crate) const CLANG_INCLUDE_PATHS: &[&str] = &[
@@ -35,9 +36,13 @@ pub(crate) const CLANG_INCLUDE_PATHS: &[&str] = &[
     "OBJC_INCLUDE_PATH",
     "OBJCPLUS_INCLUDE_PATH",
 ];
+pub const DYLD_FALLBACK_LIBRARY_PATH: &str = "DYLD_FALLBACK_LIBRARY_PATH";
+pub const LD_LIBRARY_PATH: &str = "LD_LIBRARY_PATH";
+pub const PATH: &str = "PATH";
 pub const SDKROOT: &str = "SDKROOT";
 pub const IPHONEOS_DEPLOYMENT_TARGET: &str = "IPHONEOS_DEPLOYMENT_TARGET";
 pub const RUSTC: &str = "RUSTC";
+pub const RUSTUP_AUTO_INSTALL: &str = "RUSTUP_AUTO_INSTALL";
 #[cfg(unix)]
 pub(crate) const RUSTUP_HOME: &str = "RUSTUP_HOME";
 #[cfg(unix)]

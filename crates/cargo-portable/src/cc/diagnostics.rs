@@ -12,6 +12,41 @@ use crate::wrapper::Config;
 pub(super) const MACOS_SDK_HINT: &str = "Set SDKROOT to a full macOS SDK and retry. \
      To download one, run `cargo portable fetch-macos-sdk` and use the path it prints.";
 
+#[doc(hidden)]
+pub fn warn_fallback(err: &anyhow::Error, path: &std::path::Path) {
+    eprintln!(
+        "warning: embedded clang unavailable: {err:#}; falling back to {}",
+        path.display()
+    );
+}
+
+pub(super) fn trace_args<I, S>(program: &std::ffi::OsStr, args: I)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    if crate::env_vars::is_verbose() {
+        let joined = args
+            .into_iter()
+            .map(|a| a.as_ref().to_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        eprintln!(
+            "cargo-portable: {} {joined}",
+            std::path::Path::new(program).display()
+        );
+    }
+}
+
+pub(super) fn trace_command(cmd: &Command) {
+    if crate::env_vars::is_verbose() {
+        trace_args(
+            cmd.get_program(),
+            cmd.get_args().map(|a| a.to_string_lossy()),
+        );
+    }
+}
+
 /// Whether `rust-lld` stderr indicates an LLVM bitcode/LTO incompatibility
 /// between clang and rustc's bundled LLVM.
 pub(super) fn is_lto_bitcode_error(stderr: &str) -> bool {

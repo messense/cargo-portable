@@ -131,7 +131,7 @@ impl Toolchain {
     pub fn probe_compiler(rustc: PathBuf) -> Result<Probe<'static>> {
         Self::probe(rustc, |path| {
             let mut cmd = Command::new(path);
-            cmd.env("RUSTUP_AUTO_INSTALL", "0");
+            cmd.env(crate::env_vars::RUSTUP_AUTO_INSTALL, "0");
             cmd
         })
     }
@@ -192,7 +192,7 @@ impl Toolchain {
 
     pub(crate) fn rustc_command(&self) -> Command {
         let mut cmd = Command::new(&self.rustc);
-        cmd.env("RUSTUP_AUTO_INSTALL", "0");
+        cmd.env(crate::env_vars::RUSTUP_AUTO_INSTALL, "0");
         cmd
     }
 
@@ -255,7 +255,7 @@ impl Toolchain {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .context("invalid Rust sysroot")?;
-                let compiler = output(Command::new("rustup").env("RUSTUP_AUTO_INSTALL", "0")
+                let compiler = output(Command::new("rustup").env(crate::env_vars::RUSTUP_AUTO_INSTALL, "0")
                     .args(["which", "--toolchain", name, "rustc"]))
                     .with_context(|| format!("cannot locate rustup toolchain for {}; run `rustup target add {triple}` manually", self.sysroot.display()))?;
                 let root = Path::new(compiler.trim())
@@ -322,7 +322,7 @@ impl Toolchain {
                         "installing {triple} for {name} with rustup"
                     ));
                     run(Command::new("rustup")
-                        .env("RUSTUP_AUTO_INSTALL", "0")
+                        .env(crate::env_vars::RUSTUP_AUTO_INSTALL, "0")
                         .args(["target", "add", "--toolchain", &name, triple]))?;
                     self.check_target_installed(triple)?;
                 }
@@ -383,7 +383,7 @@ rustflags = ["-Cembed-bitcode=yes", "-Cpanic=abort"]
                 .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "3")
                 .env("CARGO_PROFILE_RELEASE_PANIC", "unwind")
                 .env(crate::env_vars::CARGO_ENCODED_RUSTFLAGS, "")
-                .env("CARGO_BUILD_BUILD_DIR", work.join("target"))
+                .env(crate::env_vars::CARGO_BUILD_BUILD_DIR, work.join("target"))
                 .args([
                     "build",
                     "--release",
@@ -502,11 +502,11 @@ pub fn lld_command(rust_lld: &Path) -> Command {
         && let Some(libdir) = rust_lld.ancestors().nth(4).filter(|d| d.is_dir())
     {
         let mut paths = vec![libdir.to_path_buf()];
-        if let Some(existing) = std::env::var_os("DYLD_FALLBACK_LIBRARY_PATH") {
+        if let Some(existing) = std::env::var_os(crate::env_vars::DYLD_FALLBACK_LIBRARY_PATH) {
             paths.extend(std::env::split_paths(&existing));
         }
         if let Ok(joined) = std::env::join_paths(paths) {
-            cmd.env("DYLD_FALLBACK_LIBRARY_PATH", joined);
+            cmd.env(crate::env_vars::DYLD_FALLBACK_LIBRARY_PATH, joined);
         }
     }
     cmd
@@ -554,7 +554,7 @@ fn executable(path: &Path) -> bool {
 
 /// Find an executable on `PATH`.
 pub fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::var_os(crate::env_vars::PATH).unwrap_or_default();
     std::env::split_paths(&path).find_map(|dir| {
         let p = dir.join(name);
         if executable(&p) {
@@ -603,7 +603,7 @@ pub fn supports_bfd_emulation(ld: &Path, emulation: &str) -> bool {
 /// The newest `<name>-NN` on `PATH` (as Debian installs LLVM tools), else
 /// `<name>`.
 pub fn which_versioned(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::var_os(crate::env_vars::PATH).unwrap_or_default();
     let prefix = format!("{name}-");
     let mut best: Option<(u32, PathBuf)> = None;
     for dir in std::env::split_paths(&path) {

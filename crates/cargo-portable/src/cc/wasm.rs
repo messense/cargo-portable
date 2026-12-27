@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use anyhow::{Result, ensure};
 use cross_sysroot::{Toolchain, clang};
 
-use super::{DriverArgs, args, compile_and_link};
+use super::{DriverArgs, args, drive_standalone_link, warn_fallback};
 use crate::{env_vars, link, run_child};
 
 impl DriverArgs {
@@ -24,9 +24,7 @@ impl DriverArgs {
         if let Some(query) = super::query::Query::driver_query(&self.args) {
             return query.print_standalone(Self::WASM, None, &self.args);
         }
-        let mut builtin_headers = true;
-        let mut suppress_libc = true;
-        let mut suppress_cxx = true;
+        let mut headers = args::HeaderFlags::new(true);
         for (_, group) in args::groups(&self.args) {
             let flag = group[0].as_str();
             args::check_operands(group)?;
@@ -34,9 +32,7 @@ impl DriverArgs {
                 !matches!(flag, "-m64" | "-fhosted" | "-shared" | "-pie" | "-pthread"),
                 "{flag} conflicts with freestanding wasm32"
             );
-            builtin_headers &= !matches!(flag, "-nostdinc" | "-nobuiltininc");
-            suppress_libc &= !matches!(flag, "-nostdinc" | "-nostdlibinc");
-            suppress_cxx &= !matches!(flag, "-nostdinc" | "-nostdinc++" | "-nostdlibinc");
+            headers.observe(flag);
         }
         let step = args::one_step(&self.args);
         for &(index, language) in &step.sources {
@@ -87,23 +83,25 @@ impl DriverArgs {
             // These defaults also cover C++ selected by extension or -x in cc.
             // Explicit user flags follow them and can opt back into a runtime.
             cmd.args(["-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]);
-            if suppress_cxx {
+            if headers.cxx {
                 cmd.arg("-nostdinc++");
             }
             cmd.args(["-target", Self::WASM, "-ffreestanding"])
                 .env_remove(env_vars::CPATH)
                 .env_remove(env_vars::C_INCLUDE_PATH)
                 .env_remove(env_vars::CPLUS_INCLUDE_PATH);
-            if suppress_libc {
+            if headers.libc {
                 cmd.arg("-nostdlibinc");
             }
-            if builtin_headers && let Some(dir) = &clang.zig_builtins {
+            if headers.builtin
+                && let Some(dir) = &clang.zig_builtins
+            {
                 cmd.arg("-isystem").arg(dir);
             }
             cmd
         };
         if args::is_compile_only(&self.args) {
-            let clang = clang::for_triple_driver(Self::WASM, None, crate::warn_fallback)?;
+            let clang = clang::for_triple_driver(Self::WASM, None, warn_fallback)?;
             return run_child(
                 compile(&clang).args(args::clang_args(&self.args, false)),
                 true,
@@ -111,6 +109,9 @@ impl DriverArgs {
         }
 
         let rust = Toolchain::probe_for_driver()?;
+        let clang = (!step.sources.is_empty())
+            .then(|| clang::for_triple_driver(Self::WASM, Some(&rust), warn_fallback))
+            .transpose()?;
         let link = |objects: Vec<String>| {
             let inputs = link::wasm_inputs(&objects);
             let mut cmd = rust.toolchain().lld("wasm");
@@ -123,15 +124,10 @@ impl DriverArgs {
             }
             run_child(cmd.args(inputs), false)
         };
-        if step.sources.is_empty() {
-            return link(args::link_args(self.args));
-        }
-        let clang = clang::for_triple_driver(Self::WASM, Some(&rust), crate::warn_fallback)?;
-        compile_and_link(
+        drive_standalone_link(
             &self.args,
             step,
-            |_, _| Ok(compile(&clang)),
-            |mut cmd| run_child(&mut cmd, false),
+            || Ok(compile(clang.as_ref().expect("sources checked"))),
             link,
         )
     }

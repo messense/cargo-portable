@@ -1,7 +1,6 @@
 //! Deployment auditing for Rust static libraries targeting Apple platforms.
 
-mod targets;
-pub use targets::{PLATFORMS, Platform, Target};
+pub use crate::apple_targets::{PLATFORMS, Platform, Target};
 
 use anyhow::{Context, Result, bail, ensure};
 use cross_sysroot::target::MacosVersion as Version;

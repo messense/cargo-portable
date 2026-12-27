@@ -2,8 +2,8 @@
 use std::{path::Path, process::ExitCode};
 
 use anyhow::{Context, Result, bail};
-use cargo_portable::audit::diff::{self, Change};
-use serde_json::{Value, json};
+use cargo_portable::audit::diff::{self, Change, ChangeDetail};
+use serde_json::json;
 
 use super::Binary;
 
@@ -22,41 +22,39 @@ fn compare(previous: &Path, current: &Path) -> Result<(&'static str, Vec<Change>
 }
 
 fn describe(change: &Change) -> String {
-    let (from, to) = (&change.from, &change.to);
-    if change.field == "min_macos"
-        && from.is_null()
-        && let Some(version) = to.as_str()
-    {
-        return format!("unknown -> {version} (cannot compare deployment targets)");
-    }
-    let value = if to.is_null() { from } else { to };
-    if change.field == "runtime"
-        && let Some(library) = value["library"].as_str()
-    {
-        match (from["name"].as_str(), to["name"].as_str()) {
-            (Some(old), Some(new)) => return format!("{old} -> {new} from {library}"),
-            (None, Some(new)) => return format!("added {new} from {library}"),
-            (Some(old), None) => return format!("removed {old} from {library}"),
-            _ => {}
+    match change.detail() {
+        ChangeDetail::UnknownMinMacos { to } => {
+            format!("unknown -> {to} (cannot compare deployment targets)")
         }
+        ChangeDetail::Runtime { library, from, to } => match (from.as_deref(), to.as_deref()) {
+            (Some(old), Some(new)) => format!("{old} -> {new} from {library}"),
+            (None, Some(new)) => format!("added {new} from {library}"),
+            (Some(old), None) => format!("removed {old} from {library}"),
+            (None, None) => unreachable!(),
+        },
+        ChangeDetail::AndroidImport {
+            added,
+            symbol,
+            library,
+            version,
+            api,
+            weak,
+        } => {
+            let action = if *added { "added" } else { "removed" };
+            let weak = if *weak { "weak " } else { "" };
+            match version.as_deref() {
+                Some(version) => {
+                    format!("{action} {weak}{symbol}@{version} ({library}, API {api})")
+                }
+                None => {
+                    format!("{action} {weak}{symbol} (unversioned, possibly {library}, API {api})")
+                }
+            }
+        }
+        ChangeDetail::Added(value) => format!("added {value}"),
+        ChangeDetail::Removed(value) => format!("removed {value}"),
+        ChangeDetail::Replaced { from, to } => format!("{from} -> {to}"),
     }
-    let action = match (from, to) {
-        (Value::Null, _) => "added",
-        (_, Value::Null) => "removed",
-        (Value::String(old), Value::String(new)) => return format!("{old} -> {new}"),
-        _ => return format!("{from} -> {to}"),
-    };
-    if change.field == "android_import"
-        && let (Some(symbol), Some(library)) = (value["symbol"].as_str(), value["library"].as_str())
-    {
-        let weak = if value["weak"] == true { "weak " } else { "" };
-        let api = &value["api"];
-        return match value["version"].as_str() {
-            Some(version) => format!("{action} {weak}{symbol}@{version} ({library}, API {api})"),
-            None => format!("{action} {weak}{symbol} (unversioned, possibly {library}, API {api})"),
-        };
-    }
-    format!("{action} {value}")
 }
 
 pub fn run(previous: &Path, current: &Path, json: bool) -> Result<ExitCode> {
@@ -95,7 +93,7 @@ pub fn run(previous: &Path, current: &Path, json: bool) -> Result<ExitCode> {
     } else if !changes.iter().any(|c| c.regression) {
         if changes
             .iter()
-            .any(|c| c.field == "min_macos" && c.from.is_null())
+            .any(|c| matches!(c.detail(), ChangeDetail::UnknownMinMacos { .. }))
         {
             println!("  No regressions detected in comparable requirements.");
         } else {

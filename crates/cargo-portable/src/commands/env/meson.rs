@@ -96,7 +96,7 @@ pub(super) fn write_cross_file(rust: &RustTarget) -> Result<(String, String)> {
         .with_context(|| format!("writing {}", file.display()))?;
     let suffix = env_vars::tool_target_suffix(&rust.target.triple);
     Ok((
-        format!("MESON_CROSS_FILE_{suffix}"),
+        format!("{}_{suffix}", env_vars::MESON_CROSS_FILE),
         file.display().to_string(),
     ))
 }

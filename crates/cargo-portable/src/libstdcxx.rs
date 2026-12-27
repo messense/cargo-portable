@@ -81,8 +81,8 @@ impl Libstdcxx {
             let out = Command::new(gxx)
                 .args(args)
                 .env("LC_ALL", "C")
-                .env_remove("CPATH")
-                .env_remove("CPLUS_INCLUDE_PATH")
+                .env_remove(crate::env_vars::CPATH)
+                .env_remove(crate::env_vars::CPLUS_INCLUDE_PATH)
                 .output()
                 .with_context(|| format!("cannot run {gxx:?} to locate libstdc++ for {target}"))?;
             ensure!(

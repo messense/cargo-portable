@@ -16,7 +16,7 @@ pub(super) fn resolve(rustup: &Path, home: &Path, toolchains: &Path) -> Option<P
     }
     let selected = output(
         Command::new(std::path::absolute(rustup).ok()?)
-            .env("RUSTUP_AUTO_INSTALL", "0")
+            .env(env_vars::RUSTUP_AUTO_INSTALL, "0")
             .args(["which", "rustc"]),
     )
     .ok()?;

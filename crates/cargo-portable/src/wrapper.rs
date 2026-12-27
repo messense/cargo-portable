@@ -15,15 +15,14 @@ use crate::atomic_file::write_if_changed;
 
 /// Vendored OpenSSL expands $(CC) and $(AR) unquoted. Move only the
 /// wrappers, keeping their paths stable across builds and `env` exports.
-#[cfg_attr(windows, allow(clippy::print_stderr))]
-pub(crate) fn make_root(root: &Path) -> Result<PathBuf> {
+pub(crate) fn make_root(root: &Path) -> Result<(PathBuf, Option<&'static str>)> {
     let spaced = |p: &Path| p.to_string_lossy().contains(char::is_whitespace);
     if !spaced(root) {
-        return Ok(root.to_owned());
+        return Ok((root.to_owned(), None));
     }
     let cache = cross_sysroot::cache::root()?.join("wrappers");
     if !spaced(&cache) {
-        return Ok(cache);
+        return Ok((cache, None));
     }
     #[cfg(unix)]
     {
@@ -49,7 +48,7 @@ pub(crate) fn make_root(root: &Path) -> Result<PathBuf> {
             }
             Err(e) => return Err(e.into()),
         }
-        Ok(dir)
+        Ok((dir, None))
     }
     #[cfg(windows)]
     {
@@ -63,14 +62,16 @@ pub(crate) fn make_root(root: &Path) -> Result<PathBuf> {
         if len > 0 && len < buf.len() {
             let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]));
             if !spaced(&short) {
-                return Ok(short);
+                return Ok((short, None));
             }
         }
         // Volumes can disable 8.3 aliases. Keep builds that quote tools working.
-        eprintln!(
-            "cargo-portable: wrapper paths contain spaces; for unquoted Make commands set CARGO_PORTABLE_CACHE_DIR to a path without spaces"
-        );
-        Ok(root.to_owned())
+        Ok((
+            root.to_owned(),
+            Some(
+                "wrapper paths contain spaces; for unquoted Make commands set CARGO_PORTABLE_CACHE_DIR to a path without spaces",
+            ),
+        ))
     }
 }
 
@@ -124,9 +125,7 @@ impl Config {
     }
 
     pub(crate) fn native_lib_dirs(&self) -> impl Iterator<Item = PathBuf> {
-        self.native_prefix
-            .iter()
-            .flat_map(|p| [p.join("lib"), p.join("lib64")])
+        crate::native_prefix::lib_dirs(self.native_prefix.as_deref())
     }
 
     pub(crate) fn serialize(&self) -> Result<String> {
@@ -195,52 +194,102 @@ impl Config {
         let path = dir.join("config");
         let text = fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", path.display()))?;
-        let get = |k: &str| {
-            text.lines()
-                .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-                .map(str::to_string)
-        };
-        let clang = match (get("clang"), get("clang_version")) {
+        let mut target = None;
+        let mut android_backend = None;
+        let mut sysroot = None;
+        let mut native_prefix = None;
+        let mut libstdcxx = None;
+        let mut libstdcxx_includes = Vec::new();
+        let mut sdkroot = None;
+        let mut rust_sysroot = None;
+        let mut rust_lld = None;
+        let mut clang_exe = None;
+        let mut clang_version = None;
+        let mut clang_zig_builtins = None;
+        let mut runtime_root = None;
+        #[cfg(feature = "embedded-clang")]
+        let (mut clang_cache, mut clang_llvm) = (None, None);
+
+        fn set_once<'a>(slot: &mut Option<&'a str>, val: &'a str) {
+            if slot.is_none() {
+                *slot = Some(val);
+            }
+        }
+        for line in text.lines() {
+            let Some((key, val)) = line.split_once('=') else {
+                continue;
+            };
+            match key {
+                "target" => set_once(&mut target, val),
+                "android_backend" => set_once(&mut android_backend, val),
+                "sysroot" => set_once(&mut sysroot, val),
+                "native_prefix" => set_once(&mut native_prefix, val),
+                "libstdcxx" => set_once(&mut libstdcxx, val),
+                "libstdcxx_include" => libstdcxx_includes.push(PathBuf::from(val)),
+                "sdkroot" => set_once(&mut sdkroot, val),
+                "rust_sysroot" => set_once(&mut rust_sysroot, val),
+                "rust_lld" => set_once(&mut rust_lld, val),
+                "clang" => set_once(&mut clang_exe, val),
+                "clang_version" => set_once(&mut clang_version, val),
+                "clang_zig_builtins" => set_once(&mut clang_zig_builtins, val),
+                "runtime_root" => set_once(&mut runtime_root, val),
+                #[cfg(feature = "embedded-clang")]
+                "clang_cache" => set_once(&mut clang_cache, val),
+                #[cfg(feature = "embedded-clang")]
+                "clang_llvm" => set_once(&mut clang_llvm, val),
+                _ => {}
+            }
+        }
+
+        let clang = match (clang_exe, clang_version) {
             (Some(exe), Some(version)) => Some((
-                exe.into(),
-                get("clang_zig_builtins").map(PathBuf::from),
-                version,
+                PathBuf::from(exe),
+                clang_zig_builtins.map(PathBuf::from),
+                version.to_owned(),
             )),
             _ => None,
         };
         let config = Self {
-            target: Target::parse(&get("target").context("config has no target")?)?,
-            portable_android: get("android_backend").as_deref() == Some("portable"),
-            sysroot: get("sysroot").map(PathBuf::from),
-            native_prefix: get("native_prefix").map(PathBuf::from),
-            libstdcxx: get("libstdcxx").map(|archive| crate::Libstdcxx {
+            target: Target::parse(target.context("config has no target")?)?,
+            portable_android: android_backend == Some("portable"),
+            sysroot: sysroot.map(PathBuf::from),
+            native_prefix: native_prefix.map(PathBuf::from),
+            libstdcxx: libstdcxx.map(|archive| crate::Libstdcxx {
                 archive: archive.into(),
-                includes: text
-                    .lines()
-                    .filter_map(|line| line.strip_prefix("libstdcxx_include=").map(PathBuf::from))
-                    .collect(),
+                includes: libstdcxx_includes,
             }),
-            sdkroot: get("sdkroot").map(PathBuf::from),
-            rust_sysroot: get("rust_sysroot")
+            sdkroot: sdkroot.map(PathBuf::from),
+            rust_sysroot: rust_sysroot
                 .context("config has no rust_sysroot; rerun cargo portable")?
                 .into(),
-            rust_lld: get("rust_lld").context("config has no rust_lld")?.into(),
+            rust_lld: rust_lld.context("config has no rust_lld")?.into(),
             #[cfg(feature = "embedded-clang")]
-            embedded: get("clang_cache").map(|root| cross_sysroot::clang::Embedded {
+            embedded: clang_cache.map(|root| cross_sysroot::clang::Embedded {
                 root: root.into(),
-                llvm: get("clang_llvm").map(PathBuf::from),
+                llvm: clang_llvm.map(PathBuf::from),
             }),
             clang,
         };
-        Ok((config, get("runtime_root").map(PathBuf::from)))
+        Ok((config, runtime_root.map(PathBuf::from)))
     }
 
     /// Keep the compiler identified by this wrapper's cache key. A build script
     /// can run in a different directory from the one that resolved `$CLANG`.
     pub fn clang(&self) -> Result<Clang> {
+        self.resolve_clang(|_, _| {})
+    }
+
+    pub(crate) fn clang_for_driver(&self) -> Result<Clang> {
+        self.resolve_clang(crate::cc::warn_fallback)
+    }
+
+    fn resolve_clang(
+        &self,
+        #[allow(unused_variables)] warn: impl FnMut(&anyhow::Error, &Path),
+    ) -> Result<Clang> {
         #[cfg(feature = "embedded-clang")]
         if let Some(bundle) = &self.embedded {
-            return bundle.resolve(&self.target, crate::warn_fallback);
+            return bundle.resolve(&self.target, warn);
         }
         match &self.clang {
             Some((exe, zig, version)) => Ok(Clang::from_parts(

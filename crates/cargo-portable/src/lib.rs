@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
 // Tool drivers write their own output and diagnostics when invoked by argv[0].
+mod apple_targets;
 #[allow(clippy::print_stdout)]
 mod archive;
 mod atomic_file;
@@ -36,7 +37,7 @@ pub mod wrapper;
 pub use archive::standalone as run_archive_cli;
 pub use audit::{apple, ios, macho, pe};
 #[doc(hidden)]
-pub use cc::DriverArgs;
+pub use cc::{DriverArgs, warn_fallback as warn_clang_fallback};
 pub use libstdcxx::Libstdcxx;
 #[doc(hidden)]
 pub use link::run_ld_cli;
@@ -194,14 +195,6 @@ fn dispatch(
 /// clang as [`Setup::prepare`], so it builds what the wrapper would.
 pub fn run_cc(tc: &Toolchain, target: &Target, args: Vec<OsString>, cxx: bool) -> Result<ExitCode> {
     run_cc_with_native_prefix(tc, target, args, cxx, None)
-}
-
-#[allow(clippy::print_stderr)]
-fn warn_fallback(err: &anyhow::Error, path: &Path) {
-    eprintln!(
-        "warning: embedded clang unavailable: {err:#}; falling back to {}",
-        path.display()
-    );
 }
 
 /// Like [`run_cc`], with an optional target dependency installation.

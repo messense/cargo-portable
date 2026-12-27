@@ -5,7 +5,6 @@ use crate::cli::AuditTarget;
 use anyhow::{Context, Result, bail};
 use cargo_portable::audit::resolver;
 use cargo_portable::{Libc, Target, apple, audit, ios, macho, pe};
-use cross_sysroot::Bsd;
 use serde_json::{Value, json};
 use std::{
     fmt,
@@ -103,6 +102,7 @@ impl Binary {
     fn check(
         &self,
         target: Option<&Target>,
+        explicit_version: bool,
         apple: Option<&apple::Target>,
         deny_absolute: bool,
     ) -> Diagnostics<'_> {
@@ -136,7 +136,7 @@ impl Binary {
                     d.errors = resolver::absolute_paths(a);
                 }
                 if let Some(t) = target {
-                    d.warnings = a.warnings(t);
+                    d.warnings = a.warnings_for(t, explicit_version);
                     match a.check(t) {
                         Ok(exceeding) => d.exceeding = exceeding,
                         Err(e) => d.incompatible = Some(e),
@@ -188,7 +188,7 @@ impl fmt::Display for Binary {
 pub fn check_build(path: &Path, target: &Target) -> Result<()> {
     let bytes = std::fs::read(path)?;
     let binary = Binary::parse(&bytes, Some(target))?;
-    let d = binary.check(Some(target), None, false);
+    let d = binary.check(Some(target), false, None, false);
     d.print_warnings(&path.display().to_string());
     if let Some(error) = d.incompatible {
         return Err(error);
@@ -243,43 +243,22 @@ pub fn run(
             }
             Err(e) => return Err(e),
         };
-        let mut d = audit.check(target.as_ref(), apple_target.as_ref(), deny_absolute_rpath);
-        if explicit_version
-            && matches!(audit, Binary::Elf(_))
-            && d.incompatible.is_none()
-            && let Some(t) = &target
-            && matches!(t.bsd(), Some(Bsd::NetBsd | Bsd::OpenBsd))
-        {
-            d.warnings.push(format!(
-                "cannot verify the release pin for {t}: C library symbols are unversioned"
-            ));
-        }
+        let mut d = audit.check(
+            target.as_ref(),
+            explicit_version,
+            apple_target.as_ref(),
+            deny_absolute_rpath,
+        );
         let mut report = json.then(|| audit.json(target.as_ref(), &d));
         if !json {
-            if let Binary::Elf(elf) = &audit {
-                print_elf(&path, elf, &d.warnings);
-                if resolver.is_none()
-                    && let Some(error) = d.incompatible.take()
-                {
-                    return Err(error.context(path));
-                }
-                if let Some(t) = &target
-                    && (resolver.is_none() || !d.exceeding.is_empty())
-                {
-                    print_glibc_check(t, &d.exceeding);
-                }
-            } else {
-                print!("{path}:\n{audit}");
-                d.print_warnings(&path);
-                if d.is_ok() {
-                    if let Some(t) = &target {
-                        println!("  target:       {t}: ok");
-                    }
-                    if let Some(t) = &apple_target {
-                        println!("  target:       {t}: ok");
-                    }
-                }
-            }
+            render_primary_text(
+                &path,
+                &audit,
+                &mut d,
+                target.as_ref(),
+                apple_target.as_ref(),
+                resolver.is_some(),
+            )?;
         }
         let mut errors = d.errors;
         if let Some(error) = d.incompatible {
@@ -290,21 +269,11 @@ pub fn run(
         {
             errors.push(format!("needs a newer glibc than {t}"));
         }
-        if let (Some(resolver), Binary::Elf(audit)) = (&resolver, audit) {
-            if let Some(interpreter) = &audit.interpreter
-                && let Err(e) = resolver.check_interpreter(interpreter)
-            {
-                errors.push(format!("ELF interpreter {interpreter}: {e:#}"));
-            }
+        if let (Some(resolver), Binary::Elf(elf)) = (&resolver, audit) {
+            let walked = walk_elf_dependencies(file, elf, resolver, deny_absolute_rpath);
+            errors.extend(walked.walk_errors);
             let mut dependencies = Vec::new();
-            let resolved = match resolver.walk(file, audit, deny_absolute_rpath) {
-                Ok(deps) => deps,
-                Err(e) => {
-                    errors.push(format!("{e:#}"));
-                    Vec::new()
-                }
-            };
-            for dep in resolved {
+            for dep in walked.resolved {
                 let chain = dep.chain.join(" -> ");
                 let diagnostics = dep.errors.iter().map(|e| format!("{chain}: {e}"));
                 if json {
@@ -342,6 +311,69 @@ pub fn run(
         bail!("{}", failed.join("\n"));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+struct WalkedDependencies {
+    resolved: Vec<resolver::Dependency>,
+    walk_errors: Vec<String>,
+}
+
+fn walk_elf_dependencies(
+    file: &Path,
+    audit: audit::Audit,
+    resolver: &resolver::Resolver,
+    deny_absolute_rpath: bool,
+) -> WalkedDependencies {
+    let mut walk_errors = Vec::new();
+    if let Some(interpreter) = &audit.interpreter
+        && let Err(e) = resolver.check_interpreter(interpreter)
+    {
+        walk_errors.push(format!("ELF interpreter {interpreter}: {e:#}"));
+    }
+    let resolved = match resolver.walk(file, audit, deny_absolute_rpath) {
+        Ok(deps) => deps,
+        Err(e) => {
+            walk_errors.push(format!("{e:#}"));
+            Vec::new()
+        }
+    };
+    WalkedDependencies {
+        resolved,
+        walk_errors,
+    }
+}
+
+fn render_primary_text(
+    path: &str,
+    audit: &Binary,
+    d: &mut Diagnostics<'_>,
+    target: Option<&Target>,
+    apple_target: Option<&apple::Target>,
+    has_resolver: bool,
+) -> Result<()> {
+    if let Binary::Elf(elf) = audit {
+        print_elf(path, elf, &d.warnings);
+        if !has_resolver && let Some(error) = d.incompatible.take() {
+            return Err(error.context(path.to_owned()));
+        }
+        if let Some(t) = target
+            && (!has_resolver || !d.exceeding.is_empty())
+        {
+            print_glibc_check(t, &d.exceeding);
+        }
+    } else {
+        print!("{path}:\n{audit}");
+        d.print_warnings(path);
+        if d.is_ok() {
+            if let Some(t) = target {
+                println!("  target:       {t}: ok");
+            }
+            if let Some(t) = apple_target {
+                println!("  target:       {t}: ok");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn print_elf(path: &str, audit: &audit::Audit, warnings: &[String]) {

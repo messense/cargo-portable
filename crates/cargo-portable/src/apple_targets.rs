@@ -90,7 +90,7 @@ impl Platform {
         PLATFORMS.iter().find(|p| p.triple == triple)
     }
 
-    pub(super) fn from_macho(cpu: u32, id: u32) -> Result<&'static Self> {
+    pub(crate) fn from_macho(cpu: u32, id: u32) -> Result<&'static Self> {
         let arch = match cpu {
             macho::CPU_TYPE_X86_64 => "x86_64",
             macho::CPU_TYPE_ARM64 => "aarch64",
