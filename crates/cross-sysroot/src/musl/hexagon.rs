@@ -19,7 +19,7 @@ fn archive(url: String, sha: &str) -> Result<Vec<u8>> {
         &format!("sources/hexagon-{sha}"),
         |dir| {
             ensure!(
-                crate::data::hex_sha256(&fs::read(dir.join("archive"))?) == sha,
+                download::check_sha256(&fs::read(dir.join("archive"))?, sha).is_ok(),
                 "invalid SHA-256 for {url}"
             );
             Ok(())

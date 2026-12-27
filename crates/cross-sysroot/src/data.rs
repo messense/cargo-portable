@@ -140,7 +140,7 @@ pub fn part(name: &str) -> Result<PathBuf> {
         let key = format!("data/{}", pinned_basename(name, pinned));
         return cache::entry(&key, |out| {
             anyhow::ensure!(
-                hex_sha256(data) == pinned,
+                download::check_sha256(data, pinned).is_ok(),
                 "invalid embedded {}",
                 asset(name)
             );

@@ -65,6 +65,28 @@ pub(crate) fn fetch_any(urls: &[String]) -> Result<(String, Vec<u8>)> {
     fetch_any_with(urls, fetch, |_, _| Ok(()))
 }
 
+/// Return the actual digest on mismatch so callers can identify the asset
+/// and the source of its expected checksum in their diagnostics.
+pub(crate) fn check_sha256(data: &[u8], expected: &str) -> Result<(), String> {
+    let got = crate::data::hex_sha256(data);
+    if got.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(got)
+    }
+}
+
+pub(crate) fn verify_asset(
+    asset: impl std::fmt::Display,
+    data: &[u8],
+    expected: &str,
+) -> Result<()> {
+    if let Err(got) = check_sha256(data, expected) {
+        bail!("{asset} has sha256 {got}, expected {expected}");
+    }
+    Ok(())
+}
+
 /// Try `urls` in order until one succeeds and matches `expected_sha256` (when
 /// `Some`). A checksum mismatch fails that mirror and falls back to the next.
 pub(crate) fn fetch_any_verified(
@@ -74,13 +96,7 @@ pub(crate) fn fetch_any_verified(
     let Some(pinned) = expected_sha256 else {
         return fetch_any(urls);
     };
-    fetch_any_with(urls, fetch, |url, data| {
-        let got = crate::data::hex_sha256(data);
-        if !got.eq_ignore_ascii_case(pinned) {
-            bail!("{url} has sha256 {got}, expected {pinned}");
-        }
-        Ok(())
-    })
+    fetch_any_with(urls, fetch, |url, data| verify_asset(url, data, pinned))
 }
 
 fn fetch_any_with<F, V>(urls: &[String], mut get: F, mut verify: V) -> Result<(String, Vec<u8>)>
@@ -235,8 +251,7 @@ pub(crate) fn mingw_libs(tc: &Toolchain, triple: &str, out: &Path) -> Result<()>
 /// mingw-w64 symbols that change between releases.
 fn i686_llvm_mingw(data: &[u8], out: &Path) -> Result<()> {
     const SHA256: &str = "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be";
-    let digest = crate::data::hex_sha256(data);
-    if digest != SHA256 {
+    if let Err(digest) = check_sha256(data, SHA256) {
         bail!("unexpected SHA-256 {digest} for {LLVM_MINGW_URL}");
     }
     // Never install host tools, DLL runtimes or a competing libc++.
@@ -300,8 +315,8 @@ fn i686_crt_objects(triple: &str, archive: Option<&Path>, out: &Path) -> Result<
             "https://static.rust-lang.org/dist/rust-std-1.99.0-{triple}.tar.xz"
         ))?
     };
-    let digest = crate::data::hex_sha256(&data);
-    if digest != "8c3f4dd0743b8f092651fac16d00a64c6f06ea9420355099e0f52954cc1a61c2" {
+    const SHA256: &str = "8c3f4dd0743b8f092651fac16d00a64c6f06ea9420355099e0f52954cc1a61c2";
+    if let Err(digest) = check_sha256(&data, SHA256) {
         bail!("unexpected SHA-256 {digest} for rust-std-1.99.0-{triple}.tar.xz");
     }
     let dir = Path::new(&format!(
@@ -359,8 +374,7 @@ pub fn fetch_checked(url: &str) -> Result<Vec<u8>> {
     let data = fetch(url)?;
     let sums = String::from_utf8(fetch(&format!("{url}.sha256"))?)?;
     let want = sums.split_whitespace().next().unwrap_or_default();
-    let got = crate::data::hex_sha256(&data);
-    if !want.eq_ignore_ascii_case(&got) {
+    if let Err(got) = check_sha256(&data, want) {
         bail!("{url} has sha256 {got}, but {url}.sha256 says {want}");
     }
     Ok(data)
@@ -462,13 +476,7 @@ mod tests {
                     Ok(good.clone())
                 }
             },
-            |u, bytes| {
-                let got = crate::data::hex_sha256(bytes);
-                if got != good_sha {
-                    bail!("{u} has sha256 {got}, expected {good_sha}");
-                }
-                Ok(())
-            },
+            |u, bytes| verify_asset(u, bytes, &good_sha),
         )
         .unwrap();
         assert_eq!(won, "https://good.example/a");
@@ -494,7 +502,7 @@ mod tests {
     #[test]
     fn fetch_any_and_verified_http_fallback() {
         let good = b"real header pack bytes".to_vec();
-        let good_sha = crate::data::hex_sha256(&good);
+        let good_sha = crate::data::hex_sha256(&good).to_uppercase();
 
         let (u1, h1) = spawn_http_server("503 Service Unavailable", b"down".to_vec());
         let (u2, h2) = spawn_http_server("200 OK", b"corrupt payload".to_vec());

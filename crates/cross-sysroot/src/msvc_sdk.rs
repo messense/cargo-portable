@@ -171,14 +171,7 @@ impl Payload {
     }
 
     fn verify(&self, data: &[u8]) -> Result<()> {
-        let got = crate::data::hex_sha256(data);
-        ensure!(
-            got.eq_ignore_ascii_case(&self.sha256),
-            "{} has sha256 {got}, expected {}",
-            self.url,
-            self.sha256
-        );
-        Ok(())
+        download::verify_asset(&self.url, data, &self.sha256)
     }
 }
 

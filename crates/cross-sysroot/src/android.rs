@@ -107,12 +107,7 @@ fn local_pack(target: &crate::Target) -> Result<Option<Vec<u8>>> {
     if let Some(dir) = env::var_os(crate::env_vars::CARGO_PORTABLE_DATA) {
         let path = Path::new(&dir).join(ASSET);
         let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let got = data::hex_sha256(&bytes);
-        ensure!(
-            got == SHA256,
-            "{} has sha256 {got}, expected {SHA256}",
-            path.display()
-        );
+        download::verify_asset(path.display(), &bytes, SHA256)?;
         return Ok(Some(bytes));
     }
     ensure!(

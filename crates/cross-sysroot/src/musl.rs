@@ -128,8 +128,7 @@ pub(crate) const SHA256: &str = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d9
 
 fn read_source(path: &Path) -> Result<Vec<u8>> {
     let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
-    let digest = crate::data::hex_sha256(&bytes);
-    if digest != SHA256 {
+    if let Err(digest) = crate::download::check_sha256(&bytes, SHA256) {
         bail!(
             "unexpected SHA-256 {digest} for {}, expected {SHA256} for musl-1.2.5.tar.gz",
             path.display()
