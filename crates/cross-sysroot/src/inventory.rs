@@ -13,6 +13,8 @@ use crate::{
     Libc, Target, VERSION, ar, cache, compiler_rt, data::hex_sha256, musl, toolchain::Probe,
 };
 
+mod rust_std;
+pub use rust_std::RustStdProvenance;
 mod sources;
 #[cfg(test)]
 mod tests;
@@ -28,6 +30,11 @@ pub struct Inventory {
     pub rust_commit: Option<String>,
     pub rustc_llvm_version: Option<String>,
     pub musl_version: Option<String>,
+    /// Caller-supplied build evidence matched against every installed file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rust_std: Option<RustStdProvenance>,
+    /// The matching sysroot receipt and local contents passed verification.
+    pub prepared: bool,
     /// Keys are provider-relative paths, independent of the cache location.
     pub materials: BTreeMap<String, Material>,
     /// Exact text keyed by SHA-256. Only present when available locally.
@@ -82,6 +89,8 @@ pub enum Basis {
     PinnedSource,
     /// Role inferred from Rust's distribution layout, not authenticated.
     ToolchainLayout,
+    /// File digest matched the caller's reviewed Rust distribution manifest.
+    ToolchainManifest,
 }
 
 /// Measure an existing Linux GNU or musl cache and the selected toolchain.
@@ -89,10 +98,25 @@ pub enum Basis {
 /// Missing caches leave gaps. Reject changed caches instead of attributing
 /// their contents to the generator that originally populated them.
 pub fn collect(probe: &Probe<'_>, target: &Target) -> Result<Inventory> {
-    collect_at(probe, target, &cache::root()?)
+    collect_at(probe, target, &cache::root()?, None)
 }
 
-fn collect_at(probe: &Probe<'_>, target: &Target, root: &Path) -> Result<Inventory> {
+/// As `collect`, with trusted source declarations for a prebuilt musl target.
+/// This checks the installed bytes, not the authenticity of the declarations.
+pub fn collect_with_rust_std(
+    probe: &Probe<'_>,
+    target: &Target,
+    evidence: RustStdProvenance,
+) -> Result<Inventory> {
+    collect_at(probe, target, &cache::root()?, Some(evidence))
+}
+
+fn collect_at(
+    probe: &Probe<'_>,
+    target: &Target,
+    root: &Path,
+    evidence: Option<RustStdProvenance>,
+) -> Result<Inventory> {
     let tc = probe.toolchain();
     ensure!(
         !target.triple.contains(['/', '\\', ':']),
@@ -112,6 +136,11 @@ fn collect_at(probe: &Probe<'_>, target: &Target, root: &Path) -> Result<Invento
         }
         _ => bail!("runtime inventory requires a Linux GNU or Rust musl target"),
     };
+    let prebuilt_musl = target.libc == Libc::Musl && !source_musl;
+    ensure!(
+        evidence.is_none() || prebuilt_musl,
+        "rust-std provenance requires an installed Linux musl target"
+    );
     let versions = probe.versions()?;
     let mut report = Inventory {
         generator: VERSION,
@@ -121,12 +150,17 @@ fn collect_at(probe: &Probe<'_>, target: &Target, root: &Path) -> Result<Invento
         rust_commit: versions.commit.clone(),
         rustc_llvm_version: versions.llvm.clone(),
         musl_version: None,
+        rust_std: evidence,
+        prepared: false,
         materials: BTreeMap::new(),
         notices: BTreeMap::new(),
         gaps: BTreeSet::new(),
     };
-    if target.libc == Libc::Musl && !source_musl {
+    if prebuilt_musl {
         let installed = musl::inventory::collect(probe, target)?;
+        if let Some(evidence) = &report.rust_std {
+            evidence.check(&installed)?;
+        }
         report.musl_version = installed.musl_version;
         for (name, file) in installed.materials {
             let source = report.toolchain_source(file.role);
@@ -150,6 +184,7 @@ fn collect_at(probe: &Probe<'_>, target: &Target, root: &Path) -> Result<Invento
             None
         };
         report.generated(target, &dir, "", copyright.as_deref())?;
+        report.prepared = true;
     } else {
         report
             .gaps

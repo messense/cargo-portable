@@ -83,6 +83,17 @@ pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
             _ => bail!("unexpected arguments for `targets`\n\n{TARGETS_USAGE}"),
         },
         "sysroot" | "doctor" | "prepare" => parse_target_args(&cmd, args),
+        // Leave installed cargo-sbom commands available outside runtime mode.
+        "sbom"
+            if args.iter().take_while(|a| *a != "--").any(|a| {
+                a == "--runtime"
+                    || strip_os_prefix(a, "--runtime=").is_some()
+                    || a == "--help"
+                    || a == "-h"
+            }) =>
+        {
+            parse_sbom(args)
+        }
         "audit" => parse_audit(args),
         "ar" | "ranlib" | "lib" | "dlltool" => match args.as_slice() {
             [a] if a == "--help" || a == "-h" => Ok(CliAction::Help(ARCHIVE_USAGE)),
@@ -139,6 +150,7 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         "doctor" => Ok(CliAction::Help(DOCTOR_USAGE)),
         "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
         "prepare" => Ok(CliAction::Help(PREPARE_USAGE)),
+        "sbom" => Ok(CliAction::Help(SBOM_USAGE)),
         "cache" => Ok(CliAction::Help(CACHE_USAGE)),
         "audit" => Ok(CliAction::Help(AUDIT_USAGE)),
         "ar" | "ranlib" | "lib" | "dlltool" => Ok(CliAction::Help(ARCHIVE_USAGE)),
@@ -187,6 +199,43 @@ fn parse_self(args: Vec<OsString>) -> Result<CliAction> {
     bail!(
         "this binary was built without self-update; update cargo-portable with your package manager"
     )
+}
+
+fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
+    let mut runtime = false;
+    let mut spec = None;
+    let mut rust_std_provenance = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--help" || arg == "-h" {
+            return Ok(CliAction::Help(SBOM_USAGE));
+        } else if arg == "--runtime" && !runtime {
+            runtime = true;
+        } else if arg == "--offline" {
+            // Inventory collection is always offline.
+        } else if let Some(path) = option_value(&arg, "--rust-std-provenance", &mut args)? {
+            if rust_std_provenance.replace(PathBuf::from(path)).is_some() {
+                bail!("pass --rust-std-provenance only once");
+            }
+        } else if let Some(value) = option_value(&arg, "--target", &mut args)? {
+            if spec.replace(os_to_utf8(&value, "--target")?).is_some() {
+                bail!("pass exactly one --target to sbom --runtime");
+            }
+        } else {
+            bail!(
+                "unexpected argument `{}` for `sbom`\n\n{SBOM_USAGE}",
+                arg.to_string_lossy()
+            );
+        }
+    }
+    if !runtime {
+        bail!("expected --runtime\n\n{SBOM_USAGE}");
+    }
+    let spec = spec.context("pass --target to sbom --runtime")?;
+    Ok(CliAction::RuntimeSbom {
+        target: Target::parse(&spec)?,
+        rust_std_provenance,
+    })
 }
 
 fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
@@ -930,6 +979,32 @@ mod tests {
         assert!(
             err.to_string().contains("`cargo +nightly portable build`"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn runtime_sbom_requires_one_explicit_target() {
+        let target = "--target=x86_64-unknown-linux-gnu";
+        for args in [
+            &["sbom", "--runtime"][..],
+            &["sbom", "--runtime", target, target],
+            &["sbom", "--runtime", target, "--unknown"],
+            &["sbom", "--runtime=true", target],
+            &["sbom", "--target", "--runtime"],
+        ] {
+            assert!(parse_cli(os(args)).is_err(), "{args:?}");
+        }
+        assert!(matches!(
+            parse_cli(os(&["sbom", target])).unwrap(),
+            CliAction::Cargo(_)
+        ));
+        assert!(matches!(
+            parse_cli(os(&["sbom", "--", "--runtime"])).unwrap(),
+            CliAction::CargoPassthrough { .. }
+        ));
+        assert_eq!(
+            parse_cli(os(&["sbom", "--help"])).unwrap(),
+            parse_cli(os(&["help", "sbom"])).unwrap()
         );
     }
 

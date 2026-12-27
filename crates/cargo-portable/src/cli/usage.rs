@@ -12,6 +12,7 @@ usage:
   cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
+  cargo portable sbom --runtime --target <spec> [--rust-std-provenance <file>] [--offline]
   cargo portable cache <dir|list|verify|prune|clean>
   cargo portable self update [--dry-run] [--version <version>]
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
@@ -100,6 +101,19 @@ usage:
 Rust-only targets prepare just the Rust libraries; omit --compiler-rt and --cxx.
 For MSVC, run fetch-msvc-sdk first or set CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true
 to accept Microsoft's license and fetch missing SDKs during online preparation.
+";
+
+pub(crate) const SBOM_USAGE: &str = "\
+Print a pre-build CycloneDX 1.6 JSON inventory of native runtime candidates
+
+usage:
+  cargo portable sbom --runtime --target <spec> [--rust-std-provenance <file>] [--offline]
+
+Use one prepared Linux GNU or Rust musl target with the same toolchain, cache
+and CLANG setting as prepare. Always offline. This does not inspect a binary
+or report which files it linked. Diagnostics go to stderr.
+For installed musl targets, --rust-std-provenance checks every runtime file
+against a trusted JSON manifest from scripts/rust-std-provenance.py.
 ";
 
 pub(crate) const CACHE_USAGE: &str = "\

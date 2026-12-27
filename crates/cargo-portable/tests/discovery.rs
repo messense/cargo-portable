@@ -7,6 +7,126 @@ fn portable() -> Command {
 }
 
 #[test]
+fn runtime_sbom_requires_verified_inputs_and_reports_archive_members() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path().join("empty cache");
+    let target = "x86_64-unknown-linux-gnu.2.28";
+    let export = || {
+        portable()
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .args(["sbom", "--runtime", "--target", target])
+            .output()
+            .unwrap()
+    };
+    let cold = export();
+    assert!(!cold.status.success() && cold.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&cold.stderr).contains("cargo portable prepare"),
+        "{cold:?}"
+    );
+    assert!(!cache.exists());
+    if cargo_portable::Toolchain::detect()
+        .unwrap()
+        .check_target_installed("x86_64-unknown-linux-gnu")
+        .is_err()
+    {
+        return;
+    }
+    let prepared = portable()
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args(["sysroot", "--offline", "--target", target])
+        .output()
+        .unwrap();
+    assert!(prepared.status.success(), "{prepared:?}");
+    let root = std::path::PathBuf::from(String::from_utf8(prepared.stdout).unwrap().trim());
+    let out = export();
+    assert!(out.status.success(), "{out:?}");
+    let bom: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(bom["bomFormat"], "CycloneDX");
+    assert_eq!(bom["specVersion"], "1.6");
+    assert_eq!(bom["metadata"]["lifecycles"][0]["phase"], "pre-build");
+    assert!(bom.get("dependencies").is_none());
+    let files = bom["components"].as_array().unwrap();
+    let file = |name: &str| files.iter().find(|f| f["name"] == name).unwrap();
+    assert_eq!(file("sysroot/libc.so")["scope"], "excluded");
+    let archive = file("sysroot/libc_nonshared.a");
+    let path = root.join("libc_nonshared.a");
+    assert_eq!(
+        archive["hashes"][0]["content"],
+        cargo_portable::cross_sysroot::data::hex_sha256(&std::fs::read(&path).unwrap())
+    );
+    assert_eq!(archive["components"][0]["licenses"][0]["expression"], "MIT");
+    assert_eq!(out.stdout, export().stdout);
+    std::fs::write(path, b"changed").unwrap();
+    let changed = export();
+    assert!(!changed.status.success() && changed.stdout.is_empty());
+}
+
+#[test]
+fn musl_sbom_binds_source_declarations_to_every_installed_file() {
+    use cross_sysroot::{Target, Toolchain, musl};
+    let target = Target::parse("x86_64-unknown-linux-musl").unwrap();
+    let probe = Toolchain::probe_read_only().unwrap();
+    if probe
+        .toolchain()
+        .check_target_installed(&target.triple)
+        .is_err()
+    {
+        return;
+    }
+    let installed = musl::inventory::collect(&probe, &target).unwrap();
+    let (Some(commit), Some(version)) = (installed.rust_commit, installed.musl_version) else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path().join("cache");
+    let path = temp.path().join("rust std.json");
+    let prepared = portable()
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args(["sysroot", "--offline", "--target", &target.triple])
+        .output()
+        .unwrap();
+    assert!(prepared.status.success(), "{prepared:?}");
+    let export = |evidence: &serde_json::Value| {
+        std::fs::write(&path, evidence.to_string()).unwrap();
+        portable()
+            .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+            .args([
+                "sbom",
+                "--runtime",
+                "--target",
+                &target.triple,
+                "--rust-std-provenance",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let mut evidence = serde_json::json!({
+        "target": target.triple, "rust_commit": commit, "musl_version": version,
+        "archive_sha256": "a".repeat(64), "llvm_revision": "b".repeat(40),
+        "musl_recipe": "build/musl.sh", "files": {}
+    });
+    for (name, file) in installed.materials {
+        evidence["files"][name] = file.sha256.into();
+    }
+    let out = export(&evidence);
+    assert!(out.status.success(), "{out:?}");
+    let bom: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let libc = bom["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "self-contained/libc.a")
+        .unwrap();
+    assert_eq!(libc["licenses"][0]["expression"], "MIT");
+    evidence["files"]["self-contained/libc.a"] = "0".repeat(64).into();
+    let changed = export(&evidence);
+    assert!(!changed.status.success() && changed.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("digest mismatch"));
+}
+
+#[test]
 fn discovery_help_and_invalid_arguments() {
     let out = portable()
         .args(["doctor", "--json", "--target=invalid"])

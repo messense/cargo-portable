@@ -78,6 +78,10 @@ fn real_main() -> Result<ExitCode> {
     }
     let action = parse_cli(args)?;
     let config = match &action {
+        CliAction::RuntimeSbom { .. } => {
+            offline_flag = true;
+            CargoConfig::default()
+        }
         CliAction::Cc { .. } | CliAction::Ld(_) => {
             if let CliAction::Cc { driver, .. } = &action {
                 offline_flag = driver.offline;
@@ -168,6 +172,10 @@ fn real_main() -> Result<ExitCode> {
             project,
         } => discovery::doctor(&spec, json, project.as_ref(), &config),
         CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets),
+        CliAction::RuntimeSbom {
+            target,
+            rust_std_provenance,
+        } => commands::sbom::run(&target, rust_std_provenance.as_deref()),
         CliAction::Prepare {
             targets,
             rust_only,

@@ -135,6 +135,46 @@ cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--
 
 MSVC targets require an existing SDK unless you accept Microsoft's license with [`CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true`](environment.md#common-cargo-portable-variables). If any requested MSVC architecture lacks a cached SDK, online `prepare` then fetches all requested MSVC architectures together. `--offline` and a nonempty `CARGO_PORTABLE_MSVC_SDK` each disable this fetch.
 
+## `cargo portable sbom --runtime`
+
+Print a [CycloneDX 1.6](https://cyclonedx.org/docs/1.6/json/) JSON document to stdout for one prepared Linux GNU or Rust musl target. The inventory covers available native runtime files. It does not identify which files an application linked or generate license notices.
+
+```text
+cargo portable sbom --runtime --target <spec> [--rust-std-provenance <file>] [--offline]
+```
+
+Use the same target spec, Rust toolchain, cache and `CLANG` setting as `prepare`. The command always works offline, even without `--offline`. It does not prepare files or run a native compiler or linker. Without `--runtime`, `cargo portable` forwards `sbom` to Cargo except for help.
+
+An unsupported target, a missing or empty prepared sysroot, a failed cache check or an unreadable input causes a nonzero exit with no JSON. Missing optional helpers and unresolved sources appear as gaps. The command writes the gap count to stderr and exits successfully in those cases.
+
+| JSON field | Contents |
+| --- | --- |
+| `bomFormat`, `specVersion`, `version` | `CycloneDX`, `1.6` and document version `1`. |
+| `metadata.lifecycles[].phase` | `pre-build`. The document omits application identity and dependencies. |
+| `metadata.properties` | `coverage` is `runtime-candidates`. Other properties include `target`, `generator`, `rust_release`, and, when known, `glibc_floor`, `rust_commit`, `rustc_llvm_version` and `musl_version`. Each `gap` describes one limitation. |
+| `components[]` | Files in provider-relative path order. Each has `type` set to `file`, a `name`, a stable `bom-ref` and a SHA-256 digest in `hashes`. Link stubs have `scope` set to `excluded`. |
+| `components[].components[]` | Measured archive members in archive order. The zero-based `ordinal` property distinguishes duplicate names. |
+| File and member `properties` | Runtime `role` and any known source `component`, `basis`, `path`, `version`, `upstream_revision`, `upstream_url` and `archive_sha256`. |
+| File and member `licenses[].expression` | Declared license when known. Mixed archives carry declarations on individual members. |
+
+Each property has a `name` with the `cargo-portable:` prefix and a string `value`. The glibc floor describes ABI compatibility. It does not identify the installed glibc version.
+
+### Rust distribution provenance
+
+`--rust-std-provenance <file>` accepts a trusted JSON manifest for a prebuilt Linux musl target. The command checks the target, compiler commit, embedded musl version and every installed `self-contained` file. Any mismatch fails the export. Without a manifest, the command reports the observed files and leaves their source revisions and licenses unresolved.
+
+| Manifest field | Contents |
+| --- | --- |
+| `target`, `rust_commit` | Rust target triple and full Rust commit ID. |
+| `archive_sha256` | SHA-256 of the `rust-std` `.tar.xz` archive. The report records `rust_std_archive_sha256`. |
+| `files` | Map from `self-contained/<name>` to lowercase SHA-256. |
+| `musl_version`, `musl_recipe` | Base version and repository-relative path to the build recipe at `rust_commit`. The recipe identifies downstream patches. |
+| `llvm_revision` | Full `src/llvm-project` commit for compiler-rt and libunwind. The report records `rust_std_llvm_revision`. |
+
+The repository helper `scripts/rust-std-provenance.py` requires Python 3.11 or newer and `gpgv`. It verifies the original channel TOML with its adjacent `.asc` signature and the supplied Rust release keyring. It checks the archive digest and commit before hashing the runtime files. The operator supplies `--musl-version`, `--musl-recipe` and `--llvm-revision` after reviewing the [matching Rust build sources](../explanation/trust-and-sdks.md#static-musl-targets). Rust's signature does not cover these declarations or the generated JSON. Protect the manifest alongside other trusted build inputs.
+
+Matching files use `toolchain_manifest` as their basis. License expressions describe the projects' declared licenses. The musl `COPYRIGHT` file includes additional file-specific terms.
+
 ## `cargo portable cache`
 
 Inspect, verify, and clean `cargo-portable`'s managed cache without modifying Cargo outputs or `rustup` toolchains.

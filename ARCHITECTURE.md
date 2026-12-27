@@ -180,9 +180,13 @@ Several runtime archives supplement target libraries across families:
 
 ### Linux runtime inventory
 
+[`commands/sbom.rs`](crates/cargo-portable/src/commands/sbom.rs) exports a nonempty inventory with a verified sysroot as pre-build CycloneDX 1.6 JSON. It nests members under files without inferring dependencies. File references hash a compact JSON array of target triple, glibc floor or null, identity and file digest. Identity contains the provider-relative path and, for archive members, the ordinal and name. Cache paths and timestamps do not affect output.
+
 [`inventory::collect`](crates/cross-sysroot/src/inventory.rs) measures Linux GNU and Rust musl runtime candidates without preparing a sysroot. It shares cache keys with preparation, checks local receipts and fingerprints, and uses the standalone compiler-rt selection without running Clang. Missing entries leave gaps. A receipt checks local consistency, not upstream authenticity. Source-built musl retains `COPYRIGHT` from the pinned tarball alongside its runtime.
 
 [`inventory/sources.rs`](crates/cross-sysroot/src/inventory/sources.rs) distinguishes generated code, declared ports, vendored builtins, pinned sources and roles inferred from Rust's layout. Mixed archives carry ordered per-member hashes and attribution. Notice references address exact text by SHA-256. Neither a glibc compatibility floor nor rustc's LLVM version identifies runtime sources. The inventory does not claim that a linker selected any candidate.
+
+[`inventory::collect_with_rust_std`](crates/cross-sysroot/src/inventory.rs) additionally checks a trusted manifest against the Rust commit, target, embedded musl version and complete installed file set. [`scripts/rust-std-provenance.py`](scripts/rust-std-provenance.py) verifies the original channel signature and archive digest offline. The operator supplies the reviewed Rust recipe path and LLVM gitlink. The signature authenticates the distribution, not those declarations or the resulting JSON. No catalog or CI script parser is involved.
 
 The `cpu_model` and `clear_cache` Rust ports record their LLVM 19.1.7 base commit and upstream C source URL separately from the local Rust path. The `atomic` port uses LLVM 20.1.8 for generic dispatch and lock selection. The supplemental archive uses the [vendored C sources](crates/cross-sysroot/src/rt/README.md) with their own versions, even when a member has the same name as a Rust port.
 

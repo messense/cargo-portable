@@ -36,12 +36,30 @@ impl Inventory {
                 return None;
             }
         };
-        self.gaps.insert(format!(
-            "Rust {component}: unverified source revision and notice"
-        ));
         let mut source = Source::new(component, Basis::ToolchainLayout);
-        if role == Role::Libc {
-            source.version.clone_from(&self.musl_version);
+        if let Some(dist) = &self.rust_std {
+            source.basis = Basis::ToolchainManifest;
+            if component == "musl" {
+                source.version.clone_from(&self.musl_version);
+                source.declared_license = Some("MIT");
+                source.upstream_url = Some(format!(
+                    "https://github.com/rust-lang/rust/blob/{}/{}",
+                    dist.rust_commit, dist.musl_recipe
+                ));
+            } else {
+                source.declared_license = Some("Apache-2.0 WITH LLVM-exception");
+                source.upstream_url = Some(format!(
+                    "https://github.com/rust-lang/llvm-project/tree/{}/{component}",
+                    dist.llvm_revision
+                ));
+            }
+        } else {
+            self.gaps.insert(format!(
+                "Rust {component}: unverified source revision and notice"
+            ));
+            if role == Role::Libc {
+                source.version.clone_from(&self.musl_version);
+            }
         }
         Some(source)
     }
@@ -66,6 +84,7 @@ impl Inventory {
                 let mut source = Source::new("musl", Basis::PinnedSource);
                 source.version = Some("1.2.5".into());
                 source.archive_sha256 = Some(musl::SHA256);
+                source.declared_license = Some("MIT");
                 source.notice_sha256 = copyright.map(str::to_owned);
                 source
             }

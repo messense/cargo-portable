@@ -115,6 +115,10 @@ pub(crate) enum CliAction {
     Sysroot {
         targets: Vec<Target>,
     },
+    RuntimeSbom {
+        target: Target,
+        rust_std_provenance: Option<PathBuf>,
+    },
     Audit {
         target: Option<AuditTarget>,
         sysroot: Option<PathBuf>,

@@ -31,7 +31,7 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
             )
         },
     )?;
-    let report = collect_at(&probe, &target, root.path())?;
+    let report = collect_at(&probe, &target, root.path(), None)?;
     assert_eq!(report.glibc_floor.as_deref(), Some("2.28"));
     let startup = report.materials["sysroot/Scrt1.o"].source.as_ref().unwrap();
     assert_eq!(startup.path.as_deref(), Some("glibc/linux_entry.rs"));
@@ -100,7 +100,7 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     assert_ne!(members[2].sha256, members[3].sha256);
     assert!(report.gaps.iter().any(|gap| gap.contains("ns_unknown.o")));
     fs::write(dir.join("Scrt1.o"), b"replaced")?;
-    assert!(collect_at(&probe, &target, root.path()).is_err());
+    assert!(collect_at(&probe, &target, root.path(), None).is_err());
     Ok(())
 }
 
@@ -113,7 +113,7 @@ fn source_musl_keeps_copyright_separate_from_local_crt() -> Result<()> {
     let target = Target::parse("thumbv7neon-unknown-linux-musleabihf")?;
     let key = crate::musl_key(&tc, &target, true);
     assert!(
-        collect_at(&probe, &target, root.path())?
+        collect_at(&probe, &target, root.path(), None)?
             .materials
             .is_empty()
     );
@@ -129,7 +129,7 @@ fn source_musl_keeps_copyright_separate_from_local_crt() -> Result<()> {
             Ok(())
         },
     )?;
-    let report = collect_at(&probe, &target, root.path())?;
+    let report = collect_at(&probe, &target, root.path(), None)?;
     let startup = report.materials["sysroot/Scrt1.o"].source.as_ref().unwrap();
     assert_eq!(startup.basis, Basis::PinnedSource);
     assert_eq!(startup.archive_sha256, Some(musl::SHA256));
