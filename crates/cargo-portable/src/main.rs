@@ -143,7 +143,7 @@ fn real_main() -> Result<ExitCode> {
             project,
         } => discovery::doctor(&spec, json, project.as_ref(), &config),
         CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets, &config),
-        CliAction::RuntimeSbom { target } => commands::sbom::run(&target),
+        CliAction::RuntimeSbom { target, strict } => commands::sbom::run(&target, strict),
         CliAction::Prepare {
             targets,
             rust_only,

@@ -12,7 +12,7 @@ usage:
   cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>]
   cargo portable sysroot --target <target>
   cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
-  cargo portable sbom --runtime --target <spec> [--offline]
+  cargo portable sbom --runtime --target <spec> [--strict] [--offline]
   cargo portable cache <dir|list|verify|prune|clean>
   cargo portable self update [--dry-run] [--version <version>]
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
@@ -109,13 +109,15 @@ pub(crate) const SBOM_USAGE: &str = "\
 Print a pre-build CycloneDX 1.6 JSON inventory of native runtime candidates
 
 usage:
-  cargo portable sbom --runtime --target <spec> [--offline]
+  cargo portable sbom --runtime --target <spec> [--strict] [--offline]
 
 Use one prepared Linux GNU or Rust musl target with the same toolchain, cache
 and CLANG setting as prepare. Always offline. This does not inspect a binary
 or report which files it linked. Diagnostics go to stderr.
 Online prepare caches Rust distribution provenance for installed musl targets
 and Vega libunwind. Missing evidence appears as inventory gaps.
+With --strict, any gap fails export without JSON. Prepare with --compiler-rt
+to include optional builtins on targets that use them.
 ";
 
 pub(crate) const CACHE_USAGE: &str = "\

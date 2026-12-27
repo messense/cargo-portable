@@ -13,13 +13,21 @@ use serde_json::{Value, json};
 
 use crate::cargo_config::CargoConfig;
 
-pub(crate) fn run(target: &Target) -> Result<ExitCode> {
+pub(crate) fn run(target: &Target, strict: bool) -> Result<ExitCode> {
     let probe = Toolchain::probe_compiler(CargoConfig::current()?.rustc()?)?;
     let report = inventory::collect(&probe, target)?;
     ensure!(
         report.prepared && !report.materials.is_empty(),
         "no prepared runtime for {target}; run `cargo portable prepare --target {target}` with the same toolchain and cache"
     );
+    if strict && !report.gaps.is_empty() {
+        for gap in &report.gaps {
+            eprintln!("inventory gap: {gap}");
+        }
+        anyhow::bail!(
+            "incomplete runtime inventory for {target}; run `cargo portable prepare --compiler-rt --target {target}` online and review any remaining gaps"
+        );
+    }
     let mut output = serde_json::to_vec(&document(&report)?)?;
     output.push(b'\n');
     eprintln!(

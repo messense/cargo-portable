@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reject incomplete runtime inventories with `cargo portable sbom --runtime --strict`. Online `prepare` shares Rust source lookups across targets and falls back to Rust's Gitiles mirror when GitHub is unavailable.
 - Reject empty and repeated `env --manifest-path` values before invoking Cargo.
 - Stop advertising C++ support in `doctor` for illumos and Solaris.
 - Reject missing iOS `cc` and `c++` option operands before appending compiler and linker flags.

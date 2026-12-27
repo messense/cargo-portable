@@ -118,6 +118,7 @@ pub(crate) enum CliAction {
     },
     RuntimeSbom {
         target: Target,
+        strict: bool,
     },
     Audit {
         target: Option<AuditTarget>,

@@ -142,12 +142,14 @@ MSVC targets require an existing SDK unless you accept Microsoft's license with 
 Print a [CycloneDX 1.6](https://cyclonedx.org/docs/1.6/json/) JSON document to stdout for one prepared Linux GNU or Rust musl target. The inventory covers available native runtime files. It does not identify which files an application linked or generate license notices.
 
 ```text
-cargo portable sbom --runtime --target <spec> [--offline]
+cargo portable sbom --runtime --target <spec> [--strict] [--offline]
 ```
 
 Use the same target spec, Rust toolchain, cache and `CLANG` setting as `prepare`. The command always works offline, even without `--offline`. It does not prepare files or run a native compiler or linker. Without `--runtime`, `cargo portable` forwards `sbom` to Cargo except for help.
 
-An unsupported target, a missing or empty prepared sysroot, a failed cache check or an unreadable input causes a nonzero exit with no JSON. Missing optional helpers and unresolved sources appear as gaps. The command writes the gap count to stderr and exits successfully in those cases.
+An unsupported target, a missing or empty prepared sysroot, a failed cache check or an unreadable input causes a nonzero exit with no JSON. By default the command still exports JSON for missing optional helpers or unresolved sources, reports the gap count on stderr and exits successfully.
+
+Use `--strict` in CI to fail on **any inventory gap**. The command lists the gaps on stderr, exits nonzero and writes no JSON. Run online `prepare --compiler-rt` to populate optional builtins and Rust distribution evidence. If gaps remain, omit `--strict` to inspect the partial report. A successful strict export has the same JSON as a normal export.
 
 | JSON field | Contents |
 | --- | --- |
@@ -167,10 +169,12 @@ Run `prepare` online once for the selected Rust compiler and target. Keep the ca
 
 ```sh
 cargo portable prepare --compiler-rt --target x86_64-unknown-linux-musl
-cargo portable sbom --runtime --target x86_64-unknown-linux-musl > runtime.cdx.json
+cargo portable sbom --runtime --strict --target x86_64-unknown-linux-musl > runtime.cdx.json
 ```
 
-On a cache miss, `prepare` downloads `rust-std` for prebuilt musl or `rust-src` for Vega from `static.rust-lang.org`. It checks the archive SHA-256 against the installed rustup manifest and the archive commit against `rustc`. It trusts the installed manifest without separately verifying a release signature. It queries `api.github.com` for the LLVM submodule revision at that Rust commit and checks that the musl recipe exists for musl targets. This does not establish which recipe ran.
+On a cache miss, `prepare` downloads `rust-std` for prebuilt musl or `rust-src` for Vega from `static.rust-lang.org`. It checks the archive SHA-256 against the installed rustup manifest and the archive commit against `rustc`. It trusts the installed manifest without separately verifying a release signature.
+
+For each Rust commit, `prepare` looks up the LLVM submodule revision and, for musl, the recipe file at `api.github.com`. If the download fails, it tries `rust.googlesource.com` at the same commit. It trusts these services over HTTPS. Targets share the cached lookups, but each target still needs matching distribution evidence. The recipe path does not establish which recipe ran.
 
 Export checks every installed musl `self-contained` file and the version embedded in `libc.a`. For Vega it checks the libunwind sources and license recorded at build time. The `rust_std_archive_sha256` and `rust_std_llvm_revision` properties identify the matched archive and LLVM revision for musl. Vega uses `rust_src_archive_sha256` and `rust_src_llvm_revision`.
 

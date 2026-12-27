@@ -36,29 +36,37 @@ When `cargo-portable` selects bundled Clang, it also checks that the driver, `st
 
 ## Linux runtime provenance
 
-`cargo portable --licenses` describes the **build tool**. It prints vendored ABI and runtime notices plus the tool's Rust dependency notices in official releases. It never reads your executable. A [cargo-auditable inventory](../guides/building.md#embed-rust-dependencies-with-cargo-auditable) describes Rust dependencies. Neither identifies the native objects in your release.
+Use [`cargo portable sbom --runtime`](../reference/cli.md#cargo-portable-sbom-runtime) to inventory the native runtime files available to a Linux GNU or musl build. This command is newer than v0.11.2. Prepare online, then export offline with the same Rust toolchain, target, cache and `CLANG` setting:
 
-The following sources cover typical x86-64 and AArch64 Linux Rust builds. The links use cargo-portable v0.11.2 and Rust 1.101.0 as examples. Your tool tag, `rustc -Vv` commit, target, link mode and linker map determine which sources to review. A map can show which archive members the linker selected. A sysroot directory only shows what was available.
+```sh
+target=x86_64-unknown-linux-gnu.2.28
+cargo portable prepare --compiler-rt --target "$target"
+cargo portable sbom --runtime --strict --target "$target" > runtime.cdx.json
+```
+
+The CycloneDX 1.6 report describes **pre-build candidates**. `--strict` fails on any reported gap, including a missing optional compiler-rt archive. Omit it to inspect the partial report. Even with zero gaps, use link evidence such as a linker map to determine which objects and archive members went into an executable.
+
+Keep this report separate from a [cargo-auditable inventory](../guides/building.md#embed-rust-dependencies-with-cargo-auditable) of Rust dependencies and `cargo portable --licenses`, which prints notices for the build tool. None generates per-artifact redistribution notices.
 
 ### GNU targets
 
-The [ABI tables](https://github.com/messense/cargo-portable/blob/v0.11.2/crates/cross-sysroot/data/LICENSES) supply symbol facts for link-time stubs. The target system supplies the dynamic glibc implementation. The stubs are not runtime libraries to ship.
+The [ABI tables](https://github.com/messense/cargo-portable/blob/main/crates/cross-sysroot/data/LICENSES) supply symbol facts for link-time stubs. The report marks these stubs as `excluded`. The target system supplies the dynamic glibc implementation. A `.2.28` target selects an ABI floor, not a glibc source revision.
 
-Even a dynamically linked executable can contain startup code. [glibc.rs](https://github.com/messense/cargo-portable/blob/v0.11.2/crates/cross-sysroot/src/glibc.rs) generates `Scrt1.o`, constructor support and `libc_nonshared.a`. The archive contains individual wrappers and helpers. [gnu_arch.rs](https://github.com/messense/cargo-portable/blob/v0.11.2/crates/cross-sysroot/src/gnu_arch.rs) contains the architecture-specific `_start` ports. A `.2.28` target selects an ABI floor, not a source revision for these ports.
+Even dynamically linked executables can contain startup code. The current generator uses cargo-portable's independent [Linux entry code](https://github.com/messense/cargo-portable/blob/main/crates/cross-sysroot/src/glibc/linux_entry.rs), [nonshared wrappers](https://github.com/messense/cargo-portable/blob/main/crates/cross-sysroot/src/glibc/nonshared.rs) and [rust-lld CRT objects](https://github.com/messense/cargo-portable/blob/main/crates/cross-sysroot/src/glibc/lld-crt.md). The inventory identifies these implementations as MIT and records individual sources for mixed archives such as `libc_nonshared.a`. Check the sources at the tool revision you actually used, especially for older releases.
 
-For example, glibc 2.28's [x86-64 start.S](https://github.com/bminor/glibc/blob/glibc-2.28/sysdeps/x86_64/start.S) grants a special exception to LGPL-2.1-or-later for linking the compiled file and distributing the linked program. It retains other restrictions and lets modifiers choose whether to retain the exception. The [AArch64 file](https://github.com/bminor/glibc/blob/glibc-2.28/sysdeps/aarch64/start.S) has no such grant in its header. Neither example establishes the terms of a port or another archive member. The generator does not record a per-port upstream revision or exception decision.
+Vega also uses a static unwinder. Online preparation matches the libunwind source snapshot used at build time to the selected toolchain's `rust-src` archive.
 
 ### Static musl targets
 
-For these targets, rustup's `rust-std` supplies `libc.a`, startup objects and `libunwind.a` under `$(rustc --print sysroot)/lib/rustlib/<target>/lib/self-contained/`. The [Rust packaging code](https://github.com/rust-lang/rust/blob/1.101.0/src/bootstrap/src/core/build_steps/compile.rs#L395-L431) separates musl objects from LLVM's `crtbegin` and `crtend` objects and unwinder.
+For prebuilt targets, rustup's `rust-std` supplies `libc.a`, startup objects and `libunwind.a` under `$(rustc --print sysroot)/lib/rustlib/<target>/lib/self-contained/`. Online preparation checks these files against the [Rust distribution archive](../reference/cli.md#rust-distribution-provenance). The report uses the version embedded in `libc.a` and links to the recipe at the Rust commit. The version alone does not identify downstream patches.
 
-The [Rust musl toolchain recipe](https://github.com/rust-lang/rust/blob/1.101.0/src/ci/docker/scripts/musl-toolchain.sh) uses [musl 1.2.5](https://sources.buildroot.net/musl/musl-1.2.5.tar.gz) with patches. The musl source archive includes `COPYRIGHT` with the MIT terms and additional notices. Targets without prebuilt `std` use a [separate musl source path](../reference/environment.md#pinned-offline-assets).
+For example, the [Rust 1.101.0 musl toolchain recipe](https://github.com/rust-lang/rust/blob/1.101.0/src/ci/docker/scripts/musl-toolchain.sh) uses [musl 1.2.5](https://sources.buildroot.net/musl/musl-1.2.5.tar.gz) with patches. The musl source archive includes `COPYRIGHT` with the MIT terms and additional notices. Targets without prebuilt `std` use a [separate musl source path](../reference/environment.md#pinned-offline-assets).
 
 Rust's [CRT build](https://github.com/rust-lang/rust/blob/1.101.0/src/bootstrap/src/core/build_steps/llvm.rs#L2031-L2032) uses LLVM compiler-rt. The matching [LLVM source tree](https://github.com/rust-lang/llvm-project/tree/92e03afdfa564c44fe05fac9cc43180df9a9859d) contains `compiler-rt/lib/builtins/` and `libunwind/`. Both use Apache-2.0 with the LLVM exception. Rust's own library notices are in `share/doc/rust/COPYRIGHT-library.html` under the sysroot.
 
 ### Runtime helpers and headers
 
-The [runtime sources](https://github.com/messense/cargo-portable/tree/v0.11.2/crates/cross-sysroot/src/rt) include LLVM compiler-rt ports and target-specific builtins. Their README identifies upstream versions and local changes. The [LLVM exception](https://github.com/messense/cargo-portable/blob/v0.11.2/crates/cross-sysroot/src/rt/LICENSE.TXT#L210-L222) to Apache-2.0 waives sections 4(a), 4(b) and 4(d) for qualifying portions embedded in object form through compilation. It does not grant a blanket waiver for separate archives or source distributions.
+The [runtime sources](https://github.com/messense/cargo-portable/tree/main/crates/cross-sysroot/src/rt) include LLVM compiler-rt ports and target-specific builtins. Their README identifies upstream versions and local changes. The [LLVM exception](https://github.com/messense/cargo-portable/blob/main/crates/cross-sysroot/src/rt/LICENSE.TXT#L210-L222) to Apache-2.0 waives sections 4(a), 4(b) and 4(d) for qualifying portions embedded in object form through compilation. It does not grant a blanket waiver for separate archives or source distributions.
 
 The [Linux header pack](https://github.com/messense/cargo-portable/releases/tag/data-20261224) contains `parts/linux` and `licenses/` with glibc, musl, Zig, LGPL, GPL and Linux syscall notices. The [Linux syscall note](https://github.com/messense/cargo-portable/blob/v0.11.2/scripts/licenses/linux-syscall-note.txt) addresses normal system calls. Individual headers can have different terms. Pack notices describe the headers, not the provenance of rustup's libc or every inline function compiled into your binary.
 

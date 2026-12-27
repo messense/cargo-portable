@@ -39,6 +39,8 @@ Additional preparation options:
 - For Rust-only targets (iOS, freestanding WebAssembly, Fortanix SGX), `prepare` installs only the Rust standard library; omit `--cxx` and `--compiler-rt`.
 - Because `rustup` installs target standard libraries inside the active toolchain directory, transfer both the Rust toolchain and `cargo-portable`'s cache when provisioning an air-gapped machine.
 
+For a [Linux runtime SBOM](../explanation/trust-and-sdks.md#linux-runtime-provenance), include `--compiler-rt` during online preparation and run `cargo portable sbom --runtime --strict --target <spec>` before transferring the cache. Online preparation collects Rust distribution evidence for prebuilt musl and Vega. `prepare --offline` cannot fill in missing evidence.
+
 ## Run offline and frozen builds
 
 Pass `--offline` or `--frozen` to Cargo build commands (or set `net.offline = true` in `.cargo/config.toml` or `--config net.offline=true`) to disable network downloads during setup and inside compiler and linker wrappers.

@@ -230,6 +230,7 @@ fn parse_self(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
 
 fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
     let mut runtime = false;
+    let mut strict = false;
     let mut spec = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -237,6 +238,8 @@ fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
             return Ok(CliAction::Help(SBOM_USAGE));
         } else if arg == "--runtime" && !runtime {
             runtime = true;
+        } else if arg == "--strict" && !strict {
+            strict = true;
         } else if arg == "--offline" {
             // Inventory collection is always offline.
         } else if let Some(value) = option_value(&arg, "--target", &mut args)? {
@@ -256,6 +259,7 @@ fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
     let spec = spec.context("pass --target to sbom --runtime")?;
     Ok(CliAction::RuntimeSbom {
         target: Target::parse(&spec)?,
+        strict,
     })
 }
 

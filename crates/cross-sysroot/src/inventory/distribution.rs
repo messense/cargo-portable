@@ -12,6 +12,7 @@ use super::{Evidence, RustSrcProvenance, RustStdProvenance, verified};
 use crate::{Libc, Target, Toolchain, cache, data::hex_sha256, download, musl, toolchain::Probe};
 
 const RECIPE: &str = "src/ci/docker/scripts/musl-toolchain.sh";
+const LLVM_REPO: &str = "https://github.com/rust-lang/llvm-project.git";
 
 fn key(target: &Target, commit: &str) -> String {
     format!("provenance/v1-{commit}-{}", target.triple)
@@ -94,22 +95,9 @@ pub fn prepare_provenance(tc: &Toolchain, target: &Target) -> Result<()> {
             .get("xz_hash")
             .and_then(|v| v.as_str())
             .context("missing Rust archive digest")?;
-        let llvm = contents(commit, "src/llvm-project")?;
-        ensure!(
-            llvm["type"] == "submodule"
-                && llvm["submodule_git_url"] == "https://github.com/rust-lang/llvm-project.git",
-            "unexpected Rust LLVM submodule"
-        );
-        let llvm_revision = llvm["sha"]
-            .as_str()
-            .filter(|s| revision(s))
-            .context("missing LLVM revision")?
-            .to_owned();
+        let llvm_revision = rust_tree_entry(commit, "src/llvm-project")?;
         if package == "rust-std" {
-            ensure!(
-                contents(commit, RECIPE)?["type"] == "file",
-                "missing Rust musl recipe"
-            );
+            rust_tree_entry(commit, RECIPE)?;
         }
         let (_, bytes) = download::fetch_any_verified(&[url.to_owned()], Some(digest))?;
         let base = url.trim_end_matches(".tar.xz").rsplit('/').next().unwrap();
@@ -155,11 +143,62 @@ pub fn prepare_provenance(tc: &Toolchain, target: &Target) -> Result<()> {
     Ok(())
 }
 
-fn contents(commit: &str, path: &str) -> Result<Value> {
-    let url = format!("https://api.github.com/repos/rust-lang/rust/contents/{path}?ref={commit}");
-    let entry: Value = serde_json::from_slice(&download::fetch(&url)?)?;
-    ensure!(entry["path"] == path, "unexpected Rust repository path");
-    Ok(entry)
+// Cache each immutable tree entry separately. Vega needs only the gitlink,
+// and a failed recipe lookup must not invalidate a successful LLVM lookup.
+fn rust_tree_entry(commit: &str, path: &str) -> Result<String> {
+    let key = format!("provenance/rust-{commit}-{}", path.replace('/', "-"));
+    let dir = cache::entry(&key, |dir| {
+        let url =
+            format!("https://api.github.com/repos/rust-lang/rust/contents/{path}?ref={commit}");
+        // Only fall back on download failure, never on a conflicting response.
+        let (entry, field) = match download::fetch(&url) {
+            Ok(bytes) => {
+                let entry: Value = serde_json::from_slice(&bytes)?;
+                if path == RECIPE {
+                    ensure!(entry["type"] == "file", "missing Rust musl recipe");
+                } else {
+                    ensure!(
+                        entry["type"] == "submodule" && entry["submodule_git_url"] == LLVM_REPO,
+                        "unexpected Rust LLVM submodule"
+                    );
+                }
+                (entry, "sha")
+            }
+            Err(err) => {
+                let url =
+                    format!("https://rust.googlesource.com/rust/+/{commit}/{path}?format=JSON");
+                let bytes = download::fetch(&url).with_context(|| {
+                    format!("GitHub lookup failed: {err:#}; Gitiles fallback failed")
+                })?;
+                let json = bytes
+                    .strip_prefix(b")]}'\n")
+                    .context("invalid Gitiles response")?;
+                let entry: Value = serde_json::from_slice(json)?;
+                ensure!(entry["repo"] == "rust", "unexpected Gitiles repository");
+                if path == RECIPE {
+                    ensure!(
+                        entry["revision"] == commit,
+                        "unexpected musl recipe revision"
+                    );
+                    (entry, "id")
+                } else {
+                    ensure!(entry["url"] == LLVM_REPO, "unexpected Rust LLVM submodule");
+                    (entry, "revision")
+                }
+            }
+        };
+        ensure!(entry["path"] == path, "unexpected Rust repository path");
+        let sha = entry[field]
+            .as_str()
+            .filter(|s| revision(s))
+            .with_context(|| format!("missing revision for {path}"))?;
+        fs::write(dir.join("sha"), sha)?;
+        Ok(())
+    })?;
+    ensure!(verified(&dir, key)?, "invalid Rust tree receipt for {path}");
+    let sha = fs::read_to_string(dir.join("sha"))?;
+    ensure!(revision(&sha), "invalid cached revision for {path}");
+    Ok(sha)
 }
 
 fn archive_files(

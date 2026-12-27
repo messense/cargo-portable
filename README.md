@@ -20,6 +20,7 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 - [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, runtime dependencies, and RPATH policies.
 - Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/guides/integration/maturin-and-napi.md).
 - Warm and verify caches with `cargo portable prepare` and `cargo portable cache` for [offline builds](docs/guides/offline-and-cache.md) and CI.
+- Export a [CycloneDX 1.6 runtime SBOM](docs/explanation/trust-and-sdks.md#linux-runtime-provenance) for prepared Linux GNU and musl targets with `cargo portable sbom --runtime`. Use `--strict` to reject inventory gaps in CI.
 
 ## Installation
 

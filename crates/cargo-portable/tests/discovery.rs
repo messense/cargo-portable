@@ -105,6 +105,14 @@ fn musl_sbom_without_cached_evidence_leaves_licenses_unresolved() {
         .find(|c| c["name"] == "self-contained/libc.a")
         .unwrap();
     assert!(libc.get("licenses").is_none());
+    let strict = portable()
+        .env("CARGO_PORTABLE_CACHE_DIR", &cache)
+        .args(["sbom", "--runtime", "--strict", "--target", &target.triple])
+        .output()
+        .unwrap();
+    assert!(!strict.status.success() && strict.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&strict.stderr);
+    assert!(stderr.contains("inventory gap: Rust musl"), "{stderr}");
     assert!(!cache.join("provenance").exists());
 }
 
