@@ -178,6 +178,8 @@ Several runtime archives supplement target libraries across families:
 
 After an LLD failure, `cc/diagnostics.rs` matches undefined references to the selected GCC archive. `glibc::newer_exports` checks default exports in target ABI snapshots, without imposing a floor on unused archive members.
 
+Default glibc C and C++ links search `-lm` under `--as-needed`. This keeps probes for math functions provided by Rust's `compiler_builtins` (such as `ceil`) consistent with uses of other functions (such as `log`). Partial links, `-nostdlib` and `-nodefaultlibs` skip the default libraries.
+
 Standalone `cc` and `c++` can explicitly select `x86_64-unknown-linux-gnu.2.12` from `data/linux-gnu.cabi`. The exception applies to that exact triple and release, not sanitizer or vendor aliases. `glibc::selection` checks the caller's floor before cache lookup so a standalone link cannot prime the cache for a Rust build. The default stays at 2.17. When building libc++ and libc++abi for this pin, `libcxx.rs` substitutes GNU `memalign` for C11 `aligned_alloc` (introduced in 2.16) without exporting it to user code.
 
 [`crates/cross-sysroot/src/glibc.rs`](crates/cross-sysroot/src/glibc.rs) selects an exact target and release from `data/linux-gnu.cabi` and generates the sysroot:

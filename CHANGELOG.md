@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Link glibc C programs with `libm` when needed, including SQLite builds whose `ceil` probe succeeds without `-lm`.
 - Default standalone `ar` to GNU indexes for COFF objects without a recognized index. Use `lib` or `ar --format=coff` for MSVC.
 - Use UCRT for standalone `x86_64-windows-gnu` and `x86-windows-gnu` like Zig.
   Use `x86_64-pc-windows-gnu` or `i686-pc-windows-gnu` to retain MSVCRT.

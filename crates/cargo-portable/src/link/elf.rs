@@ -164,9 +164,9 @@ impl<'a> Link<'a> {
             if bfd {
                 tail.extend(compiler_builtins(env));
             }
-            if env.cxx || bfd {
-                tail.push("-lm".into());
-            }
+            // compiler_builtins supplies some math symbols (ceil) but not
+            // others (log). Keep configure probes and final C links consistent.
+            tail.push("-lm".into());
             if env.cxx || self.args.iter().any(|a| a == "-pthread") {
                 tail.push("-lpthread".into());
             }

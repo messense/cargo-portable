@@ -96,6 +96,26 @@ fn legacy_glibc_standalone_link_does_not_lower_rust_floor() {
 }
 
 #[test]
+fn glibc_c_links_math_only_when_used() {
+    with_driver("glibc-math", |dir| {
+        // SQLite probes ceil, then assumes the same flags also resolve log.
+        for (expr, needs_math) in [("argc", false), ("ceil(argc) + log(argc)", true)] {
+            fs::write(
+                dir.join("math.c"),
+                format!(
+                    "#include <math.h>\nint main(int argc, char **argv) {{ return (int)({expr}); }}"
+                ),
+            )
+            .unwrap();
+            cc(dir, &["-fno-builtin", "math.c", "-o", "app"]);
+            let bytes = fs::read(dir.join("app")).unwrap();
+            let elf = goblin::elf::Elf::parse(&bytes).unwrap();
+            assert_eq!(elf.libraries.contains(&"libm.so.6"), needs_math);
+        }
+    });
+}
+
+#[test]
 fn arm_warns_only_when_overriding_immediate_binding() {
     let triple = "armv7-unknown-linux-gnueabihf";
     if Toolchain::detect()
