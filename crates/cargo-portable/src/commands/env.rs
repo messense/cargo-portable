@@ -33,13 +33,6 @@ pub(crate) fn run(
             meson::host_machine(target)?;
         }
     }
-    let loaded;
-    let config = if config.has_layers() {
-        config
-    } else {
-        loaded = CargoConfig::current()?;
-        &loaded
-    };
     let (tc, clang) =
         Setup::detect_with_probe(&targets, Toolchain::probe_compiler(config.rustc()?)?)?;
     super::cargo::preflight_linkers(&tc, &targets, config)?;

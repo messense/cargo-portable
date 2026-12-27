@@ -8,8 +8,8 @@ use cargo_portable::{Target, Toolchain, cross_sysroot, env_vars};
 use crate::cargo_config::CargoConfig;
 use crate::cli::CacheCommand;
 
-pub(crate) fn configured_toolchain() -> Result<Toolchain> {
-    Ok(Toolchain::probe_compiler(CargoConfig::current()?.rustc()?)?.into_toolchain())
+pub(crate) fn configured_toolchain(config: &CargoConfig) -> Result<Toolchain> {
+    Ok(Toolchain::probe_compiler(config.rustc()?)?.into_toolchain())
 }
 
 fn prepare_msvc_sdk(targets: &[Target]) -> Result<()> {
@@ -46,8 +46,9 @@ pub(crate) fn run_prepare(
     rust_only: Vec<String>,
     compiler_rt: bool,
     cxx: bool,
+    config: &CargoConfig,
 ) -> Result<ExitCode> {
-    let tc = configured_toolchain()?;
+    let tc = configured_toolchain(config)?;
     prepare_msvc_sdk(&targets)?;
     for triple in rust_only {
         tc.prepare_std(&triple)?;
@@ -147,8 +148,8 @@ pub(crate) fn run_cache(command: CacheCommand) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-pub(crate) fn run_sysroot(targets: Vec<Target>) -> Result<ExitCode> {
-    let tc = configured_toolchain()?;
+pub(crate) fn run_sysroot(targets: Vec<Target>, config: &CargoConfig) -> Result<ExitCode> {
+    let tc = configured_toolchain(config)?;
     for t in &targets {
         let sr = cross_sysroot::prepare_for_targets(&tc, t, &targets)?;
         match sr.dir {

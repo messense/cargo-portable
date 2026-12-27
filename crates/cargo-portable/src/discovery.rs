@@ -122,7 +122,8 @@ struct TargetRow {
 }
 
 pub fn list(json: bool) -> Result<ExitCode> {
-    let tc = crate::commands::sysroot::configured_toolchain();
+    let tc = CargoConfig::current()
+        .and_then(|config| crate::commands::sysroot::configured_toolchain(&config));
     if let Err(e) = &tc {
         eprintln!("Rust installation status unknown: {e:#}");
     }

@@ -46,46 +46,9 @@ fn real_main() -> Result<ExitCode> {
         unsafe { std::env::set_var(env_vars::CARGO_PORTABLE_CACHE_DIR, root) };
     }
     args.extend(std::env::args_os().skip(1));
-    let cmd = usize::from(args.first().is_some_and(|s| s == "portable"));
-    let native = matches!(
-        args.get(cmd).and_then(|s| s.to_str()),
-        Some(
-            "self"
-                | "prepare"
-                | "sysroot"
-                | "env"
-                | "cc"
-                | "c++"
-                | "fetch-msvc-sdk"
-                | "fetch-macos-sdk"
-        )
-    );
-    let driver = matches!(
-        args.get(cmd).and_then(|s| s.to_str()),
-        Some("cc" | "c++" | "ld")
-    );
-    let mut offline_flag = !driver
-        && args
-            .iter()
-            .take_while(|s| *s != "--")
-            .any(|s| s == "--offline" || (!native && s == "--frozen"));
-    if native && offline_flag {
-        let mut options = true;
-        args.retain(|arg| {
-            options &= arg != "--";
-            !options || arg != "--offline"
-        });
-    }
-    let action = parse_cli(args)?;
+    let (action, offline_flag) = parse_cli(args)?;
     let config = match &action {
-        CliAction::RuntimeSbom { .. } => {
-            offline_flag = true;
-            CargoConfig::default()
-        }
         CliAction::Cc { .. } | CliAction::Ld(_) => {
-            if let CliAction::Cc { driver, .. } = &action {
-                offline_flag = driver.offline;
-            }
             cross_sysroot::env_vars::DRIVER_CONFIG.get_or_init(|| {
                 cross_sysroot::env_vars::DriverConfig {
                     rustc: || CargoConfig::driver()?.rustc(),
@@ -105,7 +68,14 @@ fn real_main() -> Result<ExitCode> {
             Ok(config) => config,
             Err(e) => return discovery::doctor_error(spec, *json, "config", e),
         },
-        _ if native && !offline_flag => CargoConfig::current()?,
+        CliAction::Prepare { .. } | CliAction::Sysroot { .. } | CliAction::Env { .. } => {
+            CargoConfig::current()?
+        }
+        CliAction::FetchMacosSdk { .. } | CliAction::FetchMsvcSdk { .. } if !offline_flag => {
+            CargoConfig::current()?
+        }
+        #[cfg(feature = "self-update")]
+        CliAction::SelfUpdate { .. } if !offline_flag => CargoConfig::current()?,
         _ => CargoConfig::default(),
     };
     let offline = if offline_flag {
@@ -171,14 +141,14 @@ fn real_main() -> Result<ExitCode> {
             json,
             project,
         } => discovery::doctor(&spec, json, project.as_ref(), &config),
-        CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets),
+        CliAction::Sysroot { targets } => commands::sysroot::run_sysroot(targets, &config),
         CliAction::RuntimeSbom { target } => commands::sbom::run(&target),
         CliAction::Prepare {
             targets,
             rust_only,
             compiler_rt,
             cxx,
-        } => commands::sysroot::run_prepare(targets, rust_only, compiler_rt, cxx),
+        } => commands::sysroot::run_prepare(targets, rust_only, compiler_rt, cxx, &config),
         CliAction::Cache(command) => commands::sysroot::run_cache(command),
         CliAction::Audit {
             target,

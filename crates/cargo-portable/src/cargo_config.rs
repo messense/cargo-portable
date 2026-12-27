@@ -91,10 +91,6 @@ impl CargoConfig {
         }
     }
 
-    pub fn has_layers(&self) -> bool {
-        !self.files.is_empty() || !self.cli.is_empty()
-    }
-
     pub fn current() -> Result<Self> {
         Self::load("", &[])
     }

@@ -42,7 +42,25 @@ fn expand_targets(specs: &[String]) -> Result<(Vec<Target>, bool)> {
     Ok((targets, universal))
 }
 
-pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
+pub(crate) fn parse_cli(args: Vec<OsString>) -> Result<(CliAction, bool)> {
+    let mut offline = false;
+    let action = parse_action(args, &mut offline)?;
+    match &action {
+        CliAction::RuntimeSbom { .. } => offline = true,
+        CliAction::Cc { driver, .. } => offline = driver.offline,
+        CliAction::CargoPassthrough { args: rest, .. } => {
+            // Cargo still needs its own flags. Never inspect program arguments.
+            offline = rest
+                .iter()
+                .take_while(|a| *a != "--")
+                .any(|a| a == "--offline" || a == "--frozen");
+        }
+        _ => {}
+    }
+    Ok((action, offline))
+}
+
+fn parse_action(mut args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
     // `cargo portable ...` passes "portable" as the first argument.
     if args.first().is_some_and(|a| a == "portable") {
         args.remove(0);
@@ -59,7 +77,7 @@ pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
         "help" => parse_help(args),
         "-V" | "--version" => Ok(CliAction::Version),
         "--licenses" => Ok(CliAction::Licenses),
-        "self" => parse_self(args),
+        "self" => parse_self(args, offline),
         "cache" => match args.as_slice() {
             [op] if op == "-h" || op == "--help" => Ok(CliAction::Help(CACHE_USAGE)),
             [op] if op == "dir" => Ok(CliAction::Cache(CacheCommand::Dir)),
@@ -82,7 +100,7 @@ pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
             [a] if a == "--help" || a == "-h" => Ok(CliAction::Help(TARGETS_USAGE)),
             _ => bail!("unexpected arguments for `targets`\n\n{TARGETS_USAGE}"),
         },
-        "sysroot" | "doctor" | "prepare" => parse_target_args(&cmd, args),
+        "sysroot" | "doctor" | "prepare" => parse_target_args(&cmd, args, offline),
         // Leave installed cargo-sbom commands available outside runtime mode.
         "sbom"
             if args.iter().take_while(|a| *a != "--").any(|a| {
@@ -108,9 +126,9 @@ pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
             strip: cmd == "strip",
             args,
         }),
-        "fetch-macos-sdk" => parse_fetch_macos_sdk(args),
-        "fetch-msvc-sdk" => parse_fetch_msvc_sdk(args),
-        "env" => parse_env(args),
+        "fetch-macos-sdk" => parse_fetch_macos_sdk(args, offline),
+        "fetch-msvc-sdk" => parse_fetch_msvc_sdk(args, offline),
+        "env" => parse_env(args, offline),
         "cc" => parse_cc(args, false),
         "c++" => parse_cc(args, true),
         c if c.starts_with('+') => bail!(
@@ -120,7 +138,7 @@ pub(crate) fn parse_cli(mut args: Vec<OsString>) -> Result<CliAction> {
                 .unwrap_or("build".into())
         ),
         // Cargo's own subcommands and installed ones such as `nextest`.
-        c if !c.starts_with('-') => parse_cargo(c, args),
+        c if !c.starts_with('-') => parse_cargo(c, args, offline),
         other => bail!("unknown command `{other}`\n\n{USAGE}"),
     }
 }
@@ -144,7 +162,9 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
     match topic.as_str() {
         "self" => Ok(CliAction::Help(SELF_UPDATE_USAGE)),
-        "clang" | "ld" | "strip" | "objcopy" => parse_cli(vec![topic.into(), "--help".into()]),
+        "clang" | "ld" | "strip" | "objcopy" => {
+            parse_action(vec![topic.into(), "--help".into()], &mut false)
+        }
         "env" => Ok(CliAction::Help(ENV_USAGE)),
         "targets" => Ok(CliAction::Help(TARGETS_USAGE)),
         "doctor" => Ok(CliAction::Help(DOCTOR_USAGE)),
@@ -167,8 +187,11 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
     }
 }
 
-fn parse_self(args: Vec<OsString>) -> Result<CliAction> {
-    let mut args = args.into_iter();
+fn parse_self(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
+    let mut args = args.into_iter().peekable();
+    while args.next_if(|arg| arg == "--offline").is_some() {
+        *offline = true;
+    }
     match args.next().as_deref().and_then(OsStr::to_str) {
         Some("-h" | "--help") => return Ok(CliAction::Help(SELF_UPDATE_USAGE)),
         Some("update") => {}
@@ -179,6 +202,8 @@ fn parse_self(args: Vec<OsString>) -> Result<CliAction> {
     while let Some(arg) = args.next() {
         if arg == "-h" || arg == "--help" {
             return Ok(CliAction::Help(SELF_UPDATE_USAGE));
+        } else if arg == "--offline" {
+            *offline = true;
         } else if arg == "--dry-run" && !dry_run {
             dry_run = true;
         } else if let Some(value) = option_value(&arg, "--version", &mut args)? {
@@ -232,7 +257,7 @@ fn parse_sbom(args: Vec<OsString>) -> Result<CliAction> {
     })
 }
 
-fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
+fn parse_target_args(cmd: &str, args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
     let usage = match cmd {
         "doctor" => DOCTOR_USAGE,
         "prepare" => PREPARE_USAGE,
@@ -248,6 +273,8 @@ fn parse_target_args(cmd: &str, args: Vec<OsString>) -> Result<CliAction> {
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(usage));
+        } else if cmd != "doctor" && a == "--offline" {
+            *offline = true;
         } else if cmd == "prepare" && a == "--cxx" {
             cxx = true;
         } else if cmd == "prepare" && a == "--compiler-rt" {
@@ -433,7 +460,7 @@ fn parse_audit(args: Vec<OsString>) -> Result<CliAction> {
     })
 }
 
-fn parse_fetch_macos_sdk(args: Vec<OsString>) -> Result<CliAction> {
+fn parse_fetch_macos_sdk(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
     let mut version = None;
     let mut catalog_url = None;
     let mut list = false;
@@ -441,6 +468,8 @@ fn parse_fetch_macos_sdk(args: Vec<OsString>) -> Result<CliAction> {
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE));
+        } else if a == "--offline" {
+            *offline = true;
         } else if let Some(v) = sdk_option(&a, "--version", &mut it)? {
             version = Some(v);
         } else if let Some(v) = sdk_option(&a, "--catalog-url", &mut it)? {
@@ -461,13 +490,15 @@ fn parse_fetch_macos_sdk(args: Vec<OsString>) -> Result<CliAction> {
     })
 }
 
-fn parse_fetch_msvc_sdk(args: Vec<OsString>) -> Result<CliAction> {
+fn parse_fetch_msvc_sdk(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
     let (mut arches, mut crt_version, mut sdk_version) = (Vec::new(), None, None);
     let (mut accept_license, mut list) = (false, false);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(FETCH_MSVC_SDK_USAGE));
+        } else if a == "--offline" {
+            *offline = true;
         } else if a == "--accept-license" {
             accept_license = true;
         } else if a == "--list" {
@@ -523,7 +554,7 @@ fn native_prefix_arg(
     Ok(true)
 }
 
-fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
+fn parse_env(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
     let mut specs = Vec::new();
     let mut native_prefix = None;
     let mut shell = None;
@@ -534,6 +565,8 @@ fn parse_env(args: Vec<OsString>) -> Result<CliAction> {
     while let Some(a) = it.next() {
         if a == "-h" || a == "--help" {
             return Ok(CliAction::Help(ENV_USAGE));
+        } else if a == "--offline" {
+            *offline = true;
         } else if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
             continue;
         } else if let Some(v) = raw_option_value(&a, "--target", &mut it)? {
@@ -640,7 +673,7 @@ fn normalize_metadata_filters(args: &mut [OsString]) {
     }
 }
 
-fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
+fn parse_cargo(subcommand: &str, mut args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
     let mut flags = args.iter().take_while(|a| *a != "--");
     let help = flags.clone().any(|a| a == "-h" || a == "--help");
     let targeted = flags.any(|a| a == "--target" || strip_os_prefix(a, "--target=").is_some());
@@ -718,6 +751,7 @@ fn parse_cargo(subcommand: &str, mut args: Vec<OsString>) -> Result<CliAction> {
                 bail!("pass --runtime only once");
             }
         } else {
+            *offline |= a == "--offline" || a == "--frozen";
             rest.push(a);
         }
     }
@@ -827,7 +861,7 @@ fn sdk_option(
     let Some(value) = raw_option_value(arg, flag, args)? else {
         return Ok(None);
     };
-    if value.is_empty() {
+    if value.is_empty() || (arg == flag && value.as_encoded_bytes().starts_with(b"--")) {
         bail!("{flag} needs a value");
     }
     Ok(Some(os_to_utf8(&value, flag)?))
@@ -841,6 +875,46 @@ mod tests {
 
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
+    }
+
+    fn parse_cli(args: Vec<OsString>) -> Result<CliAction> {
+        super::parse_cli(args).map(|(action, _)| action)
+    }
+
+    #[test]
+    fn offline_flags_respect_operands_and_command_boundaries() {
+        let target = "--target=x86_64-unknown-linux-gnu";
+        for (command, flag) in [
+            ("fetch-macos-sdk", "--version"),
+            ("fetch-macos-sdk", "--catalog-url"),
+            ("fetch-msvc-sdk", "--crt-version"),
+            ("fetch-msvc-sdk", "--sdk-version"),
+        ] {
+            let err = parse_cli(os(&[command, flag, "--offline"])).unwrap_err();
+            assert_eq!(err.to_string(), format!("{flag} needs a value"));
+        }
+        let (action, offline) =
+            super::parse_cli(os(&["env", target, "--manifest-path", "--offline"])).unwrap();
+        assert!(!offline);
+        assert!(
+            matches!(action, CliAction::Env { manifest_path: Some(p), .. } if p.as_os_str() == "--offline")
+        );
+        for command in ["env", "sysroot", "prepare"] {
+            assert!(
+                super::parse_cli(os(&[command, "--offline", target]))
+                    .unwrap()
+                    .1
+            );
+        }
+        assert!(
+            !super::parse_cli(os(&["run", target, "--", "--offline"]))
+                .unwrap()
+                .1
+        );
+        let (action, offline) = super::parse_cli(os(&["build", target, "--frozen"])).unwrap();
+        assert!(
+            offline && matches!(action, CliAction::Cargo(args) if args.rest == os(&["--frozen"]))
+        );
     }
 
     #[test]
@@ -933,7 +1007,7 @@ mod tests {
             let target = format!("--target={target}");
             assert_eq!(parse_audit(os(&[&target, "app"])).is_ok(), ok, "{target}");
             assert_eq!(
-                parse_cargo("build", os(&["--audit", &target])).is_ok(),
+                parse_cargo("build", os(&["--audit", &target]), &mut false).is_ok(),
                 ok,
                 "{target}"
             );
@@ -1472,7 +1546,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                parse_cargo(cmd, os(&args)).unwrap(),
+                parse_cargo(cmd, os(&args), &mut false).unwrap(),
                 CliAction::CargoPassthrough {
                     help: false,
                     subcommand: cmd.into(),
@@ -1480,7 +1554,7 @@ mod tests {
                 }
             );
         }
-        assert!(parse_cargo("build", os(&["--target"])).is_err());
+        assert!(parse_cargo("build", os(&["--target"]), &mut false).is_err());
     }
 
     #[cfg(unix)]
