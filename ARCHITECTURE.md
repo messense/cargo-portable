@@ -73,6 +73,8 @@ The CLI interprets `portable-` links for the above prefixed tools as standalone 
 
 For embedded Clang, setup pins the archive-specific executable path, cache root, and shared Rust LLVM path without unpacking the tarball. The first native wrapper extracts and probes the driver under the cache lock and publishes its exact version alongside the binary. Wrapper setup and standalone `cc` key `compiler-rt` by the bundled major version and archive identity so extraction changes neither Cargo's compiler path nor the archive selected by `prepare --compiler-rt`. One-step links use the archive returned by compilation directly. Standalone object-only links read the last recorded driver selection from cache metadata, or derive the embedded driver's identity from the host Rust sysroot without running Clang.
 
+`prepare --cxx`, source-built musl, OpenHarmony, DragonFly and Vega select embedded Clang's shared LLVM from the Rust toolchain chosen for preparation. DragonFly reuses one compiler for startup files and libunwind. Explicit `CLANG` still takes precedence.
+
 `cargo portable install` builds outside the current project, so its wrappers go under `--target-dir` or `CARGO_TARGET_DIR` when set. Otherwise they go under `<cache>/wrappers/<key>/`, keyed by the Rust sysroot, `cargo-portable` version, `SDKROOT`, compiler path and version, and Zig builtin headers path. `cargo portable env` uses the same cache location outside a Cargo project.
 
 ### Environment scoping and host-triple builds
@@ -478,7 +480,7 @@ Release packaging and download rules:
 
 - Pull requests build and verify the pack on Ubuntu 24.04 before running workspace tests and packaging binaries. The Release workflow stages Linux and Darwin tarballs with [`scripts/download-headers.py`](scripts/download-headers.py) and uses local `libc++` sources for the cold C++ smoke test. Tag builds fetch published release assets, so publish new packs before merging updated pins. Both paths verify Linux and Darwin digests before compiling with `embedded-headers`. Neither archive is checked into the source crates. On first use, each embedded part unpacks into the same cache directory as a verified download, while explicit local data and mirror settings take precedence and non-embedded parts still download on demand.
 - For local `CARGO_PORTABLE_DATA` tarballs, the cache records the extraction directory name by file identity so warm compiles skip reading compressed bytes. Extraction still keys by content digest, letting a matching local tarball warm the download cache for offline builds.
-- Pack and musl source downloads enforce 30-second DNS and connection timeouts and 60-second read and write timeouts, with no overall transfer cap.
+- The shared HTTP agent enforces 30-second DNS and connection timeouts and 60-second read and write timeouts, including macOS SDK range requests and self-update, with no overall transfer cap.
 - `CARGO_PORTABLE_DATA_URL` accepts comma-separated mirror base URLs. `download::fetch_any_verified` tries mirrors in order, rejecting any checksum mismatch and falling back to the next URL unless `CARGO_PORTABLE_DATA_UNVERIFIED=1` is set for custom packs.
 
 ### `libc++` and `libc++abi`

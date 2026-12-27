@@ -48,18 +48,19 @@ pub(crate) fn run_prepare(
     cxx: bool,
     config: &CargoConfig,
 ) -> Result<ExitCode> {
-    let tc = configured_toolchain(config)?;
+    let probe = Toolchain::probe_compiler(config.rustc()?)?;
+    let tc = probe.toolchain();
     prepare_msvc_sdk(&targets)?;
     for triple in rust_only {
         tc.prepare_std(&triple)?;
         println!("prepared {triple}");
     }
     for target in &targets {
-        let sr = cross_sysroot::prepare_for_targets(&tc, target, &targets)?;
+        let sr = cross_sysroot::prepare_for_targets(tc, target, &targets)?;
         cross_sysroot::clang::bindgen_args(target, None, sr.dir.as_deref())
             .with_context(|| format!("preparing headers for {target}"))?;
         if compiler_rt {
-            cross_sysroot::compiler_rt::warm(&tc, target)?;
+            cross_sysroot::compiler_rt::warm(tc, target)?;
         }
         let archive = if !cxx
             || target.libc == cross_sysroot::Libc::Msvc
@@ -69,7 +70,7 @@ pub(crate) fn run_prepare(
         } else if let Some(lib) = cargo_portable::Libstdcxx::from_env(target)? {
             Some(lib.archive)
         } else {
-            let clang = cross_sysroot::clang::find(target)?;
+            let clang = cross_sysroot::clang::find_with_probe(target, Some(&probe))?;
             Some(
                 cross_sysroot::libcxx::prepare_for_driver(
                     &clang,
@@ -79,8 +80,8 @@ pub(crate) fn run_prepare(
                 .join("libc++.a"),
             )
         };
-        cargo_portable::wrapper::Config::new(&tc, &sr, None).stub_lib_dirs(archive.as_deref())?;
-        if let Err(err) = cross_sysroot::inventory::prepare_provenance(&tc, target) {
+        cargo_portable::wrapper::Config::new(tc, &sr, None).stub_lib_dirs(archive.as_deref())?;
+        if let Err(err) = cross_sysroot::inventory::prepare_provenance(tc, target) {
             eprintln!("warning: runtime provenance unavailable for {target}: {err:#}");
         }
         println!("prepared {target}");

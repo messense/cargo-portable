@@ -32,6 +32,11 @@ pub fn http_agent() -> Result<ureq::Agent> {
     }
     Ok(ureq::Agent::config_builder()
         .proxy(ureq::Proxy::try_from_env())
+        // Bound stalls, not total transfer time for large packs or SDKs.
+        .timeout_resolve(Some(Duration::from_secs(30)))
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
+        .timeout_per_write(Some(Duration::from_secs(60)))
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -47,14 +52,6 @@ pub(crate) fn fetch(url: &str) -> Result<Vec<u8>> {
     crate::reporter::status(format_args!("downloading {url}"));
     let mut body = agent
         .get(url)
-        // Give a stalled mirror a finite budget without limiting the total
-        // transfer time of a large pack on a slow connection.
-        .config()
-        .timeout_resolve(Some(Duration::from_secs(30)))
-        .timeout_connect(Some(Duration::from_secs(30)))
-        .timeout_per_read(Some(Duration::from_secs(60)))
-        .timeout_per_write(Some(Duration::from_secs(60)))
-        .build()
         .call()
         .with_context(|| format!("failed to download {url}"))?
         .into_body();

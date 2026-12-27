@@ -8,7 +8,13 @@ use anyhow::{Result, ensure};
 
 use crate::{Target, Toolchain, ar, clang, data::hex_sha256, toolchain::run};
 
-pub(crate) fn build(tc: &Toolchain, target: &Target, work: &Path, archive: &Path) -> Result<()> {
+pub(crate) fn build(
+    tc: &Toolchain,
+    clang: &clang::Clang,
+    target: &Target,
+    work: &Path,
+    archive: &Path,
+) -> Result<()> {
     let root = tc
         .sysroot
         .join("lib/rustlib/src/rust/src/llvm-project/libunwind");
@@ -16,9 +22,8 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, work: &Path, archive: &Path
         root.is_dir(),
         "{target} requires rust-src with LLVM libunwind"
     );
-    let clang = clang::find(target)?;
     if !target.triple.contains("-vega-") {
-        return build_from_source(&clang, target, &root, work, archive);
+        return build_from_source(clang, target, &root, work, archive);
     }
 
     // Compile the bytes we measured. A later rustup update must not change
@@ -56,7 +61,7 @@ pub(crate) fn build(tc: &Toolchain, target: &Target, work: &Path, archive: &Path
             archive.with_extension("LICENSE"),
         )?;
     }
-    build_from_source(&clang, target, &snapshot, work, archive)
+    build_from_source(clang, target, &snapshot, work, archive)
 }
 
 pub(super) fn build_from_source(

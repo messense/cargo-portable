@@ -142,12 +142,18 @@ pub fn find_read_only_with_probe(
 
 /// Prefer `$CLANG`, then the embedded driver, then system clang or zig.
 pub fn find(target: &Target) -> Result<Clang> {
+    find_with_probe(target, None)
+}
+
+/// Execute with the selected Rust installation without populating standalone driver metadata.
+#[doc(hidden)]
+pub fn find_with_probe(target: &Target, rust: Option<&Probe<'_>>) -> Result<Clang> {
     discover(
         target,
         Discovery::Execute {
             cache_version: false,
         },
-        None,
+        rust,
         |_, _| {},
     )?
     .context("missing clang")

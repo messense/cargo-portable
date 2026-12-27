@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use the selected Rust toolchain for embedded Clang during sysroot and C++ preparation, and apply download stall timeouts to SDK range requests and self-update.
 - Publish CMake and Meson wrapper files atomically so concurrent builds cannot read partial exports.
 - Preserve literal paths such as `env --manifest-path --offline` and reject missing SDK option values before they can swallow `--offline`.
 - Keep joined `-iprefix`, `-iwithprefix` and `-iwithprefixbefore` include paths out of linker arguments.

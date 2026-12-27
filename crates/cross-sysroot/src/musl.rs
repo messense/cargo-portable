@@ -199,10 +199,11 @@ fn build_runtime(key: &str, build: impl FnOnce(&Path, &Path) -> Result<()>) -> R
 // build-std supplies Rust libraries but none of rustup's self-contained
 // native objects. Build musl's archive and startup files with the same ABI
 // as native dependencies, then generate the usual libc stub from the archive.
-fn source_runtime(target: &Target, out: &Path) -> Result<()> {
+fn source_runtime(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let runtime = build_runtime(&runtime_key(target), |src, lib| {
         fs::copy(src.join("COPYRIGHT"), lib.join("musl.COPYRIGHT"))?;
-        source::build(target, &crate::clang::find(target)?, src, lib)
+        let cc = crate::clang::find_with_probe(target, Some(&tc.into()))?;
+        source::build(target, &cc, src, lib)
     })?;
     for file in fs::read_dir(runtime)? {
         let file = file?;
@@ -224,7 +225,7 @@ fn build_libc(tc: &Toolchain, target: &Target, work: &Path, out: &Path) -> Resul
         .target_libdir(&target.triple)
         .join("self-contained/libc.a");
     if tc.target_root.is_some() {
-        source_runtime(target, out)?;
+        source_runtime(tc, target, out)?;
         libc_a = out.join("libc.a");
         let gcc_s = if target.arch() == "thumbv7neon" {
             crate::gnu_arch::GCC_S_ARM

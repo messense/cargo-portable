@@ -271,7 +271,8 @@ pub(crate) fn build_selected(
 
     if target.triple.contains("-vega-") {
         jobs.push(Box::new(|| {
-            crate::unwind::build(tc, target, work, &out.join("libunwind.a"))
+            let cc = crate::clang::find_with_probe(target, Some(&tc.into()))?;
+            crate::unwind::build(tc, &cc, target, work, &out.join("libunwind.a"))
         }));
     } else {
         jobs.push(Box::new(|| build_gcc_s(stubs, arch)));

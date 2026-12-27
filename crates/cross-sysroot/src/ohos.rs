@@ -15,7 +15,8 @@ pub(super) const TRIPLES: [&str; 4] = [
 
 pub(super) fn prepare(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
     let pack = data::part_for(target, target.pack_part())?;
-    let cc = clang::find(target).context("OpenHarmony startup and libunwind require Clang")?;
+    let cc = clang::find_with_probe(target, Some(&tc.into()))
+        .context("OpenHarmony startup and libunwind require Clang")?;
     let id = cache::hash_parts([
         data::id(&pack, target.pack_part()).as_bytes(),
         pack.as_os_str().as_encoded_bytes(),

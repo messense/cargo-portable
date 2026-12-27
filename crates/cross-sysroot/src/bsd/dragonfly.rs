@@ -9,6 +9,7 @@ use crate::{Bsd, Target, Toolchain, ar, clang, data, elf, toolchain::run, unwind
 
 pub(super) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
     let src = data::part_for(target, target.pack_part())?.join("dragonfly");
+    let cc = clang::find_with_probe(target, Some(&tc.into()))?;
     let work = out.join("work");
     fs::create_dir_all(&work)?;
     let stubs = elf::Stubs {
@@ -50,12 +51,11 @@ pub(super) fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         super::build_nonshared(tc, target, Bsd::DragonFly, &work, out)
     }));
     jobs.push(Box::new(|| {
-        unwind::build(tc, target, &work, &out.join("libgcc_pic.a"))
+        unwind::build(tc, &cc, target, &work, &out.join("libgcc_pic.a"))
     }));
     jobs.push(Box::new(|| {
         // crt1 defines environ and __progname and initializes TLS before
         // handing the executable's constructors to _rtld_call_init.
-        let cc = clang::find(target)?;
         let flags = cc.target_flags(target, None)?;
         for (file, obj) in [
             ("crt1.c", "Scrt1.o"),
