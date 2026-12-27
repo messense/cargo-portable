@@ -101,27 +101,27 @@ pub(crate) fn build_nonshared(
 ) -> Result<()> {
     let arm = crate::target::arm_or_thumb(target.arch());
     let x86 = matches!(target.arch(), "i686" | "i586");
-    let mut members = Vec::new();
-    let mut add = |runtime::Helper { name, src, .. }: runtime::Helper| -> Result<()> {
-        let obj = tc.compile_obj(&target.triple, src, work, name)?;
-        members.push((format!("{name}.o"), fs::read(&obj)?));
-        Ok(())
-    };
-    add(runtime::ATOMIC)?;
+    let mut members = vec![runtime::ATOMIC];
     if x86 || matches!(target.arch(), "x86_64" | "aarch64") {
-        add(runtime::LONG_DOUBLE)?;
+        members.push(runtime::LONG_DOUBLE);
     }
     if arm {
-        add(runtime::ARM_EH)?;
-        add(runtime::ARM_SYNC)?;
+        members.extend([runtime::ARM_EH, runtime::ARM_SYNC]);
     }
     // i386's libunwind.a calls the hidden __stack_chk_fail_local, which
     // libc.a has but a shared libc cannot export. Static links still take
     // libc.a's, which comes first.
     if x86 {
-        add(runtime::STACK_CHK)?;
+        members.push(runtime::STACK_CHK);
     }
-    ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
+    runtime::archive(
+        tc,
+        &target.triple,
+        work,
+        &out.join("libc_nonshared.a"),
+        &members,
+        &[],
+    )
 }
 
 pub(crate) const SHA256: &str = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4";

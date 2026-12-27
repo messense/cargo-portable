@@ -117,12 +117,13 @@ pub fn build(tc: &Toolchain, target: &Target, out: &Path) -> Result<()> {
         }));
     }
     jobs.push(Box::new(|| {
-        let atomic = crate::runtime::ATOMIC;
-        let obj = tc.compile_obj(&target.triple, atomic.src, work, atomic.name)?;
-        crate::ar::write(
+        crate::runtime::archive(
+            tc,
+            &target.triple,
+            work,
             &out.join("libc_nonshared.a"),
-            &[("atomic.o".into(), fs::read(obj)?)],
-            crate::ar::Kind::Gnu,
+            &[crate::runtime::ATOMIC],
+            &[],
         )
     }));
     jobs.push(Box::new(|| {

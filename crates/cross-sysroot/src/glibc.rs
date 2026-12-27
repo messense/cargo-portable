@@ -470,16 +470,7 @@ fn build_nonshared(
         }));
     }
     elf::run_jobs(jobs)?;
-    let members = objs
-        .iter()
-        .map(|o| {
-            Ok((
-                o.file_name().unwrap().to_string_lossy().into_owned(),
-                fs::read(o)?,
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    ar::write(&out.join("libc_nonshared.a"), &members, ar::Kind::Gnu)
+    runtime::write(&out.join("libc_nonshared.a"), &objs)
 }
 
 /// A weak `rust_eh_personality` that fails (`_URC_FAILURE`), for 32-bit ARM

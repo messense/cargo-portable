@@ -231,21 +231,20 @@ fn build_nonshared(
     } else {
         "libc_nonshared.a"
     };
-    let mut members = members
-        .into_iter()
-        .map(|runtime::Helper { name: m, src, .. }| {
-            let obj = tc.compile_obj(&target.triple, src, work, m)?;
-            Ok((format!("{m}.o"), fs::read(obj)?))
-        })
-        .collect::<Result<Vec<_>>>()?;
     // FreeBSD ARM uses the same TPIDRURO helper as Linux ARMv6+.
-    if os == Bsd::FreeBsd && matches!(target.arch(), "armv6" | "armv7") {
-        for (m, asm) in crate::gnu_arch::ARM_NONSHARED {
-            let obj = tc.assemble(&target.triple, asm, work, m)?;
-            members.push((format!("{m}.o"), fs::read(obj)?));
-        }
-    }
-    crate::ar::write(&out.join(name), &members, crate::ar::Kind::Gnu)
+    let assembly = if os == Bsd::FreeBsd && matches!(target.arch(), "armv6" | "armv7") {
+        crate::gnu_arch::ARM_NONSHARED
+    } else {
+        &[]
+    };
+    runtime::archive(
+        tc,
+        &target.triple,
+        work,
+        &out.join(name),
+        &members,
+        assembly,
+    )
 }
 
 /// The unwinder library rustc links: `libgcc_s.so.1` on FreeBSD and NetBSD,

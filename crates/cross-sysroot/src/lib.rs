@@ -269,15 +269,17 @@ pub(crate) fn runtime_archive(
     tc: &Toolchain,
     target: &Target,
     out: &Path,
-    runtime::Helper { name, src, .. }: runtime::Helper,
+    helper: runtime::Helper,
 ) -> Result<()> {
     let work = out.join("work");
     fs::create_dir_all(&work)?;
-    let obj = tc.compile_obj(target.native_triple(), src, &work, name)?;
-    ar::write(
-        &out.join(format!("libportable_{name}.a")),
-        &[(format!("{name}.o"), fs::read(obj)?)],
-        ar::Kind::Gnu,
+    runtime::archive(
+        tc,
+        target.native_triple(),
+        &work,
+        &out.join(format!("libportable_{}.a", helper.name)),
+        &[helper],
+        &[],
     )?;
     fs::remove_dir_all(work)?;
     Ok(())

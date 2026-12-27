@@ -189,7 +189,7 @@ Several runtime archives supplement target libraries across families:
 
 ### Linux runtime inventory
 
-[`runtime.rs`](crates/cross-sysroot/src/runtime.rs) pairs Rust helper names and embedded sources with their inventory paths. Target generators select the helpers. The inventory keeps LLVM release and license policy separate for Rust ports and vendored C builtins.
+[`runtime.rs`](crates/cross-sysroot/src/runtime.rs) pairs Rust helper names and embedded sources with their inventory paths. Target generators select the helpers and their order. The archive writer preserves that order, including glibc's preassigned worker slots and FreeBSD ARM's trailing assembly. The inventory keeps LLVM release and license policy separate for Rust ports and vendored C builtins.
 
 [`commands/sbom.rs`](crates/cargo-portable/src/commands/sbom.rs) exports a nonempty inventory with a verified sysroot as pre-build CycloneDX 1.6 JSON. It nests members under files without inferring dependencies. File references hash a compact JSON array of target triple, glibc floor or null, identity and file digest. Identity contains the provider-relative path and, for archive members, the ordinal and name. Cache paths and timestamps do not affect output.
 
