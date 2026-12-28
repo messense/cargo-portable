@@ -29,12 +29,17 @@ pub const CARGO_NET_OFFLINE: &str = "CARGO_NET_OFFLINE";
 pub const CARGO_BUILD_BUILD_DIR: &str = "CARGO_BUILD_BUILD_DIR";
 pub const CARGO_ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
 pub const CLANG: &str = "CLANG";
+pub const CPATH: &str = "CPATH";
+pub const C_INCLUDE_PATH: &str = "C_INCLUDE_PATH";
+pub const CPLUS_INCLUDE_PATH: &str = "CPLUS_INCLUDE_PATH";
+pub const OBJC_INCLUDE_PATH: &str = "OBJC_INCLUDE_PATH";
+pub const OBJCPLUS_INCLUDE_PATH: &str = "OBJCPLUS_INCLUDE_PATH";
 pub(crate) const CLANG_INCLUDE_PATHS: &[&str] = &[
-    "CPATH",
-    "C_INCLUDE_PATH",
-    "CPLUS_INCLUDE_PATH",
-    "OBJC_INCLUDE_PATH",
-    "OBJCPLUS_INCLUDE_PATH",
+    CPATH,
+    C_INCLUDE_PATH,
+    CPLUS_INCLUDE_PATH,
+    OBJC_INCLUDE_PATH,
+    OBJCPLUS_INCLUDE_PATH,
 ];
 pub const DYLD_FALLBACK_LIBRARY_PATH: &str = "DYLD_FALLBACK_LIBRARY_PATH";
 pub const LD_LIBRARY_PATH: &str = "LD_LIBRARY_PATH";
@@ -47,8 +52,7 @@ pub const RUSTUP_AUTO_INSTALL: &str = "RUSTUP_AUTO_INSTALL";
 pub(crate) const RUSTUP_HOME: &str = "RUSTUP_HOME";
 #[cfg(unix)]
 pub(crate) const RUSTUP_TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
-#[cfg(unix)]
-pub(crate) const CARGO_HOME: &str = "CARGO_HOME";
+pub const CARGO_HOME: &str = "CARGO_HOME";
 pub(crate) const RUSTC_BOOTSTRAP: &str = "RUSTC_BOOTSTRAP";
 pub const ANDROID_NDK_HOME: &str = "ANDROID_NDK_HOME";
 pub const MACOSX_DEPLOYMENT_TARGET: &str = "MACOSX_DEPLOYMENT_TARGET";

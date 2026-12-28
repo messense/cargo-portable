@@ -57,6 +57,8 @@ pub(crate) fn make_root(root: &Path) -> Result<(PathBuf, Option<&'static str>)> 
         fs::create_dir_all(&cache)?;
         let long: Vec<_> = cache.as_os_str().encode_wide().chain([0]).collect();
         let mut buf = vec![0u16; 32768];
+        // SAFETY: `long` is NUL-terminated. The separate output buffer is
+        // writable for the supplied number of UTF-16 units during this call.
         let len = unsafe { GetShortPathNameW(long.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) }
             as usize;
         if len > 0 && len < buf.len() {
