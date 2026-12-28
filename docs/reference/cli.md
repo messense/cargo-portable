@@ -87,12 +87,13 @@ Diagnostic notes:
 Prepare the sysroot and wrappers and print target-scoped environment setup for plain Cargo and external build tools as shell commands or JSON. Installs missing published Rust targets before printing output.
 
 ```text
-cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>]
+cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>] [--offline]
 ```
 
 | Option | Description |
 | --- | --- |
 | `--target <spec>` | Target spec to configure. |
+| `--offline` | Use local inputs and export `CARGO_NET_OFFLINE=true`. |
 | `--native-prefix <dir>` | Include a target dependency prefix in wrappers, CMake, `pkg-config`, and `bindgen`. |
 | `--shell <sh\|fish\|powershell>` | Output syntax (`sh` default; `pwsh` is an alias for `powershell`). Cannot be combined with `--json`. |
 | `--json` | Write one JSON object to stdout. Cannot be combined with `--shell`. |
@@ -116,8 +117,10 @@ cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|po
 Prepare and print the cached sysroot directory path for each target.
 
 ```text
-cargo portable sysroot --target <target>
+cargo portable sysroot --target <target> [--offline]
 ```
+
+`--offline` requires all inputs to be available locally.
 
 ## `cargo portable prepare`
 
@@ -254,12 +257,13 @@ Run `prune` and `clean` between builds. Readers do not hold cache locks. Other v
 Update a shell or PowerShell installation to a verified GitHub release. Requires the `self-update` Cargo feature (enabled in official release binaries; omitted by `cargo install`). Installing an update requires an authenticated GitHub CLI (`gh`) to verify the release attestation.
 
 ```text
-cargo portable self update [--dry-run] [--version <version>]
+cargo portable self update [--dry-run] [--version <version>] [--offline]
 ```
 
 | Option | Description |
 | --- | --- |
 | `--dry-run` | Check for an available release without verifying or installing it. Does not require `gh`. |
+| `--offline` | Block update checks and downloads. Even `--dry-run` fails in offline mode. |
 | `--version <version>` | Install a specific attested release, including a downgrade (default: latest stable). |
 
 `cargo portable update` passes through to `cargo update` for project dependencies.
@@ -269,21 +273,22 @@ cargo portable self update [--dry-run] [--version <version>]
 Download and cache an Apple Command Line Tools macOS SDK from Apple's public Software Update catalog and print its cached path to stdout.
 
 ```text
-cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
+cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list] [--offline]
 ```
 
 | Option | Description |
 | --- | --- |
 | `--version <ver>` | Select a specific SDK version (for example `15.4`, `15`, or `MacOSX15.4.sdk`). |
 | `--catalog-url <url>` | Override Apple's Software Update catalog URL. |
-| `--list` | List available SDK releases without downloading. |
+| `--list` | Read the catalog without downloading SDK packages. |
+| `--offline` | Block network access. Operations that require a remote catalog fail, including `--list`. |
 
 ## `cargo portable fetch-msvc-sdk`
 
 Download and cache Microsoft's Visual C++ runtime and Windows SDK for `*-pc-windows-msvc` targets and print each fetched SDK path to stdout.
 
 ```text
-cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
+cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list] [--offline]
 ```
 
 | Option | Description |
@@ -293,6 +298,7 @@ cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version 
 | `--crt-version <ver>` | Pin the Visual C++ runtime version (default `14.51`). |
 | `--sdk-version <ver>` | Pin the Windows SDK version (default latest). |
 | `--list` | List available CRT and SDK versions without downloading. |
+| `--offline` | Block network access. Operations that require a remote catalog fail, including `--list`. |
 
 ## `cargo portable cc` and `cargo portable c++`
 

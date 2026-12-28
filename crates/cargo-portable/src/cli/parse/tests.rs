@@ -13,6 +13,38 @@ fn parse_cli(args: Vec<OsString>) -> Result<CliAction> {
 }
 
 #[test]
+fn offline_synopses_match_command_help_and_reference() {
+    let reference = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/reference/cli.md"
+    ))
+    .unwrap();
+    for command in [
+        "env",
+        "sysroot",
+        "prepare",
+        "self update",
+        "fetch-macos-sdk",
+        "fetch-msvc-sdk",
+    ] {
+        let mut args: Vec<_> = command.split_whitespace().map(OsString::from).collect();
+        args.push("--help".into());
+        let CliAction::Help(help) = parse_cli(args).unwrap() else {
+            panic!("{command}")
+        };
+        let prefix = format!("cargo portable {command} ");
+        let usage = help
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with(&prefix))
+            .unwrap();
+        assert!(usage.contains("[--offline]"), "{command}");
+        assert!(USAGE.lines().any(|line| line.trim() == usage), "{usage}");
+        assert!(reference.lines().any(|line| line == usage), "{usage}");
+    }
+}
+
+#[test]
 fn offline_flags_respect_operands_and_command_boundaries() {
     let target = "--target=x86_64-unknown-linux-gnu";
     for (command, flag) in [

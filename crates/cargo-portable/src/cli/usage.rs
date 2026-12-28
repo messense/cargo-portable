@@ -9,15 +9,15 @@ usage:
   cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
   cargo portable targets [--json]
   cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
-  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>]
-  cargo portable sysroot --target <target>
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>] [--offline]
+  cargo portable sysroot --target <target> [--offline]
   cargo portable prepare --target <spec> [--target <spec> ...] [--compiler-rt] [--cxx] [--offline]
   cargo portable sbom --runtime --target <spec> [--strict] [--offline]
   cargo portable sbom --artifact <file> [--strict] [--offline]
   cargo portable cache <dir|list|verify|prune|clean>
-  cargo portable self update [--dry-run] [--version <version>]
-  cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
-  cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
+  cargo portable self update [--dry-run] [--version <version>] [--offline]
+  cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list] [--offline]
+  cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list] [--offline]
   cargo portable <cc|c++> [--target <target>] [--native-prefix <dir>] [clang/gcc args]
   cargo portable ld [-target <target> | --target <target>] [raw linker args]
   cargo portable clang [clang args] (with the embedded-clang feature)
@@ -64,8 +64,9 @@ Update cargo-portable installed by the GitHub release shell or PowerShell instal
 Installation requires an authenticated GitHub CLI (gh) to verify build attestations.
 
 usage:
-  cargo portable self update [--dry-run] [--version <version>]
+  cargo portable self update [--dry-run] [--version <version>] [--offline]
 
+  --offline            Block update checks and downloads, including dry runs
   --dry-run            Report the update without installing it
   --version <version>  Install a specific release, even an older one (default: latest stable)
 ";
@@ -74,7 +75,9 @@ pub(crate) const ENV_USAGE: &str = "\
 Print environment variables to cross compile with plain cargo
 
 usage:
-  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>]
+  cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>] [--offline]
+
+--offline uses local inputs and exports CARGO_NET_OFFLINE=true
 
 --json prints an env object without PATH and two arrays of directories:
 path_prepend goes before the caller's PATH and path_append goes after it
@@ -159,14 +162,16 @@ pub(crate) const SYSROOT_USAGE: &str = "\
 Prepare and print the sysroot path for each target
 
 usage:
-  cargo portable sysroot --target <target>
+  cargo portable sysroot --target <target> [--offline]
+
+--offline requires all inputs to be available locally
 ";
 
 pub(crate) const FETCH_MACOS_SDK_USAGE: &str = "\
 Fetch and cache an official macOS SDK from Apple's Software Update catalog
 
 usage:
-  cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list]
+  cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list] [--offline]
 
 Prints the cached SDK path to stdout, suitable for:
   export SDKROOT=\"$(cargo portable fetch-macos-sdk)\"
@@ -174,7 +179,8 @@ Prints the cached SDK path to stdout, suitable for:
 options:
   --version <ver>      Select a specific SDK version (e.g. 15.4, 15, or MacOSX15.4.sdk)
   --catalog-url <url>  Override Apple's Software Update catalog URL
-  --list               List available SDK packages from the catalog without downloading
+  --list               Read the catalog without downloading SDK packages
+  --offline            Block network access, including catalog requests
 ";
 
 pub(crate) const FETCH_MSVC_SDK_USAGE: &str = "\
@@ -182,7 +188,7 @@ Fetch Microsoft's Visual C++ runtime and Windows SDK, which
 *-pc-windows-msvc targets build with, from Microsoft's Visual Studio servers
 
 usage:
-  cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list]
+  cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list] [--offline]
 
 The files come under the Visual Studio Build Tools license, which asks to be
 accepted first. Builds then use the SDK this fetched last for their
@@ -195,6 +201,7 @@ options:
   --crt-version <ver>  Pin the Visual C++ runtime (e.g. 14.44); default: 14.51, the newest clang 20 can use
   --sdk-version <ver>  Pin the Windows SDK (e.g. 10.0.26100); default: the newest
   --list               List the available versions without downloading them
+  --offline            Block network access, including catalog requests
 ";
 
 pub(crate) const CC_USAGE: &str = "\
