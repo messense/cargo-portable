@@ -465,3 +465,20 @@ int main(int argc, char **argv) {
         &[],
     );
 }
+
+#[test]
+fn linker_nostdlib_keeps_the_compiler_runtime() {
+    for flags in [&["-Wl,-nostdlib"][..], &["-Xlinker", "-nostdlib"]] {
+        check_c(
+            "linker-nostdlib",
+            &["x86_64-unknown-linux-musl"],
+            r#"
+int main(void) {
+    volatile _Complex long double a = 9 + 7i, b = 2i;
+    return a / b != 3.5L - 4.5Li;
+}
+"#,
+            flags,
+        );
+    }
+}

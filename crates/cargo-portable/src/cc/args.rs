@@ -84,6 +84,12 @@ pub(super) fn is_compile_only(args: &[String]) -> bool {
     verbose && !inputs
 }
 
+/// Whether the driver itself gets `-nostdlib`. Forwarded with `-Wl,` or
+/// `-Xlinker`, it only limits the linker's library search.
+pub(super) fn no_stdlib(args: &[String]) -> bool {
+    groups(args).any(|(_, group)| group[0] == "-nostdlib")
+}
+
 pub(super) fn no_object(a: &str) -> bool {
     matches!(
         a,

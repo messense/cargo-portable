@@ -69,7 +69,7 @@ impl Config {
         args: &[String],
         prepared: Option<PathBuf>,
     ) -> Option<PathBuf> {
-        if args.iter().any(|a| a == "-nostdlib") || link::is_relocatable(args) {
+        if link::is_relocatable(args) {
             return None;
         }
         prepared.or_else(|| compiler_rt::cached(root?, &self.target, self.pinned_driver()))
@@ -314,7 +314,7 @@ fn drive_link(
         // rustc's -nodefaultlibs omits NDK helpers needed by native objects.
         // Keep Rust's builtins first and let the archive fill only missing symbols.
         if args.iter().any(|a| a == "-nodefaultlibs")
-            && !args.iter().any(|a| a == "-nostdlib")
+            && !args::no_stdlib(&args)
             && args
                 .iter()
                 .any(|a| link::is_compiler_builtins(Path::new(a)))
@@ -356,7 +356,7 @@ fn drive_link(
     // `cc x.c -o x`, as autoconf and CMake's compiler checks run it: compile
     // each source to a temporary object, then link those with our linker.
     let clang = compiler()?;
-    let runtime = if args::groups(&args).any(|(_, g)| g[0] == "-nostdlib") {
+    let runtime = if args::no_stdlib(&args) {
         None
     } else {
         prepare_runtime(&settings, clang)?
@@ -639,7 +639,7 @@ fn link<'a>(
     }
     // Keep this archive last and lazy. rustc passes -nodefaultlibs even for
     // normal final links; the user and sysroot providers must win first.
-    if !args.iter().any(|a| a == "-nostdlib")
+    if !args::no_stdlib(args)
         && let Some(runtime) = config.link_runtime(runtime_root, &plan.body, runtime)
     {
         plan.body.push(runtime.display().to_string());

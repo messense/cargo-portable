@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep compiler-rt when `-nostdlib` is forwarded to the linker with `-Wl,` or `-Xlinker`, matching Clang. The driver flag `-nostdlib` still omits it.
 - Credit FreeBSD startup objects in runtime SBOMs to the source files that now generate them.
 - Drop inventory gaps for runtime files and archive members that an artifact does not link from its SBOM.
 - Omit runtime files and archive members that contribute only debug information from artifact SBOMs. Debug builds for musl no longer report members whose code the linker discarded, or fail `sbom --artifact --strict` for `free`, `realloc` and `clone`.
