@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use object::{Object, ObjectSection};
 use serde::{Deserialize, Serialize};
 
-use super::{Inventory, Member, OPTIONAL_BUILTINS, Role, ar, fs, hex_sha256};
+use super::{Inventory, Member, OPTIONAL_BUILTINS, Role, UNVERIFIED_BUILTINS, ar, fs, hex_sha256};
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct LinkedInput {
@@ -48,6 +48,7 @@ impl Inventory {
         );
         if !inputs.keys().any(|p| p.ends_with("libcompiler_rt.a")) {
             self.gaps.remove(OPTIONAL_BUILTINS);
+            self.gaps.remove(UNVERIFIED_BUILTINS);
         }
         for (key, mut file) in std::mem::take(&mut self.materials) {
             if file.role == Role::LinkStub {
@@ -134,6 +135,18 @@ impl Inventory {
             }
         }
         self.paths.retain(|k, _| self.materials.contains_key(k));
+        let linked = |(key, ordinal): &(String, Option<usize>)| {
+            self.materials.get(key).is_some_and(|file| {
+                ordinal.is_none_or(|n| file.members.iter().any(|m| m.ordinal == n))
+            })
+        };
+        self.gap_inputs.retain(|gap, inputs| {
+            let keep = inputs.iter().any(linked);
+            if !keep {
+                self.gaps.remove(gap);
+            }
+            keep
+        });
         if self.materials.is_empty() {
             self.gaps.insert("no verified runtime contributions".into());
         }

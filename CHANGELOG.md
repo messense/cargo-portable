@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Credit FreeBSD startup objects in runtime SBOMs to the source files that now generate them.
+- Drop inventory gaps for runtime files and archive members that an artifact does not link from its SBOM.
 - Omit runtime files and archive members that contribute only debug information from artifact SBOMs. Debug builds for musl no longer report members whose code the linker discarded, or fail `sbom --artifact --strict` for `free`, `realloc` and `clone`.
 - Check only target outputs with `build --audit` and `build --sbom` when the target directory is named after the target, as with `--isolated`. Host libraries from build dependencies no longer fail the check.
 - Include installed WASI `libunwind.a` archives in runtime SBOMs and diagnose missing `--target` for `build --sbom` before invoking Cargo.

@@ -49,13 +49,13 @@ impl Inventory {
         digest
     }
 
-    pub(super) fn toolchain_source(&mut self, role: Role) -> Option<Source> {
+    pub(super) fn toolchain_source(&mut self, role: Role, key: &str) -> Option<Source> {
         let component = match role {
             Role::Libc | Role::Startup => "musl",
             Role::CrtBeginEnd => "compiler-rt",
             Role::Unwinder => "libunwind",
             _ => {
-                self.gaps.insert("unidentified self-contained files".into());
+                self.input_gap(key, None, "unidentified self-contained files".into());
                 return None;
             }
         };
@@ -77,9 +77,11 @@ impl Inventory {
                 ));
             }
         } else {
-            self.gaps.insert(format!(
-                "Rust {component}: unverified source revision and notice"
-            ));
+            self.input_gap(
+                key,
+                None,
+                format!("Rust {component}: unverified source revision and notice"),
+            );
             if role == Role::Libc {
                 source.version.clone_from(&self.musl_version);
             }
@@ -112,9 +114,7 @@ impl Inventory {
                 source
             }
             Role::Startup if self.glibc_floor.is_some() => self.local("glibc/linux_entry.rs"),
-            Role::Startup | Role::CrtBeginEnd if self.target.contains("-freebsd") => {
-                self.local("bsd.rs")
-            }
+            Role::Startup if self.target.contains("-freebsd") => self.local("bsd/crt.rs"),
             Role::DsoFini => self.local("glibc/dso_fini.rs"),
             Role::CrtBeginEnd => match key {
                 "sysroot/crtbeginS.o" => self.local("elf.rs"),
@@ -134,8 +134,11 @@ impl Inventory {
                     ));
                     source.declared_license = Some("Apache-2.0 WITH LLVM-exception");
                 } else {
-                    self.gaps
-                        .insert("rust-src libunwind: unverified source revision".into());
+                    self.input_gap(
+                        key,
+                        None,
+                        "rust-src libunwind: unverified source revision".into(),
+                    );
                 }
                 source
             }

@@ -133,7 +133,7 @@ impl Inventory {
             let sha256 = hex_sha256(&fs::read(&path)?);
             self.paths.insert(key.clone(), path);
             self.materials.insert(
-                key,
+                key.clone(),
                 Material {
                     role,
                     sha256,
@@ -141,9 +141,11 @@ impl Inventory {
                     members: vec![],
                 },
             );
-            self.gaps.insert(format!(
-                "{component}: unverified source revision and notice"
-            ));
+            self.input_gap(
+                &key,
+                None,
+                format!("{component}: unverified source revision and notice"),
+            );
         }
         Ok(())
     }

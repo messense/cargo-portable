@@ -66,6 +66,13 @@ fn installed_and_generated_candidates() -> Result<()> {
     let report = collect_at(&probe, &target, root, None)?;
     check_paths(&report)?;
     assert_eq!(report.materials["sysroot/libc.so.7"].role, Role::LinkStub);
+    for (key, path) in [
+        ("sysroot/Scrt1.o", "bsd/crt.rs"),
+        ("sysroot/crtbeginS.o", "elf.rs"),
+    ] {
+        let source = report.materials[key].source.as_ref().unwrap();
+        assert_eq!(source.path.as_deref(), Some(path), "{key}");
+    }
     let members = &report.materials["sysroot/libc_nonshared.a"].members;
     assert_eq!(
         members[0].source.as_ref().unwrap().basis,

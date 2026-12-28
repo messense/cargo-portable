@@ -100,6 +100,7 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
             fs::write(dir.join("crtbeginS.o"), b"ordinary")?;
             fs::write(dir.join("lld/crtbeginS.o"), b"begin")?;
             fs::write(dir.join("lld/crtendS.o"), b"end")?;
+            fs::write(dir.join("extra.o"), b"unknown")?;
             ar::write(
                 &dir.join("libc_nonshared.a"),
                 &[
@@ -108,6 +109,7 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
                     ("ns_unknown.o".into(), sibling(b".text.first")?),
                     ("ns_unknown.o".into(), sibling(b".text.second")?),
                     ("ns_cpu_model.o".into(), vec![5]),
+                    ("ns_unlinked.o".into(), vec![6]),
                 ],
                 ar::Kind::Gnu,
             )
@@ -182,6 +184,9 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
     assert_eq!(members[3].ordinal, 3);
     assert_ne!(members[2].sha256, members[3].sha256);
     assert!(report.gaps.iter().any(|gap| gap.contains("ns_unknown.o")));
+    for gap in ["extra.o", "ns_unlinked.o"] {
+        assert!(report.gaps.iter().any(|g| g.contains(gap)), "{gap}");
+    }
     let hit = LinkedInput {
         sha256: archive.sha256.clone(),
         members: BTreeMap::from([
@@ -206,6 +211,15 @@ fn mixed_archive_preserves_unknowns_and_rejects_changed_cache() -> Result<()> {
             .gaps
             .iter()
             .any(|g| g.contains("ambiguous or missing archive member"))
+    );
+    // Gaps follow the linked files and members, not every candidate.
+    let gaps: Vec<_> = linked.gaps.iter().map(String::as_str).collect();
+    assert_eq!(
+        gaps,
+        [
+            "ambiguous or missing archive member: sysroot/libc_nonshared.a(ns_unknown.o)",
+            "unidentified member: sysroot/libc_nonshared.a(ns_unknown.o)",
+        ]
     );
     fs::write(dir.join("Scrt1.o"), b"replaced")?;
     assert!(collect_at(&probe, &target, root.path(), None).is_err());

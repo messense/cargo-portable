@@ -51,6 +51,10 @@ pub struct Inventory {
     /// Exact text keyed by SHA-256. Only present when available locally.
     pub notices: BTreeMap<String, String>,
     pub gaps: BTreeSet<String>,
+    /// Files, or archive member ordinals, that a gap describes. Gaps without
+    /// an entry concern the whole inventory.
+    #[serde(skip)]
+    gap_inputs: BTreeMap<String, BTreeSet<(String, Option<usize>)>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -197,6 +201,7 @@ fn collect_at(
         paths: BTreeMap::new(),
         notices: BTreeMap::new(),
         gaps: BTreeSet::new(),
+        gap_inputs: BTreeMap::new(),
     };
     if prebuilt_musl {
         let installed = musl::inventory::collect(probe, target)?;
@@ -205,7 +210,7 @@ fn collect_at(
         }
         report.musl_version = installed.musl_version;
         for (name, file) in installed.materials {
-            let source = report.toolchain_source(file.role);
+            let source = report.toolchain_source(file.role, &name);
             report
                 .paths
                 .insert(name.clone(), tc.target_libdir(&target.triple).join(&name));
@@ -261,7 +266,7 @@ fn collect_at(
             report.archive(target, key, Role::CompilerRt, &fs::read(&path)?)?;
             report.paths.insert(key.into(), path);
         } else {
-            report.gaps.insert("missing compiler-rt receipt".into());
+            report.gaps.insert(UNVERIFIED_BUILTINS.into());
         }
     } else if compiler_rt::sources(target).is_some() {
         report.gaps.insert(OPTIONAL_BUILTINS.into());
@@ -270,6 +275,7 @@ fn collect_at(
 }
 
 const OPTIONAL_BUILTINS: &str = "optional compiler-rt archive not selected or cached";
+const UNVERIFIED_BUILTINS: &str = "missing compiler-rt receipt";
 
 fn verified(dir: &Path, key: String) -> Result<bool> {
     if !dir.try_exists()? {
@@ -286,6 +292,15 @@ fn verified(dir: &Path, key: String) -> Result<bool> {
 }
 
 impl Inventory {
+    /// Record a gap that matters only if the file or archive member is linked.
+    fn input_gap(&mut self, key: &str, ordinal: Option<usize>, gap: String) {
+        self.gap_inputs
+            .entry(gap.clone())
+            .or_default()
+            .insert((key.to_owned(), ordinal));
+        self.gaps.insert(gap);
+    }
+
     fn generated(
         &mut self,
         target: &Target,
@@ -346,7 +361,7 @@ impl Inventory {
                         Some(self.notice(&fs::read_to_string(dir.join("libunwind.LICENSE"))?));
                 }
                 if source.is_none() {
-                    self.gaps.insert(format!("unidentified material: {key}"));
+                    self.input_gap(&key, None, format!("unidentified material: {key}"));
                 }
                 self.materials.insert(
                     key,
@@ -367,8 +382,11 @@ impl Inventory {
         for (ordinal, (name, data)) in ar::parse(bytes)?.into_iter().enumerate() {
             let source = self.member_source(target, role, &name);
             if source.is_none() {
-                self.gaps
-                    .insert(format!("unidentified member: {key}({name})"));
+                self.input_gap(
+                    key,
+                    Some(ordinal),
+                    format!("unidentified member: {key}({name})"),
+                );
             }
             members.push(Member {
                 ordinal,
