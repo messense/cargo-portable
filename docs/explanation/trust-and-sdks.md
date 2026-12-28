@@ -36,7 +36,7 @@ When `cargo-portable` selects bundled Clang, it also checks that the driver, `st
 
 ## Linux runtime provenance
 
-Use [`cargo portable sbom --runtime`](../reference/cli.md#cargo-portable-sbom-runtime) to inventory the native runtime files available to a Linux GNU or musl build. This command is newer than v0.11.2. Prepare online, then export offline with the same Rust toolchain, target, cache and `CLANG` setting:
+Use [`cargo portable sbom --runtime`](../reference/cli.md#cargo-portable-sbom-runtime) to inventory the native runtime files available to a Linux GNU or musl build. Use `cargo-portable` 0.11.3 or newer. Prepare online, then export offline with the same Rust toolchain, target, cache and `CLANG` setting:
 
 ```sh
 target=x86_64-unknown-linux-gnu.2.28

@@ -1,97 +1,115 @@
 # Changelog
 
-## Unreleased
+## 0.11.3
 
-- Keep compiler-rt when `-nostdlib` is forwarded to the linker with `-Wl,` or `-Xlinker`, matching Clang. The driver flag `-nostdlib` still omits it.
-- Credit FreeBSD startup objects in runtime SBOMs to the source files that now generate them.
-- Drop inventory gaps for runtime files and archive members that an artifact does not link from its SBOM.
-- Omit runtime files and archive members that contribute only debug information from artifact SBOMs. Debug builds for musl no longer report members whose code the linker discarded, or fail `sbom --artifact --strict` for `free`, `realloc` and `clone`.
-- Check only target outputs with `build --audit` and `build --sbom` when the target directory is named after the target, as with `--isolated`. Host libraries from build dependencies no longer fail the check.
-- Include installed WASI `libunwind.a` archives in runtime SBOMs and diagnose missing `--target` for `build --sbom` before invoking Cargo.
-- Select nightly `build-std` for RISC-V Android when no prebuilt Rust standard library is available.
-- Check `mold` availability before building `sparcv9-sun-solaris` linker stubs, matching other SPARC64 targets.
-- Compile supplemental `compiler-rt` builtins, `profiler_builtins`, source `libunwind`, and Hexagon builtins in parallel with bounded worker threads while preserving deterministic archive member order.
-- Distinguish same-named musl archive members by their contributing ELF sections in artifact SBOMs.
-- Record native runtime sections with `build --sbom` for Linux GNU and musl using rust-lld. Verify the resulting CycloneDX file offline with `sbom --artifact`. Extend `sbom --runtime` to FreeBSD, WASI, Windows GNU and MSVC, macOS and Android.
-- Reject incomplete runtime inventories with `cargo portable sbom --runtime --strict`. Online `prepare` shares Rust source lookups across targets and falls back to Rust's Gitiles mirror when GitHub is unavailable.
-- Reject empty and repeated `env --manifest-path` values before invoking Cargo.
-- Stop advertising C++ support in `doctor` for illumos and Solaris.
-- Reject missing iOS `cc` and `c++` option operands before appending compiler and linker flags.
-- Use Cargo's configured Rust toolchain for standalone `strip` and `objcopy`, including prefixed aliases.
-- Avoid invalidating cached sysroots on edits to any `cross-sysroot` unit tests, and normalize source hash paths across hosts.
-- Match download policy in `env` exports and build diagnostics: only `true` and `1` enable `CARGO_NET_OFFLINE`.
-- Keep joined and separate `-iwithsysroot` include paths out of linker arguments.
-- Limit concurrent `rustc` processes when building glibc's `libc_nonshared.a` while preserving archive member order.
-- Use the selected Rust toolchain for embedded Clang during sysroot and C++ preparation, and apply download stall timeouts to SDK range requests and self-update.
-- Publish CMake and Meson wrapper files atomically so concurrent builds cannot read partial exports.
-- Preserve literal paths such as `env --manifest-path --offline` and reject missing SDK option values before they can swallow `--offline`.
-- Keep joined `-iprefix`, `-iwithprefix` and `-iwithprefixbefore` include paths out of linker arguments.
-- Check Mach-O and COFF members in `doctor --project --native-prefix` instead of warning that matching static archives lack ELF objects.
-- Pin LLVM builtin source URLs in runtime SBOMs and automatically cache Rust distribution evidence for installed Linux musl targets and Vega libunwind during online `prepare`.
-- Use the independent startup implementation on all GNU targets. Linux executables now run preinitializers once and honor linker-selected `DT_INIT` functions across architectures.
-- Rebase generic atomic helpers on LLVM 20.1.8.
-- Export prepared Linux GNU and musl runtime candidates offline as CycloneDX 1.6 JSON with `cargo portable sbom --runtime --target <spec>`.
-- Identify the separate rust-lld `crtbeginS.o` and `crtendS.o` sources in the Linux GNU runtime inventory.
-- Report the LLVM 19.1.7 commit and upstream source URLs for the `cpu_model` and `clear_cache` Rust ports in the offline runtime inventory.
-- Inspect prepared Linux GNU and musl runtime candidates, archive members, available notices and attribution gaps offline with `cross_sysroot::inventory::collect`.
-- Run GNU shared-library exit handlers and C++ destructors on unload even when libc comes from a linker script or response file. This prevents later forks or quick exits from calling unloaded code.
-- Run executable preinitializers only once and honor linker-selected `DT_INIT` functions on glibc Linux x86-64 and little-endian AArch64 LP64, including glibc 2.28.
-- Inspect installed Linux musl runtime files, SHA-256 digests and the embedded musl version offline with `cross_sysroot::musl::inventory::collect`.
-- Link glibc C programs with `libm` when needed, including SQLite builds whose `ceil` probe succeeds without `-lm`.
-- Compile and link freestanding C++ with `c++ --target=wasm32-freestanding` or
-  `c++ --target=wasm32-unknown-unknown`, with runtime-free defaults and no libc++, CRT or target `rust-std`.
-- Skip repeated `rustup which rustc` calls for standalone links and shared-LLVM embedded compiles with a confirmed default or fully named `RUSTUP_TOOLCHAIN` on Unix.
-- Run `rust-lld` directly with `cargo portable ld`, `portable-ld` or `<target>-ld` without installing target `rust-std` or adding runtime libraries.
-- Default standalone `ar` to GNU indexes for COFF objects without a recognized index. Use `lib` or `ar --format=coff` for MSVC.
-- Use UCRT for standalone `x86_64-windows-gnu` and `x86-windows-gnu` like Zig.
-  Use `x86_64-pc-windows-gnu` or `i686-pc-windows-gnu` to retain MSVCRT.
-- Reuse standalone compiler probes on macOS when `rustup` or its managed `rustc` is a universal binary.
-- Default standalone `cc` and `c++` to glibc on detected glibc hosts when using a static Linux musl release, including `-target native`.
-- Skip Cargo config for standalone `cc` and `c++` when compilation needs neither Rust nor a download policy.
-- Report target sysroots, builtins, archive tools and C++ library aliases in compiler queries.
-- Identify newer glibc symbols referenced by GCC's `libstdc++.a` after a failed link.
-- Compile and link freestanding C with `cc --target=wasm32-freestanding` or
-  `cc --target=wasm32-unknown-unknown` without WASI or target `rust-std`.
-- Accept additional standalone BSD, Apple, WASI, OpenHarmony and MinGW target spellings.
-- Reuse version probes for system Clang selected by name on `PATH` in standalone compiles.
-- Translate `-u symbol` to `/include:symbol` on MSVC and keep driver operands out of linker inputs.
-- Preserve standalone ARMv7 hard-float targets when cc-rs appends an unversioned ARM triple.
-- Run `strip` and `objcopy` with the host Rust toolchain without installing target `rust-std`.
-- Use `portable-` and target-prefixed links for standalone `ar`, `ranlib`, `nm`, `clang` and `clang++`.
-- Answer Meson's `ar` and `ranlib` version and help probes without advertising thin archives.
-- Generate Meson cross files with `cargo portable env --meson` for common
-  Linux, macOS, and MinGW targets.
-- Compile and link standalone iOS C++ with the selected device or simulator SDK's libc++.
-- Keep macOS host headers and SDKs out of cross builds with Apple's default Clang and ignore host Clang configuration files on iOS.
-- Support `__builtin_available` and `@available` with iOS SDKs and report target paths for standalone iOS linker and SDK queries.
-- Compile and link C++ with the Android NDK's Clang and libc++.
-- Build C++ without an NDK using the portable Android backend's static libc++.
-- Compile and link OpenHarmony C++ executables and shared libraries without an SDK.
-- Support glibc 2.12 through 2.16 in standalone `cc` and `c++` with explicit pins such as `--target=x86_64-linux-gnu.2.14`.
-  Rust builds still require glibc 2.17 or newer on x86-64.
-- Target FreeBSD 13 on x86-64 with standalone `cc` and `c++` using `--target=x86_64-unknown-freebsd.13`.
-  Rust builds still require FreeBSD 14 or later.
-- Compile and statically link C executables for `hexagon-linux-musl` with
-  standalone `cc` without installing target `rust-std` or Zig. Support
-  variable-exponent `__builtin_powi` and reject unsupported linker modes
-  and forwarded linker response files before downloading sources.
-- Compile standalone C for iOS devices and simulators without an SDK, or
-  supply the matching SDK with `-isysroot` or `SDKROOT` for headers and links.
-- Speed up standalone `cc` and `c++` on Unix by reusing rustup toolchain
-  and embedded Clang probes across invocations.
-- Invoke standalone C and C++ drivers through `portable-cc`, `portable-c++`
-  or target-prefixed links such as `aarch64-linux-gnu.2.17-cc`.
-- Build and index static libraries with standalone `ar`, `ranlib` and `lib`,
-  and generate Windows import libraries with `dlltool` without a target sysroot.
-- Accept `-target`, common Zig and Clang target names, and an omitted host
-  target in standalone `cc` and `c++`. Fix nested response files, compiler
-  probes, `--` inputs and Darwin linker flags in one-step builds.
-- Skip Rust target installation for standalone `cc` and `c++` links on
-  macOS and Windows MSVC targets and for Android C links with the NDK.
-  Plain `-r` links on ELF, WASI and portable Android and standalone WASI
-  `-nostdlib` links also skip installation unless inputs require library lookup.
-- Fix portable Android links for crates such as `tikv-jemalloc-sys` that
-  request `-lgcc`, while preferring caller-provided libraries.
+- Export prepared native runtime candidates offline as CycloneDX 1.6 JSON with
+  `cargo portable sbom --runtime --target <spec>` for Linux GNU and musl,
+  FreeBSD, WASI, Windows GNU and MSVC, macOS, and Android. Pass `--strict` to
+  reject any inventory gap. Online `prepare` caches Rust distribution evidence
+  for installed Linux musl targets and Vega `libunwind`, shares Rust source
+  lookups across targets, and falls back to Rust's Gitiles mirror when GitHub
+  is unavailable. Runtime inventories include installed WASI `libunwind.a`
+  archives and credit generated FreeBSD startup objects and separate `rust-lld`
+  `crtbeginS.o` and `crtendS.o` sources. Inventories also pin upstream commits
+  and source URLs for LLVM builtins and the `cpu_model` and `clear_cache` Rust
+  ports. Library callers can inspect runtime candidates and installed musl
+  files offline with `cross_sysroot::inventory::collect` and
+  `cross_sysroot::musl::inventory::collect`.
+- Record linked native runtime sections for Linux GNU and musl builds using
+  `rust-lld` with `cargo portable build --sbom`, and verify the output and its
+  adjacent CycloneDX file offline with `cargo portable sbom --artifact <file>
+  [--strict]`. Artifact SBOMs diagnose missing `--target` before invoking
+  Cargo, match duplicate musl archive member names by their contributing ELF
+  sections, and drop inventory gaps for unlinked files and archive members.
+  Reports also omit inputs that contribute only debug information, so musl
+  debug builds no longer report discarded members or fail `sbom --artifact
+  --strict` on `free`, `realloc`, and `clone`.
+- Compile and link C++ on Android with either the NDK's Clang and `libc++` or
+  the portable Android backend's static `libc++`, and build OpenHarmony C++
+  executables and shared libraries without an SDK. Standalone `cc` compiles iOS
+  device and simulator C code without an SDK. Supplying a matching iOS SDK via
+  `-isysroot` or `SDKROOT` compiles and links standalone C and C++ with the
+  SDK's `libc++`, `__builtin_available`, `@available`, and target linker and
+  SDK path queries. Cross builds keep macOS host headers and SDKs out when
+  using Apple's default Clang, ignore host Clang configuration files on iOS,
+  and reject missing iOS driver option operands before appending flags.
+- Compile and link freestanding C and C++ with `--target=wasm32-freestanding`
+  or `--target=wasm32-unknown-unknown` without WASI, `libc++`, CRT startup
+  objects, or target `rust-std`. Standalone `cc` also compiles and statically
+  links `hexagon-linux-musl` C executables without target `rust-std` or Zig,
+  supports variable-exponent `__builtin_powi`, and rejects unsupported linker
+  modes and forwarded linker response files before downloading sources. On
+  x86-64, standalone `cc` and `c++` support glibc 2.12 through 2.16 and FreeBSD
+  13 through explicit pins such as `--target=x86_64-linux-gnu.2.14` and
+  `--target=x86_64-unknown-freebsd.13`. Rust builds still require glibc 2.17 or
+  newer and FreeBSD 14 or later.
+- Add standalone `ld`, `ar`, `ranlib`, `lib`, `dlltool`, `strip`, and `objcopy`
+  commands, plus `portable-` and `<target>-` links such as
+  `aarch64-linux-gnu.2.17-cc` for `cc`, `c++`, `clang`, `clang++`, `ld`, `ar`,
+  `ranlib`, `nm`, `strip`, and `objcopy`. Standalone `ld` runs `rust-lld`
+  directly without installing target `rust-std` or adding runtime libraries,
+  and `strip` and `objcopy` use Cargo's configured host Rust toolchain without
+  target `rust-std`. Standalone `ar` defaults to GNU indexes for COFF objects
+  without a recognized index, while `lib` and `ar --format=coff` write MSVC
+  archives, and `dlltool` generates Windows import libraries without a target
+  sysroot. Generate Meson cross files with `cargo portable env --meson` for
+  common Linux, macOS, and MinGW targets, and answer Meson's `ar` and `ranlib`
+  version and help probes without advertising thin archives.
+- Accept `-target`, an omitted host target, and common Zig and Clang target
+  spellings across Linux, BSD, Apple, WASI, OpenHarmony, and MinGW in
+  standalone `cc` and `c++`. Standalone `x86_64-windows-gnu` and
+  `x86-windows-gnu` select UCRT like Zig, while `x86_64-pc-windows-gnu` and
+  `i686-pc-windows-gnu` retain MSVCRT. Static Linux musl releases default
+  standalone `cc` and `c++` to glibc on detected glibc hosts, including
+  `-target native`, and standalone builds preserve ARMv7 hard-float pins when
+  `cc-rs` appends an unversioned ARM triple. Fix nested response files, `--`
+  inputs, Darwin linker flags in one-step builds, and compiler queries for
+  target sysroots, builtins, archive tools, and C++ library aliases.
+- Speed up standalone `cc` and `c++` by skipping Cargo config when compilation
+  needs neither Rust nor a download policy. Skip target `rust-std` installation
+  for macOS, Windows MSVC, and Android NDK C links, as well as plain `-r` links
+  on ELF, WASI, and portable Android and standalone WASI `-nostdlib` links that
+  do not look up target libraries. Reuse `rustup`, embedded Clang, and named
+  `PATH` Clang version probes across invocations on Unix and universal macOS
+  binaries, and skip repeated `rustup which rustc` calls for a confirmed
+  default or fully named `RUSTUP_TOOLCHAIN`.
+- Use the independent executable startup implementation across all GNU targets
+  so Linux executables run preinitializers once and honor linker-selected
+  `DT_INIT` functions across architectures, including glibc 2.28 on x86-64 and
+  little-endian AArch64 LP64. Run GNU shared-library exit handlers and C++
+  destructors on unload even when `libc` comes from a linker script or response
+  file. Rebase generic atomic helpers on LLVM 20.1.8, link glibc C programs
+  with `libm` when needed after configure probes such as SQLite's `ceil` check,
+  and identify newer glibc symbols referenced by GCC's `libstdc++.a` after a
+  failed link.
+- Keep `compiler-rt` when `-nostdlib` goes to the linker via `-Wl,` or
+  `-Xlinker`, while still omitting `compiler-rt` for the driver flag
+  `-nostdlib`. Resolve `-lgcc` on portable Android links for crates such as
+  `tikv-jemalloc-sys` while preferring caller-provided libraries. Translate `-u
+  symbol` to `/include:symbol` on MSVC while keeping driver operands out of
+  linker inputs, and keep joined and separate `-iwithsysroot` and joined
+  `-iprefix`, `-iwithprefix`, and `-iwithprefixbefore` include paths out of
+  linker arguments.
+- Compile glibc `libc_nonshared.a`, supplemental `compiler-rt` builtins,
+  `profiler_builtins`, source `libunwind`, and Hexagon builtins in parallel
+  with bounded concurrency while preserving deterministic archive member order.
+  Keep `cross-sysroot` unit test edits from invalidating cached sysroots and
+  normalize generator source hash paths across hosts. Use the selected Rust
+  toolchain for embedded Clang during sysroot and C++ preparation, select
+  nightly `build-std` for RISC-V Android when prebuilt `std` is unavailable,
+  check `mold` availability before building `sparcv9-sun-solaris` stubs, and
+  apply download stall timeouts to SDK range requests and self-update.
+- Check only Cargo's target outputs in `build --audit` and `build --sbom` when
+  the target directory is named after the target, as with `--isolated`, so host
+  build-dependency libraries do not fail the check. Publish CMake and Meson
+  wrapper files atomically and match the download policy in `env` exports and
+  build diagnostics so only `true` and `1` enable `CARGO_NET_OFFLINE`. Reject
+  empty or repeated `env --manifest-path` values and missing SDK option
+  operands before they can swallow `--offline`, while preserving literal paths
+  such as `env --manifest-path --offline`. Check Mach-O and COFF archive
+  members in `doctor --project --native-prefix` instead of warning that static
+  archives lack ELF objects, and stop advertising C++ support in `doctor` for
+  illumos and Solaris.
 
 ## 0.11.2
 
