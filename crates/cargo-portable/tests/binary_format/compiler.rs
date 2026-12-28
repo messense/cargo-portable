@@ -759,6 +759,17 @@ fn embedded_clang_waits_for_native_wrappers() {
     assert_eq!(env.output().unwrap().stdout, stdout.as_bytes());
     assert!(compile(4).wait().unwrap().success());
     assert!(marker.exists(), "warm wrapper replaced the cache entry");
+    // Setup must detect same-length corruption before probing, without
+    // relying on a later wrapper invocation to repair the entry.
+    let expected = cross_sysroot::data::hash_file(&exe).unwrap();
+    let len = exe.metadata().unwrap().len();
+    fs::File::create(&exe).unwrap().set_len(len).unwrap();
+    assert_eq!(env.output().unwrap().stdout, stdout.as_bytes());
+    assert_eq!(cross_sysroot::data::hash_file(&exe).unwrap(), expected);
+    // Warm wrappers still catch incomplete restores without a full hash.
+    fs::write(&exe, []).unwrap();
+    assert!(compile(5).wait().unwrap().success());
+    assert_eq!(cross_sysroot::data::hash_file(&exe).unwrap(), expected);
     // Wrappers don't populate standalone driver metadata. Block its lock
     // even for privileged test users so the link must use the compile result.
     let driver = format!(
@@ -783,6 +794,9 @@ fn embedded_clang_waits_for_native_wrappers() {
         out
     };
     standalone(&["-c", "probe.c", "-o", "standalone.o"]);
+    fs::File::create(&exe).unwrap().set_len(len).unwrap();
+    standalone(&["-c", "probe.c", "-o", "standalone.o"]);
+    assert_eq!(cross_sysroot::data::hash_file(&exe).unwrap(), expected);
     for input in ["probe.c", "standalone.o"] {
         let out = standalone(&[
             "-nodefaultlibs",
@@ -921,8 +935,7 @@ fn embedded_clang_compiles_without_a_system_compiler() {
             .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
             .env("CARGO_PORTABLE_DATA", tmp.path())
             .args(["cc", "--target=wasm32-wasip1", "--version"]);
-        // Warm the standalone version cache before replacing the driver. Its
-        // archive key and saved version file won't change with the executable.
+        // Warm the standalone version cache before disabling execution.
         for _ in 0..2 {
             let out = cc.output().unwrap();
             assert!(
@@ -936,11 +949,9 @@ fn embedded_clang_compiles_without_a_system_compiler() {
                 .lines()
                 .any(|key| key.starts_with("clang/embedded-version-"))
         );
-        fs::write(
-            entry.join("bin/clang"),
-            "#!/bin/sh\necho incompatible >&2\nexit 1\n",
-        )
-        .unwrap();
+        // Preserve the pinned bytes so the loader failure exercises fallback
+        // rather than the corrupt-entry repair path.
+        fs::set_permissions(entry.join("bin/clang"), fs::Permissions::from_mode(0o644)).unwrap();
         let out = cc.output().unwrap();
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("(fallback)"),
@@ -955,7 +966,7 @@ fn embedded_clang_compiles_without_a_system_compiler() {
             "{warning}"
         );
         assert!(
-            warning.contains("incompatible") && warning.contains("clang-20"),
+            warning.contains("failed to start") && warning.contains("clang-20"),
             "{warning}"
         );
         fs::remove_file(fallback).unwrap();
@@ -963,7 +974,7 @@ fn embedded_clang_compiles_without_a_system_compiler() {
         let error = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success()
-                && error.contains("incompatible")
+                && error.contains("failed to start")
                 && error.contains("install clang"),
             "{out:?}"
         );

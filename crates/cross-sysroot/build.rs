@@ -4,6 +4,10 @@
 use std::hash::{DefaultHasher, Hasher};
 use std::path::Path;
 
+#[cfg(feature = "embedded-clang")]
+#[path = "src/digest/stream.rs"]
+mod digest;
+
 /// `embedded` pairs a directory under `src/rt` with the list of its files
 /// for `include!`.
 fn hash_dir(dir: &Path, h: &mut DefaultHasher, embedded: &mut [(&str, String)]) {
@@ -55,8 +59,30 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
         println!("cargo:rustc-env=CLANG_ARCHIVE={}", path.display());
         let mut h = DefaultHasher::new();
-        h.write(&std::fs::read(path).unwrap());
+        let bytes = std::fs::read(path).unwrap();
+        h.write(&bytes);
         println!("cargo:rustc-env=CLANG_ARCHIVE_HASH={:016x}", h.finish());
+
+        // The cache key identifies the compressed archive. Pin the extracted
+        // executable separately so a warm check need not decompress it.
+        let driver = if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+            "bin/clang.exe"
+        } else {
+            "bin/clang"
+        };
+        let mut tar = tar::Archive::new(lzma_rust2::XzReader::new(bytes.as_slice(), false));
+        let exe = tar
+            .entries()
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|e| e.path().unwrap() == Path::new(driver) && e.header().entry_type().is_file())
+            .expect("missing embedded Clang executable");
+        println!("cargo:rustc-env=CLANG_EXE_LEN={}", exe.size());
+        let hash = digest::hash_reader(exe).unwrap();
+        println!(
+            "cargo:rustc-env=CLANG_EXE_SHA256={}",
+            digest::hex_encode(&hash)
+        );
     }
     println!("cargo:rerun-if-changed=src");
     let mut h = DefaultHasher::new();

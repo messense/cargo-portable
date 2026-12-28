@@ -13,8 +13,13 @@ categories = ["development-tools::build-utils"]
 include = ["build.rs", "src/**/*", "data/**/*", "README.md"]
 
 [features]
-embedded-clang = []
+embedded-clang = ["dep:lzma-rust2", "dep:sha2", "dep:tar"]
 embedded-headers = []
+
+[build-dependencies]
+lzma-rust2 = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
 
 [dependencies]
 anyhow.workspace = true

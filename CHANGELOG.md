@@ -10,6 +10,8 @@
   `cache prune` report entry errors and continue processing remaining entries.
 - Export the target `ranlib` and, when available, the selected `llvm-strip`
   in Meson cross files.
+- Verify embedded Clang on extraction, warm setup and standalone probe misses.
+  Warm wrappers check the executable length without hashing every compile.
 - Reject duplicate evidence checksums when reading linked SBOM sidecars.
 
 ## 0.11.3

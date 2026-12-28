@@ -121,7 +121,7 @@ fn check_archive() -> Result<()> {
 /// Extract the bundled driver and builtin headers once per archive and LLVM path.
 #[cfg(feature = "embedded-clang")]
 pub fn embedded() -> Result<PathBuf> {
-    Ok(Embedded::detect(None, false)?.extract()?.0)
+    Ok(Embedded::detect(None, false)?.extract(true)?.0)
 }
 
 /// Freeze the cache location and Rust LLVM at setup, even for wrappers
@@ -170,7 +170,8 @@ impl Embedded {
         if let Some(llvm) = &self.llvm {
             id.push_str(&cache::file_id(llvm)?);
         }
-        Some(format!("clang/embedded-version-v1-{id}"))
+        // v1 recorded a probe without first checking the bundled digest.
+        Some(format!("clang/embedded-version-v2-{id}"))
     }
 
     fn key(&self) -> String {
@@ -192,8 +193,18 @@ impl Embedded {
         "lib/libLLVM.so.23.1"
     };
 
-    fn check(&self, dir: &Path) -> Result<()> {
-        anyhow::ensure!(dir.join(Self::EXE).is_file(), "missing {}", Self::EXE);
+    fn check(&self, dir: &Path, verify_digest: bool) -> Result<()> {
+        let exe = dir.join(Self::EXE);
+        let meta = exe.symlink_metadata()?;
+        anyhow::ensure!(
+            dir.join("bin").symlink_metadata()?.is_dir()
+                && meta.is_file()
+                && meta.len() == env!("CLANG_EXE_LEN").parse::<u64>()?
+                && (!verify_digest
+                    || crate::digest::hex_sha256_file(&exe)? == env!("CLANG_EXE_SHA256")),
+            "invalid embedded Clang executable at {}",
+            exe.display()
+        );
         let include = dir.join(format!("lib/clang/{EMBEDDED_MAJOR}/include"));
         for header in ["stddef.h", "stdarg.h"] {
             anyhow::ensure!(
@@ -211,18 +222,19 @@ impl Embedded {
     }
 
     // A freshly published driver has already passed the live loader probe.
-    fn extract(&self) -> Result<(PathBuf, Option<String>)> {
+    fn extract(&self, verify_digest: bool) -> Result<(PathBuf, Option<String>)> {
         let mut fresh = None;
         let dir = cache::checked_entry(
             &self.root,
             &self.key(),
-            |dir| self.check(dir),
+            |dir| self.check(dir, verify_digest),
             |out| {
                 archive().unpack(out)?;
                 #[cfg(unix)]
                 if let Some(path) = &self.llvm {
                     std::os::unix::fs::symlink(path, out.join(Self::LLVM))?;
                 }
+                self.check(out, true)?;
                 let version = probe(&out.join(Self::EXE))?;
                 std::fs::write(out.join("version"), &version)?;
                 fresh = Some(version);
@@ -238,7 +250,8 @@ impl Embedded {
         target: &Target,
         on_fallback: impl FnOnce(&anyhow::Error, &Path),
     ) -> Result<Clang> {
-        self.extract()
+        // Setup verified warm entries. Do not hash the driver per translation unit.
+        self.extract(false)
             .and_then(|(exe, fresh)| {
                 let version = match fresh {
                     Some(version) => version,
@@ -267,29 +280,37 @@ pub(super) fn discover_bundle(mode: Discovery, rust: Option<&Probe<'_>>) -> Resu
     let bundle = Embedded::detect(rust, standalone)?;
     // The executable path already identifies the archive and shared LLVM.
     // Standalone cc must use the same compiler-rt key as unextracted wrappers.
+    let dir = bundle.root.join(bundle.key());
+    let exe = dir.join(Embedded::EXE);
     if mode == Discovery::Setup {
-        let dir = bundle.root.join(bundle.key());
-        let exe = dir.join(Embedded::EXE);
-        if bundle.check(&dir).is_ok() {
+        // Stay lazy on cold setup. Repair a damaged owned entry under its
+        // publication lock before handing the path to lightweight wrappers.
+        if dir.try_exists()? && bundle.extract(true)?.1.is_none() {
             probe(&exe)?;
         }
         let mut clang = Clang::from_parts(exe, None, Some(Embedded::version()));
         clang.embedded = Some(bundle);
         return Ok(Some(clang));
     }
-    let (exe, fresh) = bundle.extract()?;
-    let version = if standalone && let Some(key) = bundle.probe_key(&exe) {
-        if let Some(version) = cache::read_metadata::<String>(&key)
-            && super::parse_version(&version).is_some()
-        {
-            version
-        } else {
+    let cached = if standalone {
+        bundle
+            .probe_key(&exe)
+            .and_then(|key| cache::read_metadata::<String>(&key))
+            .filter(|v| super::parse_version(v).is_some())
+    } else {
+        None
+    };
+    let (exe, fresh) = bundle.extract(cached.is_none())?;
+    let version = match (fresh, cached) {
+        (None, Some(version)) => version,
+        (fresh, _) => {
             let version = fresh.map_or_else(|| probe(&exe), Ok)?;
-            cache::store_metadata(&key, &version);
+            // Repair may have replaced the executable, changing its identity.
+            if standalone && let Some(key) = bundle.probe_key(&exe) {
+                cache::store_metadata(&key, &version);
+            }
             version
         }
-    } else {
-        fresh.map_or_else(|| probe(&exe), Ok)?
     };
     let mut clang = Clang::from_parts(exe, None, Some(version));
     clang.runtime_version = Some(Embedded::version());
