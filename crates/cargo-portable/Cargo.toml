@@ -49,8 +49,8 @@ rustix = { version = "1", features = ["fs", "process"] }
 tar = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
-zip = { version = "6", default-features = false, features = ["deflate-flate2"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"], optional = true }
 self-replace = { version = "1.5", optional = true }
 
 [dev-dependencies]

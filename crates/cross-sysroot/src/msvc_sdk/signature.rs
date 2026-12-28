@@ -158,15 +158,16 @@ impl Signature {
             None,
             None,
         )?;
-        let leaf = x509_cert::Certificate::from_der(&path[0])?.tbs_certificate;
+        let cert = x509_cert::Certificate::from_der(&path[0])?;
+        let leaf = cert.tbs_certificate();
         ensure!(
-            leaf.subject.to_string()
+            leaf.subject().to_string()
                 == "CN=Microsoft Corporation,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US"
                 && leaf
-                    .get::<KeyUsage>()?
+                    .get_extension::<KeyUsage>()?
                     .is_some_and(|(_, usage)| usage.digital_signature())
                 && leaf
-                    .get::<ExtendedKeyUsage>()?
+                    .get_extension::<ExtendedKeyUsage>()?
                     .is_some_and(|(_, usage)| usage.0.contains(&CODE_SIGNING)),
             "expected a Microsoft Corporation code signing certificate"
         );
