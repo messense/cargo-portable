@@ -20,7 +20,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let (start, libs) = defaults(args);
     // rustc passes gnullvm links `-nolibc` (no C runtime libraries, but
     // the unwinder it names with --unwindlib) instead of `-nodefaultlibs`.
-    let nolibc = env.target.is_gnullvm() && args.iter().any(|a| a == "-nolibc");
+    let nolibc = env.target.is_gnullvm() && super::args::driver_flags(args).any(|a| a == "-nolibc");
     // rustc names its rsbegin.o and rsend.o by path; the sysroot has fixed
     // copies of them where rustup's are unusable (i686-pc-windows-gnu).
     let args: Vec<String> = args
@@ -63,8 +63,7 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     let relocatable = is_relocatable(&user);
     let mut out = Vec::new();
     if !relocatable
-        && !user
-            .iter()
+        && !super::linker_flags(&user)
             .any(|a| a == "--insert-timestamp" || a == "--no-insert-timestamp")
     {
         out.push("--no-insert-timestamp".into());

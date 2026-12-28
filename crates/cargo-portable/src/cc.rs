@@ -313,7 +313,7 @@ fn drive_link(
         cmd.args(clang_args(&args, true));
         // rustc's -nodefaultlibs omits NDK helpers needed by native objects.
         // Keep Rust's builtins first and let the archive fill only missing symbols.
-        if args.iter().any(|a| a == "-nodefaultlibs")
+        if args::groups(&args).any(|(_, group)| group[0] == "-nodefaultlibs")
             && !args::no_stdlib(&args)
             && args
                 .iter()

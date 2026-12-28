@@ -17,12 +17,11 @@ pub(super) fn args(env: &LinkEnv, args: &[String]) -> Result<Vec<String>> {
     }
     if env.target.is_wasi_threads() && !relocatable {
         for flag in ["--import-memory", "--export-memory", "--shared-memory"] {
-            if !user.iter().any(|a| a == flag) {
+            if !super::linker_flags(&user).any(|a| a == flag) {
                 out.push(flag.into());
             }
         }
-        if !user
-            .iter()
+        if !super::linker_flags(&user)
             .any(|a| a == "--max-memory" || a.starts_with("--max-memory="))
         {
             out.push("--max-memory=1073741824".into());

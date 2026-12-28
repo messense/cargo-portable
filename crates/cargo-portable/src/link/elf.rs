@@ -3,10 +3,22 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use cross_sysroot::{Bsd, GlibcVersion, Libc};
 
+use super::args::{driver_flags, linker_flags};
 use super::{
     LinkEnv, Linker, compiler_builtins, defaults, gnu_common, has_dynamic_linker,
     is_compiler_builtins, is_relocatable, path, requested_libraries, takes_link_value,
 };
+
+// After GNU translation, driver and forwarded PIE options share one order.
+fn pie_mode(user: &[String]) -> Option<bool> {
+    linker_flags(user)
+        .filter_map(|a| match a {
+            "-pie" | "--pie" => Some(true),
+            "-no-pie" | "--no-pie" => Some(false),
+            _ => None,
+        })
+        .last()
+}
 
 /// rustc passes Solaris ld's `-z ignore` and `-z record`, which are GNU
 /// ld's `--as-needed` and `--no-as-needed`.
@@ -116,7 +128,7 @@ impl<'a> Link<'a> {
                     }
                     // Like clang and gcc today, link PIE unless told
                     // otherwise; rustc always says.
-                    if !self.args.iter().any(|a| a == "-pie" || a == "-no-pie") {
+                    if pie_mode(user).is_none() {
                         out.push("-pie".into());
                     }
                 }
@@ -142,9 +154,8 @@ impl<'a> Link<'a> {
             // rustc supplies the MSan runtime with -nodefaultlibs. Only
             // standalone native executables need us to link it here.
             if env.target.triple == "x86_64-unknown-linux-gnumsan"
-                && !user
-                    .iter()
-                    .any(|a| matches!(a.as_str(), "-shared" | "--shared") || a.ends_with(".msan.a"))
+                && !linker_flags(user)
+                    .any(|a| matches!(a, "-shared" | "--shared") || a.ends_with(".msan.a"))
             {
                 let archive = std::fs::read_dir(env.rust_libdir)?
                     .flatten()
@@ -177,7 +188,7 @@ impl<'a> Link<'a> {
             // compiler_builtins supplies some math symbols (ceil) but not
             // others (log). Keep configure probes and final C links consistent.
             tail.push("-lm".into());
-            if env.cxx || self.args.iter().any(|a| a == "-pthread") {
+            if env.cxx || driver_flags(self.args).any(|a| a == "-pthread") {
                 tail.push("-lpthread".into());
             }
             // libc++'s chrono uses clock_gettime, moved into libc in 2.17.
@@ -222,13 +233,10 @@ impl<'a> Link<'a> {
         }
         if !self.shared {
             anyhow::ensure!(
-                !self
-                    .user
-                    .iter()
-                    .any(|a| matches!(a.as_str(), "-no-pie" | "--no-pie")),
+                !linker_flags(&self.user).any(|a| matches!(a, "-no-pie" | "--no-pie")),
                 "OpenHarmony requires PIE executables; remove -no-pie"
             );
-            if !self.user.iter().any(|a| a == "-pie" || a == "--pie") {
+            if !linker_flags(&self.user).any(|a| a == "-pie" || a == "--pie") {
                 self.out.push("-pie".into());
             }
             if !has_dynamic_linker(&self.user) {
@@ -239,7 +247,9 @@ impl<'a> Link<'a> {
                 self.out.push(path(sr.join("Scrt1.o")));
             }
         }
-        if env.target.arch() == "loongarch64" && !self.user.iter().any(|a| a == "--no-rosegment") {
+        if env.target.arch() == "loongarch64"
+            && !linker_flags(&self.user).any(|a| a == "--no-rosegment")
+        {
             self.out.push("--no-rosegment".into());
         }
         self.out.push("--exclude-libs=libunwind.a".into());
@@ -303,7 +313,8 @@ impl<'a> Link<'a> {
         // Other links stay static.
         let dynamic =
             !self.is_static && !self.relocatable && (self.shared || source.is_some() || gcc_s);
-        let mut pie = self.args.iter().any(|a| a == "-pie" || a == "-static-pie");
+        let requested_pie = pie_mode(user);
+        let pie = requested_pie.unwrap_or(dynamic && !self.shared);
         if dynamic {
             let sr = env
                 .sysroot
@@ -315,9 +326,8 @@ impl<'a> Link<'a> {
                     let ldso = cross_sysroot::musl::ldso(env.target)?;
                     out.push(format!("--dynamic-linker={ldso}"));
                 }
-                if !self.args.iter().any(|a| a == "-pie" || a == "-no-pie") {
+                if requested_pie.is_none() {
                     out.push("-pie".into());
-                    pie = true;
                 }
             }
         }
@@ -407,7 +417,7 @@ impl<'a> Link<'a> {
                         let ldso = cross_sysroot::bsd::ldso(os);
                         out.push(format!("--dynamic-linker={ldso}"));
                     }
-                    if !self.args.iter().any(|a| a == "-pie" || a == "-no-pie") {
+                    if pie_mode(user).is_none() {
                         out.push("-pie".into());
                     }
                 }
@@ -428,7 +438,7 @@ impl<'a> Link<'a> {
             }
             // Compiler-rt's complex division helpers call fmaxl, logbl and scalbnl.
             tail.push("-lm".into());
-            if env.cxx || self.args.iter().any(|a| a == "-pthread") {
+            if env.cxx || driver_flags(self.args).any(|a| a == "-pthread") {
                 tail.push("-lpthread".into());
             }
             if os == Bsd::DragonFly {
@@ -542,7 +552,7 @@ impl<'a> Link<'a> {
             out.push(format!("-L{}", sr.display()));
         }
         // ld.so.1 reads only the SysV hash table.
-        if !self.relocatable && !user.iter().any(|a| a.starts_with("--hash-style")) {
+        if !self.relocatable && !linker_flags(user).any(|a| a.starts_with("--hash-style")) {
             out.push("--hash-style=sysv".into());
         }
         if self.libs {
@@ -569,16 +579,17 @@ impl<'a> Link<'a> {
         } = self;
         if matches!(env.target.libc, Libc::Glibc(_) | Libc::Musl | Libc::Ohos)
             && !relocatable
-            && !user
-                .iter()
-                .any(|a| a == "--build-id" || a.starts_with("--build-id="))
+            && !linker_flags(&user).any(|a| a == "--build-id" || a.starts_with("--build-id="))
         {
             out.push("--build-id=sha1".into());
         }
         // gcc and clang always pass this for ELF; without PT_GNU_EH_FRAME the
         // unwinder cannot find .eh_frame and C++ throws terminate. rustc passes
         // it on its own links.
-        if env.target.is_elf() && !relocatable && !user.iter().any(|a| a == "--eh-frame-hdr") {
+        if env.target.is_elf()
+            && !relocatable
+            && !linker_flags(&user).any(|a| a == "--eh-frame-hdr")
+        {
             out.push("--eh-frame-hdr".into());
         }
         if env.target.arch() == "armeb" && !relocatable {
@@ -591,7 +602,15 @@ impl<'a> Link<'a> {
         };
         if let Some(abi) = riscv_abi
             && !relocatable
-            && !user.iter().any(|a| a.contains("target-abi"))
+            && !super::args::linker_options(&user).any(|(flag, value)| {
+                let (option, arg) = flag
+                    .split_once('=')
+                    .unwrap_or((flag, value.unwrap_or_default()));
+                matches!(
+                    option,
+                    "-plugin-opt" | "--plugin-opt" | "-mllvm" | "--mllvm"
+                ) && arg.trim_start_matches('-').starts_with("target-abi=")
+            })
         {
             out.push(format!("--plugin-opt=-target-abi={abi}"));
         }

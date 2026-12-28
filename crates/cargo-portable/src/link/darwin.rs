@@ -232,19 +232,14 @@ fn platform_args(
         // rustc runs dsymutil after lld exits. Keep its native LTO objects
         // beside this output so concurrent links don't share a directory.
         if plugin_lto(args)
-            && !user.iter().any(|a| {
-                matches!(
-                    a.as_str(),
-                    "-object_path_lto" | "--lto-emit-llvm" | "-S" | "-s"
-                )
-            })
+            && !super::linker_flags(&user)
+                .any(|a| matches!(a, "-object_path_lto" | "--lto-emit-llvm" | "-S" | "-s"))
             && let Some(pair) = user.windows(2).rfind(|w| w[0] == "-o")
         {
             out.push("-object_path_lto".into());
             out.push(format!("{}.lto", pair[1]));
         }
-        if !user
-            .iter()
+        if !super::linker_flags(&user)
             .any(|a| a == "-headerpad_max_install_names" || a == "-headerpad")
         {
             out.push("-headerpad_max_install_names".into());

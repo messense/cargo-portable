@@ -22,7 +22,7 @@ mod wasi;
 use args::{LinkArg, LinkArgs, option_values};
 
 pub(crate) use args::{
-    link_operands, options, requested_libraries, takes_link_value, takes_target_value,
+    link_operands, linker_flags, options, requested_libraries, takes_link_value, takes_target_value,
 };
 pub use mingw::missing_libs;
 pub(crate) use mold::mold_command;
@@ -315,13 +315,20 @@ fn is_driver_only(a: &str) -> bool {
 
 /// Forward wasm-ld inputs without adding a runtime or a library search path.
 pub(crate) fn wasm_inputs(args: &[String]) -> Vec<String> {
-    LinkArgs::new(args)
-        .filter_map(|arg| match arg {
-            LinkArg::Driver("-shared" | "-pie" | "-no-pie" | "-rdynamic") => None,
-            LinkArg::Driver(a) if is_driver_only(a) => None,
-            LinkArg::Driver(a) | LinkArg::Linker(a) => Some(a.into()),
-        })
-        .collect()
+    let mut inputs = Vec::new();
+    let mut it = LinkArgs::new(args);
+    while let Some(arg) = it.next() {
+        match arg {
+            LinkArg::Driver(a) if a != "-l" && takes_link_value(a) => {
+                inputs.push(a.into());
+                inputs.extend(it.value().map(String::from));
+            }
+            LinkArg::Driver("-shared" | "-pie" | "-no-pie" | "-rdynamic") => (),
+            LinkArg::Driver(a) if is_driver_only(a) => (),
+            LinkArg::Driver(a) | LinkArg::Linker(a) => inputs.push(a.into()),
+        }
+    }
+    inputs
 }
 
 /// The program that performs a link.
@@ -548,9 +555,9 @@ pub(crate) fn has_opaque_inputs(args: &[String]) -> bool {
 }
 
 fn has_dynamic_linker(user: &[String]) -> bool {
-    user.iter().any(|a| {
+    linker_flags(user).any(|a| {
         matches!(
-            a.as_str(),
+            a,
             "--dynamic-linker" | "-dynamic-linker" | "--no-dynamic-linker"
         ) || a.starts_with("--dynamic-linker=")
             || a.starts_with("-dynamic-linker=")
@@ -1422,7 +1429,9 @@ mod tests {
         assert!(builtins_pos < m_pos && m_pos < c_pos, "{out:?}");
 
         let wasi = Target::parse("wasm32-wasip1").unwrap();
-        let out = lld_args(&env_for(&wasi), &s(&["x.o", "-o", "out.wasm"])).unwrap();
+        let out = lld_args(&env_for(&wasi), &s(&["x.o", "-o", "-nostdlib"])).unwrap();
+        assert!(out.windows(2).any(|w| w == ["-o", "-nostdlib"]));
+        assert!(!linker_flags(&out).any(|a| a == "-nostdlib"));
         assert_eq!(&out[..2], &s(&["-flavor", "wasm"]));
         assert!(out.contains(&"/rust/lib/self-contained/crt1-command.o".into()));
         assert!(out.contains(&"-lc".into()));
@@ -1572,6 +1581,17 @@ mod tests {
         // Links with crt-static, and C executables, stay static.
         let native = lld_args(&env, &s(&["-static", "x.o", "-lgcc_s"])).unwrap();
         assert!(!dynamic_linker(&native));
+        for (flags, crt) in [
+            (s(&["-Xlinker", "-pie"]), "rcrt1.o"),
+            (s(&["-Wl,-pie"]), "rcrt1.o"),
+            (s(&["-no-pie", "-Wl,--pie"]), "rcrt1.o"),
+            (s(&["-pie", "-Wl,--no-pie"]), "crt1.o"),
+            (s(&["-o", "-pie"]), "crt1.o"),
+        ] {
+            let args = [s(&["-static", "x.o"]), flags].concat();
+            let out = lld_args(&env, &args).unwrap();
+            assert!(out.contains(&format!("{sc}/{crt}")), "{args:?}: {out:?}");
+        }
         for gcc_s in ["-Wl,-l,gcc_s", "-Wl,--library=gcc_s"] {
             assert!(dynamic_linker(
                 &lld_args(&env, &s(&["x.o", gcc_s])).unwrap()
@@ -1844,7 +1864,7 @@ mod tests {
     fn riscv64gc_lto_target_abi_flag() {
         let rv = Target::parse("riscv64gc-unknown-linux-gnu.2.29").unwrap();
         let env = env_for(&rv);
-        let out = lld_args(&env, &s(&["x.o", "-o", "out"])).unwrap();
+        let out = lld_args(&env, &s(&["x.o", "-o", "target-abi-test"])).unwrap();
         assert!(out.contains(&"--plugin-opt=-target-abi=lp64d".into()));
 
         // User-specified target-abi suppresses the default.
@@ -1902,6 +1922,25 @@ mod tests {
 
     #[test]
     fn deterministic_link_flags_and_overrides() {
+        let target = Target::parse("aarch64-unknown-linux-gnu").unwrap();
+        let env = env_for(&target);
+        let ordinary = lld_args(&env, &s(&["x.o", "-o", "out"])).unwrap();
+        for name in [
+            "--build-id",
+            "--eh-frame-hdr",
+            "-pthread",
+            "-no-pie",
+            "-Ifoo",
+        ] {
+            let mut out = lld_args(&env, &s(&["x.o", "-o", name])).unwrap();
+            let i = out.iter().position(|a| a == "-o").unwrap();
+            assert_eq!(out[i + 1], name);
+            out[i + 1] = "out".into();
+            assert_eq!(out, ordinary, "{name}");
+        }
+        let out = lld_args(&env, &s(&["-Wl,--wrap", "-Xlinker", "--build-id", "x.o"])).unwrap();
+        assert!(out.contains(&"--build-id=sha1".into()));
+
         // Linux ELF (glibc + musl): --build-id=sha1 unless overridden or -r.
         for spec in ["x86_64-unknown-linux-gnu.2.28", "x86_64-unknown-linux-musl"] {
             let t = Target::parse(spec).unwrap();

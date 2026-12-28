@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Keep linker defaults and cached WASI compiler runtimes when output names or
+  other option values look like flags such as `--eh-frame-hdr` or `-nostdlib`.
+- Use the correct musl startup object when forwarding `-pie` to the linker,
+  preventing static executables from crashing at startup.
+
 ## 0.11.3
 
 - Export prepared native runtime candidates offline as CycloneDX 1.6 JSON with

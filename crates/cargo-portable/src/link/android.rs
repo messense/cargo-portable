@@ -32,21 +32,21 @@ pub(super) fn args(env: &LinkEnv, args: &[String], api: u32) -> Result<Vec<Strin
         format!("-L{}", lib.display()),
     ];
     out.extend(dirs);
-    if !user.iter().any(|a| a == "--eh-frame-hdr") {
+    if !super::linker_flags(&user).any(|a| a == "--eh-frame-hdr") {
         out.push("--eh-frame-hdr".into());
     }
     let (begin, end) = if shared {
         ("crtbegin_so.o", "crtend_so.o")
     } else {
         anyhow::ensure!(
-            !user.iter().any(|a| a == "--no-pie" || a == "-no-pie"),
+            !super::linker_flags(&user).any(|a| a == "--no-pie" || a == "-no-pie"),
             "Android requires PIE executables; remove -no-pie"
         );
         if !has_dynamic_linker(&user) {
             let linker = cross_sysroot::android::linker(env.target);
             out.push(format!("--dynamic-linker={linker}"));
         }
-        if !user.iter().any(|a| a == "-pie" || a == "--pie") {
+        if !super::linker_flags(&user).any(|a| a == "-pie" || a == "--pie") {
             out.push("-pie".into());
         }
         ("crtbegin_dynamic.o", "crtend_android.o")

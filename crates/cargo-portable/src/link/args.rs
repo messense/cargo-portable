@@ -57,14 +57,36 @@ pub(crate) fn link_operands(a: &str) -> usize {
 /// The compiler driver owns these flags, not their operands or options
 /// explicitly forwarded to the linker via -Wl or -Xlinker.
 pub(super) fn driver_flags(args: &[String]) -> impl Iterator<Item = &str> {
+    flags(args, takes_target_value).map(|(flag, _)| flag)
+}
+
+/// Already translated arguments: consume linker operands literally, without
+/// decoding another round of driver forwarding or stripping driver flags.
+pub(crate) fn linker_flags(args: &[String]) -> impl Iterator<Item = &str> {
+    linker_options(args).map(|(flag, _)| flag)
+}
+
+pub(super) fn linker_options(args: &[String]) -> impl Iterator<Item = (&str, Option<&str>)> {
+    flags(args, takes_linker_value)
+}
+
+fn flags(
+    args: &[String],
+    extra_value: fn(&str) -> bool,
+) -> impl Iterator<Item = (&str, Option<&str>)> {
     let mut it = args.iter();
     std::iter::from_fn(move || {
         let flag = it.next()?;
-        let count = link_operands(flag) + usize::from(takes_target_value(flag));
-        if count > 0 {
-            it.nth(count - 1);
-        }
-        Some(flag.as_str())
+        let count = link_operands(flag).max(usize::from(extra_value(flag)));
+        let value = match count {
+            0 => None,
+            1 => it.next().map(String::as_str),
+            _ => {
+                it.nth(count - 1);
+                None
+            }
+        };
+        Some((flag.as_str(), value))
     })
 }
 
@@ -197,7 +219,14 @@ pub(crate) fn requested_libraries(args: &[String]) -> impl Iterator<Item = &str>
 pub(super) fn takes_linker_value(flag: &str) -> bool {
     matches!(
         flag,
-        "-m" | "-defsym"
+        "-m" | "-flavor"
+            | "-plugin-opt"
+            | "--plugin-opt"
+            | "-mllvm"
+            | "--mllvm"
+            | "--library"
+            | "-object_path_lto"
+            | "-defsym"
             | "--defsym"
             | "-y"
             | "--trace-symbol"
