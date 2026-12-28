@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.4
 
 - Link Objective-C property setters against the built-in macOS SDK by updating
   the osxcross Open SDK stubs to `c5f472a`.
