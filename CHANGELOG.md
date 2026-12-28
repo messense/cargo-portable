@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Check only target outputs with `build --audit` and `build --sbom` when the target directory is named after the target, as with `--isolated`. Host libraries from build dependencies no longer fail the check.
 - Include installed WASI `libunwind.a` archives in runtime SBOMs and diagnose missing `--target` for `build --sbom` before invoking Cargo.
 - Select nightly `build-std` for RISC-V Android when no prebuilt Rust standard library is available.
 - Check `mold` availability before building `sparcv9-sun-solaris` linker stubs, matching other SPARC64 targets.

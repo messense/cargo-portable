@@ -27,10 +27,8 @@ pub(crate) fn write(
 ) -> Result<()> {
     let probe = tc.into();
     let mut found = false;
-    for path in &artifacts.images {
-        let Some(target) =
-            build::artifact_dirs(path).find_map(|name| targets.iter().find(|t| t.triple == name))
-        else {
+    for (path, triple) in &artifacts.images {
+        let Some(target) = targets.iter().find(|t| t.triple == *triple) else {
             continue;
         };
         found = true;

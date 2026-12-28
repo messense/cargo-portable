@@ -126,8 +126,26 @@ fn install_wrapper_root(
     }
 }
 
-/// The wrapper directory and the workspace root, which `cargo metadata`
-/// reports for the project in the current directory or at `manifest`.
+pub(crate) struct CargoDirs {
+    pub wrappers: PathBuf,
+    /// Unset outside a project.
+    pub workspace: Option<PathBuf>,
+    /// Cargo's target and build directories, empty outside a project.
+    pub outputs: Vec<PathBuf>,
+}
+
+impl CargoDirs {
+    fn standalone(wrappers: PathBuf) -> Self {
+        Self {
+            wrappers,
+            workspace: None,
+            outputs: Vec::new(),
+        }
+    }
+}
+
+/// The wrapper directory and the directories `cargo metadata` reports for
+/// the project in the current directory or at `manifest`.
 /// A workspace may set its own target directory, so ask Cargo for it. A
 /// nested workspace may have no lockfile yet, or a member may have a stale
 /// one of its own. `env` also runs outside a project, with
@@ -139,13 +157,15 @@ pub(crate) fn cargo_dirs(
     standalone: bool,
     target_dir: Option<&Path>,
     args: &[OsString],
-) -> Result<(PathBuf, Option<PathBuf>)> {
+) -> Result<CargoDirs> {
     if standalone {
         if let Some(d) = std::env::var_os(env_vars::CARGO_TARGET_DIR) {
-            return Ok((wrapper_root(&std::path::absolute(d)?)?, None));
+            return Ok(CargoDirs::standalone(wrapper_root(&std::path::absolute(
+                d,
+            )?)?));
         }
         if manifest.is_none() && !in_cargo_project(&std::env::current_dir()?) {
-            return Ok((cache_wrapper_root(tc, clang)?, None));
+            return Ok(CargoDirs::standalone(cache_wrapper_root(tc, clang)?));
         }
     }
     let mut cmd = Command::new(cargo());
@@ -155,6 +175,12 @@ pub(crate) fn cargo_dirs(
     }
     if let Some(m) = manifest {
         cmd.arg("--manifest-path").arg(m);
+    }
+    // metadata has no --target-dir, but the variable has the same precedence
+    // over configuration and also moves a build directory that follows it.
+    let target_dir = target_dir.or_else(|| cargo_flag_value(args, "--target-dir").map(Path::new));
+    if let Some(path) = target_dir {
+        cmd.env(env_vars::CARGO_TARGET_DIR, path);
     }
     let out = cmd.output().context("failed to run `cargo metadata`")?;
     if !out.status.success() {
@@ -172,12 +198,14 @@ pub(crate) fn cargo_dirs(
             .map(PathBuf::from)
             .with_context(|| format!("`cargo metadata` printed no {key}"))
     };
-    let target_dir = target_dir.or_else(|| cargo_flag_value(args, "--target-dir").map(Path::new));
-    let base = match target_dir {
-        Some(path) => std::path::absolute(path)?,
-        None => dir("target_directory")?,
-    };
-    Ok((wrapper_root(&base)?, Some(dir("workspace_root")?)))
+    let target = dir("target_directory")?;
+    // Cargo without a separate build directory does not report one.
+    let build = dir("build_directory").unwrap_or_else(|_| target.clone());
+    Ok(CargoDirs {
+        wrappers: wrapper_root(&target)?,
+        workspace: Some(dir("workspace_root")?),
+        outputs: vec![target, build],
+    })
 }
 
 fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> {
@@ -320,8 +348,12 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     {
         runner.apply(&mut c, &targets[0])?;
     }
-    let (root, workspace) = if cmd == "install" {
-        (install_wrapper_root(&tc, clang.as_ref(), &rest)?, None)
+    let CargoDirs {
+        wrappers: root,
+        workspace,
+        mut outputs,
+    } = if cmd == "install" {
+        CargoDirs::standalone(install_wrapper_root(&tc, clang.as_ref(), &rest)?)
     } else {
         cargo_dirs(
             &tc,
@@ -389,6 +421,9 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         .isolated
         .then(|| build::isolated_dir(&root, &targets))
         .transpose()?;
+    if let Some(dir) = &isolated {
+        outputs = vec![dir.clone()];
+    }
     target_args(
         &mut c,
         cmd,
@@ -397,7 +432,8 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         isolated.as_deref(),
     )?;
     s.apply(&mut c);
-    let (status, mut artifacts) = run_with_artifacts(c, user_message_format.is_some())?;
+    let mut artifacts = build::Artifacts::new(&outputs, targets.iter().map(|t| t.triple.as_str()));
+    let status = run_with_artifacts(c, user_message_format.is_some(), &mut artifacts)?;
     // Configure scripts can bury the wrapper's stderr in config.log. Check
     // headers only on failure so pure Rust builds still work with a cold cache.
     if !status.success()
@@ -476,9 +512,9 @@ pub(crate) fn capture_artifacts(c: &mut Command, format: Option<&str>, option: &
 pub(crate) fn run_with_artifacts(
     mut c: Command,
     echo: bool,
-) -> Result<(std::process::ExitStatus, build::Artifacts)> {
+    artifacts: &mut build::Artifacts,
+) -> Result<std::process::ExitStatus> {
     let mut child = c.spawn().context("failed to run cargo")?;
-    let mut artifacts = build::Artifacts::default();
     if let Some(out) = child.stdout.take() {
         for line in BufReader::new(out).lines() {
             let line = line?;
@@ -488,8 +524,7 @@ pub(crate) fn run_with_artifacts(
             artifacts.record(&line);
         }
     }
-    let status = child.wait().context("failed to run cargo")?;
-    Ok((status, artifacts))
+    child.wait().context("failed to run cargo")
 }
 
 /// The leading words of an installed subcommand's arguments, such as `run`

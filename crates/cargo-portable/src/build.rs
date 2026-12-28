@@ -95,27 +95,28 @@ struct Slices {
 
 #[derive(Default)]
 pub struct Artifacts {
+    /// Output directories for each requested triple.
+    outputs: Vec<(PathBuf, String)>,
     darwin: BTreeMap<ArtifactKey, Slices>,
     pub files: Vec<PathBuf>,
-    pub images: BTreeSet<PathBuf>,
+    /// Linked images and the triples they were built for.
+    pub images: BTreeMap<PathBuf, String>,
     pub fresh: BTreeSet<PathBuf>,
 }
 
-// Cargo puts each target's outputs under <triple>/<profile>/. Host dependencies
-// of build scripts can emit both shared and static libraries without a triple.
-pub(crate) fn artifact_dirs(path: &Path) -> impl Iterator<Item = &str> {
-    path.ancestors()
-        .skip(1)
-        .filter_map(|p| p.file_name()?.to_str())
-}
-
 impl Artifacts {
-    pub fn retain_target(&mut self, triple: &str, target_dir: &Path, build_dir: &Path) {
-        let outputs = target_dir.join(triple);
-        let intermediates = build_dir.join(triple);
-        let matches = |p: &PathBuf| p.starts_with(&outputs) || p.starts_with(&intermediates);
-        self.images.retain(matches);
-        self.files.retain(matches);
+    /// Collect outputs under `<dir>/<triple>` for Cargo's target and build
+    /// directories. Host dependencies of build scripts omit the triple, but
+    /// `dir` itself or one of its parents can have the same name.
+    pub fn new<'a>(dirs: &[PathBuf], triples: impl IntoIterator<Item = &'a str>) -> Self {
+        let outputs = triples
+            .into_iter()
+            .flat_map(|t| dirs.iter().map(move |dir| (dir.join(t), t.to_owned())))
+            .collect();
+        Self {
+            outputs,
+            ..Self::default()
+        }
     }
 
     pub fn record(&mut self, line: &str) {
@@ -134,7 +135,11 @@ impl Artifacts {
             return;
         }
         let image = |outputs: &mut Self, path: &Path| {
-            outputs.images.insert(path.into());
+            let Some((_, triple)) = outputs.output(path) else {
+                return;
+            };
+            let triple = triple.clone();
+            outputs.images.insert(path.into(), triple);
             if msg["fresh"] == true {
                 outputs.fresh.insert(path.into());
             }
@@ -144,6 +149,9 @@ impl Artifacts {
         }
         if let Some(files) = msg["filenames"].as_array() {
             for path in files.iter().filter_map(Value::as_str).map(Path::new) {
+                if self.output(path).is_none() {
+                    continue;
+                }
                 let ext = path
                     .extension()
                     .and_then(|s| s.to_str())
@@ -159,13 +167,23 @@ impl Artifacts {
         }
     }
 
+    fn output(&self, path: &Path) -> Option<&(PathBuf, String)> {
+        self.outputs.iter().find(|(dir, _)| path.starts_with(dir))
+    }
+
     fn record_slice(&mut self, msg: &Value, path: &Path, ext: &str) {
-        let Some(dir) = path
-            .ancestors()
-            .skip(1)
-            .find(|p| p.ends_with("aarch64-apple-darwin") || p.ends_with("x86_64-apple-darwin"))
-        else {
+        let Some((dir, triple)) = self.output(path) else {
             return;
+        };
+        let arm = match triple.as_str() {
+            "aarch64-apple-darwin" => {
+                let rel = path
+                    .strip_prefix(dir)
+                    .expect("artifact in output directory");
+                Some(dir.with_file_name(UNIVERSAL2).join(rel))
+            }
+            "x86_64-apple-darwin" => None,
+            _ => return,
         };
         let key = ArtifactKey {
             package: msg["package_id"].as_str().unwrap_or_default().into(),
@@ -175,9 +193,8 @@ impl Artifacts {
             extension: ext.into(),
         };
         let slices = self.darwin.entry(key).or_default();
-        if dir.ends_with("aarch64-apple-darwin") {
-            let rel = path.strip_prefix(dir).expect("ancestor of artifact");
-            slices.arm = Some((path.into(), dir.with_file_name(UNIVERSAL2).join(rel)));
+        if let Some(universal) = arm {
+            slices.arm = Some((path.into(), universal));
         } else {
             slices.x86 = Some(path.into());
         }
@@ -192,7 +209,7 @@ impl Artifacts {
             cargo_portable::merge_universal2_pair(&x86, &arm, &out)?;
             eprintln!("{:>12} {}", "Universal2", out.display());
             if out.extension().is_none_or(|ext| ext != "a") {
-                self.images.insert(out);
+                self.images.insert(out, UNIVERSAL2.into());
             }
         }
         Ok(())
@@ -212,10 +229,8 @@ impl Artifacts {
         }
         let mut audited = false;
         let mut failed = 0;
-        for path in self.images {
-            let target =
-                artifact_dirs(&path).find_map(|name| requested.iter().find(|t| t.triple == name));
-            let Some(target) = target else {
+        for (path, triple) in self.images {
+            let Some(target) = requested.iter().find(|t| t.triple == triple) else {
                 continue;
             };
             audited = true;
@@ -276,35 +291,37 @@ mod tests {
 
     #[test]
     fn target_validation_ignores_host_dependency_libraries() {
-        let mut outputs = Artifacts::default();
+        let root = Path::new("aarch64-apple-ios/repo");
+        let mut outputs = Artifacts::new(
+            &[root.join("out"), root.join("build")],
+            ["aarch64-apple-ios"],
+        );
         outputs.record(r#"{"reason":"compiler-artifact","filenames":["aarch64-apple-ios/repo/out/debug/deps/libhost.so","aarch64-apple-ios/repo/out/debug/deps/libhost.a"]}"#);
         outputs.record(r#"{"reason":"compiler-artifact","filenames":["aarch64-apple-ios/repo/out/aarch64-apple-ios/debug/libapp.a","aarch64-apple-ios/repo/build/aarch64-apple-ios/debug/deps/libapp.dylib"]}"#);
-        let root = Path::new("aarch64-apple-ios/repo");
-        outputs.retain_target("aarch64-apple-ios", &root.join("out"), &root.join("build"));
         let archive = root.join("out/aarch64-apple-ios/debug/libapp.a");
         let image = root.join("build/aarch64-apple-ios/debug/deps/libapp.dylib");
         assert_eq!(outputs.files, [archive, image.clone()]);
-        assert_eq!(outputs.images, [image].into());
+        assert!(outputs.images.keys().eq([&image]));
     }
 
     #[test]
     fn selects_linked_images_and_keeps_archives_for_merging() {
-        let mut outputs = Artifacts::default();
+        let mut outputs = Artifacts::new(&["".into()], ["t"]);
         for line in [
             r#"{"reason":"compiler-message","executable":"ignore"}"#,
             r#"{"reason":"compiler-artifact","target":{"kind":["custom-build"]},"executable":"build-script"}"#,
             r#"{"reason":"compiler-artifact","target":{"kind":["proc-macro"]},"filenames":["macro.so"]}"#,
-            r#"{"reason": "compiler-artifact", "filenames": ["a b/lib\"x\".a", "x.rlib", "libx.so", "x.dll", "x.dll.lib", "x.dylib"]}"#,
-            r#"{"reason":"compiler-artifact","executable":"example","fresh":true}"#,
+            r#"{"reason": "compiler-artifact", "filenames": ["t/a b/lib\"x\".a", "t/x.rlib", "t/libx.so", "t/x.dll", "t/x.dll.lib", "t/x.dylib"]}"#,
+            r#"{"reason":"compiler-artifact","executable":"t/example","fresh":true}"#,
         ] {
             outputs.record(line);
         }
-        assert_eq!(outputs.files[0], Path::new("a b/lib\"x\".a"));
-        assert_eq!(
-            outputs.images,
-            ["example", "libx.so", "x.dll", "x.dylib"]
-                .map(PathBuf::from)
-                .into()
+        assert_eq!(outputs.files[0], Path::new("t/a b/lib\"x\".a"));
+        assert!(
+            outputs
+                .images
+                .keys()
+                .eq(["t/example", "t/libx.so", "t/x.dll", "t/x.dylib"].map(Path::new))
         );
     }
 }

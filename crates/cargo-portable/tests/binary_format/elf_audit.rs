@@ -846,6 +846,64 @@ fn audit_elf_runtime_versions_and_search_paths() {
 }
 
 #[test]
+fn build_checks_target_outputs_but_not_host_dependencies() {
+    let triple = "x86_64-unknown-linux-musl";
+    if !target_installed(triple) {
+        return;
+    }
+    let dir = TempDir::new("host-dependency");
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+         [build-dependencies]\nhostdep = { path = \"../hostdep\" }\n[workspace]\n",
+    );
+    write("app/build.rs", "fn main() { hostdep::run(); }");
+    write("app/src/main.rs", "fn main() {}");
+    write(
+        "hostdep/Cargo.toml",
+        "[package]\nname = \"hostdep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+         [lib]\ncrate-type = [\"lib\", \"cdylib\"]\n",
+    );
+    write("hostdep/src/lib.rs", "pub fn run() {}");
+    let build = |args: &[&str], build_dir: Option<&Path>| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        cmd.current_dir(dir.path().join("app"))
+            .args(["build", "--target", triple])
+            .args(args)
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("CARGO_TARGET_DIR");
+        if let Some(path) = build_dir {
+            cmd.env("CARGO_BUILD_BUILD_DIR", path);
+        }
+        let out = cmd.output().unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{args:?}: {stderr}");
+        assert!(!stderr.contains("hostdep."), "{args:?}: {stderr}");
+        stderr
+    };
+    // Each target directory has the triple's name, as do its host outputs' parents.
+    let named = format!("--target-dir=named/{triple}");
+    for args in [
+        &["--audit", "--isolated"][..],
+        &["--sbom", "--isolated", "--target-dir=sbom"],
+        &["--audit", &named],
+    ] {
+        build(args, None);
+    }
+    // Test executables stay in a separate build directory.
+    let shared = dir.path().join("shared");
+    let stderr = build(&["--audit", "--tests"], Some(&shared));
+    let audited = format!("Audited {}", shared.join(triple).display());
+    assert!(stderr.contains(&audited), "{stderr}");
+}
+
+#[test]
 fn isolated_build_audits_only_reported_artifacts_even_when_fresh() {
     let triple = "x86_64-unknown-linux-gnu";
     if !target_installed(triple) {

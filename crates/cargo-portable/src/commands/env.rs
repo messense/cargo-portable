@@ -39,7 +39,7 @@ pub(crate) fn run(
         cargo_portable::warn_clang_fallback,
     )?;
     super::cargo::preflight_linkers(&tc, &targets, config)?;
-    let (root, _) = cargo_dirs(
+    let dirs = cargo_dirs(
         &tc,
         clang.as_ref(),
         manifest_path.as_deref(),
@@ -47,7 +47,13 @@ pub(crate) fn run(
         None,
         &[],
     )?;
-    let s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
+    let s = Setup::prepare_resolved(
+        &tc,
+        &targets,
+        &dirs.wrappers,
+        native_prefix.as_deref(),
+        clang,
+    )?;
     for warning in s.warnings() {
         eprintln!("cargo-portable: {warning}");
     }

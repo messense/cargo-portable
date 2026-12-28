@@ -29,7 +29,7 @@ pub(crate) fn run(
         tc.prepare_std(triple)?;
     }
     let isolated = if options.isolated {
-        let (root, _) = cargo::cargo_dirs(
+        let dirs = cargo::cargo_dirs(
             &tc,
             None,
             manifest,
@@ -37,7 +37,7 @@ pub(crate) fn run(
             options.target_dir.as_deref(),
             args,
         )?;
-        Some(root.join("isolated").join(targets.join("+")))
+        Some(dirs.wrappers.join("isolated").join(targets.join("+")))
     } else {
         None
     };

@@ -9,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 use cargo_portable::apple;
 
 use super::cargo;
+use crate::build::Artifacts;
 use crate::cargo_config::CargoConfig;
 use crate::cli::{BuildOptions, cargo_flag_value};
 
@@ -100,7 +101,11 @@ pub(crate) fn build(
     let triple = target.platform.triple;
     tc.prepare_std(triple)?;
     let dir = options.target_dir.as_deref();
-    let (root, _) = cargo::cargo_dirs(&tc, None, manifest, false, dir, args)?;
+    let cargo::CargoDirs {
+        wrappers: root,
+        mut outputs,
+        ..
+    } = cargo::cargo_dirs(&tc, None, manifest, false, dir, args)?;
     let mut cmd = Command::new(cargo::cargo());
     cmd.args(["build", "--target", triple])
         .env(target.platform.deployment_env, target.version.to_string());
@@ -109,24 +114,21 @@ pub(crate) fn build(
     let build_dir = if options.isolated {
         let dir = root.join("isolated").join(key);
         cmd.arg("--target-dir").arg(&dir);
+        outputs = vec![dir.clone()];
         dir
     } else {
-        root.join(key)
+        let dir = root.join(key);
+        outputs.push(dir.clone());
+        dir
     };
     cargo::capture_artifacts(&mut cmd, format, "Apple archive validation")?;
     cargo::build_dir_args(&mut cmd, &build_dir, args)?;
-    let (status, mut artifacts) = cargo::run_with_artifacts(cmd, format.is_some())?;
+    let mut artifacts = Artifacts::new(&outputs, [triple]);
+    let status = cargo::run_with_artifacts(cmd, format.is_some(), &mut artifacts)?;
     if !status.success() {
         eprintln!("cargo-portable: note: {SDK_HINT}");
         return Ok(cargo_portable::child_exit_code(status.code()));
     }
-    let target_dir = if options.isolated {
-        &build_dir
-    } else {
-        root.parent()
-            .expect("wrapper root under Cargo target directory")
-    };
-    artifacts.retain_target(triple, target_dir, &build_dir);
     ensure!(artifacts.images.is_empty(), "{SDK_HINT}");
     let mut found = false;
     for path in artifacts
