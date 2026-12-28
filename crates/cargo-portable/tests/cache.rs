@@ -76,6 +76,50 @@ fn prune_only_obsolete_generations_and_count_regular_files() {
 }
 
 #[test]
+fn missing_lock_preserves_entry_without_blocking_other_removals() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let orphan = "glibc/a-0.9.0-0123456789abcdef";
+    let other = "glibc/b-0.9.0-0123456789abcdef";
+    publish(root, orphan);
+    publish(root, other);
+    let lock = root.join(format!("{orphan}.lock"));
+    fs::remove_file(&lock).unwrap();
+    assert!(prune(root, &["--dry-run"]).contains(&format!("skipped {orphan}")));
+    assert!(!lock.exists() && root.join(other).exists());
+    assert!(prune(root, &[]).contains(&format!("removed {other}")));
+    assert!(!root.join(other).exists());
+    publish(root, other);
+    let clean = Command::new(env!("CARGO_BIN_EXE_cargo-portable"))
+        .env("CARGO_PORTABLE_CACHE_DIR", root)
+        .args(["cache", "clean"])
+        .output()
+        .unwrap();
+    assert!(!clean.status.success());
+    let error = String::from_utf8_lossy(&clean.stderr);
+    assert!(error.contains(orphan) && error.contains(root.to_string_lossy().as_ref()));
+    assert!(!lock.exists() && root.join(orphan).exists() && !root.join(other).exists());
+
+    // An invalid lock must fail both prune modes without hiding other entries.
+    fs::create_dir(&lock).unwrap();
+    publish(root, other);
+    for dry_run in [true, false] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-portable"));
+        cmd.env("CARGO_PORTABLE_CACHE_DIR", root)
+            .args(["cache", "prune"]);
+        if dry_run {
+            cmd.arg("--dry-run");
+        }
+        let out = cmd.output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(orphan));
+        assert!(String::from_utf8_lossy(&out.stdout).contains(other));
+        assert!(lock.is_dir() && root.join(orphan).exists());
+        assert_eq!(root.join(other).exists(), dry_run);
+    }
+}
+
+#[test]
 fn prune_skips_locked_entries_until_released() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

@@ -245,6 +245,8 @@ cargo portable cache prune [--dry-run]
 
 `prune` reports each key and size, then totals the entry count and regular file bytes, including ownership receipts. It excludes symbolic links and skips locked entries. The total can differ from the disk space you recover because of hard links, sparse files and filesystem allocation.
 
+Neither command recreates a missing publication lock or deletes the affected entry. `prune` skips it. `clean` reports the directory to remove manually after stopping all builds using that cache. Both commands continue after individual entry errors and exit nonzero if any occurred.
+
 Run `prune` and `clean` between builds. Readers do not hold cache locks. Other versions that share this cache may need to regenerate files or download packs after pruning.
 
 ## `cargo portable self update`

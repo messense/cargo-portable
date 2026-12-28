@@ -80,7 +80,9 @@ impl Entry {
         if !data::is_hex_len(&self.digest, 64) || !stale(&self.key) {
             return Ok(PruneOutcome::Kept);
         }
-        let lock = self.open_lock()?;
+        let Some(lock) = self.open_lock()? else {
+            return Ok(PruneOutcome::Skipped);
+        };
         match lock.try_lock() {
             Ok(()) => (),
             Err(TryLockError::WouldBlock) => return Ok(PruneOutcome::Skipped),

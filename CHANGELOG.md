@@ -6,6 +6,8 @@
   other option values look like flags such as `--eh-frame-hdr` or `-nostdlib`.
 - Use the correct musl startup object when forwarding `-pie` to the linker,
   preventing static executables from crashing at startup.
+- Skip entries with missing locks during `cache prune`. Both `cache clean` and
+  `cache prune` report entry errors and continue processing remaining entries.
 
 ## 0.11.3
 

@@ -178,21 +178,35 @@ impl Entry {
     }
 
     pub fn remove(&self) -> Result<()> {
-        let lock = self.open_lock()?;
+        let lock = self.open_lock()?.with_context(|| format!(
+            "missing publication lock; after stopping all builds using this cache, remove `{}` manually",
+            self.dir.display()
+        ))?;
         lock.lock()?;
+        if !self.dir.try_exists()? {
+            return Ok(());
+        }
         self.check_receipt()?;
         fs::remove_dir_all(&self.dir)?;
         Ok(())
     }
 
-    fn open_lock(&self) -> Result<File> {
+    fn open_lock(&self) -> Result<Option<File>> {
         let path = sibling(&self.dir, ".lock");
-        ensure!(
-            path.symlink_metadata()?.is_file(),
-            "invalid lock for {}",
-            self.key
-        );
-        Ok(File::options().write(true).open(path)?)
+        // Never recreate a missing lock: another process may still hold the old file.
+        let file = path.symlink_metadata().and_then(|meta| {
+            if !meta.is_file() {
+                return Err(std::io::Error::other(format!(
+                    "invalid lock for {}",
+                    self.key
+                )));
+            }
+            File::options().write(true).open(path)
+        });
+        match file {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            result => Ok(Some(result?)),
+        }
     }
 
     fn check_receipt(&self) -> Result<()> {

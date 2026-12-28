@@ -508,6 +508,7 @@ Every cache entry in [`crates/cross-sysroot/src/cache.rs`](crates/cross-sysroot/
 
 - [`crates/cross-sysroot/build.rs`](crates/cross-sysroot/build.rs) hashes `crates/cross-sysroot/src` into `CROSS_SYSROOT_SRC_HASH` using `/`-normalized relative paths across hosts. All unit tests live in `tests/` directories or `tests.rs` modules, which `build.rs` skips so test edits do not invalidate cached sysroots.
 - Managed namespaces include `rust-std`, `musl-runtime`, and `sources` entries with ownership receipts. MinGW and musl cache keys include the Rust commit date when available, and musl separates `rustup` and source-built standard libraries.
+- Neither removal path recreates missing publication locks. Prune skips those entries. Clean waits for existing locks. Both commands report individual entry errors and finish processing other entries before exiting nonzero.
 - [`crates/cross-sysroot/src/cache/prune.rs`](crates/cross-sysroot/src/cache/prune.rs) identifies obsolete single `VERSION` pairs in generator-keyed namespaces and older dated `data` parts while keeping newer releases and opaque keys. `Entry::try_prune` acquires the sibling publication lock without blocking and rechecks the receipt before measuring or deleting a tree. Because cache hits take no lock, run pruning between builds, especially when sharing one cache root across versions.
 
 ## CABI v2 snapshot format and generators
