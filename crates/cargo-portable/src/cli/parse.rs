@@ -172,6 +172,7 @@ fn parse_self(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
     }
     let mut version = None;
     let mut dry_run = false;
+    let mut skip_attestation = false;
     while let Some(arg) = args.next() {
         if arg == "-h" || arg == "--help" {
             return Ok(CliAction::Help(SELF_UPDATE_USAGE));
@@ -179,6 +180,8 @@ fn parse_self(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
             *offline = true;
         } else if arg == "--dry-run" && !dry_run {
             dry_run = true;
+        } else if arg == "--skip-attestation" && !skip_attestation {
+            skip_attestation = true;
         } else if let Some(value) = option_value(&arg, "--version", &mut args)? {
             set_once(
                 &mut version,
@@ -193,7 +196,11 @@ fn parse_self(args: Vec<OsString>, offline: &mut bool) -> Result<CliAction> {
         }
     }
     #[cfg(feature = "self-update")]
-    return Ok(CliAction::SelfUpdate { version, dry_run });
+    return Ok(CliAction::SelfUpdate {
+        version,
+        dry_run,
+        skip_attestation,
+    });
     #[cfg(not(feature = "self-update"))]
     bail!(
         "this binary was built without self-update; update cargo-portable with your package manager"

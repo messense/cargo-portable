@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `cargo portable self update --skip-attestation` to skip GitHub build
+  attestation verification for one update while retaining SHA-256 and version checks.
+
 ## 0.11.4
 
 - Link Objective-C property setters against the built-in macOS SDK by updating

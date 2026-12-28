@@ -256,17 +256,18 @@ Run `prune` and `clean` between builds. Readers do not hold cache locks. Other v
 
 ## `cargo portable self update`
 
-Update a shell or PowerShell installation to a verified GitHub release. Requires the `self-update` Cargo feature (enabled in official release binaries; omitted by `cargo install`). Installing an update requires an authenticated GitHub CLI (`gh`) to verify the release attestation.
+Update a shell or PowerShell installation to a GitHub release. Requires the `self-update` Cargo feature (enabled in official release binaries; omitted by `cargo install`). By default, installation requires an authenticated GitHub CLI (`gh`) to verify the release attestation.
 
 ```text
-cargo portable self update [--dry-run] [--version <version>] [--offline]
+cargo portable self update [--dry-run] [--version <version>] [--skip-attestation] [--offline]
 ```
 
 | Option | Description |
 | --- | --- |
 | `--dry-run` | Check for an available release without verifying or installing it. Does not require `gh`. |
 | `--offline` | Block update checks and downloads. Even `--dry-run` fails in offline mode. |
-| `--version <version>` | Install a specific attested release, including a downgrade (default: latest stable). |
+| `--version <version>` | Install a specific release, including a downgrade (default: latest stable). |
+| `--skip-attestation` | Skip `gh` verification for this update only. The updater warns before extraction. SHA-256 and version checks still run but cannot prove the release workflow built the binary. |
 
 `cargo portable update` passes through to `cargo update` for project dependencies.
 

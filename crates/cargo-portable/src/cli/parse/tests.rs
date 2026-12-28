@@ -12,6 +12,26 @@ fn parse_cli(args: Vec<OsString>) -> Result<CliAction> {
     super::parse_cli(args).map(|(action, _)| action)
 }
 
+#[cfg(feature = "self-update")]
+#[test]
+fn self_update_attestation_is_opt_out() {
+    for (args, expected) in [
+        (vec!["self", "update"], false),
+        (
+            vec!["self", "update", "--skip-attestation", "--version=1.2.3"],
+            true,
+        ),
+    ] {
+        let CliAction::SelfUpdate {
+            skip_attestation, ..
+        } = parse_cli(os(&args)).unwrap()
+        else {
+            panic!("{args:?}")
+        };
+        assert_eq!(skip_attestation, expected);
+    }
+}
+
 #[test]
 fn offline_synopses_match_command_help_and_reference() {
     let reference = std::fs::read_to_string(concat!(

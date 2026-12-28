@@ -98,6 +98,7 @@ pub(crate) enum CliAction {
     SelfUpdate {
         version: Option<String>,
         dry_run: bool,
+        skip_attestation: bool,
     },
     #[cfg(feature = "embedded-clang")]
     Clang(Vec<OsString>),

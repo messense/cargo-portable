@@ -35,7 +35,7 @@ gh attestation verify cargo-portable-x86_64-unknown-linux-gnu.tar.xz \
 
 ## Updating cargo-portable
 
-If you installed `cargo-portable` with the shell or PowerShell installer, update in place with `self update`. Installing an update requires a recent [GitHub CLI](https://cli.github.com/) signed in with `gh auth login` so `cargo-portable` can verify the release attestation. `--dry-run` does not require `gh`.
+If you installed `cargo-portable` with the shell or PowerShell installer, update in place with `self update`. By default, installation requires a recent [GitHub CLI](https://cli.github.com/) signed in with `gh auth login` so `cargo-portable` can verify the release attestation. `--dry-run` does not require `gh`.
 
 ```sh
 cargo portable self update --dry-run  # Check for a newer stable release
@@ -45,6 +45,11 @@ cargo portable self update            # Verify and install it
 Pass `--version <version>` to install a specific attested release, including a downgrade. `cargo portable update` continues to run `cargo update` for project dependencies.
 
 The updater verifies the archive's SHA-256 checksum, checks its GitHub build attestation for the requested tag, and runs the new binary with `--version` before replacing the executable. It leaves `PATH` unchanged.
+
+!!! warning
+    Without an attestation, the updater cannot confirm that the release workflow built the archive for the requested tag. An attacker who replaces both the archive and its checksum could run code on your machine during the version check.
+
+If you trust the release independently, run `cargo portable self update --skip-attestation` to install without `gh` for this update only. The updater warns before extraction and still checks the install receipt, checksum, and binary version.
 
 - For manual archives, MSIs, package managers, or `cargo install` (which omits the `self-update` feature by default), update with your original installation method.
 - Releases at or before 0.6.0 lack build attestations; rerun the shell or PowerShell installer to upgrade from them.

@@ -15,7 +15,7 @@ usage:
   cargo portable sbom --runtime --target <spec> [--strict] [--offline]
   cargo portable sbom --artifact <file> [--strict] [--offline]
   cargo portable cache <dir|list|verify|prune|clean>
-  cargo portable self update [--dry-run] [--version <version>] [--offline]
+  cargo portable self update [--dry-run] [--version <version>] [--skip-attestation] [--offline]
   cargo portable fetch-macos-sdk [--version <ver>] [--catalog-url <url>] [--list] [--offline]
   cargo portable fetch-msvc-sdk [--accept-license] [--arch <arch>] [--crt-version <ver>] [--sdk-version <ver>] [--list] [--offline]
   cargo portable <cc|c++> [--target <target>] [--native-prefix <dir>] [clang/gcc args]
@@ -61,14 +61,16 @@ dlltool machines: i386, i386:x86-64, arm, arm64, aarch64.
 
 pub(crate) const SELF_UPDATE_USAGE: &str = "\
 Update cargo-portable installed by the GitHub release shell or PowerShell installer
-Installation requires an authenticated GitHub CLI (gh) to verify build attestations.
+By default, installation verifies build attestations with an authenticated GitHub CLI (gh).
 
 usage:
-  cargo portable self update [--dry-run] [--version <version>] [--offline]
+  cargo portable self update [--dry-run] [--version <version>] [--skip-attestation] [--offline]
 
   --offline            Block update checks and downloads, including dry runs
   --dry-run            Report the update without installing it
   --version <version>  Install a specific release, even an older one (default: latest stable)
+  --skip-attestation   Skip GitHub build attestation verification for this update only.
+                       SHA-256 and version checks still run but cannot prove who built the binary.
 ";
 
 pub(crate) const ENV_USAGE: &str = "\

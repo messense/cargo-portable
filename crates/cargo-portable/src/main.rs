@@ -100,8 +100,12 @@ fn real_main() -> Result<ExitCode> {
     }
     match action {
         #[cfg(feature = "self-update")]
-        CliAction::SelfUpdate { version, dry_run } => {
-            self_update::run(version, dry_run)?;
+        CliAction::SelfUpdate {
+            version,
+            dry_run,
+            skip_attestation,
+        } => {
+            self_update::run(version, dry_run, skip_attestation)?;
             Ok(ExitCode::SUCCESS)
         }
         #[cfg(feature = "embedded-clang")]

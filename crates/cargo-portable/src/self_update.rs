@@ -68,7 +68,7 @@ fn check_receipt(receipt: &Value, exe: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
+pub fn run(version: Option<String>, dry_run: bool, skip_attestation: bool) -> Result<()> {
     let agent = download::http_agent()?;
     let current = Version::parse(env!("CARGO_PKG_VERSION"))?;
     let requested = version
@@ -124,7 +124,7 @@ pub fn run(version: Option<String>, dry_run: bool) -> Result<()> {
         &mut receipt,
         &target,
         &bytes,
-        Command::new("gh"),
+        (!skip_attestation).then(|| Command::new("gh")),
     )?;
     println!("Updated cargo-portable from {current} to {target}");
     Ok(())
@@ -183,9 +183,15 @@ fn install(
     receipt: &mut Value,
     target: &Version,
     bytes: &[u8],
-    gh: Command,
+    gh: Option<Command>,
 ) -> Result<()> {
-    verify_attestation(target, bytes, gh)?;
+    if let Some(gh) = gh {
+        verify_attestation(target, bytes, gh)?;
+    } else {
+        eprintln!(
+            "warning: --skip-attestation skips GitHub build verification for v{target}; the SHA-256 checksum alone cannot prove who built the binary"
+        );
+    }
     // Stage on the destination filesystem so a failed download, extraction or
     // version check never moves the running executable, even on Windows.
     let stage = tempfile::tempdir_in(exe.parent().unwrap())?;
@@ -315,7 +321,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn only_a_verified_archive_can_run_version_or_replace_the_install() -> Result<()> {
+    fn install_requires_attestation_unless_explicitly_skipped() -> Result<()> {
         use serde_json::json;
 
         let root = tempfile::tempdir()?;
@@ -359,15 +365,30 @@ echo cargo-portable 2.0.0
             gh("invalid", "0"),
             gh(&swapped, "0"),
         ] {
-            assert!(install(&exe, &path, &mut receipt, &target, &bytes, verifier).is_err());
+            assert!(install(&exe, &path, &mut receipt, &target, &bytes, Some(verifier)).is_err());
             assert!(!marker.exists());
             assert_eq!(fs::read_to_string(&exe)?, "original");
             assert_eq!(fs::read_to_string(&path)?, r#"{"version":"1.0.0"}"#);
         }
-        install(&exe, &path, &mut receipt, &target, &bytes, gh(&valid, "0"))?;
-        assert_eq!(fs::read_to_string(marker)?, "--version\n");
-        assert_eq!(fs::read_to_string(exe)?, script);
-        assert_eq!(fs::read_to_string(path)?, r#"{"version":"2.0.0"}"#);
+        let wrong_version = Version::new(3, 0, 0);
+        let err = install(&exe, &path, &mut receipt, &wrong_version, &bytes, None).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("did not report cargo-portable 3.0.0")
+        );
+        assert_eq!(fs::read_to_string(&exe)?, "original");
+        assert_eq!(fs::read_to_string(&path)?, r#"{"version":"1.0.0"}"#);
+
+        for verifier in [Some(gh(&valid, "0")), None] {
+            fs::remove_file(&marker)?;
+            fs::write(&exe, "original")?;
+            receipt = json!({"version": "1.0.0"});
+            fs::write(&path, receipt.to_string())?;
+            install(&exe, &path, &mut receipt, &target, &bytes, verifier)?;
+            assert_eq!(fs::read_to_string(&marker)?, "--version\n");
+            assert_eq!(fs::read_to_string(&exe)?, script);
+            assert_eq!(fs::read_to_string(&path)?, r#"{"version":"2.0.0"}"#);
+        }
         Ok(())
     }
 

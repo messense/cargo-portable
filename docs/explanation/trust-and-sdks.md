@@ -10,7 +10,7 @@ icon: lucide/shield-check
 
 `cargo-portable` verifies every downloaded archive before unpacking or executing it:
 
-- **Application releases:** Official GitHub release archives ship with `.sha256` checksum files and GitHub build attestations signed by the release workflow. `cargo portable self update` and [`messense/setup-cargo-portable`](../reference/github-action.md) verify both the SHA-256 digest and the build attestation before replacing or installing a binary.
+- **Application releases:** Official GitHub release archives ship with `.sha256` checksum files and GitHub build attestations signed by the release workflow. By default, `cargo portable self update` and [`messense/setup-cargo-portable`](../reference/github-action.md) verify both the SHA-256 digest and the build attestation before replacing or installing a binary. Passing [`--skip-attestation`](../getting-started/installation.md#updating-cargo-portable) to `self update` keeps the checksum check but removes proof of build provenance for that update.
 - **Header packs and source archives:** Pinned header packs, `musl` source tarballs, `rust-mingw` / LLVM-MinGW archives, and portable Android sysroot archives are checked against SHA-256 hashes compiled into `cargo-portable`. When `CARGO_PORTABLE_DATA_URL` lists multiple mirrors, a checksum mismatch causes `cargo-portable` to reject the file and try the next mirror.
 - **Microsoft MSVC SDKs:** Microsoft sometimes serves a catalog whose SHA-256 differs from the channel metadata. In that case, `cargo-portable` requires valid Microsoft signatures on both documents and checks that they describe the same Visual Studio release. It always checks each SDK package against the SHA-256 digest in the verified catalog.
 
