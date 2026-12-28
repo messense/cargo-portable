@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_RS = ROOT / "crates/cross-sysroot/src/data.rs"
 
 ZIG_MIRROR_SOURCE = "github-messense-cargo-portable"
-LIBCXX_ZIG_URL = "https://codeberg.org/ziglang/zig/raw/tag/{v}/src/libs/libcxx.zig"
 
 # The sysroot Rust's own CI builds the illumos standard library against. The
 # header pack and the stub inventory must describe the same one.
@@ -157,6 +156,16 @@ def fetch_any(urls, expected_sha256=None, allow_unpinned=False):
 
 def fetch(url, expected_sha256=None, allow_unpinned=False):
     return fetch_any([url], expected_sha256, allow_unpinned)
+
+
+def fetch_libcxx_zig(version, source_sha256, allow_unpinned=False):
+    url = f"https://ziglang.org/download/{version}/zig-{version}.tar.xz"
+    data = fetch(url, source_sha256, allow_unpinned)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r|xz") as archive:
+        for member in archive:
+            if member.isfile() and member.name == f"zig-{version}/src/libs/libcxx.zig":
+                return archive.extractfile(member).read()
+    raise SystemExit(f"error: missing src/libs/libcxx.zig in {url}")
 
 
 def write_parts(pack_version, out_dir, parts):

@@ -116,7 +116,7 @@ class CheckZigUpdateTests(unittest.TestCase):
 
             for _ in range(2):
                 update.update_build_header_pack(
-                    tmp_root / "scripts/build-header-pack.py", new_ver, zig_sha, libcxx_sha
+                    tmp_root / "scripts/build-header-pack.py", new_ver, zig_sha, "3" * 64, libcxx_sha
                 )
                 sources.update_data_rs(
                     tmp_root / "crates/cross-sysroot/src/data.rs", new_ver, new_pack, parts
@@ -133,7 +133,7 @@ class CheckZigUpdateTests(unittest.TestCase):
                 if isinstance(n, ast.Assign)
                 and any(isinstance(t, ast.Name) and t.id == "UPSTREAM_SHA256" for t in n.targets)
             )
-            self.assertEqual(pins[new_ver], {"zig": zig_sha, "libcxx.zig": libcxx_sha})
+            self.assertEqual(pins[new_ver], {"zig": zig_sha, "src": "3" * 64, "libcxx.zig": libcxx_sha})
 
             # Verify data.rs values and check-header-pack.sh sed compatibility.
             data_text = (tmp_root / "crates/cross-sysroot/src/data.rs").read_text(encoding="utf-8")

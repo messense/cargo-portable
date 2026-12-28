@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sources import LIBCXX_ZIG_URL, read_data_rs, sub_once, update_data_rs
+from sources import fetch_libcxx_zig, read_data_rs, sub_once, update_data_rs
 
 ZIG_INDEX_URL = "https://ziglang.org/download/index.json"
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -83,15 +83,9 @@ def compute_status(root: Path, index: dict) -> dict:
     }
 
 
-def fetch_libcxx_zig_sha256(version: str) -> str:
-    url = LIBCXX_ZIG_URL.format(v=version)
-    print(f"downloading {url}", file=sys.stderr)
-    with urllib.request.urlopen(url, timeout=60) as resp:
-        data = resp.read()
-    return hashlib.sha256(data).hexdigest()
-
-
-def update_build_header_pack(path: Path, version: str, zig_sha256: str, libcxx_sha256: str) -> None:
+def update_build_header_pack(
+    path: Path, version: str, zig_sha256: str, source_sha256: str, libcxx_sha256: str
+) -> None:
     text = path.read_text(encoding="utf-8")
     tree = ast.parse(text)
     target_node = None
@@ -106,6 +100,7 @@ def update_build_header_pack(path: Path, version: str, zig_sha256: str, libcxx_s
     pins = ast.literal_eval(target_node.value)
     pins[version] = {
         "zig": zig_sha256,
+        "src": source_sha256,
         "libcxx.zig": libcxx_sha256,
     }
     ordered_keys = sorted(
@@ -116,8 +111,8 @@ def update_build_header_pack(path: Path, version: str, zig_sha256: str, libcxx_s
     for k in ordered_keys:
         entry = pins[k]
         rendered.append(f'    "{k}": {{')
-        rendered.append(f'        "zig": "{entry["zig"]}",')
-        rendered.append(f'        "libcxx.zig": "{entry["libcxx.zig"]}",')
+        for name, digest in entry.items():
+            rendered.append(f'        "{name}": "{digest}",')
         rendered.append("    },")
     rendered.append("}")
 
@@ -185,22 +180,25 @@ def update_ci_yml(path: Path, zig_version: str) -> None:
 
 def apply_update(
     root: Path,
-    status: dict,
+    index: dict,
     pack_dir: Path | None = None,
     force: bool = False,
 ) -> dict:
+    status = compute_status(root, index)
     if not status["update_available"] and not force:
         return {**status, "applied": False}
 
     version = status["latest_version"]
     pack_version = datetime.now(timezone.utc).strftime("%Y%m%d")
     zig_sha256 = status["shasum"]
-    libcxx_sha256 = fetch_libcxx_zig_sha256(version)
+    source_sha256 = index[version]["src"]["shasum"]
+    libcxx_sha256 = hashlib.sha256(fetch_libcxx_zig(version, source_sha256)).hexdigest()
 
     update_build_header_pack(
         root / "scripts/build-header-pack.py",
         version,
         zig_sha256,
+        source_sha256,
         libcxx_sha256,
     )
 
@@ -271,12 +269,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     index = load_index(args.index_file)
-    status = compute_status(args.root, index)
     if args.check:
-        print(json.dumps(status, indent=2))
-        return 0
-
-    outcome = apply_update(args.root, status, pack_dir=args.pack_dir, force=args.force)
+        outcome = compute_status(args.root, index)
+    else:
+        outcome = apply_update(args.root, index, pack_dir=args.pack_dir, force=args.force)
     print(json.dumps(outcome, indent=2))
     return 0
 

@@ -26,6 +26,7 @@ ubuntu-24.04 (Python's lzma output can vary across liblzma versions).
 
 import argparse
 from datetime import datetime
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -36,8 +37,8 @@ import tarfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sources import (
-    ILLUMOS_SYSROOT, ILLUMOS_SYSROOT_SHA256, ILLUMOS_SYSROOT_URL, LIBCXX_ZIG_URL,
-    fetch, fetch_any, read_data_rs, write_parts, zig_urls,
+    ILLUMOS_SYSROOT, ILLUMOS_SYSROOT_SHA256, ILLUMOS_SYSROOT_URL,
+    fetch, fetch_any, fetch_libcxx_zig, read_data_rs, write_parts, zig_urls,
 )
 
 LIBCXX18_ZIG_URL = "https://raw.githubusercontent.com/ziglang/zig/0.13.0/src/libcxx.zig"
@@ -61,10 +62,12 @@ UPSTREAM_SHA256 = {
     },
     "0.16.0": {
         "zig": "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00",
+        "src": "43186959edc87d5c7a1be7b7d2a25efffd22ce5807c7af99067f86f99641bfdf",
         "libcxx.zig": "ecf95f312968baab5b9dfedd26b1bd0a2dd7f88c9b4c242c82b5067cf9530fe7",
     },
     "0.17.1": {
         "zig": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+        "src": "1e89bf06610b769a8c77676c6c8d54b093a0db60f4891f2f91014829012f0e24",
         "libcxx.zig": "8841f6225a2694adad95ec37f2f7054c091589cf0a2281e91c519031e15ea134",
     },
 }
@@ -428,12 +431,12 @@ def upstream_parts(args, pack_version):
     pins = UPSTREAM_SHA256.get(version, {})
     zig_bytes = fetch_any(zig_urls(version), pins.get("zig"), allow_unpinned)
     zig = tarfile.open(fileobj=io.BytesIO(zig_bytes), mode="r:xz")
-    libcxx_zig = fetch(
-        LIBCXX_ZIG_URL.format(v=version), pins.get("libcxx.zig"), allow_unpinned
-    ).decode()
+    libcxx_zig = fetch_libcxx_zig(version, pins.get("src"), allow_unpinned)
+    if pins and hashlib.sha256(libcxx_zig).hexdigest() != pins["libcxx.zig"]:
+        raise SystemExit(f"error: libcxx.zig checksum mismatch for Zig {version}")
 
     parts = {p: {} for p in NOTICES}
-    parts["libcxx"] = libcxx_part(zig, libcxx_zig)
+    parts["libcxx"] = libcxx_part(zig, libcxx_zig.decode())
     mingw = {}
     licenses = {}
     prefix = f"zig-x86_64-linux-{version}/lib/"
