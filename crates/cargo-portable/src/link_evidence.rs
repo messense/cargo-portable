@@ -144,6 +144,11 @@ impl Evidence {
                 self.gaps
                     .insert("link-time optimization obscures input identity".into());
             }
+            // LLD keeps debug sections for functions it discards. They also
+            // repeat in every same-named member, obscuring its unique sections.
+            if section.starts_with(".debug_") {
+                continue;
+            }
             if let Some((archive, member)) =
                 name.strip_suffix(')').and_then(|s| s.rsplit_once(".a("))
             {
@@ -182,7 +187,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_nonempty_input_sections_count() -> Result<()> {
+    fn only_nonempty_sections_other_than_debug_information_count() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let archive = dir.path().join("my runtime.a");
         fs::write(&archive, [])?;
@@ -193,11 +198,15 @@ mod tests {
             10 10 a 4 .text\n\
             10 10 a 4         {a}(used.o):(.text)\n\
             20 20 8 8         {a}(used.o):(.eh_frame+0x18)\n\
+            0 0 8 1         {a}(used.o):(.debug_info)\n\
+            8 8 8 1         {a}(discarded.o):(.debug_info)\n\
+            0 0 8 1         {a}.o:(.debug_line)\n\
             10 10 a 4                 {a}(symbol.o):(.text)\n\
             1a 1a 0 1         {a}(zero.o):(.data)\n\
             1a 1a 1 1         <internal>:(.data)\n"
         ))?;
         assert!(evidence.gaps.is_empty());
+        assert_eq!(evidence.inputs.len(), 1);
         assert_eq!(
             evidence.inputs[&archive.canonicalize()?].members,
             BTreeMap::from([(

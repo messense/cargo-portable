@@ -156,6 +156,8 @@ The report uses the [runtime inventory fields](#cargo-portable-sbom-runtime) wit
 | `metadata.properties` | Coverage `linked-runtime-sections`, target spec and a `report_sha256` checksum of the compact document before adding the checksum property |
 | `components[]` | Contributing runtime files and uniquely identified members. Hashes identify whole inputs, not individual byte ranges in the output. |
 
+A file or member contributes when the linker keeps at least one of its nonempty sections other than debug information. The report omits inputs that contribute only `.debug_*` sections.
+
 The report does not list Rust crates, arbitrary third-party libraries or dynamically loaded implementations.
 
 The build captures and discards a private rust-lld map. Do not pass a separate map option. Cargo must report at least one target image. Omit `--message-format` or use JSON. If Cargo reuses a build without a matching report, rebuild with `--sbom` in a new `--target-dir`.

@@ -103,6 +103,14 @@ with tempfile.TemporaryDirectory() as cache:
         else:
             assert libc["name"] not in files and "self-contained/Scrt1.o" in files
         assert not any(p["name"] == "cargo-portable:gap" for p in linked["metadata"]["properties"])
+        if static:
+            # Debug sections repeat in same-named members and outlive discarded code.
+            debug = [arg for arg in build if arg != "--release"]
+            subprocess.run([*debug, "--target", target], env=dict(offline, RUSTFLAGS=flags), check=True)
+            artifact[4] = out / target / "debug/hello"
+            linked = json.loads(subprocess.check_output([*artifact, "--strict"], env=offline))
+            archive = next(c for c in linked["components"] if c["name"] == libc["name"])
+            assert not {"connect.lo", "connect.o"} & {m["name"] for m in archive["components"]}
 
         # Even a syntactically valid edit must invalidate the receipt in normal mode.
         evidence, = (Path(cache) / "provenance").glob(f"*-{target}/distribution.json")
