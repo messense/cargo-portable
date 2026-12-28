@@ -104,6 +104,8 @@ cargo portable build --release --audit --target aarch64-unknown-linux-gnu.2.17
 
 `--audit` skips host build scripts, proc macros, and static archives except for [iOS and Apple static libraries](auditing.md#audit-ios-and-apple-static-archives) (which are always checked during `build`).
 
+If you ship prebuilt Linux shared libraries that Cargo doesn't report, [check their glibc requirements separately](auditing.md#check-prebuilt-linux-libraries-without-a-sysroot).
+
 Diagnostics go to stderr, and failed checks return a nonzero exit status. With `--message-format=json`, stdout remains Cargo's JSON stream, so check the command exit status in CI even when Cargo reports `build-finished` success. See [Audit binaries for portability](auditing.md) for standalone, recursive, and diff auditing.
 
 ## Embed Rust dependencies with `cargo-auditable`

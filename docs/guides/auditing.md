@@ -36,6 +36,17 @@ cargo-portable: error: target/aarch64-unknown-linux-gnu/release/hello needs a ne
 - Omit `--target` when inspecting a binary with a custom loader path that you do not want rejected.
 - Optional weak glibc imports above the pin emit warnings rather than failing. Test fallback code paths on your oldest supported glibc.
 
+## Check prebuilt Linux libraries without a sysroot
+
+`build --audit` checks the outputs Cargo reports. A prebuilt `.so` you link directly can require a newer glibc than the executable. To check both against the same baseline without staging a runtime filesystem, pass the executable and the library files you ship:
+
+```sh
+cargo portable audit --target x86_64-unknown-linux-gnu.2.17 \
+  ./app ./vendor/libvendor.so.1
+```
+
+This checks each file independently. To verify that the loader and all transitive dependencies are present and compatible, [audit the staged filesystem recursively](#audit-deployed-linux-libraries-recursively).
+
 ## Reject absolute RPATH entries
 
 Pass `--deny-absolute-rpath` (with or without `--target`) to fail if any ELF `DT_RPATH`/`DT_RUNPATH` or Mach-O `LC_RPATH` entry starts with `/`:
