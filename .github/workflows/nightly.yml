@@ -220,7 +220,12 @@ jobs:
           EOF
       - run: cargo build --release --locked
       - run: scripts/ci-test.sh build-corpus binaries/corpus
+      - name: Build the native Linux 3.10 syscall probe
+        continue-on-error: true
+        run: cc -Wall -Wextra -Werror scripts/ci/linux-3.10.c -o "$RUNNER_TEMP/linux-3.10"
       - run: scripts/ci-test.sh run binaries/corpus
+        env:
+          CI_LINUX_3_10: ${{ runner.temp }}/linux-3.10
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

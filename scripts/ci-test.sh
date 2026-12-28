@@ -29,6 +29,8 @@
 #      CI_HELLO_TARGETS    space-separated targets that replace HELLO_TARGETS
 #      CI_C_TARGETS        the same for C_TARGETS (and skips bindgen and WASI)
 #      CORPUS_TARGETS      the same for the corpus targets
+#      CI_LINUX_3_10       optional path to the native x86-64 seccomp launcher for
+#                          a diagnostic rerun of the glibc 2.17 corpus
 #      CI_JOBS             how many C targets `build` builds at once (default: the CPU count)
 #      CI_SHARD            k/n: `build` builds every nth target of each list, from the kth,
 #                          so n hosts split one host's builds
@@ -733,6 +735,14 @@ run() {
             # shellcheck disable=SC2086 # $how is a command prefix
             if err=$(run_fixture "$fixture" $how "${cmd[@]}"); then
                 pass "$name"
+                # Reuse the patched copy. Filtering qemu-user would test the emulator.
+                if [[ -n ${CI_LINUX_3_10:-} && $fixture == corpus && $target == x86_64-unknown-linux-gnu.2.17 ]]; then
+                    if err=$(run_fixture "$fixture" "$CI_LINUX_3_10" "$path"); then
+                        pass "$name (Linux 3.10 syscall filter)"
+                    else
+                        echo "::warning::$name (Linux 3.10 syscall filter): ${err//$'\n'/; }"
+                    fi
+                fi
             else
                 fail "$name" "$err"
             fi

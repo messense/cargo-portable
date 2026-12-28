@@ -73,6 +73,14 @@ fn check_git2() -> bool {
 }
 
 fn main() {
+    // Exercise statx and both Rust and native entropy sources under seccomp.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    {
+        assert!(std::fs::metadata(".").unwrap().is_dir());
+        std::hint::black_box(std::hash::RandomState::new());
+        aws_lc_rs::rand::fill(&mut [0; 32]).expect("AWS-LC randomness");
+    }
+
     println!(
         "corpus aws_lc={} openssl={} zstd={} bzip2={} git2={} probe={}",
         check_aws_lc(),
