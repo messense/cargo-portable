@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Count `GLIBC_ABI_GNU_TLS` and `GLIBC_ABI_GNU2_TLS` as mandatory glibc 2.43
+  requirements in ELF audits.
 - Treat `GLIBC_ABI_DT_X86_64_PLT` from GNU ld `-z mark-plt` as a mandatory
   glibc 2.43 requirement in ELF audits.
 - Detect nonzero x86-64 GOT relocation addends when auditing Linux GNU targets

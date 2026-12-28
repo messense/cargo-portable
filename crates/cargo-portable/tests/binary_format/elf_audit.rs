@@ -185,6 +185,44 @@ fn glibc_mark_plt_requires_the_abi_marker_even_with_lazy_binding() {
 }
 
 #[test]
+fn glibc_tls_markers_require_2_43() {
+    let dir = TempDir::new("tls-markers");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    let file = dir.path().join("vendor.so");
+    for (arch, marker) in [
+        ("i686", "GLIBC_ABI_GNU_TLS"),
+        ("i686", "GLIBC_ABI_GNU2_TLS"),
+        ("x86_64", "GLIBC_ABI_GNU2_TLS"),
+    ] {
+        // Supply the version need without requiring a recent GNU ld or host libc.
+        fs::write(
+            dir.path().join("versions"),
+            format!("{marker} {{ global: value; }};"),
+        )
+        .unwrap();
+        build(
+            arch,
+            "libc.so.6",
+            "__thread int value;",
+            &["-shared", "--version-script=versions"],
+        );
+        let src = "extern __thread int value; int get(void) { return value; }";
+        let old = format!("{arch}-unknown-linux-gnu.2.42");
+        build(arch, "vendor.so", src, &["-shared"]);
+        assert!(audit(&old, &file).0, "TLS access alone needs no marker");
+        build(arch, "vendor.so", src, &["-shared", "libc.so.6"]);
+        let (ok, text, err) = audit(&old, &file);
+        assert!(
+            !ok && text.contains(marker) && text.contains("2.43"),
+            "{text}{err}"
+        );
+        assert!(audit(&format!("{arch}-unknown-linux-gnu.2.43"), &file).0);
+    }
+}
+
+#[test]
 fn android_api_checks_provider_binding_and_abi() {
     let dir = TempDir::new("android-api");
     let Some(build) = elf_builder(dir.path()) else {

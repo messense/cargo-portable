@@ -644,7 +644,9 @@ fn loader_version_tables_match(elf: &Elf<'_>) -> bool {
 fn glibc_version(name: &str) -> Option<GlibcVersion> {
     match name {
         "GLIBC_ABI_DT_RELR" => Some(GlibcVersion::new(2, 36, 0)),
-        "GLIBC_ABI_DT_X86_64_PLT" => Some(GlibcVersion::new(2, 43, 0)),
+        "GLIBC_ABI_DT_X86_64_PLT" | "GLIBC_ABI_GNU_TLS" | "GLIBC_ABI_GNU2_TLS" => {
+            Some(GlibcVersion::new(2, 43, 0))
+        }
         _ => name.strip_prefix("GLIBC_")?.parse().ok(),
     }
 }
@@ -697,10 +699,17 @@ mod tests {
             glibc_version("GLIBC_ABI_DT_RELR"),
             Some(GlibcVersion::new(2, 36, 0))
         );
-        assert_eq!(
-            glibc_version("GLIBC_ABI_DT_X86_64_PLT"),
-            Some(GlibcVersion::new(2, 43, 0))
-        );
+        for marker in [
+            "GLIBC_ABI_DT_X86_64_PLT",
+            "GLIBC_ABI_GNU_TLS",
+            "GLIBC_ABI_GNU2_TLS",
+        ] {
+            assert_eq!(
+                glibc_version(marker),
+                Some(GlibcVersion::new(2, 43, 0)),
+                "{marker}"
+            );
+        }
         assert_eq!(glibc_version("GLIBC_PRIVATE"), None);
         assert_eq!(glibc_version("GCC_3.0"), None);
     }
