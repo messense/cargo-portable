@@ -145,23 +145,12 @@ fn parse_help(args: Vec<OsString>) -> Result<CliAction> {
         .into_string()
         .map_err(|a| anyhow::anyhow!("non-UTF-8 command {a:?}"))?;
     match topic.as_str() {
-        "self" => Ok(CliAction::Help(SELF_UPDATE_USAGE)),
-        "clang" | "ld" | "strip" | "objcopy" => {
+        // Let each built-in own its help, including forwarded tool help.
+        "self" | "clang" | "ld" | "strip" | "objcopy" | "env" | "targets" | "doctor"
+        | "sysroot" | "prepare" | "sbom" | "cache" | "audit" | "ar" | "ranlib" | "lib"
+        | "dlltool" | "nm" | "fetch-macos-sdk" | "fetch-msvc-sdk" | "cc" | "c++" => {
             parse_action(vec![topic.into(), "--help".into()], &mut false)
         }
-        "env" => Ok(CliAction::Help(ENV_USAGE)),
-        "targets" => Ok(CliAction::Help(TARGETS_USAGE)),
-        "doctor" => Ok(CliAction::Help(DOCTOR_USAGE)),
-        "sysroot" => Ok(CliAction::Help(SYSROOT_USAGE)),
-        "prepare" => Ok(CliAction::Help(PREPARE_USAGE)),
-        "sbom" => Ok(CliAction::Help(SBOM_USAGE)),
-        "cache" => Ok(CliAction::Help(CACHE_USAGE)),
-        "audit" => Ok(CliAction::Help(AUDIT_USAGE)),
-        "ar" | "ranlib" | "lib" | "dlltool" => Ok(CliAction::Help(ARCHIVE_USAGE)),
-        "nm" => Ok(CliAction::Nm(vec!["--help".into()])),
-        "fetch-macos-sdk" => Ok(CliAction::Help(FETCH_MACOS_SDK_USAGE)),
-        "fetch-msvc-sdk" => Ok(CliAction::Help(FETCH_MSVC_SDK_USAGE)),
-        "cc" | "c++" => Ok(CliAction::Help(CC_USAGE)),
         c if !c.starts_with('-') => Ok(CliAction::CargoPassthrough {
             help: true,
             subcommand: c.to_string(),
