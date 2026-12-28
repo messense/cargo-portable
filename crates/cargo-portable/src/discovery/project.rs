@@ -442,11 +442,8 @@ fn check_library(data: &[u8], t: &Target) -> Result<()> {
                 }
                 _ => continue,
             };
-            let format_matches = matches!(
-                (format, t.libc),
-                (BinaryFormat::MachO, Libc::Darwin)
-                    | (BinaryFormat::Coff, Libc::Mingw | Libc::Msvc)
-            );
+            let format_matches = (format == BinaryFormat::MachO && t.libc == Libc::Darwin)
+                || (format == BinaryFormat::Coff && t.is_windows());
             let arch_matches = match arch {
                 Architecture::I386 => t.arch_family() == "x86",
                 // ARM64EC can link x64 objects, but not native ARM64 ones.

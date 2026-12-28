@@ -12,9 +12,7 @@ use super::usage::AUDIT_USAGE;
 use super::{AuditTarget, CliAction, os_to_utf8};
 
 pub(super) fn check_audit_target(t: &Target) -> Result<()> {
-    if !cargo_portable::audit::supports_target(t)
-        && !matches!(t.libc, Libc::Darwin | Libc::Mingw | Libc::Msvc)
-    {
+    if !cargo_portable::audit::supports_target(t) && t.libc != Libc::Darwin && !t.is_windows() {
         bail!(
             "audit --target takes a Linux (GNU or musl), Android, BSD, Haiku, illumos, Solaris, macOS or Windows target, not `{t}`"
         );

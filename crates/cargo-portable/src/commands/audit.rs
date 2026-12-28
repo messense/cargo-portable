@@ -79,11 +79,9 @@ impl Binary {
             Elf,
         }
         let format = match build {
-            Some(t) => match t.libc {
-                Libc::Darwin => Format::MachO,
-                Libc::Mingw | Libc::Msvc => Format::Pe,
-                _ => Format::Elf,
-            },
+            Some(t) if t.libc == Libc::Darwin => Format::MachO,
+            Some(t) if t.is_windows() => Format::Pe,
+            Some(_) => Format::Elf,
             None if bytes.starts_with(&object::archive::MAGIC) => {
                 return apple::Archive::parse(bytes).map(Self::Apple);
             }

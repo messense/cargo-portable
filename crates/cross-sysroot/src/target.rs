@@ -651,6 +651,11 @@ impl Target {
         }
     }
 
+    /// Windows targets use PE images and COFF objects with either toolchain.
+    pub fn is_windows(&self) -> bool {
+        matches!(self.libc, Libc::Mingw | Libc::Msvc)
+    }
+
     /// Whether the target is an ELF platform linked with `rust-lld -flavor gnu`.
     pub fn is_elf(&self) -> bool {
         matches!(

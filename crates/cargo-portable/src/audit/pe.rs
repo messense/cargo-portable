@@ -171,7 +171,7 @@ impl Audit {
 
     pub fn check(&self, target: &Target) -> Result<()> {
         ensure!(
-            matches!(target.libc, Libc::Mingw | Libc::Msvc),
+            target.is_windows(),
             "PE requires a Windows target, not `{target}`"
         );
         let (arch, bits) = match target.arch() {
