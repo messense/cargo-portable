@@ -23,7 +23,7 @@ pub(super) fn prepare(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
         cc.version()?.as_bytes(),
         crate::rust_version(tc).as_bytes(),
     ]);
-    let key = format!("ohos/{}-{id}-{}", target.triple, crate::VERSION);
+    let key = cache::Namespace::Ohos.generated(format_args!("{}-{id}", target.triple), &[]);
     cache::entry(&key, |out| {
         let ws = elf::Workspace::new(tc, target, out)?;
         let work = ws.work();

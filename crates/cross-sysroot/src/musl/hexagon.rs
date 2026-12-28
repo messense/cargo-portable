@@ -58,7 +58,7 @@ pub(super) fn command(clang: &clang::Clang, target: &Target) -> std::process::Co
 }
 
 fn key(id: &str) -> String {
-    format!("musl-runtime/hexagon-static-{}-{id}", crate::VERSION)
+    cache::Namespace::MuslRuntime.generated("hexagon-static", &[id])
 }
 
 pub(crate) fn runtime(target: &Target) -> Result<PathBuf> {

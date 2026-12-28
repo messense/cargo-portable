@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::{Libc, Target, VERSION, android, ar, cache, clang, clang::Clang, toolchain};
+use crate::{Libc, Target, android, ar, cache, clang, clang::Clang, toolchain};
 
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
 static TARGETS: &str = include_str!("rt/targets.txt");
@@ -25,7 +25,7 @@ pub fn ios_availability(clang: &Clang, triple: &str, sdk: &Path) -> Result<PathB
             .unwrap_or_default()
             .as_bytes(),
     ]);
-    let key = format!("compiler-rt/ios-{VERSION}-{id}-{sdk_id}");
+    let key = cache::Namespace::CompilerRt.generated("ios", &[&id, &sdk_id]);
     let dir = cache::checked_entry(
         &cache::root()?,
         &key,
@@ -97,10 +97,9 @@ pub(crate) fn sources(target: &Target) -> Option<&'static str> {
 /// Standalone cc has no wrapper file, so remember its last successful choice.
 fn selection(target: &Target) -> String {
     let driver = std::env::var_os(crate::env_vars::CLANG).unwrap_or_default();
-    format!(
-        "compiler-rt/driver-{}-{VERSION}-{}",
-        target.spec(),
-        cache::hash(driver.as_encoded_bytes())
+    cache::Namespace::CompilerRt.generated(
+        format_args!("driver-{}", target.spec()),
+        &[&cache::hash(driver.as_encoded_bytes())],
     )
 }
 
@@ -113,7 +112,7 @@ pub(crate) fn identity((exe, version): (&Path, &str)) -> String {
 }
 
 fn key(target: &Target, id: &str) -> String {
-    format!("compiler-rt/{}-{VERSION}-{id}", target.spec())
+    cache::Namespace::CompilerRt.generated(target.spec(), &[id])
 }
 
 pub(crate) fn last_driver(target: &Target) -> Option<String> {

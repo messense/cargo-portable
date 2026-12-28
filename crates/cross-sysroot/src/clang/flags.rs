@@ -90,7 +90,7 @@ pub(super) fn target_flags_for(
     if target.triple == "x86_64-unknown-linux-gnumsan" {
         // libc++ and user code need the public MSan interface even when
         // Clang ships without compiler-rt. Prefer the driver's own headers.
-        let dir = cache::entry(&format!("glibc/msan-{}", crate::VERSION), |out| {
+        let dir = cache::entry(&cache::Namespace::Glibc.generated("msan", &[]), |out| {
             static HEADERS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sanitizer.rs"));
             crate::runtime::write_embedded_files(&out.join("sanitizer"), HEADERS)
         })?;

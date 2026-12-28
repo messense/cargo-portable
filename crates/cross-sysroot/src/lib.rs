@@ -120,18 +120,16 @@ pub fn prepare_native(tc: &Toolchain, target: &Target) -> Result<Sysroot> {
 
 fn musl_key(tc: &Toolchain, target: &Target, source: bool) -> String {
     let provider = if source { "source" } else { "rustup" };
-    format!(
-        "musl/{}-{provider}-{}-{VERSION}",
-        target.triple,
-        rust_version(tc)
+    cache::Namespace::Musl.generated(
+        format_args!("{}-{provider}-{}", target.triple, rust_version(tc)),
+        &[],
     )
 }
 
 fn glibc_key(tc: &Toolchain, target: &Target, v: GlibcVersion) -> Result<String> {
-    let mut key = format!(
-        "glibc/{}-{v}-{VERSION}-{}",
-        target.native_triple(),
-        glibc::abi_hash(target)?
+    let mut key = cache::Namespace::Glibc.generated(
+        format_args!("{}-{v}", target.native_triple()),
+        &[&glibc::abi_hash(target)?],
     );
     // Vega's static unwinder comes from this toolchain's rust-src.
     if target.triple.contains("-vega-") {
@@ -242,22 +240,16 @@ fn prepare_sysroot(
             })?)
         }
         Libc::Haiku => {
-            let key = format!(
-                "haiku/{}-{VERSION}-{}",
-                target.triple,
-                cache::hash(haiku::ABI)
-            );
+            let key =
+                cache::Namespace::Haiku.generated(&target.triple, &[&cache::hash(haiku::ABI)]);
             Some(cache::entry(&key, |out| {
                 haiku::build(tc, target, out)?;
                 personality(out)
             })?)
         }
         Libc::Solarish(_) => {
-            let key = format!(
-                "illumos/{}-{VERSION}-{}",
-                target.triple,
-                cache::hash(solarish::ABI)
-            );
+            let key =
+                cache::Namespace::Illumos.generated(&target.triple, &[&cache::hash(solarish::ABI)]);
             Some(cache::entry(&key, |out| {
                 solarish::build(tc, target, out)?;
                 personality(out)

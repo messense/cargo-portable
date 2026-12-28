@@ -168,7 +168,7 @@ fn cached_source() -> Result<PathBuf> {
 }
 
 fn runtime_key(target: &Target) -> String {
-    format!("musl-runtime/1.2.5-{}-{}", target.triple, crate::VERSION)
+    crate::cache::Namespace::MuslRuntime.generated(format_args!("1.2.5-{}", target.triple), &[])
 }
 
 // Check local inputs before building std, but never require the tarball

@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::{Target, Toolchain, VERSION, ar, cache, clang, data, toolchain};
+use crate::{Target, Toolchain, ar, cache, clang, data, toolchain};
 
 pub(crate) fn cache_key(tc: &Toolchain, target: &Target) -> String {
-    format!(
-        "mingw/{}-{}-{VERSION}",
-        target.triple,
-        crate::rust_version(tc)
+    cache::Namespace::Mingw.generated(
+        format_args!("{}-{}", target.triple, crate::rust_version(tc)),
+        &[],
     )
 }
 
@@ -64,11 +63,12 @@ pub(crate) fn build(
 /// DirectX GUIDs from the same mingw-w64 headers used to compile the caller.
 pub fn mingw_dxguid(clang: &clang::Clang, target: &Target) -> Result<PathBuf> {
     let headers = data::part_for(target, "windows")?;
-    let key = format!(
-        "mingw/dxguid/{}-{VERSION}-{}-{}",
-        target.spec(),
-        data::id(&headers, "windows"),
-        cache::hash(clang.version()?.as_bytes())
+    let key = cache::Namespace::Mingw.generated(
+        format_args!("dxguid/{}", target.spec()),
+        &[
+            &data::id(&headers, "windows"),
+            &cache::hash(clang.version()?.as_bytes()),
+        ],
     );
     cache::entry(&key, |out| {
         let src = out.join("dxguid.c");

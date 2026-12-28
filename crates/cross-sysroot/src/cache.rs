@@ -264,6 +264,18 @@ pub(crate) enum Namespace {
 }
 
 impl Namespace {
+    /// Emit the generation marker recognized by prune. Keep the input fields
+    /// in their historical order: both directory names and receipts use it.
+    pub(crate) fn generated(self, name: impl std::fmt::Display, inputs: &[&str]) -> String {
+        debug_assert_eq!(self.prune_policy(), PrunePolicy::GeneratorVersion);
+        let mut key = format!("{}/{name}-{}", self.as_str(), crate::VERSION);
+        for input in inputs {
+            key.push('-');
+            key.push_str(input);
+        }
+        key
+    }
+
     pub const ALL: &[Self] = &[
         Self::Clang,
         Self::Rustc,

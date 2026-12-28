@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result};
 
 use crate::target::MacosVersion;
-use crate::{Target, VERSION, cache, env_vars};
+use crate::{Target, cache, env_vars};
 
 static LIBSYSTEM_TBD: &[u8] = include_bytes!("../data/libSystem.tbd");
 static DARWIN_ADDITIONS: &[u8] = include_bytes!("../data/macos-additions.json");
@@ -99,11 +99,13 @@ pub(crate) fn sdk_inputs(
 ) -> Result<(String, String, Vec<u8>, MacosVersion)> {
     let tbd = drop_tbd_targets(std::str::from_utf8(LIBSYSTEM_TBD)?, "arm64e.x1-");
     let settings = darwin_sdk_settings(SDK_SETTINGS)?;
-    let mut key = format!(
-        "darwin/sdk-{VERSION}-{}-{}-{}",
-        cache::hash(&settings),
-        cache::hash(tbd.as_bytes()),
-        cache::hash_parts(DARWIN_STUBS.iter().map(|&(_, data)| data))
+    let mut key = cache::Namespace::Darwin.generated(
+        "sdk",
+        &[
+            &cache::hash(&settings),
+            &cache::hash(tbd.as_bytes()),
+            &cache::hash_parts(DARWIN_STUBS.iter().map(|&(_, data)| data)),
+        ],
     );
     // Universal2 uses ARM's default for both slices. Keep the original target
     // unpinned so wrappers still distinguish defaults from explicit overrides.

@@ -81,7 +81,7 @@ pub(crate) fn ndk_override(api: u32) -> Result<Option<PathBuf>> {
 
 /// The Rust fallback is target-specific, independent of the pack and minSdk.
 pub fn runtime_key(target: &crate::Target) -> String {
-    format!("android/{}-{}", target.triple, crate::VERSION)
+    cache::Namespace::Android.generated(&target.triple, &[])
 }
 
 /// Bionic's dynamic linker, the executable interpreter.

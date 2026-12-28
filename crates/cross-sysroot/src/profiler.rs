@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::{Bsd, Libc, Target, Toolchain, VERSION, ar, cache, clang, toolchain};
+use crate::{Bsd, Libc, Target, Toolchain, ar, cache, clang, toolchain};
 
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/profile.rs"));
 /// The LLVM release of `rt/profile`. Its raw profile layout must match the
@@ -108,11 +108,7 @@ pub fn cached(tc: &Toolchain, target: &Target) -> Result<PathBuf> {
         "rustc {} uses LLVM {llvm}, but cargo-portable's profile runtime for {target} needs LLVM {LLVM_MAJOR}",
         tc.release
     );
-    let key = format!(
-        "profiler/{}-{VERSION}-{}",
-        target.spec(),
-        cache::hash(vv.as_bytes())
-    );
+    let key = cache::Namespace::Profiler.generated(target.spec(), &[&cache::hash(vv.as_bytes())]);
     cache::entry(&key, |out| {
         crate::reporter::status(format_args!("building the profile runtime for {target}"));
         build(tc, target, out)
