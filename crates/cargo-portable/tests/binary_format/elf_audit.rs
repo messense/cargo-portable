@@ -36,6 +36,155 @@ pub(super) fn elf_builder(host: &Path) -> Option<impl Fn(&str, &str, &str, &[&st
 }
 
 #[test]
+fn glibc_x86_64_got_addends() {
+    let dir = TempDir::new("got-addends");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    let file = dir.path().join("vendor.so");
+    let old = "x86_64-unknown-linux-gnu.2.35";
+    for binding in ["lazy", "now"] {
+        build(
+            "x86_64",
+            "vendor.so",
+            "extern int data, func(void); int run(void) { return data + func(); }",
+            &["-shared", "-z", binding],
+        );
+        let (ok, text, err) = audit(old, &file);
+        assert!(ok && !text.contains("warning:"), "{text}{err}");
+        let mut bytes = fs::read(&file).unwrap();
+        let image = goblin::elf::Elf::parse(&bytes).unwrap();
+        let info = image.dynamic.unwrap().info;
+        assert_eq!(info.relasz, 24);
+        assert_eq!(info.pltrelsz, 24);
+        // Simulate -z mark-plt without requiring GNU ld or section headers.
+        bytes[40..48].fill(0);
+        bytes[60..64].fill(0);
+        for (offset, name, addend) in [
+            (info.jmprel, "R_X86_64_JUMP_SLOT", 0x1010_i64),
+            (info.rela, "R_X86_64_GLOB_DAT", -1),
+        ] {
+            bytes[offset + 16..offset + 24].copy_from_slice(&addend.to_le_bytes());
+            fs::write(&file, &bytes).unwrap();
+            let (ok, text, err) = audit(old, &file);
+            if binding == "lazy" && offset == info.jmprel {
+                assert!(
+                    ok && text.contains(name) && text.contains("LD_BIND_NOW"),
+                    "{text}{err}"
+                );
+            } else {
+                assert!(
+                    !ok && err.contains(name) && err.contains("2.36"),
+                    "{text}{err}"
+                );
+            }
+            for target in ["x86_64-unknown-linux-gnu.2.36", "x86_64-unknown-linux-musl"] {
+                let (ok, text, err) = audit(target, &file);
+                assert!(ok && !text.contains("warning:"), "{text}{err}");
+            }
+            bytes[offset + 16..offset + 24].fill(0);
+        }
+    }
+}
+
+#[test]
+fn glibc_overlapping_plt_and_version_requirements() {
+    let dir = TempDir::new("overlapping-plt");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    fs::write(dir.path().join("versions"), "GLIBC_2.35 { global: func; };").unwrap();
+    build(
+        "x86_64",
+        "provider.so",
+        "int func(void) { return 0; }",
+        &["-shared", "--version-script=versions"],
+    );
+    let file = dir.path().join("vendor.so");
+    for binding in ["lazy", "now"] {
+        build(
+            "x86_64",
+            "vendor.so",
+            "extern int data, func(void); int run(void) { return data + func(); }",
+            &["-shared", "-z", binding, "provider.so"],
+        );
+        let mut bytes = fs::read(&file).unwrap();
+        let image = goblin::elf::Elf::parse(&bytes).unwrap();
+        let dynamic = image.dynamic.unwrap();
+        let info = dynamic.info;
+        // Extend DT_RELA to include the PLT suffix, leaving DT_JMPREL intact.
+        assert_eq!(info.rela + info.relasz, info.jmprel);
+        let segment = image
+            .program_headers
+            .iter()
+            .find(|p| p.p_type == elf::PT_DYNAMIC)
+            .unwrap();
+        let index = dynamic
+            .dyns
+            .iter()
+            .position(|d| d.d_tag == goblin::elf::dynamic::DT_RELASZ)
+            .unwrap();
+        let size = segment.p_offset as usize + index * 16 + 8;
+        bytes[size..size + 8]
+            .copy_from_slice(&((info.relasz + info.pltrelsz) as u64).to_le_bytes());
+        bytes[info.jmprel + 16..info.jmprel + 24].copy_from_slice(&0x1010_i64.to_le_bytes());
+        fs::write(&file, bytes).unwrap();
+
+        let (ok, text, err) = audit("x86_64-unknown-linux-gnu.2.34", &file);
+        assert!(
+            !ok && text.contains("GLIBC_2.35 (provider.so)") && text.contains("func"),
+            "{text}{err}"
+        );
+        let (ok, text, err) = audit("x86_64-unknown-linux-gnu.2.35", &file);
+        if binding == "lazy" {
+            assert!(ok && text.contains("LD_BIND_NOW"), "{text}{err}");
+        } else {
+            assert!(!ok && err.contains("R_X86_64_JUMP_SLOT"), "{text}{err}");
+        }
+    }
+}
+
+#[test]
+fn glibc_mark_plt_requires_the_abi_marker_even_with_lazy_binding() {
+    let dir = TempDir::new("mark-plt");
+    let Some(build) = elf_builder(dir.path()) else {
+        return;
+    };
+    let marker = "GLIBC_ABI_DT_X86_64_PLT";
+    fs::write(
+        dir.path().join("versions"),
+        format!("{marker} {{ global: func; }};"),
+    )
+    .unwrap();
+    build(
+        "x86_64",
+        "libc.so.6",
+        "void func(void) {}",
+        &["-shared", "--version-script=versions"],
+    );
+    build(
+        "x86_64",
+        "vendor.so",
+        "extern void func(void); void run(void) { func(); }",
+        &["-shared", "-z", "lazy", "libc.so.6"],
+    );
+    let file = dir.path().join("vendor.so");
+    let mut bytes = fs::read(&file).unwrap();
+    let image = goblin::elf::Elf::parse(&bytes).unwrap();
+    let slot = image.dynamic.unwrap().info.jmprel;
+    bytes[slot + 16..slot + 24].copy_from_slice(&0x1010_i64.to_le_bytes());
+    fs::write(&file, bytes).unwrap();
+    for pin in ["2.35", "2.42", "2.43"] {
+        let (ok, text, err) = audit(&format!("x86_64-unknown-linux-gnu.{pin}"), &file);
+        assert_eq!(ok, pin == "2.43", "{text}{err}");
+        assert!(
+            text.contains(marker) && !text.contains("LD_BIND_NOW"),
+            "{text}{err}"
+        );
+    }
+}
+
+#[test]
 fn android_api_checks_provider_binding_and_abi() {
     let dir = TempDir::new("android-api");
     let Some(build) = elf_builder(dir.path()) else {

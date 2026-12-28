@@ -40,6 +40,7 @@ pub struct Audit {
     pub(super) kind: &'static str,
     pub(super) requires_interpreter: bool,
     dynamic_mapped: bool,
+    got_addend: Option<GotAddend>,
     loader: android_elf::LoaderFacts,
     pub soname: Option<String>,
     /// `DT_NEEDED` entries in order.
@@ -56,6 +57,61 @@ pub struct Audit {
     required: BTreeMap<String, Vec<(u32, String)>>,
     definitions: BTreeSet<(u32, String)>,
     android: android_api::AndroidApi,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum GotAddend {
+    Eager(&'static str),
+    LazyJumpSlot,
+}
+
+fn x86_64_got_addend(elf: &Elf<'_>) -> Option<GotAddend> {
+    use goblin::elf::dynamic::{DF_1_NOW, DF_BIND_NOW, DT_BIND_NOW, DT_JMPREL, DT_RELA};
+    use goblin::elf::reloc::{R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT};
+
+    if elf.header.e_machine != header::EM_X86_64 {
+        return None;
+    }
+    let dynamic = elf.dynamic.as_ref()?;
+    let now = dynamic.info.flags & DF_BIND_NOW != 0
+        || dynamic.info.flags_1 & DF_1_NOW != 0
+        || dynamic.dyns.iter().any(|d| d.d_tag == DT_BIND_NOW);
+    // Like glibc's _ELF_DYNAMIC_DO_RELOC, process a shared suffix only as PLT.
+    // Compare virtual addresses, not file offsets (loads can alias file bytes).
+    let info = &dynamic.info;
+    let address = |tag| {
+        dynamic
+            .dyns
+            .iter()
+            .rfind(|d| d.d_tag == tag)
+            .map(|d| d.d_val)
+    };
+    let mut rela_count = elf.dynrelas.len();
+    if info.pltrel == DT_RELA
+        && let (Some(rela), Some(plt)) = (address(DT_RELA), address(DT_JMPREL))
+        && let Some(prefix) = info.relasz.checked_sub(info.pltrelsz)
+        && rela.checked_add(prefix as u64) == Some(plt)
+    {
+        rela_count -= elf.pltrelocs.len();
+    }
+    let mut lazy = None;
+    for (relocs, count, eager) in [
+        (&elf.dynrelas, rela_count, true),
+        (&elf.pltrelocs, elf.pltrelocs.len(), now),
+    ] {
+        for r in relocs.iter().take(count) {
+            if r.r_addend.unwrap_or(0) == 0 {
+                continue;
+            }
+            match r.r_type {
+                R_X86_64_GLOB_DAT => return Some(GotAddend::Eager("R_X86_64_GLOB_DAT")),
+                R_X86_64_JUMP_SLOT if eager => return Some(GotAddend::Eager("R_X86_64_JUMP_SLOT")),
+                R_X86_64_JUMP_SLOT => lazy = Some(GotAddend::LazyJumpSlot),
+                _ => {}
+            }
+        }
+    }
+    lazy
 }
 
 #[derive(Debug)]
@@ -286,6 +342,7 @@ impl Audit {
             },
             interpreter,
             dynamic_mapped,
+            got_addend: x86_64_got_addend(&elf),
             soname: elf.soname.map(str::to_owned),
             // Static PIE can have a dynamic section without needing a loader.
             requires_interpreter: !elf.is_lib && !elf.libraries.is_empty(),
@@ -583,14 +640,13 @@ fn loader_version_tables_match(elf: &Elf<'_>) -> bool {
     true
 }
 
-/// The glibc release a version name implies: `GLIBC_2.17` is 2.17, and
-/// `GLIBC_ABI_DT_RELR` (linked with `-z pack-relative-relocs`) is 2.36.
-/// `GLIBC_PRIVATE` and other names imply no release.
+/// Use the first upstream release with each ABI marker, regardless of backports.
 fn glibc_version(name: &str) -> Option<GlibcVersion> {
-    if name == "GLIBC_ABI_DT_RELR" {
-        return Some(GlibcVersion::new(2, 36, 0));
+    match name {
+        "GLIBC_ABI_DT_RELR" => Some(GlibcVersion::new(2, 36, 0)),
+        "GLIBC_ABI_DT_X86_64_PLT" => Some(GlibcVersion::new(2, 43, 0)),
+        _ => name.strip_prefix("GLIBC_")?.parse().ok(),
     }
-    name.strip_prefix("GLIBC_")?.parse().ok()
 }
 
 /// The FreeBSD release that introduced a symbol version: `FBSD_1.x`
@@ -640,6 +696,10 @@ mod tests {
         assert_eq!(
             glibc_version("GLIBC_ABI_DT_RELR"),
             Some(GlibcVersion::new(2, 36, 0))
+        );
+        assert_eq!(
+            glibc_version("GLIBC_ABI_DT_X86_64_PLT"),
+            Some(GlibcVersion::new(2, 43, 0))
         );
         assert_eq!(glibc_version("GLIBC_PRIVATE"), None);
         assert_eq!(glibc_version("GCC_3.0"), None);

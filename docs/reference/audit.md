@@ -13,10 +13,20 @@ Per-format validation rules, JSON output schemas, and regression comparison beha
 - Without a version suffix, `--target` checks the oldest glibc Rust supports on that architecture.
 - Executables and PIE binaries marked `DF_1_PIE` with `DT_NEEDED` dependencies must declare the standard `PT_INTERP` loader path for the target. Static binaries (including static PIE) and shared libraries may omit `PT_INTERP`.
 - Binaries linked with `-z pack-relative-relocs` require `GLIBC_ABI_DT_RELR`, which counts as glibc 2.36.
+- GNU ld can record `GLIBC_ABI_DT_X86_64_PLT` when linking with `-z mark-plt`. `audit` counts this marker as a mandatory glibc 2.43 requirement even with lazy binding. A version pin does not guarantee backports.
 - The minimum glibc version counts mandatory requirements only. A version need is classified as optional only when it has `VER_FLG_WEAK`, every symbol at that version index is an undefined `STB_WEAK` import, the import list is complete and nonempty, and the version sections match the tables the loader uses. Mixed bindings, copy relocations, and ABI markers such as `GLIBC_ABI_DT_RELR` stay mandatory.
 - If `audit` can read a requirement but cannot confirm that it is optional, it treats the requirement as mandatory.
 - If the version-need chain is truncated or its entry counts and links disagree, `audit` rejects the file even without `--target`.
 - Optional versions above the pin emit a warning without failing the audit.
+
+### x86-64 Linux GNU relocation addends
+
+Unpatched glibc loaders before 2.36 can add a relocation addend to the resolved address. For pins below 2.36, `audit` applies the following rules unless a mandatory version already exceeds the pin.
+
+- A nonzero `R_X86_64_GLOB_DAT` or eagerly bound `R_X86_64_JUMP_SLOT` addend fails the audit.
+- A lazily bound `R_X86_64_JUMP_SLOT` with a nonzero addend produces a warning because `LD_BIND_NOW` or `RTLD_NOW` can force eager binding.
+
+Relocation addends alone do not change `min_glibc`.
 
 ### Recursive ELF resolution rules
 
@@ -102,7 +112,7 @@ Unreadable or unparseable files include only those three fields. Parsed files ad
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent. |
 | `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.39","symbols":["pidfd_spawnp"],"optional":true}`. glibc entries include `optional`. Symbols are sorted and may be empty. |
 | `android` | When detected: `declared_api` from the Android note, `min_api` from strong versioned imports above the ABI baseline (35 for RISC-V, 21 otherwise; each field is `null` if unknown), and `imports` with `symbol`, `library`, `version`, `api`, and `weak`. A `null` version means the provider is uncertain. |
-| `warnings` | Diagnostic strings for optional glibc versions, Android API warnings, FreeBSD symbol versions newer than the release, or unverifiable NetBSD and OpenBSD release pins. Empty without `--target`. |
+| `warnings` | Diagnostic strings for optional glibc versions, lazy x86-64 PLT addends, Android API warnings, FreeBSD symbol versions newer than the release, or unverifiable NetBSD and OpenBSD release pins. Empty without `--target`. |
 | `dependencies` | Present with `--recursive`. Each entry has `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above on first parse. Later edges with missing versions get separate error entries. |
 
 In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Treat `GLIBC_ABI_DT_X86_64_PLT` from GNU ld `-z mark-plt` as a mandatory
+  glibc 2.43 requirement in ELF audits.
+- Detect nonzero x86-64 GOT relocation addends when auditing Linux GNU targets
+  below glibc 2.36. Warn for lazy PLT binding and reject eager binding.
 - Add `cargo portable self update --skip-attestation` to skip GitHub build
   attestation verification for one update while retaining SHA-256 and version checks.
 

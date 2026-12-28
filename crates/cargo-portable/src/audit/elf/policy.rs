@@ -1,9 +1,25 @@
 //! Deployment policy applied to an already parsed ELF image.
-use super::{Audit, GlibcRequirement, Libc, Target, freebsd_release, supports_target};
+use super::{
+    Audit, GlibcRequirement, GlibcVersion, GotAddend, Libc, Target, freebsd_release,
+    supports_target,
+};
 use anyhow::{Result, bail};
 use cross_sysroot::Bsd;
 
 impl Audit {
+    fn incompatible_addend(&self, target: &Target) -> Option<GotAddend> {
+        let addend = self.got_addend?;
+        let pin = target.glibc()?;
+        // Keep the detailed version and symbol report when it already rules out the pin.
+        if target.is_hurd()
+            || pin >= GlibcVersion::new(2, 36, 0)
+            || self.min_glibc().is_some_and(|r| r.glibc > pin)
+        {
+            return None;
+        }
+        Some(addend)
+    }
+
     /// Deployment risks that depend on runtime or application configuration.
     pub fn warnings(&self, target: &Target) -> Vec<String> {
         self.warnings_for(target, false)
@@ -40,6 +56,9 @@ impl Audit {
                 .collect(),
             _ => Vec::new(),
         };
+        if let Some(GotAddend::LazyJumpSlot) = self.incompatible_addend(target) {
+            warnings.push("nonzero R_X86_64_JUMP_SLOT addend: unpatched glibc before 2.36 can bind the wrong address with LD_BIND_NOW or RTLD_NOW".into());
+        }
         if explicit_version
             && matches!(target.bsd(), Some(Bsd::NetBsd | Bsd::OpenBsd))
             && self.check(target).is_ok()
@@ -121,6 +140,11 @@ impl Audit {
             }
         }
         self.check_libc(target)?;
+        if let Some(GotAddend::Eager(kind)) = self.incompatible_addend(target) {
+            bail!(
+                "nonzero {kind} addend: unpatched glibc before 2.36 can bind the wrong address during eager binding on `{target}`"
+            );
+        }
         match target.libc {
             Libc::Android(pin) => {
                 self.android.check(pin)?;
