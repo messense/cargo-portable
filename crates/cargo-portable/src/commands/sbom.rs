@@ -40,8 +40,14 @@ pub(crate) fn run(target: &Target, strict: bool, config: &CargoConfig) -> Result
     Ok(ExitCode::SUCCESS)
 }
 
+const GAP: &str = "gap";
+
+fn property_name(name: &str) -> String {
+    format!("cargo-portable:{name}")
+}
+
 fn property(name: &str, value: impl serde::Serialize) -> Value {
-    json!({"name": format!("cargo-portable:{name}"), "value": value})
+    json!({"name": property_name(name), "value": value})
 }
 
 fn document(
@@ -79,7 +85,7 @@ fn document(
         properties.push(property("rust_src_archive_sha256", &dist.archive_sha256));
         properties.push(property("rust_src_llvm_revision", &dist.llvm_revision));
     }
-    properties.extend(report.gaps.iter().map(|gap| property("gap", gap)));
+    properties.extend(report.gaps.iter().map(|gap| property(GAP, gap)));
     let mut components = Vec::new();
     for (path, file) in &report.materials {
         let mut item = component(

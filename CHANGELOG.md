@@ -10,6 +10,7 @@
   `cache prune` report entry errors and continue processing remaining entries.
 - Export the target `ranlib` and, when available, the selected `llvm-strip`
   in Meson cross files.
+- Reject duplicate evidence checksums when reading linked SBOM sidecars.
 
 ## 0.11.3
 

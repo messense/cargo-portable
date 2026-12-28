@@ -77,6 +77,17 @@ pub struct Member {
     pub source: Option<Source>,
 }
 
+impl Member {
+    fn measured(ordinal: usize, name: String, data: &[u8], source: Option<Source>) -> Self {
+        Self {
+            ordinal,
+            name,
+            sha256: hex_sha256(data),
+            source,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[non_exhaustive]
 pub struct Source {
@@ -388,12 +399,7 @@ impl Inventory {
                     format!("unidentified member: {key}({name})"),
                 );
             }
-            members.push(Member {
-                ordinal,
-                name,
-                sha256: hex_sha256(&data),
-                source,
-            });
+            members.push(Member::measured(ordinal, name, &data, source));
         }
         self.materials.insert(
             key.into(),

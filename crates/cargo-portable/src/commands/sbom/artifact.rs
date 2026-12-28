@@ -10,8 +10,14 @@ use cargo_portable::cross_sysroot::{data::hex_sha256, inventory};
 use cargo_portable::{Target, Toolchain, link_evidence};
 use serde_json::{Value, json};
 
-use super::{document, property};
+use super::{GAP, document, property, property_name};
 use crate::{atomic_file, build};
+
+const CHECKSUM: &str = "report_sha256";
+
+fn checksum(bom: &Value) -> Result<Value> {
+    Ok(property(CHECKSUM, hex_sha256(&serde_json::to_vec(bom)?)))
+}
 
 fn sidecar(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
@@ -47,11 +53,11 @@ pub(crate) fn write(
         report.gaps.extend(evidence.gaps);
         let mut bom = document(&report, target, Some((path, &hash)))?;
         // Detect accidental edits to the sidecar. This is not a signature.
-        let checksum = hex_sha256(&serde_json::to_vec(&bom)?);
+        let checksum = checksum(&bom)?;
         bom["metadata"]["properties"]
             .as_array_mut()
             .unwrap()
-            .push(property("report_sha256", checksum));
+            .push(checksum);
         let mut bytes = serde_json::to_vec(&bom)?;
         bytes.push(b'\n');
         let dest = sidecar(path);
@@ -77,13 +83,23 @@ fn checked(path: &Path, hash: &str, target: Option<&Target>, strict: bool) -> Re
         bom["metadata"]["component"]["hashes"][0] == json!({"alg":"SHA-256","content":hash}),
         "artifact SHA-256 mismatch"
     );
-    let checksum = bom
+    let props = bom
         .pointer_mut("/metadata/properties")
         .and_then(Value::as_array_mut)
-        .and_then(Vec::pop)
+        .context("missing evidence checksum")?;
+    // The writer appends one checksum. Reject reordered or ambiguous evidence.
+    let name = property_name(CHECKSUM);
+    let index = props
+        .iter()
+        .position(|p| p["name"] == name)
         .context("missing evidence checksum")?;
     ensure!(
-        checksum == property("report_sha256", hex_sha256(&serde_json::to_vec(&bom)?)),
+        index + 1 == props.len(),
+        "expected a single final evidence checksum"
+    );
+    let recorded = props.remove(index);
+    ensure!(
+        recorded == checksum(&bom)?,
         "artifact report SHA-256 mismatch"
     );
     let props = bom["metadata"]["properties"].as_array().unwrap();
@@ -99,7 +115,8 @@ fn checked(path: &Path, hash: &str, target: Option<&Target>, strict: bool) -> Re
     }
     if strict {
         let mut incomplete = false;
-        for gap in props.iter().filter(|p| p["name"] == "cargo-portable:gap") {
+        let name = property_name(GAP);
+        for gap in props.iter().filter(|p| p["name"] == name) {
             eprintln!("inventory gap: {}", gap["value"]);
             incomplete = true;
         }

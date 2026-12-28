@@ -106,12 +106,8 @@ impl Inventory {
                 if file.members.is_empty() {
                     for ordinal in selected {
                         let (name, data) = &archive[ordinal];
-                        file.members.push(Member {
-                            ordinal,
-                            name: name.clone(),
-                            sha256: hex_sha256(data),
-                            source: None,
-                        });
+                        file.members
+                            .push(Member::measured(ordinal, name.clone(), data, None));
                     }
                 } else {
                     file.members.retain(|m| selected.contains(&m.ordinal));

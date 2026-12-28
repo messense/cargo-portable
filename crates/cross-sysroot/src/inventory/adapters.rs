@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 
-use super::{Basis, Inventory, Material, Role, Source, fs, hex_sha256, verified};
+use super::{Basis, Inventory, Material, Role, Source, fs, verified};
 use crate::{Libc, Target, Toolchain, android, darwin, mingw, msvc_sdk};
 
 impl Inventory {
@@ -130,7 +130,7 @@ impl Inventory {
                 continue;
             }
             let key = format!("{prefix}/{name}");
-            let sha256 = hex_sha256(&fs::read(&path)?);
+            let sha256 = crate::data::hex_sha256_file(&path)?;
             self.paths.insert(key.clone(), path);
             self.materials.insert(
                 key.clone(),

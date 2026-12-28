@@ -7,6 +7,39 @@ fn portable() -> Command {
 }
 
 #[test]
+fn linked_sbom_requires_one_final_checksum_even_when_the_digest_matches() {
+    use cargo_portable::cross_sysroot::data::hex_sha256;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("image");
+    std::fs::write(&image, b"image").unwrap();
+    let coverage = json!({"name":"cargo-portable:coverage", "value":"linked-runtime-sections"});
+    let mut report = json!({"metadata": {
+        "component":{"hashes":[{"alg":"SHA-256", "content":hex_sha256(b"image")}]},
+        "properties":[coverage]
+    }});
+    for valid in [true, false] {
+        // The second digest covers the first checksum, so checking only the
+        // final property would accept both reports.
+        let digest = hex_sha256(&serde_json::to_vec(&report).unwrap());
+        report["metadata"]["properties"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"cargo-portable:report_sha256", "value":digest}));
+        let bytes = serde_json::to_vec(&report).unwrap();
+        std::fs::write(dir.path().join("image.cdx.json"), &bytes).unwrap();
+        let out = portable()
+            .args(["sbom", "--artifact"])
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), valid, "{out:?}");
+        assert_eq!(out.stdout, if valid { bytes } else { vec![] });
+    }
+}
+
+#[test]
 fn runtime_sbom_requires_verified_inputs_and_reports_archive_members() {
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path().join("empty cache");
