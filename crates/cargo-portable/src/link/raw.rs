@@ -64,7 +64,7 @@ fn command(tc: &Toolchain, spec: &str) -> Result<Command> {
         let mut cmd = tc.lld("darwin");
         cmd.args([
             "-arch",
-            darwin::arch_name(cpu),
+            cross_sysroot::target::apple_arch(cpu),
             "-platform_version",
             platform,
             &min,

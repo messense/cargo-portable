@@ -30,14 +30,7 @@ pub(crate) fn write_cmake_toolchain(
     };
     let (system, processor) = match target.libc {
         Libc::Android(_) => return Ok(()),
-        Libc::Darwin => (
-            "Darwin",
-            if target.arch() == "aarch64" {
-                "arm64"
-            } else {
-                target.arch()
-            },
-        ),
+        Libc::Darwin => ("Darwin", cross_sysroot::target::apple_arch(target.arch())),
         Libc::Wasi => ("WASI", "wasm32"),
         Libc::Mingw | Libc::Msvc => (
             "Windows",

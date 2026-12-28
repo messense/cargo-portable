@@ -111,11 +111,7 @@ impl Platform {
     }
 
     pub(crate) fn clang_triple_at(&self, version: Version) -> String {
-        let arch = if self.arch() == "aarch64" {
-            "arm64"
-        } else {
-            "x86_64"
-        };
+        let arch = cross_sysroot::target::apple_arch(self.arch());
         let variant = match self.id {
             macho::PLATFORM_MACCATALYST => "-macabi",
             macho::PLATFORM_IOSSIMULATOR

@@ -69,10 +69,6 @@ pub(super) fn ios_platform(target: &crate::apple::Target) -> &'static str {
     }
 }
 
-pub(super) fn arch_name(cpu: &str) -> &str {
-    if cpu == "aarch64" { "arm64" } else { cpu }
-}
-
 pub(crate) fn ios_args(
     target: &crate::apple::Target,
     sdk: &Path,
@@ -101,7 +97,7 @@ fn platform_args(
 ) -> Result<Vec<String>> {
     let (_, libs) = defaults(args);
     let mut user = Vec::new();
-    let mut arch = arch_name(cpu).to_string();
+    let mut arch = cross_sysroot::target::apple_arch(cpu).to_string();
     let mut it = LinkArgs::new(args);
     while let Some(arg) = it.next() {
         let a = match arg {

@@ -131,6 +131,11 @@ impl Bsd {
     }
 }
 
+/// Architecture spelling for Apple tool arguments, distinct from Rust triples.
+pub fn apple_arch(cpu: &str) -> &str {
+    if cpu == "aarch64" { "arm64" } else { cpu }
+}
+
 /// A macOS deployment version, with the same field widths as Mach-O.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MacosVersion(pub u16, pub u8, pub u8);
@@ -431,11 +436,7 @@ impl Target {
         match self.libc {
             Libc::Android(api) => format!("{}{api}", crate::android::ndk_triple(self)),
             Libc::Darwin => {
-                let arch = if self.arch() == "aarch64" {
-                    "arm64"
-                } else {
-                    self.arch()
-                };
+                let arch = apple_arch(self.arch());
                 format!("{arch}-apple-macosx{}", self.macos_deployment_target())
             }
             Libc::Mingw => format!("{}-w64-windows-gnu", self.arch()),
