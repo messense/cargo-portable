@@ -97,10 +97,11 @@ contains. This is not a redistribution notice bundle.
   three illumos architectures go through `scripts/update-cabi.py` below.
 - **Refreshing macOS stubs:** run `scripts/update-macos-stubs.py` to copy the
   framework and `/usr/lib` stubs from the pinned osxcross Open SDK release,
-  use Bash and a pinned upstream commit to generate seven new frameworks
-  and refresh eight others to exclude static declarations, and
-  add curated imports. To move to a newer release, update
-  `RELEASE`, `SDK` and `SHA256` in the script. It checks that each stub is one
+  read symbol introduction versions from the matching source archive, and
+  add curated imports. To move to a newer release, update `RELEASE`, `SDK`,
+  `SHA256` and `SOURCE_SHA256` in the script, the release in `data/LICENSES`,
+  and the SDK pins in `scripts/macos-availability/sources.lock`.
+  The script checks that each stub is one
   of the Open SDK's own 0BSD files, that the 0BSD terms match `data/LICENSES`,
   and that `DARWIN_STUBS` and `DARWIN_LIB_ALIASES` in `src/darwin.rs` match the
   combined set of stubs.

@@ -28,7 +28,7 @@ provider as `-lncurses`. Frameworks and vendored C++ runtimes are out of scope.
 - `providers` contains the sorted symbol inventory by install name and architecture.
   It expands Objective-C classes and metaclasses, follows Zig's in-file
   re-exports, keeps ABI suffixes, and excludes `$ld$` linker directives.
-- `architectures.*.sdk` compares that inventory with nine [Open SDKs](https://github.com/tpoechtrager/osxcross-open-sdk/releases/tag/232a9d8).
+- `architectures.*.sdk` compares that inventory with nine [Open SDKs](https://github.com/tpoechtrager/osxcross-open-sdk/releases/tag/c5f472a).
   Each `listed` bit corresponds to the same position in `versions`: 1 means
   listed, 0 means omitted. A missing key means no match. These are **SDK**
   versions, not macOS runtime boundaries. For example, all nine SDKs list

@@ -6,10 +6,8 @@ import fnmatch
 import io
 import json
 import re
-import subprocess
 import sys
 import tarfile
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -19,9 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "crates/cross-sysroot/data"
 DARWIN_RS = ROOT / "crates/cross-sysroot/src/darwin.rs"
 
-RELEASE = "232a9d8"
+RELEASE = "c5f472a"
 SDK = "MacOSX26.5"
-SHA256 = "e05e37e1f41d77b72fd74ad2ed952439b1f15e2fca50abe3cb943e90348fbff2"
+SHA256 = "8d47392136faf4d4052eec828c3efac8fed723e0361ae93f39f1b414a9f0018d"
+SOURCE_SHA256 = "5528103d2401f56ca819ab917598d30c11291e9a6e4b90d4daf76db2eefafbfe"
 URL = (
     "https://github.com/tpoechtrager/osxcross-open-sdk/releases/download/"
     f"{RELEASE}/{SDK}-open-sdk-{RELEASE}.tar.xz"
@@ -234,45 +233,24 @@ def add_exports(name, text):
     return text.replace("\nexports:\n", "\nexports:\n" + out, 1)
 
 
-def doc_frameworks(stubs, license_text):
-    # PR #4 and the subsequent static declaration fix are not in a release yet.
-    commit = "0be2a034d7a7567f75fdfc2a83c73f3f4abe8061"
+def gate_documented_exports(stubs, commit):
+    # The release stubs omit introduction versions. Read the matching generator's data.
     source = fetch(
         f"https://codeload.github.com/tpoechtrager/osxcross-open-sdk/tar.gz/{commit}",
-        "98b0466b18a832c8e1792e4479f573722b4f2ac16cd334da6bc0d620c79e0167",
+        SOURCE_SHA256,
     )
-    new = (
+    names = (
         "CoreBluetooth", "CoreLocation", "CoreMIDI", "LocalAuthentication",
         "ScreenCaptureKit", "ServiceManagement", "UserNotifications",
     )
-    if set(new) & stubs.keys():
-        raise SystemExit("the release now includes PR #4; review the source build")
-    names = new + (
-        "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreMedia",
-        "Foundation", "Metal", "Vision",
-    )
-    with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=io.BytesIO(source)) as archive:
-        archive.extractall(tmp, filter="data")
-        root = Path(tmp) / f"osxcross-open-sdk-{commit}"
-        if (root / "data/licenses/0BSD.txt").read_text() != license_text:
-            raise SystemExit("Open SDK source and release licenses differ")
-        own = (root / "data/own-files.txt").read_text()
-        if not re.search(r"^System/Library/Frameworks/\*\.framework/Versions/\*/\*\.tbd\s+full\s+written$", own, re.M):
-            raise SystemExit("framework stubs are no longer listed as 0BSD")
-        subprocess.run(["bash", "-euo", "pipefail", "-c", '''
-            DATA=data HELPERS=helpers STAGE_FW=out STAGE_WORK=out SDK_VERSION=$1
-            shift
-            source lib/common.sh
-            source lib/frameworks.sh
-            for name; do fw_doc "$name"; done
-        ''', "fw_doc", SDK.removeprefix("MacOSX"), *names], cwd=root, check=True)
-        floors = dict(re.findall(r"^(\w+)\s+([\d.]+)$", (root / "data/frameworks.txt").read_text(), re.M))
+    with tarfile.open(fileobj=io.BytesIO(source)) as archive:
+        root = f"osxcross-open-sdk-{commit}/data"
+        frameworks = archive.extractfile(f"{root}/frameworks.txt").read().decode()
+        floors = dict(re.findall(r"^(\w+)\s+([\d.]+)$", frameworks, re.M))
         for name in names:
-            stubs[name] = (root / f"out/{name}.framework/{name}.tbd").read_text()
-        # Existing frameworks retain their reviewed GATED rules.
-        for name in new:
             floor = max((10, 12), tuple(map(int, floors[name].split("."))))
-            for line in (root / f"data/symbols/doc/{name}.txt").read_text().splitlines():
+            docs = archive.extractfile(f"{root}/symbols/doc/{name}.txt").read().decode()
+            for line in docs.splitlines():
                 if not line.startswith("_"):
                     continue
                 symbol, _, since, _ = line.split()
@@ -305,7 +283,7 @@ with tarfile.open(fileobj=io.BytesIO(fetch(URL, SHA256)), mode="r:xz") as archiv
             raise SystemExit(f"{path} is not one of the Open SDK's own (0BSD) files")
         stubs[name] = archive.extractfile(member).read().decode()
 
-doc_frameworks(stubs, license_text)
+gate_documented_exports(stubs, meta["generator"]["commit"])
 
 # darwin.rs writes each stub as <name>.tbd and at its install name; these are the
 # Open SDK's other names for a stub.

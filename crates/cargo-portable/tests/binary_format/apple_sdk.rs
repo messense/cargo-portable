@@ -154,17 +154,33 @@ fn macos_default_frameworks_follow_the_deployment_target() {
 }
 
 #[test]
-fn macos_builtin_sdk_links_documented_framework_imports() {
+fn macos_builtin_sdk_links_framework_imports_and_objc_properties() {
     let dir = TempDir::new("macos-doc-frameworks");
-    let src = dir.path().join("main.c");
-    fs::write(&src, "int main(void) { return 0; }\n").unwrap();
+    let src = dir.path().join("main.m");
+    fs::write(
+        &src,
+        r#"__attribute__((objc_root_class)) @interface Example
+        @property(nonatomic, copy) id value;
+        @end
+        @implementation Example
+        @end
+        int main(void) { return 0; }
+        "#,
+    )
+    .unwrap();
     for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
         let target = cross_sysroot::Target::parse(triple).unwrap();
         if !target_installed(triple) || cross_sysroot::clang::find(&target).is_err() {
             continue;
         }
         let mut cmd = Command::new(cargo_portable_bin());
-        cmd.args(["cc", "--target", &format!("{triple}.12.3")]);
+        cmd.args([
+            "cc",
+            "--offline",
+            "--target",
+            &format!("{triple}.12.3"),
+            "-lobjc",
+        ]);
         for (framework, symbol) in [
             ("CoreBluetooth", "_CBAdvertisementDataLocalNameKey"),
             ("CoreLocation", "_CLLocationCoordinate2DIsValid"),

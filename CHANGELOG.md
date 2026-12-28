@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Link Objective-C property setters against the built-in macOS SDK by updating
+  the osxcross Open SDK stubs to `c5f472a`.
 - Keep linker defaults and cached WASI compiler runtimes when output names or
   other option values look like flags such as `--eh-frame-hdr` or `-nostdlib`.
 - Use the correct musl startup object when forwarding `-pie` to the linker,
