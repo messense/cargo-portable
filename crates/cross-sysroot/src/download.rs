@@ -67,7 +67,7 @@ pub(crate) fn fetch_any(urls: &[String]) -> Result<(String, Vec<u8>)> {
 /// Return the actual digest on mismatch so callers can identify the asset
 /// and the source of its expected checksum in their diagnostics.
 pub(crate) fn check_sha256(data: &[u8], expected: &str) -> Result<(), String> {
-    let got = crate::data::hex_sha256(data);
+    let got = crate::digest::hex_sha256(data);
     if got.eq_ignore_ascii_case(expected) {
         Ok(())
     } else {

@@ -14,6 +14,7 @@ pub mod clang;
 pub mod compiler_rt;
 pub mod darwin;
 pub mod data;
+mod digest;
 pub mod download;
 mod elf;
 pub mod env_vars;

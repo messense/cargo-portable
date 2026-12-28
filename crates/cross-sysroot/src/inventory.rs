@@ -10,7 +10,7 @@ use serde::Serialize;
 
 pub use crate::musl::inventory::Role;
 use crate::{
-    Libc, Target, VERSION, ar, cache, compiler_rt, data::hex_sha256, musl, toolchain::Probe,
+    Libc, Target, VERSION, ar, cache, compiler_rt, digest::hex_sha256, musl, toolchain::Probe,
 };
 
 mod adapters;
