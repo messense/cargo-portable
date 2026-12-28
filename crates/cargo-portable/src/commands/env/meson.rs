@@ -59,6 +59,12 @@ pub(super) fn write_cross_file(rust: &RustTarget) -> Result<(String, String)> {
     let config = wrapper::Config::read(dir)?;
     let path = |p: &Path| quoted(p.to_str().context("env --meson requires UTF-8 paths")?);
     let tool = |t: Tool| path(&dir.join(t.exe_name()));
+    let strip = dir.join(format!("strip{}", std::env::consts::EXE_SUFFIX));
+    let strip = if strip.is_file() {
+        format!("strip = {}\n", path(&strip)?)
+    } else {
+        String::new()
+    };
     // An empty list leaves pkg-config's host defaults enabled. Use a single
     // empty entry to explicitly clear LIBDIR. Prefix .pc files already name
     // absolute installation paths, which sys_root would incorrectly rebase.
@@ -79,7 +85,8 @@ pub(super) fn write_cross_file(rust: &RustTarget) -> Result<(String, String)> {
          c = {}\n\
          cpp = {}\n\
          ar = {}\n\
-         pkg-config = {}\n\n\
+         ranlib = {}\n\
+         {strip}pkg-config = {}\n\n\
          [properties]\n\
          needs_exe_wrapper = true\n\
          {properties}\n\n\
@@ -88,6 +95,7 @@ pub(super) fn write_cross_file(rust: &RustTarget) -> Result<(String, String)> {
         tool(Tool::Cc)?,
         tool(Tool::Cxx)?,
         tool(Tool::Ar)?,
+        tool(Tool::Ranlib)?,
         tool(Tool::PkgConfig)?,
         host_machine(&rust.target)?
     );

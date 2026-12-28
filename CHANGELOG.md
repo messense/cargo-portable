@@ -8,6 +8,8 @@
   preventing static executables from crashing at startup.
 - Skip entries with missing locks during `cache prune`. Both `cache clean` and
   `cache prune` report entry errors and continue processing remaining entries.
+- Export the target `ranlib` and, when available, the selected `llvm-strip`
+  in Meson cross files.
 
 ## 0.11.3
 

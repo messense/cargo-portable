@@ -104,6 +104,8 @@ cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|po
 
 `--meson` supports Linux (glibc or musl), macOS, and MinGW on x86, x86-64, Arm, AArch64, RISC-V 64, LoongArch64, PowerPC, PowerPC64, and s390x where the target is available. The cross file selects the target C, C++, archive, and `pkg-config` wrappers without replacing build-machine tools. It excludes host `pkg-config` directories and sets `needs_exe_wrapper = true`.
 
+The Meson cross file selects the target `ranlib` wrapper. For cross targets other than MSVC and WASI, it also selects `llvm-strip` when setup finds it and you have no `STRIP` override. CMake uses its own strip discovery.
+
 ### `env --json` schema
 
 | Field | Type | Meaning |

@@ -67,6 +67,7 @@ Each wrapper directory contains the following files and subdirectories:
 - A `config` file recording the resolved target spec, sysroot path, user `SDKROOT` (if any), `rust_sysroot`, `rust_lld` path, resolved `clang` path, Zig builtins path, and compiler version line.
 - A `toolchain.cmake` file emitted by [`cmake.rs`](crates/cargo-portable/src/cmake.rs) for `env --cmake` and MSVC builds.
 - With `env --meson`, [`commands/env/meson.rs`](crates/cargo-portable/src/commands/env/meson.rs) writes `meson-cross.ini` and exports `MESON_CROSS_FILE_<t>` in shell and JSON output. The file names the target wrappers and sets Meson's `host_machine` from the Rust target. It clears host `pkg-config` search paths and sets `sys_root` from the wrapper config, or searches only `--native-prefix` without rebasing absolute `.pc` paths.
+- Both toolchain files name the target `ranlib` wrapper. Meson sets `strip` only when setup supplied a sibling LLVM tool. A `STRIP` override prevents that automatic selection. CMake discovers strip itself.
 
 The CLI interprets `portable-` links for the above prefixed tools as standalone subcommands. Target-prefixed links in `bin/` with a `../config` use that configuration, even if broken. Otherwise the prefix supplies `--target=<spec>` for compiler drivers and the equivalent `--format` for `ar` and `ranlib`; `nm` reads the object format directly. Only the `.exe` suffix is stripped so version pins survive dispatch.
 

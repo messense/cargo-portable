@@ -225,8 +225,14 @@ fn cross_strip_is_next_to_cc_only_without_user_overrides() {
             .unwrap();
         Path::new(cc).with_file_name("strip")
     };
-    let env = exports(&mut project.env(target));
+    let env = exports(project.env(target).arg("--meson"));
     let link = sibling(&env);
+    let meson = fs::read_to_string(link.with_file_name("meson-cross.ini")).unwrap();
+    assert!(meson.contains(&format!("strip = '{}'", link.display())));
+    assert!(meson.contains(&format!(
+        "ranlib = '{}'",
+        link.with_file_name("ranlib").display()
+    )));
     assert_eq!(fs::read_link(&link).unwrap(), strip);
     assert!(env.contains(&format!(
         "export STRIP_aarch64_apple_darwin={}",
@@ -241,9 +247,15 @@ fn cross_strip_is_next_to_cc_only_without_user_overrides() {
         "STRIP_aarch64_apple_darwin",
         "STRIP_aarch64-apple-darwin",
     ] {
-        let overridden = exports(project.env(target).env(key, "custom"));
+        let overridden = exports(project.env(target).arg("--meson").env(key, "custom"));
         assert!(!overridden.contains("STRIP"));
         assert!(!sibling(&overridden).exists());
+        let dir = sibling(&overridden);
+        assert!(
+            !fs::read_to_string(dir.with_file_name("meson-cross.ini"))
+                .unwrap()
+                .contains("strip =")
+        );
     }
     assert!(link.exists());
 }
