@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-- Share conda-forge build dependencies across GNU/Linux ARM64 and x86-64
+- Share conda-forge build dependencies across GNU/Linux ARM64, x86-64,
+  PowerPC64LE and RISC-V 64 (`riscv64gc`)
   in `[workspace.metadata.portable.native]` with `targets` and `modules`.
   Run `cargo portable native lock` with the experimental `native-lock`
-  feature to resolve both into one `Portable.lock`, or use `--target` to
+  feature to resolve them into one `Portable.lock`, or use `--target` to
   refresh one entry. Existing single-target locks remain readable.
+- Accept `-DNAME` compiler flags in locked pkg-config modules such as `libpkgconf`.
 - Use the default CLI to build or `install --path` from `Portable.lock`
   without a solver or host `pkg-config`. Once cached, builds work offline.
   `doctor --project` checks that the lock matches the workspace declaration.

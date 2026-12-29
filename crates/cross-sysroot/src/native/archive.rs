@@ -1,7 +1,7 @@
 use super::{CHANNEL, Package, Platform, pc};
 use crate::digest::{hex_sha256 as hash, is_hex_len};
 use anyhow::{Context, Result, ensure};
-use object::Object;
+use object::{Architecture, Object, elf};
 use ruzstd::decoding::StreamingDecoder;
 use serde::Deserialize;
 use std::{
@@ -12,6 +12,33 @@ use std::{
 };
 
 const LIBRARIES: &str = ".native-libraries";
+
+impl Platform {
+    fn check_library(self, path: &str, bytes: &[u8]) -> Result<()> {
+        // A linker script can silently redirect the link outside the prefix.
+        let file = object::read::elf::ElfFile64::<object::LittleEndian>::parse(bytes)
+            .with_context(|| format!("expected an ELF shared library: {path}"))?;
+        ensure!(
+            file.architecture() == self.machine && file.kind() == object::ObjectKind::Dynamic,
+            "expected a {} shared library: {path}",
+            self.archspec
+        );
+        let flags = file.elf_header().e_flags.get(object::LittleEndian);
+        match self.machine {
+            Architecture::PowerPc64 => ensure!(
+                flags & elf::EF_PPC64_ABI == 2,
+                "expected PowerPC64 ELFv2: {path}"
+            ),
+            Architecture::Riscv64 => ensure!(
+                flags & (elf::EF_RISCV_FLOAT_ABI | elf::EF_RISCV_RVE)
+                    == elf::EF_RISCV_FLOAT_ABI_DOUBLE,
+                "expected RISC-V LP64D: {path}"
+            ),
+            _ => {}
+        }
+        Ok(())
+    }
+}
 
 /// Development link names, including those whose headers are visible but
 /// whose shared objects were not requested. Covered by the tree receipt.
@@ -405,17 +432,8 @@ impl Archives {
         for path in &selected.files {
             if path.ends_with(".so") {
                 materialize(path)?;
-                // A linker script can silently redirect the link outside the prefix.
-                let bytes = fs::read(out.join(path))?;
-                let elf =
-                    object::read::elf::ElfFile64::<object::LittleEndian>::parse(bytes.as_slice())
-                        .with_context(|| format!("expected an ELF shared library: {path}"))?;
-                ensure!(
-                    elf.architecture() == self.platform.machine
-                        && elf.kind() == object::ObjectKind::Dynamic,
-                    "expected a {} shared library: {path}",
-                    self.platform.archspec
-                );
+                self.platform
+                    .check_library(path, &fs::read(out.join(path))?)?;
             }
         }
         for path in tree
@@ -513,6 +531,40 @@ mod tests {
             sha256: hash(&blob),
         };
         Ok((pin, blob))
+    }
+
+    #[test]
+    fn shared_libraries_must_match_the_target_calling_convention() -> Result<()> {
+        let mut header = [0; 64];
+        header[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        header[16..18].copy_from_slice(&elf::ET_DYN.to_le_bytes());
+        for (triple, machine, valid, invalid) in [
+            (
+                "powerpc64le-unknown-linux-gnu",
+                elf::EM_PPC64,
+                2u32,
+                [0u32, 1, 3],
+            ),
+            (
+                "riscv64gc-unknown-linux-gnu.2.39",
+                elf::EM_RISCV,
+                5,
+                [1, 3, 7],
+            ),
+        ] {
+            let platform = Platform::for_target(&crate::Target::parse(triple)?)?;
+            header[18..20].copy_from_slice(&machine.to_le_bytes());
+            header[48..52].copy_from_slice(&valid.to_le_bytes());
+            platform.check_library("libdemo.so", &header)?;
+            for flags in invalid {
+                header[48..52].copy_from_slice(&flags.to_le_bytes());
+                assert!(
+                    platform.check_library("libdemo.so", &header).is_err(),
+                    "{triple}: {flags}"
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

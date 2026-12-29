@@ -218,6 +218,13 @@ impl Graph {
                     if list.contains(&f) {
                         continue;
                     }
+                } else if let Some(name) = f.strip_prefix("-D") {
+                    ensure!(
+                        k == "Cflags"
+                            && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                        "{n}: invalid macro definition {f}"
+                    );
                 } else if let Some(lib) = f.strip_prefix("-l") {
                     let path = format!("lib/lib{lib}.so");
                     ensure!(
@@ -328,6 +335,32 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.to_string().contains("libhelper.so") && err.to_string().contains("pkg-config"));
+        Ok(())
+    }
+
+    #[test]
+    fn only_accepts_bare_macro_names_in_compiler_flags() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let pc = root.path().join("lib/pkgconfig/demo.pc");
+        fs::create_dir_all(pc.parent().unwrap())?;
+        let args = ["--cflags".into(), "demo".into()];
+        let flags = "-DPKGCONFIG_IS_NOT_STATIC -D_feature2";
+        fs::write(&pc, format!("Cflags: {flags}\nLibs: -lm\n"))?;
+        assert_eq!(query(root.path(), &args)?.output, flags);
+        assert_eq!(
+            query(root.path(), &["--libs".into(), "demo".into()])?.output,
+            "-lm"
+        );
+        for field in [
+            "Libs: -DNAME",
+            "Cflags: -D",
+            "Cflags: -D2FAST",
+            "Cflags: -DX=1",
+            "Cflags: -DA-B",
+        ] {
+            fs::write(&pc, format!("{field}\n"))?;
+            assert!(query(root.path(), &args).is_err(), "{field}");
+        }
         Ok(())
     }
 

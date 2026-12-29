@@ -30,6 +30,12 @@ impl Platform {
                 ("linux-aarch64", "aarch64", object::Architecture::Aarch64)
             }
             "x86_64-unknown-linux-gnu" => ("linux-64", "x86_64", object::Architecture::X86_64),
+            "powerpc64le-unknown-linux-gnu" => {
+                ("linux-ppc64le", "ppc64le", object::Architecture::PowerPc64)
+            }
+            "riscv64gc-unknown-linux-gnu" => {
+                ("linux-riscv64", "riscv64", object::Architecture::Riscv64)
+            }
             _ => anyhow::bail!("unsupported native lock target {}", target.spec()),
         };
         let glibc = target.glibc().context("native locks require glibc")?;
