@@ -20,6 +20,81 @@ pub(crate) fn link_search_flags(prefix: Option<&Path>) -> impl Iterator<Item = S
     lib_dirs(prefix).map(|p| format!("-L{}", p.display()))
 }
 
+/// Diagnose ordinary search conflicts, including losing directories: a build
+/// script may already have taken headers from the other installation.
+pub(crate) fn check_link(prefix: &Path, args: &[String]) -> Result<()> {
+    let mut dirs = Vec::new();
+    let libraries: Vec<_> = crate::link::requested_libraries(args).collect();
+    let mut inputs = Vec::new();
+    for (arg, value) in crate::link::options(args) {
+        let dir = match arg {
+            "-L" | "--library-path" => value,
+            _ => arg
+                .strip_prefix("-L")
+                .or_else(|| arg.strip_prefix("--library-path=")),
+        };
+        if let Some(dir) = dir {
+            dirs.push(Path::new(dir));
+        } else if !arg.starts_with('-') {
+            inputs.push(Path::new(arg));
+        }
+    }
+    for lib in cross_sysroot::native::libraries(prefix)? {
+        let name = format!("lib{lib}.so");
+        let archive = format!("lib{lib}.a");
+        let versioned = format!("{name}.");
+        let matches = |path: &Path| {
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|file| file == archive || file == name || file.starts_with(&versioned))
+        };
+        let mut requests = libraries
+            .iter()
+            .copied()
+            .filter(|s| {
+                *s == lib
+                    || s.strip_prefix(':')
+                        .is_some_and(|file| matches(Path::new(file)))
+            })
+            .peekable();
+        let mut direct = inputs.iter().filter(|path| matches(path)).peekable();
+        if requests.peek().is_none() && direct.peek().is_none() {
+            continue;
+        }
+        let locked = prefix.join("lib").join(&name);
+        anyhow::ensure!(
+            locked.try_exists()?,
+            "{name} was excluded from the locked prefix but its package supplies headers; add its module to pkg-config and rerun `cargo portable native lock --target aarch64-unknown-linux-gnu`"
+        );
+        let expected = locked.canonicalize()?;
+        let check = |candidate: &Path, flag: &Path| -> Result<()> {
+            if candidate.is_file() && candidate.canonicalize()? != expected {
+                anyhow::bail!(
+                    "{} conflicts with locked {}; remove {}",
+                    candidate.display(),
+                    locked.display(),
+                    flag.display()
+                );
+            }
+            Ok(())
+        };
+        for library in requests {
+            for dir in &dirs {
+                if let Some(file) = library.strip_prefix(':') {
+                    check(&dir.join(file), dir)?;
+                } else {
+                    check(&dir.join(&name), dir)?;
+                    check(&dir.join(&archive), dir)?;
+                }
+            }
+        }
+        for path in direct {
+            check(path, path)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn fingerprint(prefix: &Path) -> Result<String> {
     let manifest = cache::root().ok().map(|root| {
         root.join("native-prefix-v1")
@@ -245,6 +320,76 @@ fn identity(_: &Metadata) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_links_allow_unrelated_inputs_but_reject_losing_providers() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let lib = root.join("lib");
+        let other = root.join("other build");
+        fs::create_dir(&lib)?;
+        fs::create_dir(&other)?;
+        fs::write(root.join(".native-libraries"), r#"["ssl","crypto"]"#)?;
+        for arg in ["-lcrypto", "-Wl,-l:libcrypto.so.3", "other/libcrypto.a"] {
+            assert!(
+                check_link(root, &[arg.into()])
+                    .unwrap_err()
+                    .to_string()
+                    .contains("pkg-config")
+            );
+        }
+        fs::write(lib.join("libssl.so"), [])?;
+        fs::write(other.join("liblocal.so"), [])?;
+        let args = [
+            format!("-L{}", lib.display()),
+            "--library-path".into(),
+            other.display().to_string(),
+            "-lssl".into(),
+            "-llocal".into(),
+        ];
+        check_link(root, &args)?;
+        let versioned = other.join("libssl.so.3").display().to_string();
+        fs::write(&versioned, [])?;
+        check_link(root, &["-o".into(), versioned.clone()])?;
+        assert!(check_link(root, &[versioned]).is_err());
+        check_link(root, &args)?;
+        let mut exact = args.to_vec();
+        exact.push("-l:libssl.so.3".into());
+        assert!(check_link(root, &exact).is_err());
+        for name in ["libssl.a", "libssl.so"] {
+            let path = other.join(name);
+            fs::write(&path, [])?;
+            check_link(
+                root,
+                &[
+                    args[0].clone(),
+                    args[1].clone(),
+                    args[2].clone(),
+                    "-llocal".into(),
+                ],
+            )?;
+            assert!(
+                check_link(
+                    root,
+                    &[args[1].clone(), args[2].clone(), "-Wl,-lssl".into()]
+                )
+                .is_err()
+            );
+            assert!(
+                check_link(root, &args)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(name)
+            );
+            fs::remove_file(path)?;
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(lib.join("libssl.so"), other.join("libssl.so"))?;
+            check_link(root, &args)?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn cache_is_optional_and_concurrent_scans_agree() -> Result<()> {

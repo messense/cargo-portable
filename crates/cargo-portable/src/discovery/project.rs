@@ -14,6 +14,7 @@ use object::{Architecture, BinaryFormat, FileKind, Object, ObjectKind, SubArchit
 use serde_json::Value;
 
 use super::{Level, Report};
+use crate::commands::native;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Project {
@@ -38,7 +39,7 @@ impl Project {
         if let Some(root) = &prefix {
             check_prefix(root, t, report);
         }
-        let names = match self.dependencies(t, report) {
+        let (names, locked) = match self.dependencies(t, report) {
             Ok(names) => names,
             Err(e) => {
                 report.add(
@@ -49,7 +50,7 @@ impl Project {
                 return;
             }
         };
-        if names.contains("pkg-config") {
+        if !locked && names.contains("pkg-config") {
             check_pkg_config(t, native, prefix.as_deref(), report);
         }
         if names.contains("bindgen") {
@@ -57,7 +58,7 @@ impl Project {
         }
     }
 
-    fn dependencies(&self, t: &Target, report: &mut Report) -> Result<BTreeSet<String>> {
+    fn dependencies(&self, t: &Target, report: &mut Report) -> Result<(BTreeSet<String>, bool)> {
         let mut cmd = Command::new(crate::commands::cargo::cargo());
         cmd.env(cargo_portable::env_vars::RUSTUP_AUTO_INSTALL, "0")
             .args([
@@ -87,6 +88,28 @@ impl Project {
         }
         let metadata: Value =
             serde_json::from_slice(&out.stdout).context("invalid cargo metadata")?;
+        let declaration = &metadata["metadata"]["portable"]["native"];
+        let locked = native::requested(declaration, t);
+        if locked {
+            let root = metadata["workspace_root"]
+                .as_str()
+                .context("cargo metadata missing workspace root")?;
+            if self.prefix.is_some() {
+                report.add(
+                    Level::Warning,
+                    "native-lock",
+                    "Remove --native-prefix to use Portable.lock",
+                );
+            }
+            match native::check_lock(declaration, t, Path::new(root)) {
+                Ok(()) => report.add(
+                    Level::Ok,
+                    "native-lock",
+                    "Portable.lock matches the workspace request; builds use built-in pkg-config",
+                ),
+                Err(err) => report.add(Level::Warning, "native-lock", format!("{err:#}")),
+            }
+        }
         let packages = metadata["packages"]
             .as_array()
             .context("cargo metadata missing packages")?;
@@ -137,7 +160,7 @@ impl Project {
                 )
             },
         );
-        Ok(names)
+        Ok((names, locked))
     }
 }
 

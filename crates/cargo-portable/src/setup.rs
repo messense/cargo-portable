@@ -185,7 +185,28 @@ impl Setup {
         clang: Option<Clang>,
     ) -> Result<Self> {
         let exe = std::env::current_exe().context("cannot locate the cargo-portable executable")?;
-        Self::prepare_tools(tc, targets, wrapper_root, &exe, prefix, clang)
+        Self::prepare_tools(tc, targets, wrapper_root, &exe, prefix, None, clang)
+    }
+
+    /// Use the verified projection digest as part of the wrapper identity.
+    #[doc(hidden)]
+    pub fn prepare_locked(
+        tc: &Toolchain,
+        targets: &[Target],
+        wrapper_root: &Path,
+        prefix: &Path,
+        tree: &str,
+        clang: Option<Clang>,
+    ) -> Result<Self> {
+        Self::prepare_tools(
+            tc,
+            targets,
+            wrapper_root,
+            &std::env::current_exe()?,
+            Some(prefix),
+            Some(tree),
+            clang,
+        )
     }
 
     /// Prepare sysroots and wrappers under `wrapper_root`, linking to `exe`.
@@ -196,7 +217,7 @@ impl Setup {
         exe: &Path,
     ) -> Result<Self> {
         let clang = Self::compiler(&tc.into(), targets, |_, _| {})?;
-        Self::prepare_tools(tc, targets, wrapper_root, exe, None, clang)
+        Self::prepare_tools(tc, targets, wrapper_root, exe, None, None, clang)
     }
 
     fn prepare_tools(
@@ -205,6 +226,7 @@ impl Setup {
         wrapper_root: &Path,
         exe: &Path,
         prefix: Option<&Path>,
+        native_tree: Option<&str>,
         clang: Option<Clang>,
     ) -> Result<Self> {
         anyhow::ensure!(
@@ -229,7 +251,10 @@ impl Setup {
             ));
         }
         let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
-        let driver = driver_identity(exe, native_prefix.as_deref())?;
+        let driver = driver_identity(
+            exe,
+            native_prefix.as_deref().filter(|_| native_tree.is_none()),
+        )?;
         for t in targets {
             let sysroot = cross_sysroot::prepare_for_targets(tc, t, targets)?;
             let android = matches!(t.libc, Libc::Android(_));
@@ -252,7 +277,7 @@ impl Setup {
             };
             // Cargo and cc-rs track the linker and compiler paths, not the
             // adjacent config. Keep previously exported wrappers usable too.
-            let serialized = config.serialize()?;
+            let serialized = config.serialize(native_tree)?;
             let key = cross_sysroot::cache::hash(
                 format!("{driver}\n{strip:?}\n{mt:?}\n{serialized}").as_bytes(),
             );

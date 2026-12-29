@@ -27,7 +27,7 @@ fn dispatch(
     if tool == Tool::Dlltool {
         return dlltool::run(args);
     }
-    let (config, runtime_root) = wrapper::Config::read_for_tool(config_dir)?;
+    let (config, runtime_root, locked) = wrapper::Config::read_for_tool(config_dir)?;
     if matches!(config.target.libc, Libc::Android(_))
         && !config.portable_android
         && matches!(tool, Tool::Ar | Tool::Ranlib)
@@ -47,6 +47,7 @@ fn dispatch(
         Tool::Cc | Tool::Cxx => cc::run(
             config,
             runtime_root.as_deref(),
+            locked,
             args,
             tool == Tool::Cxx,
             replace_process,
@@ -56,7 +57,7 @@ fn dispatch(
         Tool::Nm => nm::run(args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),
         Tool::LldLink => cc::run_lld_link(&config, args),
-        Tool::PkgConfig => pkg_config::run(&config, args),
+        Tool::PkgConfig => pkg_config::run(&config, locked, args),
         Tool::Dlltool => unreachable!(),
     }
 }

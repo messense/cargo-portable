@@ -1,10 +1,11 @@
 //! The `pkg-config` wrapper that cross builds and glibc builds name in
 //! `PKG_CONFIG_<target>`. They search no host directories, so a library the
 //! target has no `.pc` file for ends in pkg-config-rs's generic "not found";
-//! this runs the real `pkg-config` and, when it fails, says why and what to
-//! set instead.
+//! locked prefixes answer queries internally. Otherwise run the real tool
+//! and explain how to supply target libraries when it fails.
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -83,7 +84,22 @@ pub(crate) fn env_for_target(
     env
 }
 
-pub fn run(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
+pub fn run(config: &Config, locked: bool, args: Vec<OsString>) -> Result<ExitCode> {
+    if locked {
+        let prefix = config
+            .native_prefix
+            .as_deref()
+            .context("missing locked native prefix")?;
+        let output = cross_sysroot::native::pkg_config(
+            prefix,
+            &args
+                .iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+        )?;
+        writeln!(std::io::stdout().lock(), "{output}")?;
+        return Ok(ExitCode::SUCCESS);
+    }
     // CMake invokes the wrapper directly, without pkg-config-rs to
     // translate the target-specific variables.
     let native = std::env::var("HOST").is_ok_and(|h| h == config.target.triple);

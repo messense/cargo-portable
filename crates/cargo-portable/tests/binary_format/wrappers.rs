@@ -10,6 +10,70 @@ pub(super) fn tool_link(dir: &Path, name: &str) -> PathBuf {
 }
 
 #[test]
+fn locked_pkg_config_is_relocatable_and_keeps_private_libs_out() {
+    let tmp = TempDir::new("locked prefix");
+    let root = tmp.path().join("native prefix");
+    let pc = root.join("lib/pkgconfig");
+    fs::create_dir_all(&pc).unwrap();
+    fs::create_dir_all(root.join("include")).unwrap();
+    let digest = "a".repeat(64);
+    let receipt = root.join(".cargo-portable-v1");
+    fs::write(&receipt, format!("native-v2/native prefix\n{digest}")).unwrap();
+    fs::write(root.join("lib/libpublic.so"), []).unwrap();
+    fs::write(
+        pc.join("public.pc"),
+        "Name: public\nVersion: 2.1\nRequires.private: helper >= 1\nLibs: -L${pcfiledir}/.. -lpublic\n",
+    )
+    .unwrap();
+    fs::write(
+        pc.join("helper.pc"),
+        "Name: helper\nVersion: 1\nCflags: -I${pcfiledir}/../../include\nLibs: -lprivate\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("config"),
+        format!(
+            "target=aarch64-unknown-linux-gnu\nrust_sysroot=.\nrust_lld=lld\nnative_prefix={}\nnative_tree={digest}\n",
+            root.display()
+        ),
+    )
+    .unwrap();
+    let tool = tool_link(tmp.path(), "pkg-config");
+    let query = |arg: &str| {
+        Command::new(&tool)
+            .env("PATH", "")
+            .args(["--libs", "--cflags", arg])
+            .output()
+            .unwrap()
+    };
+    let result = query("public >= 2");
+    assert!(result.status.success(), "{result:?}");
+    let flags = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        flags.contains("native\\ prefix")
+            && flags.contains("include")
+            && flags.contains("-lpublic"),
+        "{flags}"
+    );
+    assert!(!flags.contains("-lprivate"));
+    assert!(!query("public >= 3").status.success());
+    assert!(!query("--static").status.success());
+    fs::write(
+        pc.join("helper.pc"),
+        "Name: helper\nVersion: 1\nCflags: -I${pcfiledir}/../../..\n",
+    )
+    .unwrap();
+    assert!(!query("public").status.success());
+    fs::remove_file(receipt).unwrap();
+    let result = query("public");
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("missing native prefix receipt"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn archive_probes_report_only_supported_modes() {
     let tmp = TempDir::new("archive probes");
     fs::write(

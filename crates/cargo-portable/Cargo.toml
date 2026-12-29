@@ -18,12 +18,17 @@ license = false
 eula = false
 
 [features]
+native-lock = ["dep:rattler_solve", "dep:rattler_conda_types", "dep:rmp-serde", "dep:ruzstd"]
 embedded-clang = ["cross-sysroot/embedded-clang"]
 embedded-headers = ["cross-sysroot/embedded-headers"]
 embedded-notices = ["dep:lzma-rust2"]
 self-update = ["dep:dirs", "dep:semver", "dep:ureq", "dep:tar", "dep:lzma-rust2", "dep:zip", "dep:self-replace"]
 
 [dependencies]
+rattler_solve = { version = "17", optional = true }
+rattler_conda_types = { version = "0.61", default-features = false, optional = true }
+rmp-serde = { version = "1.3", optional = true }
+ruzstd = { workspace = true, optional = true }
 anyhow.workspace = true
 dirs = { workspace = true, optional = true }
 semver = { workspace = true, optional = true }
@@ -50,7 +55,7 @@ tar = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem"] }
-zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"], optional = true }
+zip = { workspace = true, features = ["deflate-flate2"], optional = true }
 self-replace = { version = "1.5", optional = true }
 
 [dev-dependencies]

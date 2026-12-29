@@ -1,0 +1,586 @@
+use super::{CHANNEL, Package, pc};
+use crate::digest::{hex_sha256 as hash, is_hex_len};
+use anyhow::{Context, Result, ensure};
+use object::Object;
+use ruzstd::decoding::StreamingDecoder;
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{Cursor, Read, Write},
+    path::Path,
+};
+
+const LIBRARIES: &str = ".native-libraries";
+
+/// Development link names, including those whose headers are visible but
+/// whose shared objects were not requested. Covered by the tree receipt.
+pub fn libraries(prefix: &Path) -> Result<BTreeSet<String>> {
+    Ok(serde_json::from_slice(&fs::read(prefix.join(LIBRARIES))?)?)
+}
+
+#[derive(Deserialize)]
+struct Paths {
+    paths_version: u32,
+    paths: Vec<Row>,
+}
+#[derive(Deserialize)]
+struct Row {
+    _path: String,
+    path_type: String,
+    prefix_placeholder: Option<String>,
+    file_mode: Option<String>,
+}
+#[derive(Deserialize)]
+struct Identity {
+    name: String,
+    version: String,
+    build: String,
+    subdir: String,
+}
+fn safe(p: &str) -> bool {
+    p.split('/').all(|s| {
+        !s.is_empty()
+            && !s.ends_with('.')
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-+".contains(&c))
+    })
+}
+fn link(p: &str, raw: &str) -> Result<String> {
+    let mut parts: Vec<_> = p.split('/').collect();
+    parts.pop();
+    for x in raw.split('/') {
+        match x {
+            ".." => {
+                parts.pop().context("escape")?;
+            }
+            "." => {}
+            _ => {
+                ensure!(safe(x));
+                parts.push(x)
+            }
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+#[derive(PartialEq, Eq)]
+enum Input {
+    Header,
+    Module,
+    Library,
+}
+
+fn input(path: &str) -> Option<Input> {
+    if path.starts_with("include/") {
+        return Some(Input::Header);
+    }
+    if pc::module_name(path).is_some() {
+        return Some(Input::Module);
+    }
+    let lib = path.strip_prefix("lib/")?;
+    match lib.split_once('/') {
+        Some((_, rest)) if rest.starts_with("include/") => Some(Input::Header),
+        None if lib.contains(".so") => Some(Input::Library),
+        _ => None,
+    }
+}
+
+fn relocate(bytes: Vec<u8>, row: Row, kind: Input, prefix: &Path) -> Result<Vec<u8>> {
+    let Some(ph) = row.prefix_placeholder else {
+        return Ok(bytes);
+    };
+    // Libraries are link inputs only. Never patch ELF bytes.
+    if kind == Input::Library {
+        return Ok(bytes);
+    }
+    ensure!(
+        row.file_mode.as_deref() == Some("text") && ph.len() >= 20,
+        "unsupported relocation: {}",
+        row._path
+    );
+    let text = String::from_utf8(bytes)?;
+    ensure!(text.contains(&ph) && !text.contains('\0'));
+    if kind == Input::Module {
+        return Ok(text.replace(&ph, "${pcfiledir}/../..").into_bytes());
+    }
+    // Headers can embed the installation directory in C string literals. Use
+    // the published path, not the temporary extraction directory.
+    let path = prefix.to_str().context("non-UTF-8 native prefix")?;
+    #[cfg(windows)]
+    let path = path.trim_start_matches(r"\\?\").replace('\\', "/");
+    #[cfg(windows)]
+    let path = path.as_str();
+    ensure!(
+        prefix.is_absolute()
+            && path.chars().all(|c| {
+                if c.is_ascii() {
+                    c.is_ascii_alphanumeric() || " _.-+/:~".contains(c)
+                } else {
+                    !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}')
+                }
+            }),
+        "unsafe native prefix for header relocation"
+    );
+    let growth = path.len().saturating_sub(ph.len());
+    ensure!(
+        text.len()
+            .saturating_add(text.matches(&ph).count().saturating_mul(growth))
+            < 48 << 20,
+        "oversized relocated header"
+    );
+    Ok(text.replace(&ph, path).into_bytes())
+}
+
+/// One source for manifest probes and full projection. Only lock updates need
+/// to reuse downloaded archives between passes.
+pub struct Archives {
+    agent: ureq::Agent,
+    scratch: Option<tempfile::TempDir>,
+}
+
+impl Archives {
+    pub fn for_lock(agent: ureq::Agent) -> Result<Self> {
+        Ok(Self {
+            agent,
+            scratch: Some(tempfile::tempdir()?),
+        })
+    }
+
+    pub(super) fn replay() -> Result<Self> {
+        Ok(Self {
+            agent: crate::download::http_agent()?,
+            scratch: None,
+        })
+    }
+
+    fn fetch(&self, pin: &Package) -> Result<Vec<u8>> {
+        let cached = self
+            .scratch
+            .as_ref()
+            .map(|dir| dir.path().join(&pin.sha256));
+        if let Some(path) = &cached
+            && path.try_exists()?
+        {
+            return Ok(fs::read(path)?);
+        }
+        let mut blob = Vec::new();
+        self.agent
+            .get(format!("{CHANNEL}/{}/{}", pin.subdir, pin.filename))
+            .call()
+            .with_context(|| format!("fetch {}", pin.filename))?
+            .into_body()
+            .as_reader()
+            .take(pin.size + 1)
+            .read_to_end(&mut blob)?;
+        if let Some(path) = cached {
+            fs::write(path, &blob)?;
+        }
+        Ok(blob)
+    }
+
+    /// Probe only the authenticated manifest. A selected provider must still
+    /// pass the full payload checks in the combined projection.
+    pub fn modules(&self, pin: &Package) -> Result<BTreeSet<String>> {
+        let archive = self.open(pin)?;
+        Ok(archive
+            .rows
+            .keys()
+            .filter_map(|p| pc::module_name(p).map(str::to_owned))
+            .collect())
+    }
+}
+
+type Zip = zip::ZipArchive<Cursor<Vec<u8>>>;
+
+struct Archive {
+    zip: Zip,
+    name: String,
+    rows: BTreeMap<String, Row>,
+}
+
+fn part(
+    zip: &mut Zip,
+    name: &str,
+    mut visit: impl FnMut(String, tar::Entry<'_, &mut dyn Read>) -> Result<()>,
+) -> Result<()> {
+    let entry = zip.by_name(name)?;
+    ensure!(entry.compression() == zip::CompressionMethod::Stored && !entry.encrypted());
+    let mut tail = StreamingDecoder::new_with_max_window_size(entry, 16 << 20)?.take(64 << 20);
+    // A capped reader can look like a truncated tar entry, even while
+    // skipping an unselected file. Check the budget before propagating EOF.
+    let result = tar::Archive::new(&mut tail as &mut dyn Read)
+        .entries()?
+        .try_for_each(|e| {
+            let e = e?;
+            let p = String::from_utf8(e.path_bytes().into_owned())?;
+            // Some conda writers put unlisted licenses in the payload.
+            if e.header().entry_type().is_dir() || p.starts_with("info/licenses/") {
+                return Ok(());
+            }
+            ensure!(e.size() < 48 << 20, "{name}: {p} must be under 48 MiB");
+            visit(p, e)
+        });
+    if result.is_ok() {
+        std::io::copy(&mut tail, &mut std::io::sink())?;
+    }
+    ensure!(
+        tail.limit() > 0,
+        "{name}: unpacked archive stream must be under 64 MiB"
+    );
+    result?;
+    let mut inner = tail.into_inner().into_inner();
+    ensure!(inner.read(&mut [0])? == 0, "extra frame");
+    Ok(())
+}
+
+impl Archives {
+    fn open(&self, pin: &Package) -> Result<Archive> {
+        let Package {
+            subdir: sub,
+            filename: file,
+            size,
+            sha256: digest,
+        } = pin;
+        ensure!(
+            matches!(sub.as_str(), "linux-aarch64" | "noarch")
+                && safe(file)
+                && is_hex_len(digest, 64)
+                && !file.contains('/'),
+            "invalid native package pin: {file}"
+        );
+        ensure!(
+            *size < 32 << 20,
+            "{file}: compressed archive must be under 32 MiB"
+        );
+        let id = file.strip_suffix(".conda").context("format")?;
+        // The pin authenticates both payload and metadata; a second hash
+        // from the same archive adds no independent verification.
+        let blob = self.fetch(pin)?;
+        ensure!(
+            blob.len() as u64 == *size && hash(&blob) == *digest,
+            "package hash: {file}"
+        );
+        let mut zip = zip::ZipArchive::new(Cursor::new(blob))?;
+        ensure!(zip.len() == 3 && !zip.has_overlapping_entries()?);
+        let meta: serde_json::Value =
+            serde_json::from_reader(zip.by_name("metadata.json")?.take(4096))?;
+        ensure!(meta["conda_pkg_format_version"] == 2);
+        let mut rows = BTreeMap::new();
+        let mut identity = None;
+        let mut paths = false;
+        part(&mut zip, &format!("info-{id}.tar.zst"), |p, e| {
+            if p == "info/index.json" {
+                let x: Identity = serde_json::from_reader(e)?;
+                ensure!(
+                    identity.is_none()
+                        && x.subdir == *sub
+                        && format!("{}-{}-{}", x.name, x.version, x.build) == id,
+                    "identity {id}"
+                );
+                identity = Some(x.name);
+            } else if p == "info/paths.json" {
+                let x: Paths = serde_json::from_reader(e)?;
+                ensure!(!paths && x.paths_version == 1);
+                paths = true;
+                for r in x.paths {
+                    ensure!(rows.insert(r._path.clone(), r).is_none())
+                }
+            }
+            Ok(())
+        })?;
+        ensure!(paths, "missing paths metadata");
+        Ok(Archive {
+            zip,
+            name: identity.context("missing identity")?,
+            rows,
+        })
+    }
+
+    // Never unpack an archive path directly or create symlinks on disk. Resolve
+    // aliases only after verifying all packages and their file manifests.
+    pub(super) fn project(
+        &self,
+        out: &Path,
+        prefix: &Path,
+        pins: &[Package],
+        modules: &[String],
+    ) -> Result<()> {
+        let mut names = BTreeSet::new();
+        let mut tree = BTreeSet::new();
+        let mut links = BTreeMap::new();
+        let mut packages = BTreeSet::new();
+        let mut libraries = BTreeSet::new();
+        let library = |p: &String| {
+            if input(p) != Some(Input::Library) {
+                return None;
+            }
+            Some(p.strip_prefix("lib/lib")?.strip_suffix(".so")?.to_owned())
+        };
+        for pin in pins {
+            let Archive {
+                mut zip,
+                name,
+                mut rows,
+            } = self.open(pin)?;
+            let file = &pin.filename;
+            ensure!(packages.insert(name), "duplicate package: {file}");
+            // Runtime-only packages (notably libgcc and libstdcxx) must
+            // not reserve names supplied by the compiler's own sysroot.
+            if rows.keys().any(|p| input(p) == Some(Input::Header)) {
+                libraries.extend(rows.keys().filter_map(library));
+            }
+            let id = file.trim_end_matches(".conda");
+            part(&mut zip, &format!("pkg-{id}.tar.zst"), |p, mut e| {
+                let ty = e.header().entry_type();
+                let row = rows.remove(&p).with_context(|| format!("unlisted {p}"))?;
+                let Some(kind) = input(&p) else { return Ok(()) };
+                ensure!(
+                    safe(&p) && names.insert(p.to_ascii_lowercase()),
+                    "bad path {p}"
+                );
+                if ty.is_symlink() {
+                    ensure!(row.path_type == "softlink");
+                    let target = link(
+                        &p,
+                        std::str::from_utf8(&e.link_name_bytes().context("link")?)?,
+                    )?;
+                    links.insert(p, target);
+                    return Ok(());
+                }
+                ensure!(ty.is_file() && row.path_type == "hardlink");
+                let mut bytes = Vec::new();
+                e.read_to_end(&mut bytes)?;
+                let bytes = relocate(bytes, row, kind, prefix)?;
+                let path = out.join(&p);
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::File::create_new(path)?.write_all(&bytes)?;
+                tree.insert(p);
+                Ok(())
+            })?;
+            ensure!(rows.is_empty(), "missing paths {file}");
+        }
+        let materialize = |k: &str| -> Result<()> {
+            if tree.contains(k) {
+                return Ok(());
+            }
+            let mut v = k;
+            let mut seen = BTreeSet::new();
+            while let Some(next) = links.get(v) {
+                ensure!(
+                    seen.insert(v) && input(next) == input(k),
+                    "invalid alias {k} -> {next}"
+                );
+                v = next;
+            }
+            ensure!(
+                v != k,
+                "missing native input {k}; declare its provider in packages and regenerate Portable.lock"
+            );
+            ensure!(tree.contains(v), "dangling {k} -> {v}");
+            let p = out.join(k);
+            fs::create_dir_all(p.parent().unwrap())?;
+            fs::copy(out.join(v), p)?;
+            Ok(())
+        };
+        for path in links.keys().filter(|p| input(p) != Some(Input::Library)) {
+            materialize(path)?;
+        }
+        // The full transitive environment includes libgcc_s and would shadow
+        // the sysroot. Keep only the shared objects named by public Libs fields.
+        let selected = pc::select(out, modules)?;
+        libraries.extend(selected.files.iter().filter_map(library));
+        fs::write(out.join(LIBRARIES), serde_json::to_vec(&libraries)?)?;
+        for path in &selected.files {
+            if path.ends_with(".so") {
+                materialize(path)?;
+                // A linker script can silently redirect the link outside the prefix.
+                let bytes = fs::read(out.join(path))?;
+                let elf =
+                    object::read::elf::ElfFile64::<object::LittleEndian>::parse(bytes.as_slice())
+                        .with_context(|| format!("expected an ELF shared library: {path}"))?;
+                ensure!(
+                    elf.architecture() == object::Architecture::Aarch64
+                        && elf.kind() == object::ObjectKind::Dynamic,
+                    "expected an ARM64 shared library: {path}"
+                );
+            }
+        }
+        for path in tree
+            .iter()
+            .chain(links.keys().filter(|p| input(p) == Some(Input::Module)))
+        {
+            if input(path) != Some(Input::Header) && !selected.files.contains(path) {
+                fs::remove_file(out.join(path))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+    use serde_json::json;
+
+    fn source(pin: &Package, blob: &[u8]) -> Result<Archives> {
+        let archives = Archives::for_lock(ureq::Agent::new_with_defaults())?;
+        fs::write(
+            archives.scratch.as_ref().unwrap().path().join(&pin.sha256),
+            blob,
+        )?;
+        Ok(archives)
+    }
+
+    fn fixture(alias: &str, library: &[u8]) -> Result<(Package, Vec<u8>)> {
+        const PH: &str = "/opt/conda/placeholder";
+        let module = format!(
+            "prefix={PH}\nVersion: 1\nCflags: -I${{prefix}}/lib/demo/include\nLibs: -ldemo -ldl -lpthread\n"
+        );
+        let header = format!("#define PREFIX \"{PH}\"\n");
+        let mut pkg = tar::Builder::new(Vec::new());
+        let mut paths = Vec::new();
+        for (path, data) in [
+            ("share/pkgconfig/demo.pc", module.as_bytes()),
+            ("lib/demo/include/config.h", header.as_bytes()),
+            ("lib/libdemo.so.1", library),
+        ] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            pkg.append_data(&mut h, path, data)?;
+            let mut row = json!({"_path": path, "path_type": "hardlink"});
+            if path.ends_with(".pc") || path.ends_with(".h") {
+                row["prefix_placeholder"] = json!(PH);
+                row["file_mode"] = json!("text");
+            }
+            paths.push(row);
+        }
+        for (path, target) in [
+            ("share/pkgconfig/alias.pc", alias),
+            ("lib/libdemo.so", "libdemo.so.1"),
+            ("lib/libunused.so", "missing.so"),
+        ] {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Symlink);
+            h.set_size(0);
+            pkg.append_link(&mut h, path, target)?;
+            paths.push(json!({"_path": path, "path_type": "softlink"}));
+        }
+        let mut info = tar::Builder::new(Vec::new());
+        for (path, value) in [
+            (
+                "info/index.json",
+                json!({"name":"demo","version":"1","build":"0","subdir":"linux-aarch64"}),
+            ),
+            ("info/paths.json", json!({"paths_version":1,"paths":paths})),
+        ] {
+            let mut h = tar::Header::new_gnu();
+            let bytes = serde_json::to_vec(&value)?;
+            h.set_size(bytes.len() as u64);
+            info.append_data(&mut h, path, bytes.as_slice())?;
+        }
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("metadata.json", options)?;
+        zip.write_all(br#"{"conda_pkg_format_version":2}"#)?;
+        for (kind, tar) in [("info", info), ("pkg", pkg)] {
+            zip.start_file(format!("{kind}-demo-1-0.tar.zst"), options)?;
+            zip.write_all(&compress_to_vec(
+                tar.into_inner()?.as_slice(),
+                CompressionLevel::Fastest,
+            ))?;
+        }
+        let blob = zip.finish()?.into_inner();
+        let pin = Package {
+            subdir: "linux-aarch64".into(),
+            filename: "demo-1-0.conda".into(),
+            size: blob.len() as u64,
+            sha256: hash(&blob),
+        };
+        Ok((pin, blob))
+    }
+
+    #[test]
+    fn projects_public_aliases_and_relocates_after_publish() -> Result<()> {
+        // Minimal sectionless ELF64 ET_DYN, EM_AARCH64.
+        let mut elf = [0; 64];
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        elf[16..20].copy_from_slice(&[3, 0, 183, 0]);
+        let (pin, blob) = fixture("demo.pc", &elf)?;
+        let root = tempfile::tempdir()?;
+        let out = root.path().join("staging");
+        let prefix = root.path().join("RUNNER~1 José 東京");
+        let archives = source(&pin, &blob)?;
+        assert_eq!(
+            archives.modules(&pin)?,
+            BTreeSet::from(["alias".into(), "demo".into()])
+        );
+        archives.project(&out, &prefix, &[pin], &["alias".into()])?;
+        fs::rename(out, &prefix)?;
+        assert_eq!(
+            pc::query(&prefix, &["alias".into(), "--libs".into()])?.output,
+            "-ldemo -ldl -lpthread"
+        );
+        assert_eq!(fs::read(prefix.join("lib/libdemo.so"))?, elf);
+        assert_eq!(
+            libraries(&prefix)?,
+            BTreeSet::from(["demo".into(), "unused".into()])
+        );
+        for path in [
+            "lib/libdemo.so.1",
+            "lib/libunused.so",
+            "share/pkgconfig/demo.pc",
+        ] {
+            assert!(!prefix.join(path).exists());
+        }
+        assert_eq!(
+            fs::read_to_string(prefix.join("lib/demo/include/config.h"))?,
+            format!(
+                "#define PREFIX \"{}\"\n",
+                prefix.display().to_string().replace('\\', "/")
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unsafe_header_prefix_and_tampered_package() -> Result<()> {
+        let (pin, mut blob) = fixture("demo.pc", &[])?;
+        let out = tempfile::tempdir()?;
+        let prefix = out.path().join("bad\"\n#define INJECTED");
+        let replay = |data: &[u8]| {
+            source(&pin, data)
+                .unwrap()
+                .project(
+                    out.path(),
+                    &prefix,
+                    std::slice::from_ref(&pin),
+                    &["alias".into()],
+                )
+                .unwrap_err()
+        };
+        assert!(replay(&blob).to_string().contains("unsafe native prefix"));
+        blob[0] ^= 1;
+        assert!(replay(&blob).to_string().contains("package hash"));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_escaping_alias_and_linker_script() -> Result<()> {
+        for (alias, message) in [
+            ("../../../outside.pc", "escape"),
+            ("alias.pc", "invalid alias"),
+            ("demo.pc", "expected an ELF"),
+        ] {
+            let (pin, blob) = fixture(alias, b"INPUT(/tmp/lib.so)")?;
+            let out = tempfile::tempdir()?;
+            let err = source(&pin, &blob)?
+                .project(out.path(), out.path(), &[pin], &["alias".into()])
+                .unwrap_err();
+            assert!(err.to_string().contains(message), "{err:#}");
+        }
+        Ok(())
+    }
+}

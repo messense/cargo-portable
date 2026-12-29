@@ -168,6 +168,10 @@ impl Entry {
         &self.key
     }
 
+    pub(crate) fn digest(&self) -> &str {
+        &self.digest
+    }
+
     pub fn verify(&self) -> Result<()> {
         if self.key.starts_with("wrappers/") {
             ensure!(self.digest == "mutable", "invalid wrapper receipt");
@@ -260,6 +264,7 @@ pub(crate) enum Namespace {
     Libstdcxx,
     StubLibs,
     Profiler,
+    Native,
     Wrappers,
 }
 
@@ -306,6 +311,7 @@ impl Namespace {
         Self::Libstdcxx,
         Self::StubLibs,
         Self::Profiler,
+        Self::Native,
         Self::Wrappers,
     ];
 
@@ -340,6 +346,7 @@ impl Namespace {
             Self::Libstdcxx => "libstdcxx",
             Self::StubLibs => "stub-libs",
             Self::Profiler => "profiler",
+            Self::Native => "native-v2",
             Self::Wrappers => "wrappers",
         }
     }
@@ -375,6 +382,7 @@ impl Namespace {
             | Self::MsvcSdk
             | Self::Libstdcxx
             | Self::StubLibs
+            | Self::Native
             | Self::Wrappers => PrunePolicy::Keep,
         }
     }

@@ -178,6 +178,7 @@ pub fn standalone(
 pub fn run(
     mut config: Config,
     root: Option<&Path>,
+    locked: bool,
     args: Vec<OsString>,
     cxx: bool,
     replace_process: bool,
@@ -194,6 +195,9 @@ pub fn run(
             cxx,
             replace_process,
         );
+    }
+    if locked && let Some(prefix) = &config.native_prefix {
+        crate::native_prefix::check_link(prefix, &args)?;
     }
     drive_link(&config, root, None, args, cxx, || config.clang_for_driver())
 }

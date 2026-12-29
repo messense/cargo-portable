@@ -27,6 +27,7 @@ pub mod macos_sdk;
 pub mod mingw;
 pub mod msvc_sdk;
 pub mod musl;
+pub mod native;
 mod ohos;
 mod parallel;
 pub mod profiler;

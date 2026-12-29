@@ -58,6 +58,34 @@ fn parse_action(mut args: Vec<OsString>, offline: &mut bool) -> Result<CliAction
         "-V" | "--version" => Ok(CliAction::Version),
         "--licenses" => Ok(CliAction::Licenses),
         "self" => parse_self(args, offline),
+        "native" if args.first().is_some_and(|s| s == "lock") => {
+            let mut it = args.into_iter().skip(1);
+            let mut target = None;
+            let mut manifest = None;
+            while let Some(arg) = it.next() {
+                if let Some(value) = option_value(&arg, "--target", &mut it)? {
+                    set_once(
+                        &mut target,
+                        Target::parse(value.to_str().context("invalid target")?)?,
+                        "expected one --target",
+                    )?;
+                } else if let Some(value) = option_value(&arg, "--manifest-path", &mut it)? {
+                    set_once(
+                        &mut manifest,
+                        PathBuf::from(value),
+                        "expected one --manifest-path",
+                    )?;
+                } else if arg == "--offline" {
+                    *offline = true;
+                } else {
+                    bail!("unexpected native lock argument {arg:?}");
+                }
+            }
+            Ok(CliAction::NativeLock {
+                target: target.context(MISSING_TARGET_ERR)?,
+                manifest,
+            })
+        }
         "cache" => match args.as_slice() {
             [op] if op == "-h" || op == "--help" => Ok(CliAction::Help(CACHE_USAGE)),
             [op] if op == "dir" => Ok(CliAction::Cache(CacheCommand::Dir)),

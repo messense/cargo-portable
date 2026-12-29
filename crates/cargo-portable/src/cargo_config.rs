@@ -159,21 +159,47 @@ impl CargoConfig {
         Ok(config)
     }
 
+    /// Cargo merges table fields independently, including `--config env.X.force=true`.
+    pub fn env_override(&self, key: &str, inherited: bool) -> Result<Option<PathBuf>> {
+        let (mut value, mut force, mut relative) = (None, false, false);
+        let mut configured = false;
+        for layer in self.files.iter().chain(&self.cli) {
+            let Some(entry) = layer.value.get("env").and_then(|env| env.get(key)) else {
+                continue;
+            };
+            configured = true;
+            if let Some(s) = entry.as_str().or_else(|| entry.get("value")?.as_str()) {
+                value = Some((&layer.root, s));
+            }
+            force = entry.get("force").and_then(Value::as_bool).unwrap_or(force);
+            relative = entry
+                .get("relative")
+                .and_then(Value::as_bool)
+                .unwrap_or(relative);
+        }
+        if !configured || (inherited && !force) {
+            return Ok(None);
+        }
+        let (root, s) = value.with_context(|| format!("invalid Cargo env.{key}"))?;
+        Ok(Some(if relative { root.join(s) } else { s.into() }))
+    }
+
     /// Resolve the `rustc` compiler path according to Cargo's precedence:
     /// config files, `CARGO_BUILD_RUSTC`, `--config` CLI overrides, `RUSTC`,
     /// then any relative lookup against Cargo's configured `[env].PATH`.
     pub fn rustc(&self) -> Result<PathBuf> {
         let mut rustc = PathBuf::from("rustc");
-        let mut search_path: Option<PathBuf> = None;
+        let search_path =
+            self.env_override(env_vars::PATH, std::env::var_os(env_vars::PATH).is_some())?;
 
         for layer in &self.files {
-            apply_compiler_layer(layer, &mut rustc, &mut search_path)?;
+            apply_compiler_layer(layer, &mut rustc);
         }
         if let Some(path) = std::env::var_os(env_vars::CARGO_BUILD_RUSTC) {
             set_compiler(&mut rustc, &self.cwd, Path::new(&path));
         }
         for layer in &self.cli {
-            apply_compiler_layer(layer, &mut rustc, &mut search_path)?;
+            apply_compiler_layer(layer, &mut rustc);
         }
         if let Some(path) = std::env::var_os(env_vars::RUSTC) {
             set_compiler(&mut rustc, &self.cwd, Path::new(&path));
@@ -347,11 +373,7 @@ fn set_compiler(target: &mut PathBuf, root: &Path, path: &Path) {
     };
 }
 
-fn apply_compiler_layer(
-    layer: &Layer,
-    rustc: &mut PathBuf,
-    search_path: &mut Option<PathBuf>,
-) -> Result<()> {
+fn apply_compiler_layer(layer: &Layer, rustc: &mut PathBuf) {
     if let Some(value) = layer
         .value
         .get("build")
@@ -360,29 +382,6 @@ fn apply_compiler_layer(
     {
         set_compiler(rustc, &layer.root, Path::new(value));
     }
-    if let Some(path) = layer
-        .value
-        .get("env")
-        .and_then(|v| v.get(cargo_portable::env_vars::PATH))
-    {
-        let force = path.get("force").and_then(Value::as_bool) == Some(true);
-        *search_path = if force || std::env::var_os(cargo_portable::env_vars::PATH).is_none() {
-            let value = path
-                .as_str()
-                .or_else(|| path.get("value")?.as_str())
-                .context("invalid Cargo env.PATH")?;
-            Some(
-                if path.get("relative").and_then(Value::as_bool) == Some(true) {
-                    layer.root.join(value)
-                } else {
-                    value.into()
-                },
-            )
-        } else {
-            None
-        };
-    }
-    Ok(())
 }
 
 fn load_file(path: &Path, stack: &mut Vec<PathBuf>, layers: &mut Vec<Layer>) -> Result<()> {

@@ -128,6 +128,7 @@ fn install_wrapper_root(
 
 pub(crate) struct CargoDirs {
     pub wrappers: PathBuf,
+    pub native: serde_json::Value,
     /// Unset outside a project.
     pub workspace: Option<PathBuf>,
     /// Cargo's target and build directories, empty outside a project.
@@ -135,9 +136,21 @@ pub(crate) struct CargoDirs {
 }
 
 impl CargoDirs {
+    fn project(wrappers: PathBuf, metadata: ProjectMetadata) -> Self {
+        let target = metadata.target_directory;
+        let build = metadata.build_directory.unwrap_or_else(|| target.clone());
+        Self {
+            wrappers,
+            native: metadata.metadata["portable"]["native"].clone(),
+            workspace: Some(metadata.workspace_root),
+            outputs: vec![target, build],
+        }
+    }
+
     fn standalone(wrappers: PathBuf) -> Self {
         Self {
             wrappers,
+            native: serde_json::Value::Null,
             workspace: None,
             outputs: Vec::new(),
         }
@@ -168,6 +181,27 @@ pub(crate) fn cargo_dirs(
             return Ok(CargoDirs::standalone(cache_wrapper_root(tc, clang)?));
         }
     }
+    let metadata = project_metadata(manifest, target_dir, args)?;
+    Ok(CargoDirs::project(
+        wrapper_root(&metadata.target_directory)?,
+        metadata,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ProjectMetadata {
+    pub workspace_root: PathBuf,
+    #[serde(default)]
+    pub metadata: serde_json::Value,
+    target_directory: PathBuf,
+    build_directory: Option<PathBuf>,
+}
+
+pub(super) fn project_metadata(
+    manifest: Option<&Path>,
+    target_dir: Option<&Path>,
+    args: &[OsString],
+) -> Result<ProjectMetadata> {
     let mut cmd = Command::new(cargo());
     cmd.args(["metadata", "--no-deps", "--format-version", "1"]);
     for value in cargo_configs(args) {
@@ -189,23 +223,7 @@ pub(crate) fn cargo_dirs(
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&out.stdout).context("invalid `cargo metadata` JSON")?;
-    let dir = |key| {
-        metadata
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(PathBuf::from)
-            .with_context(|| format!("`cargo metadata` printed no {key}"))
-    };
-    let target = dir("target_directory")?;
-    // Cargo without a separate build directory does not report one.
-    let build = dir("build_directory").unwrap_or_else(|_| target.clone());
-    Ok(CargoDirs {
-        wrappers: wrapper_root(&target)?,
-        workspace: Some(dir("workspace_root")?),
-        outputs: vec![target, build],
-    })
+    serde_json::from_slice(&out.stdout).context("invalid `cargo metadata` JSON")
 }
 
 fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> {
@@ -350,10 +368,17 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     }
     let CargoDirs {
         wrappers: root,
+        native,
         workspace,
         mut outputs,
     } = if cmd == "install" {
-        CargoDirs::standalone(install_wrapper_root(&tc, clang.as_ref(), &rest)?)
+        let wrappers = install_wrapper_root(&tc, clang.as_ref(), &rest)?;
+        if let Some(path) = cargo_flag_value(&rest, "--path") {
+            let manifest = Path::new(path).join("Cargo.toml");
+            CargoDirs::project(wrappers, project_metadata(Some(&manifest), None, &rest)?)
+        } else {
+            CargoDirs::standalone(wrappers)
+        }
     } else {
         cargo_dirs(
             &tc,
@@ -364,7 +389,18 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
             &rest,
         )?
     };
-    let mut s = Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?;
+    let mut s = if let Some((prefix, tree)) = super::native::locked_prefix(
+        &native,
+        workspace.as_deref(),
+        &targets,
+        native_prefix.as_deref(),
+        &tc.host,
+        config,
+    )? {
+        Setup::prepare_locked(&tc, &targets, &root, &prefix, &tree, clang)?
+    } else {
+        Setup::prepare_resolved(&tc, &targets, &root, native_prefix.as_deref(), clang)?
+    };
     for warning in s.warnings() {
         eprintln!("cargo-portable: {warning}");
     }

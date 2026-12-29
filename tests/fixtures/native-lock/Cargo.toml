@@ -1,0 +1,15 @@
+[workspace]
+
+[workspace.metadata.portable.native.aarch64-unknown-linux-gnu]
+packages = ["openssl >=3,<4", "alsa-lib"]
+pkg-config = ["openssl", "alsa"]
+
+[package]
+name = "native-lock-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+openssl = "0.10"
+alsa = "0.11"

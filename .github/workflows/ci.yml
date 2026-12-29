@@ -51,12 +51,14 @@ jobs:
             powerpc-unknown-linux-gnu, aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios, thumbv7neon-unknown-linux-gnueabihf,
             aarch64-apple-ios-macabi, x86_64-apple-ios-macabi, aarch64-apple-tvos, aarch64-apple-tvos-sim,
             aarch64-apple-watchos, aarch64-apple-watchos-sim, aarch64-apple-visionos, aarch64-apple-visionos-sim,
-            arm-unknown-linux-gnueabi, armv7-unknown-linux-musleabihf, x86_64-unknown-illumos, x86_64-pc-solaris,
+            aarch64-unknown-linux-gnu, arm-unknown-linux-gnueabi, armv7-unknown-linux-musleabihf, x86_64-unknown-illumos, x86_64-pc-solaris,
             aarch64-unknown-linux-ohos, armv7-unknown-linux-ohos, x86_64-unknown-linux-ohos,
             aarch64-apple-darwin, x86_64-apple-darwin, wasm32-wasip1, wasm32-wasip2, wasm32-wasip3,
             wasm32-unknown-unknown, wasm32v1-none, x86_64-fortanix-unknown-sgx, i686-pc-windows-gnullvm
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --locked -p cargo-portable --all-targets --features native-lock -- -D warnings
+      - run: cargo test --locked -p cargo-portable --features native-lock --bin cargo-portable commands::native
       # For the -fuse-ld=mold and -fuse-ld=wild test.
       - name: Install mold and wild
         run: |
@@ -75,6 +77,14 @@ jobs:
       - run: cargo test --workspace --locked
         env:
           CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack
+      - name: Replay locked native dependencies without the solver
+        env:
+          CARGO_PORTABLE_DATA: ${{ github.workspace }}/.cache/pack
+        run: |
+          for mode in --locked --frozen; do
+            target/debug/cargo-portable build "$mode" --target aarch64-unknown-linux-gnu \
+              --manifest-path tests/fixtures/native-lock/Cargo.toml
+          done
       - run: python3 -I scripts/ci/check-release-licenses.py target/debug/cargo-portable
       - uses: astral-sh/setup-uv@v7
         with:
@@ -152,6 +162,8 @@ jobs:
         with:
           key: msvc
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked -p cross-sysroot --lib native::
+      - run: cargo test --locked -p cargo-portable --test binary_format locked_pkg_config
       - run: cargo test --locked -p cargo-portable --test binary_format audit_pe_executables
       - run: cargo test --locked -p cargo-portable --features self-update --bin cargo-portable --test binary_format self_update
       - run: cargo build --release --locked

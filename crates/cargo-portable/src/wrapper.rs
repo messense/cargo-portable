@@ -130,7 +130,7 @@ impl Config {
         crate::native_prefix::lib_dirs(self.native_prefix.as_deref())
     }
 
-    pub(crate) fn serialize(&self) -> Result<String> {
+    pub(crate) fn serialize(&self, native_tree: Option<&str>) -> Result<String> {
         fn field(out: &mut String, key: &str, value: impl AsRef<std::ffi::OsStr>) -> Result<()> {
             let value = value
                 .as_ref()
@@ -160,6 +160,9 @@ impl Config {
         }
         if let Some(prefix) = &self.native_prefix {
             field(&mut s, "native_prefix", prefix)?;
+        }
+        if let Some(tree) = native_tree {
+            field(&mut s, "native_tree", tree)?;
         }
         if let Some(lib) = &self.libstdcxx {
             field(&mut s, "libstdcxx", &lib.archive)?;
@@ -191,8 +194,8 @@ impl Config {
         Ok(Self::read_for_tool(dir)?.0)
     }
 
-    // Keep the extra link input private without changing Config's public fields.
-    pub(crate) fn read_for_tool(dir: &Path) -> Result<(Self, Option<PathBuf>)> {
+    // Keep tool-only state out of Config's public fields.
+    pub(crate) fn read_for_tool(dir: &Path) -> Result<(Self, Option<PathBuf>, bool)> {
         let path = dir.join("config");
         let text = fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", path.display()))?;
@@ -200,6 +203,7 @@ impl Config {
         let mut android_backend = None;
         let mut sysroot = None;
         let mut native_prefix = None;
+        let mut native_tree = None;
         let mut libstdcxx = None;
         let mut libstdcxx_includes = Vec::new();
         let mut sdkroot = None;
@@ -226,6 +230,7 @@ impl Config {
                 "android_backend" => set_once(&mut android_backend, val),
                 "sysroot" => set_once(&mut sysroot, val),
                 "native_prefix" => set_once(&mut native_prefix, val),
+                "native_tree" => set_once(&mut native_tree, val),
                 "libstdcxx" => set_once(&mut libstdcxx, val),
                 "libstdcxx_include" => libstdcxx_includes.push(PathBuf::from(val)),
                 "sdkroot" => set_once(&mut sdkroot, val),
@@ -251,6 +256,10 @@ impl Config {
             )),
             _ => None,
         };
+        if let Some(tree) = native_tree {
+            let prefix = native_prefix.context("locked wrapper has no native prefix")?;
+            cross_sysroot::native::check_receipt(Path::new(prefix), tree)?;
+        }
         let config = Self {
             target: Target::parse(target.context("config has no target")?)?,
             portable_android: android_backend == Some("portable"),
@@ -272,7 +281,11 @@ impl Config {
             }),
             clang,
         };
-        Ok((config, runtime_root.map(PathBuf::from)))
+        Ok((
+            config,
+            runtime_root.map(PathBuf::from),
+            native_tree.is_some(),
+        ))
     }
 
     /// Keep the compiler identified by this wrapper's cache key. A build script
@@ -319,7 +332,7 @@ pub fn create(dir: &Path, config: &Config) -> Result<()> {
 
 /// Create (or refresh) the wrapper directory for one target, linking to `exe`.
 pub fn create_for_exe(dir: &Path, config: &Config, exe: &Path) -> Result<()> {
-    create_serialized(dir, &config.target, exe, &config.serialize()?)
+    create_serialized(dir, &config.target, exe, &config.serialize(None)?)
 }
 
 pub(crate) fn create_serialized(
@@ -461,11 +474,11 @@ mod tests {
         ] {
             let text = format!("{original}{pin}");
             fs::write(&path, &text)?;
-            assert_eq!(Config::read(dir.path())?.serialize()?, text);
+            assert_eq!(Config::read(dir.path())?.serialize(None)?, text);
         }
         fs::write(&path, original)?;
         let mut config = Config::read(dir.path())?;
-        assert_eq!(config.serialize()?, original);
+        assert_eq!(config.serialize(None)?, original);
         for invalid in ["sdk\nclang=other", "sdk\rroot"] {
             config.sdkroot = Some(invalid.into());
             assert!(create(dir.path(), &config).is_err());

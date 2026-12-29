@@ -87,6 +87,10 @@ pub(crate) enum CliAction {
     Help(&'static str),
     Licenses,
     Version,
+    NativeLock {
+        target: Target,
+        manifest: Option<PathBuf>,
+    },
     Prepare {
         targets: Vec<Target>,
         rust_only: Vec<String>,

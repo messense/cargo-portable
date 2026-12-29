@@ -1,0 +1,395 @@
+//! Small dynamic-link subset used by pkg-config-rs. No host search or fallback.
+use anyhow::{Context, Result, bail, ensure};
+use rpkg_config::PkgConfig;
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::{Path, PathBuf},
+};
+
+const DIRS: [&str; 2] = ["lib/pkgconfig/", "share/pkgconfig/"];
+
+pub(super) fn module_name(path: &str) -> Option<&str> {
+    let name = DIRS
+        .iter()
+        .find_map(|dir| path.strip_prefix(dir))?
+        .strip_suffix(".pc")?;
+    (!name.is_empty() && !name.contains('/')).then_some(name)
+}
+
+fn version(s: &str) -> Result<Vec<u64>> {
+    s.split('.').map(|n| Ok(n.parse()?)).collect()
+}
+
+struct Requirement<'a> {
+    name: &'a str,
+    constraint: Option<(&'a str, &'a str)>,
+}
+
+impl Requirement<'_> {
+    fn check(&self, found: &str) -> Result<()> {
+        let Some((op, required)) = self.constraint else {
+            return Ok(());
+        };
+        let (x, y) = (version(found)?, version(required)?);
+        let matches = match op {
+            ">=" => x >= y,
+            "<=" => x <= y,
+            "=" => x == y,
+            ">" => x > y,
+            "<" => x < y,
+            _ => unreachable!(),
+        };
+        ensure!(
+            matches,
+            "native module requirement {} {op} {required} failed (found {found})",
+            self.name
+        );
+        Ok(())
+    }
+}
+
+// Both CLI requests and .pc dependencies accept comma- or space-separated modules.
+fn parse_requirements(text: &str) -> Result<Vec<Requirement<'_>>> {
+    let mut requirements = Vec::new();
+    for mut rest in text.split(',').map(str::trim) {
+        while !rest.is_empty() {
+            let name = rest
+                .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '='))
+                .next()
+                .unwrap();
+            ensure!(
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b)),
+                "unsupported pkg-config module or option: {name}"
+            );
+            rest = rest[name.len()..].trim_start();
+            let constraint = if let Some(op) = [">=", "<=", "=", ">", "<"]
+                .into_iter()
+                .find(|op| rest.starts_with(op))
+            {
+                rest = rest[op.len()..].trim_start();
+                let required = rest
+                    .split_whitespace()
+                    .next()
+                    .context("missing module version")?;
+                rest = rest[required.len()..].trim_start();
+                Some((op, required))
+            } else {
+                None
+            };
+            requirements.push(Requirement { name, constraint });
+        }
+    }
+    Ok(requirements)
+}
+
+// Runtime search paths don't belong in a build-only prefix. Drop exactly one
+// path, never a second linker option bundled into the same -Wl argument.
+fn runtime_path(flag: &str, flags: &mut impl Iterator<Item = Vec<u8>>) -> Result<bool> {
+    let path = if flag == "-Wl,-rpath" {
+        let next = String::from_utf8(flags.next().context("missing rpath")?)?;
+        next.strip_prefix("-Wl,").unwrap_or(&next).to_owned()
+    } else if let Some(path) = flag
+        .strip_prefix("-Wl,-rpath,")
+        .or_else(|| flag.strip_prefix("-Wl,-rpath="))
+    {
+        path.to_owned()
+    } else {
+        return Ok(false);
+    };
+    ensure!(
+        !path.is_empty() && !path.starts_with('-') && !path.contains(','),
+        "unsupported rpath: {path}"
+    );
+    Ok(true)
+}
+
+/// Only absent modules can trigger companion discovery. Invalid metadata,
+/// version conflicts and filesystem errors must propagate unchanged.
+#[derive(Debug, Default)]
+pub struct MissingModules(pub BTreeMap<String, String>);
+
+impl std::fmt::Display for MissingModules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "missing native pkg-config modules: {}",
+            self.0.values().cloned().collect::<Vec<_>>().join(", ")
+        )
+    }
+}
+impl std::error::Error for MissingModules {}
+
+#[derive(Default)]
+struct Graph {
+    root: PathBuf,
+    stack: Vec<String>,
+    missing: MissingModules,
+    done: HashSet<(String, bool)>,
+    files: HashSet<String>,
+    c: Vec<String>,
+    l: Vec<String>,
+}
+impl Graph {
+    // Check every edge, even if the module was already visited elsewhere.
+    fn requirements(&mut self, text: &str, public: bool) -> Result<Vec<String>> {
+        let mut versions = Vec::new();
+        for req in parse_requirements(text)? {
+            self.stack.push(req.name.to_owned());
+            let mut file = None;
+            for dir in DIRS {
+                let candidate = format!("{dir}{}.pc", req.name);
+                if self.root.join(&candidate).try_exists()? {
+                    file = Some(candidate);
+                    break;
+                }
+            }
+            if let Some(file) = file {
+                let found = self.visit(req.name, file, public)?;
+                req.check(&found)?;
+                versions.push(found);
+            } else {
+                self.missing
+                    .0
+                    .entry(req.name.into())
+                    .or_insert_with(|| self.stack.join(" → "));
+            }
+            self.stack.pop();
+        }
+        Ok(versions)
+    }
+
+    fn visit(&mut self, n: &str, file: String, public: bool) -> Result<String> {
+        let p = PkgConfig::open(&self.root.join(&file))
+            .with_context(|| format!("loading {file} from native prefix"))?;
+        self.files.insert(file);
+        let field = |k: &str| -> Result<String> {
+            Ok(String::from_utf8(
+                p.key_bytes_expanded(k)?.unwrap_or_default(),
+            )?)
+        };
+        let v = field("Version")?;
+        if !self.done.insert((n.into(), public)) {
+            return Ok(v);
+        }
+        for k in ["Cflags", "Libs"] {
+            if !public && k == "Libs" {
+                continue;
+            }
+            let mut flags = p
+                .key_bytes_expanded_unescaped_split(k)?
+                .into_iter()
+                .flatten();
+            while let Some(b) = flags.next() {
+                let f = String::from_utf8(b)?;
+                if k == "Libs" && runtime_path(&f, &mut flags)? {
+                    continue;
+                }
+                let list = if k == "Cflags" {
+                    &mut self.c
+                } else {
+                    &mut self.l
+                };
+                if let Some(dir) = f.strip_prefix(if k == "Cflags" { "-I" } else { "-L" }) {
+                    let path = PathBuf::from(dir);
+                    if !path.is_absolute()
+                        || !path.is_dir()
+                        || !path.canonicalize()?.starts_with(self.root.canonicalize()?)
+                    {
+                        bail!("{n}: path outside native prefix or missing: {f}");
+                    }
+                    if list.contains(&f) {
+                        continue;
+                    }
+                } else if let Some(lib) = f.strip_prefix("-l") {
+                    let path = format!("lib/lib{lib}.so");
+                    ensure!(
+                        k == "Libs"
+                            && !lib.is_empty()
+                            && lib
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"_+.-".contains(&c)),
+                        "{n}: invalid library {f}"
+                    );
+                    if !crate::glibc::CORE_LIBS.contains(&lib)
+                        && !crate::glibc::COMPAT_LIBS.contains(&lib)
+                    {
+                        self.files.insert(path);
+                    }
+                } else {
+                    bail!("{n}: unsupported pkg-config flag {f}");
+                }
+                list.push(f);
+            }
+        }
+        for key in ["Requires", "Requires.private"] {
+            self.requirements(&field(key)?, public && key == "Requires")?;
+        }
+        Ok(v)
+    }
+}
+pub(super) struct Selection {
+    pub files: HashSet<String>,
+    pub output: String,
+}
+
+pub(super) fn query(root: &Path, args: &[String]) -> Result<Selection> {
+    let selected = select(root, args)?;
+    for file in &selected.files {
+        ensure!(
+            root.join(file).is_file(),
+            "missing native input {file}; declare the directly used module in pkg-config and rerun `cargo portable native lock --target aarch64-unknown-linux-gnu`"
+        );
+    }
+    Ok(selected)
+}
+
+// During archive projection the selected library aliases don't exist yet.
+pub(super) fn select(root: &Path, args: &[String]) -> Result<Selection> {
+    let mut g = Graph {
+        // pcfiledir is expanded with / and .., which Windows verbatim paths
+        // from canonicalize() do not normalize. Canonicalize only for containment.
+        root: std::path::absolute(root)?,
+        ..Default::default()
+    };
+    let mut versions = vec![];
+    for arg in args {
+        match arg.as_str() {
+            "--libs" | "--cflags" | "--modversion" | "--exists" => continue,
+            s if s.starts_with('-') => bail!("unsupported native pkg-config option: {s}"),
+            _ => {}
+        }
+        versions.extend(g.requirements(arg, true)?);
+    }
+    if !g.missing.0.is_empty() {
+        return Err(g.missing.into());
+    }
+    ensure!(!versions.is_empty(), "expected a pkg-config module");
+    if args.iter().any(|x| x == "--modversion") {
+        return Ok(Selection {
+            files: g.files,
+            output: versions.join("\n"),
+        });
+    }
+    let mut out = vec![];
+    if args.iter().any(|x| x == "--cflags") {
+        out.extend(g.c)
+    }
+    if args.iter().any(|x| x == "--libs") {
+        out.extend(g.l)
+    }
+    Ok(Selection {
+        files: g.files,
+        output: out
+            .iter()
+            .map(|x| x.replace('\\', "\\\\").replace(' ', "\\ "))
+            .collect::<Vec<_>>()
+            .join(" "),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn private_module_needs_its_own_link_input_when_queried_directly() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let lib = root.path().join("lib/pkgconfig");
+        let share = root.path().join("share/pkgconfig");
+        fs::create_dir_all(&lib)?;
+        fs::create_dir_all(&share)?;
+        fs::write(lib.join("app.pc"), "Requires.private: helper\nLibs: -lm\n")?;
+        fs::write(share.join("app.pc"), "Libs: -lwrong\n")?;
+        fs::write(share.join("helper.pc"), "Libs: -lhelper\n")?;
+        assert_eq!(
+            query(root.path(), &["--libs".into(), "app".into()])?.output,
+            "-lm"
+        );
+        let err = query(root.path(), &["--libs".into(), "helper".into()])
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("libhelper.so") && err.to_string().contains("pkg-config"));
+        Ok(())
+    }
+
+    #[test]
+    fn drops_only_runtime_search_paths() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let pc = root.path().join("lib/pkgconfig/demo.pc");
+        fs::create_dir_all(pc.parent().unwrap())?;
+        fs::write(root.path().join("lib/libdemo.so"), [])?;
+        let args = ["--libs".into(), "demo".into()];
+        for flag in [
+            "-Wl,-rpath,/lib",
+            "-Wl,-rpath=/lib",
+            "-Wl,-rpath -Wl,/lib",
+            "-Wl,-rpath /lib",
+        ] {
+            fs::write(&pc, format!("Libs: {flag} -ldemo\n"))?;
+            assert_eq!(query(root.path(), &args)?.output, "-ldemo");
+        }
+        for flag in [
+            "-Wl,-rpath,/lib,-other",
+            "-Wl,-rpath -Wl,-other",
+            "-Wl,-rpath -ldemo",
+            "-Wl,-rpath-link,/lib",
+            "-Wl,-rpath",
+        ] {
+            fs::write(&pc, format!("Libs: {flag}\n"))?;
+            assert!(query(root.path(), &args).is_err(), "{flag}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reports_missing_public_and_private_chains_together() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let pc = root.path().join("lib/pkgconfig");
+        fs::create_dir_all(&pc)?;
+        fs::write(
+            pc.join("app.pc"),
+            "Requires: helper\nRequires.private: zlib\n",
+        )?;
+        fs::write(
+            pc.join("helper.pc"),
+            "Requires.private: freetype2 >= 21, zlib\n",
+        )?;
+        let err = select(root.path(), &["app".into()]).err().unwrap();
+        let missing = err.downcast::<MissingModules>()?;
+        assert_eq!(missing.0.len(), 2);
+        assert_eq!(missing.0["freetype2"], "app → helper → freetype2");
+        assert!(missing.0.contains_key("zlib"));
+        Ok(())
+    }
+
+    #[test]
+    fn constraints_apply_even_to_repeated_private_dependencies() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let pc = root.path().join("lib/pkgconfig");
+        fs::create_dir_all(&pc)?;
+        fs::write(pc.join("helper.pc"), "Version: 1.10\nLibs: -lhelper\n")?;
+        fs::write(root.path().join("lib/libhelper.so"), [])?;
+        fs::write(
+            pc.join("app.pc"),
+            "Version: 2\nRequires: helper >= 1.9, helper<2\nRequires.private: helper = 1.10\n",
+        )?;
+        let args = ["--libs".into(), "app >= 2".into()];
+        assert_eq!(query(root.path(), &args)?.output, "-lhelper");
+        fs::write(
+            pc.join("app.pc"),
+            "Version: 2\nRequires: helper\nRequires.private: helper > 1.10\n",
+        )?;
+        assert!(
+            query(root.path(), &args)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("helper > 1.10")
+        );
+        Ok(())
+    }
+}

@@ -3,6 +3,66 @@ use super::*;
 use object::{Architecture, Endianness, Object as _, read::elf::ElfFile64};
 
 #[test]
+fn native_build_requires_a_matching_workspace_lock_before_downloads() {
+    let tmp = TempDir::new("native lock");
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/native-lock");
+    let manifest = fs::read_to_string(fixture.join("Cargo.toml")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        manifest.replace("alsa-lib", "other"),
+    )
+    .unwrap();
+    let run = |command: &str, extra: &[&str]| {
+        let mut cmd = Command::new(cargo_portable_bin());
+        for key in [
+            "PKG_CONFIG",
+            "TARGET_PKG_CONFIG",
+            "HOST_PKG_CONFIG",
+            "PKG_CONFIG_aarch64_unknown_linux_gnu",
+            "PKG_CONFIG_aarch64-unknown-linux-gnu",
+        ] {
+            cmd.env_remove(key);
+        }
+        let out = cmd
+            .current_dir(root.join("src"))
+            .args([
+                command,
+                "--offline",
+                "--target",
+                "aarch64-unknown-linux-gnu",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let missing = run("build", &[]);
+    assert!(missing.contains("cargo portable native lock"), "{missing}");
+    let install = run("install", &["--path", "..", "--root", "../dest"]);
+    assert!(install.contains("cargo portable native lock"), "{install}");
+    fs::copy(fixture.join("Portable.lock"), root.join("Portable.lock")).unwrap();
+    let stale = run("build", &[]);
+    assert!(stale.contains("stale Portable.lock"), "{stale}");
+    let forced = run(
+        "build",
+        &[
+            "--config",
+            "env.PKG_CONFIG_aarch64_unknown_linux_gnu.value='other'",
+            "--config",
+            "env.PKG_CONFIG_aarch64_unknown_linux_gnu.force=true",
+        ],
+    );
+    assert!(
+        forced.contains("remove Cargo env.PKG_CONFIG_aarch64_unknown_linux_gnu"),
+        "{forced}"
+    );
+}
+
+#[test]
 fn wasi_commands_use_the_expected_binary_format() {
     let tmp = TempDir::new("wasi");
     let module = b"\0asm\x01\0\0\0";

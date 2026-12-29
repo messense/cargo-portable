@@ -20,6 +20,11 @@ use crate::toolchain::Toolchain;
 /// The Linux glibc CABI database, including big-endian PowerPC.
 static LINUX: &[u8] = include_bytes!("../data/linux-gnu.cabi");
 
+// Link names guaranteed by the sysroot, including compatibility archives
+// for libraries merged into libc. The dynamic loader has no -lld alias.
+pub(crate) const CORE_LIBS: [&str; 3] = ["c", "m", "resolv"];
+pub(crate) const COMPAT_LIBS: [&str; 4] = ["pthread", "dl", "rt", "util"];
+
 fn database(target: &Target) -> (&'static [u8], &'static str) {
     if target.is_hurd() {
         (hurd::ABI, "hurd-gnu")
@@ -188,7 +193,7 @@ pub(crate) fn build_selected(
     let mut libs = db.snapshot(arch.abilists, release)?;
     let hurd = target.is_hurd();
 
-    for req in ["c", "m", "ld", "resolv"] {
+    for req in CORE_LIBS.into_iter().chain(["ld"]) {
         if !libs.contains_key(req) {
             bail!("missing glibc library {req}");
         }
@@ -220,7 +225,7 @@ pub(crate) fn build_selected(
         .map(|e| e.name)
         .collect();
     let stubs = ws.stubs();
-    for name in ["pthread", "dl", "rt", "util"] {
+    for name in COMPAT_LIBS {
         if !libs.contains_key(name) {
             // Merged into libc since 2.34, but rustc still passes -lpthread etc.
             ar::write(&out.join(format!("lib{name}.a")), &[], ar::Kind::Gnu)?;

@@ -1,0 +1,101 @@
+//! Replay pinned conda-forge packages as a build-only Linux ARM64 prefix.
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use crate::{cache, digest};
+
+mod archive;
+mod pc;
+
+pub use archive::{Archives, libraries};
+pub use pc::MissingModules;
+
+pub const CHANNEL: &str = "https://conda.anaconda.org/conda-forge";
+
+#[derive(Deserialize, Serialize, Ord, PartialOrd, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Package {
+    pub subdir: String,
+    pub filename: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// The lock pins upstream archives. The versioned local projection and its
+/// verified digest identify the tool wrappers, not the portable lock.
+pub fn prepare(packages: &[Package], modules: &[String]) -> Result<(PathBuf, String)> {
+    prepare_with(packages, modules, |out, prefix| {
+        Archives::replay()?.project(out, prefix, packages, modules)
+    })
+}
+
+impl Archives {
+    pub fn prepare(&self, packages: &[Package], modules: &[String]) -> Result<(PathBuf, String)> {
+        prepare_with(packages, modules, |out, prefix| {
+            self.project(out, prefix, packages, modules)
+        })
+    }
+}
+
+fn prepare_with(
+    packages: &[Package],
+    modules: &[String],
+    project: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<(PathBuf, String)> {
+    ensure!(
+        (1..=64).contains(&packages.len()) && !modules.is_empty(),
+        "expected 1–64 native packages and at least one pkg-config module"
+    );
+    // Relocated C headers embed the published path. A restored cache at a
+    // different destination needs a fresh projection, not a new lock.
+    let root = cache::root()?;
+    let id = digest::hex_sha256(&serde_json::to_vec(&(
+        crate::VERSION,
+        &root,
+        packages,
+        modules,
+    ))?);
+    let key = format!("{}/{id}", cache::Namespace::Native.as_str());
+    let dir = cache::checked_entry(
+        &root,
+        &key,
+        |_| Ok(()),
+        |out| project(out, &root.join(&key)),
+    )?;
+    let entry = cache::Entry::read(dir.clone(), key)?.with_context(|| {
+        format!(
+            "missing native prefix receipt; remove {} and rebuild online",
+            dir.display()
+        )
+    })?;
+    entry.verify().with_context(|| {
+        format!(
+            "corrupt native prefix; remove {} and rebuild online",
+            dir.display()
+        )
+    })?;
+    Ok((dir, entry.digest().to_owned()))
+}
+
+/// Setup verifies the tree once. Wrappers must still fail if it was evicted.
+pub fn check_receipt(prefix: &Path, tree: &str) -> Result<()> {
+    let id = prefix
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("invalid locked native prefix")?;
+    let key = format!("{}/{id}", cache::Namespace::Native.as_str());
+    let entry =
+        cache::Entry::read(prefix.to_owned(), key)?.context("missing native prefix receipt")?;
+    ensure!(
+        crate::data::is_hex_len(tree, 64) && entry.digest() == tree,
+        "locked native prefix receipt mismatch"
+    );
+    Ok(())
+}
+
+/// Query a locked prefix after the wrapper has validated its receipt.
+pub fn pkg_config(prefix: &Path, args: &[String]) -> Result<String> {
+    Ok(pc::query(prefix, args)?.output)
+}

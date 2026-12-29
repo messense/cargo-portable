@@ -22,6 +22,9 @@ sha2 = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 
 [dependencies]
+rpkg-config = "0.1.4"
+ruzstd.workspace = true
+zip.workspace = true
 anyhow.workspace = true
 ar_archive_writer.workspace = true
 base64 = "0.23"

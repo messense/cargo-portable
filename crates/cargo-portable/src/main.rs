@@ -78,6 +78,7 @@ fn real_main() -> Result<ExitCode> {
             }
         },
         CliAction::Prepare { .. }
+        | CliAction::NativeLock { .. }
         | CliAction::Sysroot { .. }
         | CliAction::Env { .. }
         | CliAction::RuntimeSbom { .. } => CargoConfig::current()?,
@@ -157,6 +158,18 @@ fn real_main() -> Result<ExitCode> {
             cxx,
         } => commands::prepare::run(targets, rust_only, compiler_rt, cxx, &config),
         CliAction::Cache(command) => commands::cache::run(command),
+        CliAction::NativeLock { target, manifest } => {
+            #[cfg(feature = "native-lock")]
+            {
+                commands::native::lock(&target, manifest.as_deref())?;
+                Ok(ExitCode::SUCCESS)
+            }
+            #[cfg(not(feature = "native-lock"))]
+            {
+                let _ = (target, manifest);
+                anyhow::bail!("generating Portable.lock requires the `native-lock` feature")
+            }
+        }
         CliAction::Audit {
             target,
             sysroot,
