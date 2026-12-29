@@ -1,8 +1,6 @@
 //! Module-only requests. Names are hints; only a verified archive containing
 //! the requested .pc file can become a root of the joint solve.
-use super::{
-    HINT, MAX_PROBES, MAX_ROUNDS, MatchSpec, MissingModules, Package, RepoDataRecord, pin,
-};
+use super::{HINT, MAX_PROBES, MAX_ROUNDS, MissingModules, Package, RepoDataRecord, pin};
 use anyhow::{Context, Result, bail, ensure};
 use rattler_conda_types::PackageName;
 use rattler_solve::SolveError;
@@ -45,12 +43,27 @@ pub(super) fn resolve(
     request: &super::super::Request,
     mut missing: MissingModules,
     mut selected: Vec<RepoDataRecord>,
-    mut solve: impl FnMut(Vec<MatchSpec>, &[RepoDataRecord]) -> Result<Vec<RepoDataRecord>>,
+    mut solve: impl FnMut(BTreeSet<PackageName>, &[RepoDataRecord]) -> Result<Vec<RepoDataRecord>>,
     project: impl Fn(&[RepoDataRecord]) -> Result<Vec<Package>>,
     inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
 ) -> Result<Vec<Package>> {
     let direct = MissingModules::requested(&request.modules)?;
     let mut inspected = BTreeMap::new();
+    let mut provides = |record: &RepoDataRecord, module: &str| -> Result<bool> {
+        let count = inspected.len();
+        let files = match inspected.entry(pin(record)?) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                ensure!(
+                    count < MAX_PROBES,
+                    "{module}: discovery exceeds {MAX_PROBES} archives; {HINT}"
+                );
+                let files = inspect(entry.key())?;
+                entry.insert(files)
+            }
+        };
+        Ok(files.contains(module))
+    };
     let mut providers = BTreeMap::new();
     for _ in 0..MAX_ROUNDS {
         ensure!(missing.0.len() <= 64, "too many missing modules; {HINT}");
@@ -75,7 +88,7 @@ pub(super) fn resolve(
                 let Ok(candidate) = name.parse::<PackageName>() else {
                     continue;
                 };
-                let records = match solve(vec![candidate.into()], &selected) {
+                let records = match solve(BTreeSet::from([candidate]), &selected) {
                     Ok(records) => records,
                     Err(e)
                         if matches!(
@@ -93,40 +106,41 @@ pub(super) fn resolve(
                 else {
                     continue;
                 };
-                let count = inspected.len();
-                let files = match inspected.entry(pin(&record)?) {
-                    Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => {
-                        ensure!(
-                            count < MAX_PROBES,
-                            "{chain}: discovery exceeds {MAX_PROBES} archives; {HINT}"
-                        );
-                        let files = inspect(entry.key())?;
-                        entry.insert(files)
-                    }
-                };
-                if files.contains(module) {
-                    if let Some(other) = found.replace(name.clone()) {
-                        bail!("ambiguous providers for {chain}: {other} and {name}; {HINT}");
-                    }
-                    additions.insert(name, record);
+                if provides(&record, module)?
+                    && let Some(other) = found.replace(record.package_record.name)
+                {
+                    bail!(
+                        "ambiguous providers for {chain}: {} and {name}; {HINT}",
+                        other.as_normalized()
+                    );
                 }
             }
             // Another root may already supply this module (e.g. libssl in
             // openssl). Let projection report what is still missing.
             if let Some(name) = found {
-                providers.insert(module.clone(), name);
+                additions.insert(module.clone(), name);
             }
         }
         ensure!(
             !additions.is_empty(),
             "no verified provider for {missing}; {HINT}"
         );
-        // Keep the builds whose manifests we inspected, as well as previous
-        // rounds' runtimes. Only new dependencies are free in the joint solve.
-        selected.extend(additions.into_values());
-        selected = solve(Vec::new(), &selected)
+        // Probes establish provider names, not compatible builds. Only
+        // previous rounds are fixed; verify the actual winners as well.
+        selected = solve(additions.values().cloned().collect(), &selected)
             .with_context(|| format!("incompatible providers for {missing}; {HINT}"))?;
+        for (module, name) in additions {
+            let record = selected
+                .iter()
+                .find(|r| r.package_record.name == name)
+                .context("missing solved provider")?;
+            ensure!(
+                provides(record, &module)?,
+                "{} does not provide {module}; {HINT}",
+                record.identifier
+            );
+            providers.insert(module, name.as_normalized().to_owned());
+        }
         match project(&selected) {
             Ok(pins) => {
                 for (module, name) in providers {

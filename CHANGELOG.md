@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resolve discovered native providers together so requests such as OpenSSL and
+  libpq can select compatible builds while respecting explicit package constraints.
 - Reject conflicting OpenSSL overrides on native macOS and competing import
   libraries in locked `clang-cl` links. Reject incomplete Windows prefix relocation.
 - Ignore surrounding whitespace in native module discovery and version requests.

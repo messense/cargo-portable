@@ -4,8 +4,8 @@ use cross_sysroot::{
     native::{Archives, CHANNEL, MissingModules, Package, Platform},
 };
 use rattler_conda_types::{
-    EqualityOperator, MatchSpec, Matches, RepoDataRecord, Shard, ShardedRepodata, StringMatcher,
-    VersionSpec,
+    EqualityOperator, MatchSpec, Matches, PackageName, RepoDataRecord, Shard, ShardedRepodata,
+    StringMatcher, VersionSpec,
 };
 use rattler_solve::{SolverImpl, SolverTask};
 use std::{
@@ -110,9 +110,17 @@ fn solve(
     platform: Platform,
     pool: Vec<&RepoDataRecord>,
     specs: Vec<MatchSpec>,
+    fixed: &[RepoDataRecord],
 ) -> Result<Vec<RepoDataRecord>> {
     let mut task = SolverTask::from_iter([pool.into_iter()]);
     task.specs = specs;
+    // Pins restrict the build but don't require the package to be present.
+    task.pinned_packages = fixed.iter().collect();
+    task.specs.extend(
+        fixed
+            .iter()
+            .map(|r| MatchSpec::from(r.package_record.name.clone())),
+    );
     task.virtual_packages = serde_json::from_value(serde_json::json!(platform.virtual_packages()))?;
     Ok(rattler_solve::resolvo::Solver.solve(task)?.records)
 }
@@ -133,7 +141,14 @@ fn complete(
             .as_normalized()
             .to_owned())
     };
-    let mut expand = |mut specs: Vec<MatchSpec>, fixed: &[RepoDataRecord]| {
+    let roots = request
+        .packages
+        .iter()
+        .map(|x| x.parse::<MatchSpec>())
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut expand = |names: BTreeSet<PackageName>, fixed: &[RepoDataRecord]| {
+        let mut specs = roots.clone();
+        specs.extend(names.iter().cloned().map(MatchSpec::from));
         let mut todo = specs
             .iter()
             .map(exact_name)
@@ -150,28 +165,13 @@ fn complete(
         }
         // Most generated names aren't in the shard index. Avoid running a
         // solver over the entire pool for each absent name.
-        if (request.packages.is_empty() || !fixed.is_empty())
-            && let [spec] = specs.as_slice()
-            && pool.get(&exact_name(spec)?).is_none_or(Vec::is_empty)
+        if names
+            .iter()
+            .any(|name| pool.get(name.as_normalized()).is_none_or(Vec::is_empty))
         {
             return Ok(Vec::new());
         }
-        specs.extend(
-            fixed
-                .iter()
-                .map(|r| MatchSpec::from(r.package_record.name.clone())),
-        );
-        let available = pool
-            .iter()
-            .filter(|(name, _)| {
-                !fixed
-                    .iter()
-                    .any(|r| r.package_record.name.as_normalized() == *name)
-            })
-            .flat_map(|(_, records)| records)
-            .chain(fixed)
-            .collect();
-        solve(platform, available, specs)
+        solve(platform, pool.values().flatten().collect(), specs, fixed)
     };
     let project = |selected: &[RepoDataRecord]| -> Result<Vec<Package>> {
         let mut pins = selected.iter().map(pin).collect::<Result<Vec<_>>>()?;
@@ -189,17 +189,19 @@ fn complete(
             inspect,
         );
     }
-    let specs = request
-        .packages
-        .iter()
-        .map(|x| x.parse())
-        .collect::<Result<_, _>>()?;
-    let mut selected = expand(specs, &[])?;
+    let mut selected = expand(BTreeSet::new(), &[])?;
     let mut missing = match project(&selected) {
         Ok(pins) => return Ok(pins),
         Err(err) => err.downcast::<MissingModules>()?,
     };
     if !request.discover.is_empty() {
+        // An explicit-only projection can already supply automatic modules.
+        // If any are missing, keep the specs, not these provisional builds or
+        // their transitive .pc requirements, for the joint root solve.
+        if request.discover.iter().any(|m| missing.0.contains_key(m)) {
+            selected.clear();
+            missing.0.retain(|m, _| request.discover.contains(m));
+        }
         return discover::resolve(request, missing, selected, expand, project, inspect);
     }
     // The runtime set is fixed. Inspect its companions just once, even
@@ -275,13 +277,8 @@ fn complete(
                 selected.push(provider.clone());
             }
         }
-        // Require every record, with exactly one available build per name.
-        // Rattler checks compatibility but cannot add or replace a runtime.
-        let required = selected
-            .iter()
-            .map(|r| r.package_record.name.as_normalized().parse())
-            .collect::<Result<_, _>>()?;
-        solve(platform, selected.iter().collect(), required).with_context(|| {
+        // An empty pool lets Rattler check the pins without adding runtimes.
+        solve(platform, vec![], vec![], &selected).with_context(|| {
             format!("{missing}; companions conflict with the fixed runtime set; {HINT}")
         })?;
         match project(&selected) {

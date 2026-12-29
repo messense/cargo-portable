@@ -43,6 +43,7 @@ fn macos_floor_selects_compatible_openssl() -> Result<()> {
             Platform::for_target(&target)?,
             vec![&old, &new],
             vec!["openssl >=3,<4".parse()?],
+            &[],
         )?;
         assert_eq!(selected, std::slice::from_ref(expected));
     }
@@ -162,6 +163,66 @@ fn discovery_rejects_ambiguous_or_unverified_candidates() {
         .unwrap();
         assert!(error.to_string().contains(expected), "{error:#}");
     }
+}
+
+#[test]
+fn direct_providers_choose_compatible_builds_and_recheck_ownership() -> Result<()> {
+    let resolve = |explicit: Option<&str>, old_has_module: bool| {
+        let request = Request {
+            packages: explicit.into_iter().map(String::from).collect(),
+            modules: vec!["openssl".into(), "libpq".into()],
+            discover: if explicit.is_some() {
+                vec!["libpq".into()]
+            } else {
+                vec![]
+            },
+        };
+        complete(
+            arm(),
+            &request,
+            |name| {
+                Ok(match name {
+                    "openssl" => {
+                        let mut newer = record(name, "new", &[]);
+                        newer.package_record.build_number = 1;
+                        vec![record(name, "old", &[]), newer]
+                    }
+                    "libpq" => vec![record(name, "a", &["openssl 1 old"])],
+                    _ => vec![],
+                })
+            },
+            |pins| {
+                if pins.iter().any(|p| p.filename.starts_with("libpq-")) {
+                    Ok(())
+                } else {
+                    Err(missing("libpq"))
+                }
+            },
+            |pin| {
+                Ok(match pin.filename.as_str() {
+                    "libpq-1-a.conda" => BTreeSet::from(["libpq".into()]),
+                    "openssl-1-old.conda" if !old_has_module => BTreeSet::new(),
+                    _ => BTreeSet::from(["openssl".into()]),
+                })
+            },
+        )
+    };
+    for explicit in [None, Some("openssl")] {
+        let pins = resolve(explicit, true)?;
+        assert_eq!(
+            pins.iter().map(|p| p.filename.as_str()).collect::<Vec<_>>(),
+            ["libpq-1-a.conda", "openssl-1-old.conda"]
+        );
+    }
+    assert!(resolve(Some("openssl 1 new"), true).is_err());
+    let error = resolve(None, false)
+        .err()
+        .expect("accepted a different provider");
+    assert!(
+        error.to_string().contains("openssl-1-old.conda"),
+        "{error:#}"
+    );
+    Ok(())
 }
 
 #[test]
