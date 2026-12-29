@@ -25,7 +25,14 @@ pub(crate) fn link_search_flags(prefix: Option<&Path>) -> impl Iterator<Item = S
 /// Both the translated cc link plan and rustc's expanded response file use
 /// link.exe syntax. Do not reinterpret -libpath as a GNU -l request.
 pub(crate) fn check_msvc_link(prefix: &Path, args: &[String]) -> Result<()> {
-    let mut dirs = Vec::new();
+    // lld-link uses Windows separators even on Unix hosts.
+    let lib = std::env::var_os(crate::env_vars::LIB).unwrap_or_default();
+    let lib = lib.to_str().context("non-UTF-8 MSVC LIB search path")?;
+    let mut dirs: Vec<_> = lib
+        .split(';')
+        .filter(|s| !s.is_empty())
+        .map(Path::new)
+        .collect();
     let mut files = Vec::new();
     for arg in args {
         anyhow::ensure!(

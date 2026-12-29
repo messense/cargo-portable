@@ -49,7 +49,13 @@ pub(super) fn resolve(
     project: impl Fn(&[RepoDataRecord]) -> Result<Vec<Package>>,
     inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
 ) -> Result<Vec<Package>> {
-    let mut missing = MissingModules::requested(&request.module_names())?;
+    let mut missing = MissingModules(
+        request
+            .modules
+            .keys()
+            .map(|m| (m.clone(), m.clone()))
+            .collect(),
+    );
     let mut selected: Vec<RepoDataRecord> = Vec::new();
     let mut additions = BTreeMap::new();
     let mut versions = BTreeMap::new();
@@ -69,15 +75,18 @@ pub(super) fn resolve(
         }
     }
     let mut inspected = BTreeMap::new();
-    let mut provides = |record: &RepoDataRecord, module: &str| -> Result<bool> {
-        let count = inspected.len();
+    let mut probes = 0;
+    let mut provides = |record: &RepoDataRecord, module: &str, speculative: bool| -> Result<bool> {
         let files = match inspected.entry(pin(record)?) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                ensure!(
-                    count < MAX_PROBES,
-                    "{module}: discovery exceeds {MAX_PROBES} archives; {HINT}"
-                );
+                if speculative {
+                    probes += 1;
+                    ensure!(
+                        probes <= MAX_PROBES,
+                        "{module}: discovery exceeds {MAX_PROBES} archives; {HINT}"
+                    );
+                }
                 let files = inspect(entry.key())?;
                 entry.insert(files)
             }
@@ -126,7 +135,7 @@ pub(super) fn resolve(
                 else {
                     continue;
                 };
-                if provides(&record, module)?
+                if provides(&record, module, true)?
                     && let Some(other) = found.replace(spec)
                 {
                     bail!(
@@ -135,18 +144,42 @@ pub(super) fn resolve(
                     );
                 }
             }
-            // Another root may already supply this module (e.g. libssl in
-            // openssl). Let projection report what is still missing.
             if let Some(spec) = found {
                 additions.insert(module.clone(), spec);
-            } else if let Some(version) = versions.get(module) {
-                bail!("no verified provider for {chain} matching {version}; {HINT}");
+                versions.remove(module);
             }
         }
         ensure!(
             !additions.is_empty(),
             "no verified provider for {missing}; {HINT}"
         );
+        // An unrelated name (libcrypto in openssl) may belong to another
+        // root. Learn its owner before fixing any builds, then solve again
+        // with all bounds. Unbounded aliases need only pass projection.
+        if !versions.is_empty() {
+            let roots = solve(additions.values().cloned().collect(), &selected)?;
+            for (module, version) in std::mem::take(&mut versions) {
+                let mut owner = None;
+                for record in &roots {
+                    let name = &record.package_record.name;
+                    if additions
+                        .values()
+                        .any(|spec| spec.name.as_exact() == Some(name))
+                        && provides(record, &module, false)?
+                    {
+                        ensure!(
+                            owner.replace(name.clone()).is_none(),
+                            "ambiguous providers for {module}; {HINT}"
+                        );
+                    }
+                }
+                let mut spec = MatchSpec::from(owner.with_context(|| {
+                    format!("no verified provider for {module} matching {version}; {HINT}")
+                })?);
+                spec.version = Some(version);
+                additions.insert(module, spec);
+            }
+        }
         // Probes establish provider names, not compatible builds. Only
         // previous rounds are fixed; verify the actual winners as well.
         selected = solve(additions.values().cloned().collect(), &selected)
@@ -163,7 +196,7 @@ pub(super) fn resolve(
                     format!("missing provider {} for {module}", name.as_normalized())
                 })?;
             ensure!(
-                provides(record, &module)?,
+                provides(record, &module, false)?,
                 "{} does not provide {module}; {HINT}",
                 record.identifier
             );

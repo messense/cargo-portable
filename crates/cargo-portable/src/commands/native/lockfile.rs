@@ -66,26 +66,19 @@ fn read(path: &Path) -> Result<Lock> {
         }
         Err(e) => return Err(e.into()),
     };
-    #[derive(Deserialize)]
-    struct Header {
-        version: u32,
+    let lock: Lock = serde_json::from_slice(&bytes)?;
+    anyhow::ensure!(
+        lock.version == VERSION,
+        "unsupported Portable.lock version {}",
+        lock.version
+    );
+    for key in lock.targets.keys() {
+        anyhow::ensure!(
+            *key == Platform::declared_spec(&Target::parse(key)?)?,
+            "noncanonical target {key}"
+        );
     }
-    match serde_json::from_slice::<Header>(&bytes)?.version {
-        VERSION => {
-            let lock: Lock = serde_json::from_slice(&bytes)?;
-            for key in lock.targets.keys() {
-                anyhow::ensure!(
-                    *key == Platform::declared_spec(&Target::parse(key)?)?,
-                    "noncanonical target {key}"
-                );
-            }
-            Ok(lock)
-        }
-        v @ (1 | 2) => anyhow::bail!(
-            "Portable.lock version {v} is obsolete; update `native.modules`, move the old Portable.lock aside and run `cargo portable native lock` to generate version {VERSION}"
-        ),
-        v => anyhow::bail!("unsupported Portable.lock version {v}"),
-    }
+    Ok(lock)
 }
 
 pub(super) fn read_entry(
@@ -182,16 +175,11 @@ mod tests {
     fn shared_requests_reuse_pins_only_for_the_matching_abi() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("Portable.lock");
-        for version in [1, 2] {
-            fs::write(&path, json!({"version":version}).to_string())?;
-            assert!(
-                read(&path)
-                    .err()
-                    .unwrap()
-                    .to_string()
-                    .contains("cargo portable native lock")
-            );
-        }
+        fs::write(
+            &path,
+            json!({"version":VERSION + 1,"targets":{}}).to_string(),
+        )?;
+        assert!(read(&path).is_err());
         let fixture = include_bytes!("../../../../../tests/fixtures/native-lock/Portable.lock");
         fs::write(&path, fixture)?;
         let arm = Target::parse("aarch64-unknown-linux-gnu")?;

@@ -15,6 +15,7 @@ pub const CARGO_CFG_TARGET_FEATURE: &str = "CARGO_CFG_TARGET_FEATURE";
 pub const CARGO_ENCODED_RUSTDOCFLAGS: &str = "CARGO_ENCODED_RUSTDOCFLAGS";
 pub const CARGO_MAKEFLAGS: &str = "CARGO_MAKEFLAGS";
 pub const MAKEFLAGS: &str = "MAKEFLAGS";
+pub const LIB: &str = "LIB";
 pub const LIBRARY_PATH: &str = "LIBRARY_PATH";
 pub const COMPILER_PATH: &str = "COMPILER_PATH";
 pub const GCC_EXEC_PREFIX: &str = "GCC_EXEC_PREFIX";

@@ -10,6 +10,8 @@ targets = [
 ]
 modules.openssl = ">=3,<4"
 target.linux.modules.alsa = "*"
+# libxml2 pulls in libiconv headers. Rust's libc must still link SDK iconv.
+target.aarch64-apple-darwin.modules."libxml-2.0" = "*"
 
 [package]
 name = "native-lock-probe"

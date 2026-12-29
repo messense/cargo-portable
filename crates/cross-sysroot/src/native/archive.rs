@@ -408,7 +408,11 @@ impl Archives {
             // not reserve names supplied by the compiler's own sysroot.
             let paths = rows.keys().filter_map(|p| self.platform.project_path(p));
             if paths.clone().any(|p| input(p) == Some(Input::Header)) {
-                libraries.extend(paths.filter_map(library));
+                // Apple's libc crate links SDK iconv even when a transitive
+                // package has headers for it. Selected inputs are added below.
+                libraries.extend(paths.filter_map(library).filter(|lib| {
+                    format != super::LibraryFormat::MachO || !crate::darwin::sdk_library(lib)
+                }));
             }
             let id = file.strip_suffix(".conda").context("format")?;
             part(&mut zip, &format!("pkg-{id}.tar.zst"), |p, mut e| {
@@ -459,7 +463,7 @@ impl Archives {
             }
             ensure!(
                 v != k,
-                "missing native input {k}; declare its provider in packages and regenerate Portable.lock"
+                "missing native input {k}; declare its pkg-config module in native.modules and regenerate Portable.lock. Packages without a module cannot be added directly"
             );
             ensure!(tree.contains(v), "dangling {k} -> {v}");
             let p = out.join(k);

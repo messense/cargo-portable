@@ -82,11 +82,14 @@ fn package_bounds_apply_to_probes_and_shared_provider_selection() -> Result<()> 
     for modules in [
         json!({"freetype2":">=1,<2"}),
         json!({"freetype2":"*","alias":{"package":"freetype","version":"<2"}}),
+        json!({"freetype2":"*","alias":"<2"}),
+        json!({"freetype2":{"package":"freetype"},"alias":"<2"}),
     ] {
         let pins = resolve(modules)?;
         assert_eq!(pins.len(), 1);
         assert_eq!(pins[0].filename, "freetype-1-old.conda");
     }
+    assert!(resolve(json!({"freetype2":">=2","alias":"<2"})).is_err());
     assert!(
         resolve(json!({"freetype2":"<2","alias":{"package":"freetype","version":">=2"}})).is_err()
     );
@@ -248,6 +251,33 @@ fn inferred_dependency_cannot_replace_a_selected_runtime() {
 }
 
 #[test]
+fn explicit_providers_do_not_spend_discovery_probes() -> Result<()> {
+    let req = request(
+        (0..17)
+            .map(|i| {
+                let name = format!("demo{i}");
+                (name.clone(), json!({"package":name}))
+            })
+            .collect(),
+    );
+    let pins = complete(
+        arm(),
+        &req,
+        |name| Ok(vec![record(name, "a", &[])]),
+        |_| Ok(()),
+        |pin| {
+            Ok(BTreeSet::from([pin
+                .filename
+                .strip_suffix("-1-a.conda")
+                .unwrap()
+                .to_owned()]))
+        },
+    )?;
+    assert_eq!(pins.len(), 17);
+    Ok(())
+}
+
+#[test]
 fn module_discovery_stops_at_the_archive_budget() {
     let request = request((0..17).map(|i| (format!("demo{i}"), json!("*"))).collect());
     let error = complete(
@@ -278,7 +308,7 @@ fn transitive_requirements_can_add_packages_with_explicit_providers() -> Result<
             },
             |pins| {
                 if !pins.iter().any(|p| p.filename == "openssl-1-a.conda") {
-                    return Err(MissingModules::requested(&["openssl".into()])?.into());
+                    return Err(missing("openssl"));
                 }
                 if !pins.iter().any(|p| p.filename == "zlib-1-a.conda") {
                     return Err(missing("zlib"));

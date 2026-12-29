@@ -113,21 +113,6 @@ fn runtime_path(flag: &str, flags: &mut impl Iterator<Item = Vec<u8>>) -> Result
 #[derive(Debug, Default)]
 pub struct MissingModules(pub BTreeMap<String, String>);
 
-impl MissingModules {
-    /// Before a package has been selected, every direct requirement is missing.
-    /// Use the same grammar as projection, including versioned requirements.
-    pub fn requested(modules: &[String]) -> Result<Self> {
-        let mut missing = Self::default();
-        for text in modules {
-            for req in parse_requirements(text)? {
-                missing.0.insert(req.name.to_owned(), req.name.to_owned());
-            }
-        }
-        ensure!(!missing.0.is_empty(), "expected a pkg-config module");
-        Ok(missing)
-    }
-}
-
 impl std::fmt::Display for MissingModules {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(

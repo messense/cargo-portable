@@ -15,6 +15,7 @@ mod response;
 /// Use Clang's native CL frontend for cc-rs and CMake. Pass our GNU-only
 /// SDK flags through /clang: without reinterpreting the caller's CL flags.
 pub fn run_clang_cl(config: &Config, locked: bool, args: Vec<OsString>) -> Result<ExitCode> {
+    let mut link_dir = None;
     if locked && let Some(prefix) = &config.native_prefix {
         // clang-cl may invoke the system linker directly. Inspect a copy of
         // its inputs without removing driver options or rewriting @files.
@@ -41,11 +42,17 @@ pub fn run_clang_cl(config: &Config, locked: bool, args: Vec<OsString>) -> Resul
             });
         if !compile_only {
             crate::native_prefix::check_msvc_link(prefix, &inputs)?;
+            link_dir = Some(prefix.join("lib"));
         }
     }
     let clang = config.clang_for_driver()?;
     let mut cmd = clang.command();
     cmd.arg("--driver-mode=cl");
+    if let Some(dir) = link_dir {
+        // /link consumes all remaining arguments, including any driver flags.
+        cmd.arg("/clang:-Xlinker")
+            .arg(format!("/clang:/libpath:{}", dir.display()));
+    }
     if let Some(prefix) = &config.native_prefix {
         cmd.arg("/external:I").arg(prefix.join("include"));
     }

@@ -2,33 +2,13 @@
 
 ## Unreleased
 
-- Use `Portable.lock` v3 with module keys and provider package versions such as
-  `modules.openssl = ">=3,<4"`. Use `"*"` for discovery or `{ package = "name" }`
-  to select a provider. Exact targets override OS and shared requirements.
-  Experimental v1/v2 users must update their declarations, move the old lock
-  aside and rerun `cargo portable native lock`.
-- Resolve discovered native providers together so requests such as OpenSSL and
-  libpq can select compatible builds while respecting explicit package constraints.
-- Reject conflicting OpenSSL overrides on native macOS and competing import
-  libraries in locked `clang-cl` links. Reject incomplete Windows prefix relocation.
-- Ignore surrounding whitespace in native module discovery and version requests.
-- Lock native dependencies for x64 and ARM64 Windows MSVC with `target.windows.modules`.
-  Replay supplies headers and import libraries. Provide the MSVC SDK and runtime DLLs separately.
-  Locked MSVC builds reject conflicting `OPENSSL_LIBS` and `/DEFAULTLIB` inputs
-  and require flat `lld-link` response files.
-- Lock macOS ARM64 and Intel native dependencies alongside Linux targets.
-  Use `target.macos.modules` for macOS-only requirements and a deployment
-  suffix such as `x86_64-apple-darwin.11.0` to pin the minimum OS version.
-- Share conda-forge build dependencies across GNU/Linux ARM64, x86-64,
-  PowerPC64LE and RISC-V 64 (`riscv64gc`)
-  in `[workspace.metadata.portable.native]` with `targets` and `modules`.
-  Run `cargo portable native lock` to resolve them into one `Portable.lock`,
-  or use `--target` to refresh one entry. All official binaries include this
-  experimental command. Source builds opt in with `--features native-lock`.
-- Accept `-DNAME` compiler flags in locked pkg-config modules such as `libpkgconf`.
-- Use the default CLI to build or `install --path` from `Portable.lock`
-  without a solver or host `pkg-config`. Once cached, builds work offline.
-  `doctor --project` checks that the lock matches the workspace declaration.
+- Add experimental `cargo portable native lock` for eight GNU/Linux, macOS and
+  Windows MSVC targets. Declare `targets` and pkg-config modules such as
+  `modules.openssl = ">=3,<4"` in `[workspace.metadata.portable.native]` to pin
+  conda-forge build dependencies in `Portable.lock` v3. Official binaries include
+  the solver; source builds enable it with `--features native-lock`. Builds and
+  `install --path` replay cached inputs offline without a solver or host pkg-config.
+  Supply runtime libraries and the MSVC SDK separately.
 
 ## 0.11.5
 

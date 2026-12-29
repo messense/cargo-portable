@@ -93,16 +93,21 @@ fn locked_msvc_drivers_reject_competing_response_file_inputs() {
         format!("target=x86_64-pc-windows-msvc\nrust_sysroot=.\nrust_lld=lld\nnative_prefix={}\nnative_tree={digest}\n", root.display()),
     ).unwrap();
     for tool in ["clang-cl", "lld-link"] {
-        let out = Command::new(tool_link(tmp.path(), tool))
-            .current_dir(tmp.path())
-            .arg("@link.rsp")
-            .output()
-            .unwrap();
-        assert!(!out.status.success());
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("libssl.lib conflicts with locked"),
-            "{out:?}"
-        );
+        let exe = tool_link(tmp.path(), tool);
+        let search = format!("unused;{}", tmp.path().display());
+        for (cwd, lib) in [(tmp.path(), ""), (root.as_path(), search.as_str())] {
+            let out = Command::new(&exe)
+                .current_dir(cwd)
+                .env("LIB", lib)
+                .arg(format!("@{}", tmp.path().join("link.rsp").display()))
+                .output()
+                .unwrap();
+            assert!(!out.status.success());
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("libssl.lib conflicts with locked"),
+                "{out:?}"
+            );
+        }
     }
 }
 
