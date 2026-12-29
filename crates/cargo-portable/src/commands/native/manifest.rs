@@ -1,21 +1,31 @@
 //! Expand shared Cargo metadata into independent, canonical requests.
 use anyhow::{Context, Result, ensure};
 use cargo_portable::{Libc, Target};
-use cross_sysroot::native::{MissingModules, Platform};
+use cross_sysroot::native::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default, Deserialize, Serialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
-    #[serde(default)]
-    pub packages: Vec<String>,
-    #[serde(rename = "pkg-config")]
-    pub modules: Vec<String>,
-    // Mixed requests may discover additional roots after solving explicit ones.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub discover: Vec<String>,
+    #[serde(deserialize_with = "super::lockfile::unique_map")]
+    pub modules: BTreeMap<String, Requirement>,
+}
+
+impl Request {
+    pub fn module_names(&self) -> Vec<String> {
+        self.modules.keys().cloned().collect()
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Requirement {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -23,7 +33,7 @@ pub(super) struct Request {
 struct Shared {
     targets: Vec<String>,
     #[serde(default)]
-    modules: BTreeMap<String, Provider>,
+    modules: BTreeMap<String, Declaration>,
     #[serde(default)]
     target: BTreeMap<String, Scope>,
 }
@@ -31,73 +41,64 @@ struct Shared {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Scope {
-    modules: BTreeMap<String, Provider>,
+    modules: BTreeMap<String, Declaration>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
-enum Provider {
-    Spec(String),
-    Packages(Vec<String>),
-    Explicit { package: String },
+enum Declaration {
+    Version(String),
+    Explicit {
+        package: String,
+        version: Option<String>,
+    },
 }
 
-impl Request {
-    pub(super) fn normalize(&mut self) -> Result<()> {
-        for list in [&mut self.packages, &mut self.modules, &mut self.discover] {
-            for value in list.iter_mut() {
-                *value = value.trim().to_owned();
-                ensure!(
-                    !value.is_empty() && !value.starts_with('-'),
-                    "invalid native requirement `{value}`"
-                );
-            }
-            list.sort();
-            list.dedup();
-        }
-        let direct = MissingModules::requested(&self.modules)?;
+fn normalize(modules: BTreeMap<String, Declaration>) -> Result<BTreeMap<String, Requirement>> {
+    let mut result = BTreeMap::new();
+    for (module, declaration) in modules {
         ensure!(
-            self.discover.iter().all(|m| direct.0.contains_key(m)),
-            "unknown discovery module"
+            !module.is_empty()
+                && !module.starts_with('-')
+                && module
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b)),
+            "invalid pkg-config module `{module}`"
         );
-        // The legacy module-only form already means discover every root.
-        if self.packages.is_empty() && self.discover.len() == direct.0.len() {
-            self.discover.clear();
-        }
-        Ok(())
-    }
-
-    fn add(&mut self, modules: &BTreeMap<String, Provider>) -> Result<()> {
-        for (module, provider) in modules {
-            ensure!(
-                !module.is_empty()
-                    && module
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b)),
-                "invalid pkg-config module `{module}`"
-            );
-            match provider {
-                Provider::Spec(s) if s.trim() == "*" => self.discover.push(module.clone()),
-                Provider::Spec(s) if s.trim_start().starts_with(['<', '>', '=']) => {
-                    self.discover.push(module.clone());
-                    for bound in s.split(',').map(str::trim) {
-                        ensure!(
-                            bound.starts_with(['<', '>', '=']),
-                            "invalid module constraint `{s}`"
-                        );
-                        self.modules.push(format!("{module} {bound}"));
-                    }
-                    continue;
-                }
-                Provider::Spec(s) | Provider::Explicit { package: s } => {
-                    self.packages.push(s.clone())
-                }
-                Provider::Packages(specs) => self.packages.extend_from_slice(specs),
+        let (package, version) = match declaration {
+            Declaration::Version(v) => (None, Some(v)),
+            Declaration::Explicit { package, version } => {
+                let name = package.trim().to_ascii_lowercase();
+                ensure!(
+                    !name.is_empty()
+                        && !name.starts_with("__")
+                        && !name.starts_with('-')
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+                    "expected a package name for `{module}`; put constraints in `version`"
+                );
+                (Some(name), version)
             }
-            self.modules.push(module.clone());
-        }
-        Ok(())
+        };
+        let version = match version.as_deref().map(str::trim) {
+            None | Some("*") => None,
+            Some(v) => {
+                let bounds: Vec<_> = v.split(',').map(str::trim).collect();
+                ensure!(
+                    bounds
+                        .iter()
+                        .all(|s| s.starts_with(['<', '>', '=', '!', '~'])
+                            && !s.trim_start_matches(['<', '>', '=', '!', '~']).is_empty()
+                            && !s.contains(['|', ' ', '\t'])),
+                    "invalid version `{v}` for `{module}`; use `*`, a comparison such as `>=3,<4`, or {{ package = \"name\" }}"
+                );
+                Some(bounds.join(","))
+            }
+        };
+        result.insert(module, Requirement { package, version });
     }
+    Ok(result)
 }
 
 pub(super) fn requests(metadata: &Value) -> Result<BTreeMap<String, Request>> {
@@ -105,77 +106,52 @@ pub(super) fn requests(metadata: &Value) -> Result<BTreeMap<String, Request>> {
     if metadata.is_null() {
         return Ok(requests);
     }
-    if metadata.get("targets").is_some() {
-        let shared: Shared = serde_json::from_value(metadata.clone())
-            .context("invalid workspace.metadata.portable.native")?;
+    let shared: Shared = serde_json::from_value(metadata.clone())
+        .context("expected workspace.metadata.portable.native with `targets` and `modules` (versions or { package, version })")?;
+    ensure!(
+        !shared.targets.is_empty(),
+        "expected at least one native target"
+    );
+    let common = normalize(shared.modules)?;
+    let mut scopes = BTreeMap::new();
+    for (selector, scope) in shared.target {
+        let key = match selector.as_str() {
+            "linux" | "macos" | "windows" => selector.clone(),
+            _ => Platform::declared_spec(&Target::parse(&selector)?)?,
+        };
         ensure!(
-            !shared.targets.is_empty(),
-            "expected at least one native target"
+            scopes.insert(key, normalize(scope.modules)?).is_none(),
+            "duplicate native selector {selector}"
         );
-        for name in shared.targets {
-            let target = Target::parse(&name)?;
-            let mut req = Request::default();
-            req.add(&shared.modules)?;
-            ensure!(
-                requests
-                    .insert(Platform::declared_spec(&target)?, req)
-                    .is_none(),
-                "duplicate native target {name}"
-            );
-        }
-        for (selector, scope) in shared.target {
-            if matches!(selector.as_str(), "linux" | "macos" | "windows") {
-                let mut matched = false;
-                for (spec, req) in &mut requests {
-                    if matches!(
-                        (selector.as_str(), Target::parse(spec)?.libc),
-                        ("macos", Libc::Darwin)
-                            | ("linux", Libc::Glibc(_))
-                            | ("windows", Libc::Msvc)
-                    ) {
-                        req.add(&scope.modules)?;
-                        matched = true;
-                    }
-                }
-                ensure!(
-                    matched,
-                    "native selector {selector} matches no declared target"
-                );
-            } else {
-                let spec = Platform::declared_spec(&Target::parse(&selector)?)?;
-                requests
-                    .get_mut(&spec)
-                    .with_context(|| {
-                        format!("native selector {selector} matches no declared target")
-                    })?
-                    .add(&scope.modules)?;
+    }
+    let mut matched = BTreeSet::new();
+    for name in shared.targets {
+        let target = Target::parse(&name)?;
+        let spec = Platform::declared_spec(&target)?;
+        let os = match target.libc {
+            Libc::Glibc(_) => "linux",
+            Libc::Darwin => "macos",
+            Libc::Msvc => "windows",
+            _ => anyhow::bail!("unsupported native lock target {spec}"),
+        };
+        let mut modules = common.clone();
+        for selector in [os, spec.as_str()] {
+            if let Some(overrides) = scopes.get(selector) {
+                modules.extend(overrides.clone());
+                matched.insert(selector.to_owned());
             }
         }
-        for req in requests.values_mut() {
-            ensure!(
-                !req.packages.is_empty() || !req.discover.is_empty(),
-                "native modules need at least one provider or '*' for discovery"
-            );
-        }
-    } else {
-        for (key, value) in metadata
-            .as_object()
-            .context("expected workspace.metadata.portable.native table")?
-        {
-            let target = Target::parse(key)?;
-            let req = serde_json::from_value(value.clone())
-                .with_context(|| format!("invalid native request for {key}"))?;
-            ensure!(
-                requests
-                    .insert(Platform::declared_spec(&target)?, req)
-                    .is_none(),
-                "duplicate native target {key}"
-            );
-        }
+        ensure!(!modules.is_empty(), "expected native modules for {spec}");
+        ensure!(
+            requests.insert(spec, Request { modules }).is_none(),
+            "duplicate native target {name}"
+        );
     }
-    for (spec, req) in &mut requests {
-        req.normalize()
-            .with_context(|| format!("invalid native request for {spec}"))?;
+    for selector in scopes.keys() {
+        ensure!(
+            matched.contains(selector),
+            "native selector {selector} matches no declared target"
+        );
     }
     Ok(requests)
 }
@@ -210,31 +186,55 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn os_scopes_and_deployment_floors_are_independent() -> Result<()> {
+    fn exact_overrides_os_overrides_shared_for_the_whole_module() -> Result<()> {
         let mut metadata = json!({
-            "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu"],
-            "modules": {"openssl": " * "},
+            "targets": ["aarch64-apple-darwin", "aarch64-apple-darwin.12.0", "aarch64-unknown-linux-gnu"],
+            "modules": {"openssl": " >=3, <4 "},
             "target": {
-                "linux": {"modules": {"alsa": " >=1, <2 "}},
-                "macos": {"modules": {"libuv": "*"}},
-                "x86_64-apple-darwin.10.12": {"modules": {"libpng": "*"}}
+                "linux": {"modules": {"alsa": " * "}},
+                "macos": {"modules": {"openssl": {"package":"openssl", "version":">=3.5"}}},
+                "aarch64-apple-darwin.11.0": {"modules": {"openssl": "*"}}
             }
         });
         let reqs = requests(&metadata)?;
         assert_eq!(
-            reqs["aarch64-apple-darwin.11.0"].modules,
-            ["libuv", "openssl"]
+            serde_json::to_value(&reqs["aarch64-apple-darwin.11.0"])?,
+            json!({"modules":{"openssl":{}}})
         );
         assert_eq!(
-            reqs["x86_64-apple-darwin.10.12"].modules,
-            ["libpng", "libuv", "openssl"]
+            serde_json::to_value(&reqs["aarch64-apple-darwin.12.0"])?,
+            metadata["target"]["macos"]
         );
-        let linux = &reqs["aarch64-unknown-linux-gnu.2.17"];
-        assert!(linux.packages.is_empty());
-        assert_eq!(linux.modules, ["alsa <2", "alsa >=1", "openssl"]);
-        assert!(select(&reqs, &Target::parse("aarch64-apple-darwin.12.0")?).is_err());
-        metadata["targets"][2] = json!("aarch64-apple-darwin.11.0");
+        assert_eq!(
+            serde_json::to_value(&reqs["aarch64-unknown-linux-gnu.2.17"])?,
+            json!({"modules":{"alsa":{},"openssl":{"version":">=3,<4"}}})
+        );
+        assert!(select(&reqs, &Target::parse("aarch64-apple-darwin.13.0")?).is_err());
+        metadata["targets"][1] = json!("aarch64-apple-darwin.11.0");
         assert!(requests(&metadata).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn rejects_legacy_or_ambiguous_declarations() {
+        for bad in [
+            json!("3"),
+            json!("openssl >=3"),
+            json!([]),
+            json!(["openssl"]),
+            json!({"package":"openssl >=3"}),
+            json!({"version":"*"}),
+        ] {
+            assert!(
+                requests(
+                    &json!({"targets":["aarch64-unknown-linux-gnu"],"modules":{"openssl":bad}})
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            requests(&json!({"aarch64-unknown-linux-gnu":{"pkg-config":["openssl"]}})).is_err()
+        );
     }
 }

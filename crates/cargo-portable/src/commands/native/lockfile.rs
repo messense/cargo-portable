@@ -6,6 +6,8 @@ use cross_sysroot::native::{Package, Platform};
 use serde::{Deserialize, Serialize, de};
 use std::{collections::BTreeMap, fmt, fs, path::Path};
 
+const VERSION: u32 = 3;
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
@@ -24,34 +26,33 @@ impl Entry {
 #[serde(deny_unknown_fields)]
 struct Lock {
     version: u32,
-    #[serde(deserialize_with = "read_targets")]
+    #[serde(deserialize_with = "unique_map")]
     targets: BTreeMap<String, Entry>,
 }
 
 // A normal map deserializer silently keeps the last duplicate key.
-fn read_targets<'de, D: de::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Entry>, D::Error> {
-    struct Targets;
-    impl<'de> de::Visitor<'de> for Targets {
-        type Value = BTreeMap<String, Entry>;
+pub(super) fn unique_map<'de, D: de::Deserializer<'de>, V: Deserialize<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, V>, D::Error> {
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> de::Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("native targets")
+            f.write_str("unique Portable.lock keys")
         }
         fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut entries = BTreeMap::new();
-            while let Some((key, entry)) = map.next_entry::<String, Entry>()? {
-                let target = Target::parse(&key).map_err(de::Error::custom)?;
-                if key != Platform::declared_spec(&target).map_err(de::Error::custom)?
-                    || entries.insert(key.clone(), entry).is_some()
-                {
+            while let Some((key, entry)) = map.next_entry::<String, V>()? {
+                if entries.insert(key.clone(), entry).is_some() {
                     return Err(de::Error::custom(format!(
-                        "duplicate or noncanonical target {key}"
+                        "duplicate Portable.lock key {key}"
                     )));
                 }
             }
             Ok(entries)
         }
     }
-    d.deserialize_map(Targets)
+    d.deserialize_map(Unique(std::marker::PhantomData))
 }
 
 fn read(path: &Path) -> Result<Lock> {
@@ -59,7 +60,7 @@ fn read(path: &Path) -> Result<Lock> {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Lock {
-                version: 2,
+                version: VERSION,
                 targets: BTreeMap::new(),
             });
         }
@@ -70,31 +71,19 @@ fn read(path: &Path) -> Result<Lock> {
         version: u32,
     }
     match serde_json::from_slice::<Header>(&bytes)?.version {
-        1 => {
-            #[derive(Deserialize)]
-            #[serde(deny_unknown_fields)]
-            struct Legacy {
-                #[serde(rename = "version")]
-                _version: u32,
-                target: String,
-                virtual_packages: Vec<String>,
-                request: Request,
-                packages: Vec<Package>,
+        VERSION => {
+            let lock: Lock = serde_json::from_slice(&bytes)?;
+            for key in lock.targets.keys() {
+                anyhow::ensure!(
+                    *key == Platform::declared_spec(&Target::parse(key)?)?,
+                    "noncanonical target {key}"
+                );
             }
-            let old: Legacy = serde_json::from_slice(&bytes)?;
-            let target = Target::parse(&old.target)?;
-            let mut entry = Entry {
-                virtual_packages: old.virtual_packages,
-                request: old.request,
-                packages: old.packages,
-            };
-            entry.request.normalize()?;
-            Ok(Lock {
-                version: 2,
-                targets: BTreeMap::from([(target.spec(), entry)]),
-            })
+            Ok(lock)
         }
-        2 => Ok(serde_json::from_slice(&bytes)?),
+        v @ (1 | 2) => anyhow::bail!(
+            "Portable.lock version {v} is obsolete; update `native.modules`, move the old Portable.lock aside and run `cargo portable native lock` to generate version {VERSION}"
+        ),
         v => anyhow::bail!("unsupported Portable.lock version {v}"),
     }
 }
@@ -190,18 +179,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn shared_requests_reuse_legacy_pins_only_for_the_matching_abi() -> Result<()> {
+    fn shared_requests_reuse_pins_only_for_the_matching_abi() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("Portable.lock");
-        let legacy = include_bytes!("../../../../../tests/fixtures/native-lock/v1.json");
-        fs::write(&path, legacy)?;
+        for version in [1, 2] {
+            fs::write(&path, json!({"version":version}).to_string())?;
+            assert!(
+                read(&path)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("cargo portable native lock")
+            );
+        }
+        let fixture = include_bytes!("../../../../../tests/fixtures/native-lock/Portable.lock");
+        fs::write(&path, fixture)?;
         let arm = Target::parse("aarch64-unknown-linux-gnu")?;
         let x86 = Target::parse("x86_64-unknown-linux-gnu")?;
         let metadata = json!({
             "targets": [arm.triple, x86.triple],
-            "modules": {"openssl": "openssl >=3,<4"},
+            "modules": {"openssl": ">=3,<4"},
             "target": {
-                "linux": {"modules": {"alsa": "alsa-lib"}},
+                "linux": {"modules": {"alsa": "*"}},
                 (x86.triple.clone()): {"modules": {"libuv": "*"}}
             }
         });
@@ -215,13 +214,12 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(fs::read(&path)?, legacy);
+        assert_eq!(fs::read(&path)?, fixture);
 
         let mut lock = read(&path)?;
         let mut requests = manifest::requests(&metadata)?;
         let request = requests.remove(&x86.spec()).unwrap();
-        assert_eq!(request.modules, ["alsa", "libuv", "openssl"]);
-        assert_eq!(request.discover, ["libuv"]);
+        assert_eq!(request.module_names(), ["alsa", "libuv", "openssl"]);
         lock.targets.insert(
             x86.spec(),
             Entry {

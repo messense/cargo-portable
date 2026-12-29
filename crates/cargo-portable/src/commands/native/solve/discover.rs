@@ -2,11 +2,11 @@
 //! the requested .pc file can become a root of the joint solve.
 use super::{MissingModules, Package, RepoDataRecord, pin};
 use anyhow::{Context, Result, bail, ensure};
-use rattler_conda_types::PackageName;
+use rattler_conda_types::{MatchSpec, PackageName, ParseStrictness, VersionSpec};
 use rattler_solve::SolveError;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-const HINT: &str = "set the provider explicitly in native.modules or the legacy packages list";
+const HINT: &str = "set the provider in native.modules with { package = \"name\" }";
 const MAX_PROBES: usize = 16;
 const MAX_ROUNDS: usize = 3;
 
@@ -45,13 +45,29 @@ fn candidates(module: &str) -> BTreeSet<String> {
 
 pub(super) fn resolve(
     request: &super::super::Request,
-    mut missing: MissingModules,
-    mut selected: Vec<RepoDataRecord>,
-    mut solve: impl FnMut(BTreeSet<PackageName>, &[RepoDataRecord]) -> Result<Vec<RepoDataRecord>>,
+    mut solve: impl FnMut(Vec<MatchSpec>, &[RepoDataRecord]) -> Result<Vec<RepoDataRecord>>,
     project: impl Fn(&[RepoDataRecord]) -> Result<Vec<Package>>,
     inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
 ) -> Result<Vec<Package>> {
-    let discover_all = request.packages.is_empty() && request.discover.is_empty();
+    let mut missing = MissingModules::requested(&request.module_names())?;
+    let mut selected: Vec<RepoDataRecord> = Vec::new();
+    let mut additions = BTreeMap::new();
+    let mut versions = BTreeMap::new();
+    for (module, req) in &request.modules {
+        let version = req
+            .version
+            .as_deref()
+            .map(|v| VersionSpec::from_str(v, ParseStrictness::Strict))
+            .transpose()
+            .with_context(|| format!("invalid package version for {module}"))?;
+        if let Some(name) = &req.package {
+            let mut spec = MatchSpec::from(name.parse::<PackageName>()?);
+            spec.version = version;
+            additions.insert(module.clone(), spec);
+        } else if let Some(version) = version {
+            versions.insert(module.clone(), version);
+        }
+    }
     let mut inspected = BTreeMap::new();
     let mut provides = |record: &RepoDataRecord, module: &str| -> Result<bool> {
         let count = inspected.len();
@@ -71,11 +87,10 @@ pub(super) fn resolve(
     let mut providers = BTreeMap::new();
     for _ in 0..MAX_ROUNDS {
         ensure!(missing.0.len() <= 64, "too many missing modules; {HINT}");
-        let mut additions = BTreeMap::new();
+        // Probe against explicit constraints, never another candidate's provisional build.
+        let roots: Vec<_> = additions.values().cloned().collect();
         for (module, chain) in &missing.0 {
-            // Explicit roots and [] cannot initiate discovery, but an
-            // independent Requires edge for the same module can.
-            if chain == module && !discover_all && !request.discover.contains(module) {
+            if additions.contains_key(module) {
                 continue;
             }
             let mut found = None;
@@ -89,7 +104,11 @@ pub(super) fn resolve(
                 let Ok(candidate) = name.parse::<PackageName>() else {
                     continue;
                 };
-                let records = match solve(BTreeSet::from([candidate]), &selected) {
+                let mut spec = MatchSpec::from(candidate);
+                spec.version = versions.get(module).cloned();
+                let mut probe = roots.clone();
+                probe.push(spec.clone());
+                let records = match solve(probe, &selected) {
                     Ok(records) => records,
                     Err(e)
                         if matches!(
@@ -108,18 +127,20 @@ pub(super) fn resolve(
                     continue;
                 };
                 if provides(&record, module)?
-                    && let Some(other) = found.replace(record.package_record.name)
+                    && let Some(other) = found.replace(spec)
                 {
                     bail!(
                         "ambiguous providers for {chain}: {} and {name}; {HINT}",
-                        other.as_normalized()
+                        other.name
                     );
                 }
             }
             // Another root may already supply this module (e.g. libssl in
             // openssl). Let projection report what is still missing.
-            if let Some(name) = found {
-                additions.insert(module.clone(), name);
+            if let Some(spec) = found {
+                additions.insert(module.clone(), spec);
+            } else if let Some(version) = versions.get(module) {
+                bail!("no verified provider for {chain} matching {version}; {HINT}");
             }
         }
         ensure!(
@@ -130,17 +151,29 @@ pub(super) fn resolve(
         // previous rounds are fixed; verify the actual winners as well.
         selected = solve(additions.values().cloned().collect(), &selected)
             .with_context(|| format!("incompatible providers for {missing}; {HINT}"))?;
-        for (module, name) in additions {
+        for (module, spec) in std::mem::take(&mut additions) {
+            let name = spec
+                .name
+                .as_exact()
+                .context("expected an exact provider name")?;
             let record = selected
                 .iter()
-                .find(|r| r.package_record.name == name)
-                .context("missing solved provider")?;
+                .find(|r| &r.package_record.name == name)
+                .with_context(|| {
+                    format!("missing provider {} for {module}", name.as_normalized())
+                })?;
             ensure!(
                 provides(record, &module)?,
                 "{} does not provide {module}; {HINT}",
                 record.identifier
             );
-            providers.insert(module, name.as_normalized().to_owned());
+            if !request
+                .modules
+                .get(&module)
+                .is_some_and(|r| r.package.is_some())
+            {
+                providers.insert(module, name.as_normalized().to_owned());
+            }
         }
         match project(&selected) {
             Ok(pins) => {

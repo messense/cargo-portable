@@ -8,8 +8,8 @@ targets = [
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
 ]
-modules.openssl = "openssl >=3,<4"
-target.linux.modules.alsa = "alsa-lib"
+modules.openssl = ">=3,<4"
+target.linux.modules.alsa = "*"
 
 [package]
 name = "native-lock-probe"

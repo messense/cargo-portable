@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "targets": {
     "aarch64-apple-darwin.11.0": {
       "virtual_packages": [
@@ -8,12 +8,11 @@
         "__archspec=1=arm64"
       ],
       "request": {
-        "packages": [
-          "openssl >=3,<4"
-        ],
-        "pkg-config": [
-          "openssl"
-        ]
+        "modules": {
+          "openssl": {
+            "version": ">=3,<4"
+          }
+        }
       },
       "packages": [
         {
@@ -36,12 +35,11 @@
         "__archspec=1=arm64"
       ],
       "request": {
-        "packages": [
-          "openssl >=3,<4"
-        ],
-        "pkg-config": [
-          "openssl"
-        ]
+        "modules": {
+          "openssl": {
+            "version": ">=3,<4"
+          }
+        }
       },
       "packages": [
         {
@@ -84,14 +82,12 @@
         "__archspec=1=aarch64"
       ],
       "request": {
-        "packages": [
-          "alsa-lib",
-          "openssl >=3,<4"
-        ],
-        "pkg-config": [
-          "alsa",
-          "openssl"
-        ]
+        "modules": {
+          "alsa": {},
+          "openssl": {
+            "version": ">=3,<4"
+          }
+        }
       },
       "packages": [
         {
@@ -139,12 +135,11 @@
         "__archspec=1=x86_64"
       ],
       "request": {
-        "packages": [
-          "openssl >=3,<4"
-        ],
-        "pkg-config": [
-          "openssl"
-        ]
+        "modules": {
+          "openssl": {
+            "version": ">=3,<4"
+          }
+        }
       },
       "packages": [
         {
@@ -167,12 +162,11 @@
         "__archspec=1=x86_64"
       ],
       "request": {
-        "packages": [
-          "openssl >=3,<4"
-        ],
-        "pkg-config": [
-          "openssl"
-        ]
+        "modules": {
+          "openssl": {
+            "version": ">=3,<4"
+          }
+        }
       },
       "packages": [
         {

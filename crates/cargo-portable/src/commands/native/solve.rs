@@ -3,7 +3,7 @@ use cross_sysroot::{
     data::{hex_encode as hex, hex_sha256},
     native::{Archives, CHANNEL, MissingModules, Package, Platform},
 };
-use rattler_conda_types::{MatchSpec, PackageName, RepoDataRecord, Shard, ShardedRepodata};
+use rattler_conda_types::{MatchSpec, RepoDataRecord, Shard, ShardedRepodata};
 use rattler_solve::{SolverImpl, SolverTask};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -80,11 +80,12 @@ pub(super) fn resolve(platform: Platform, request: &super::Request) -> Result<Ve
         Ok(records)
     };
     let archives = Archives::for_lock(platform, agent.clone())?;
+    let modules = request.module_names();
     complete(
         platform,
         request,
         load,
-        |pins| archives.prepare(pins, &request.modules).map(|_| ()),
+        |pins| archives.prepare(pins, &modules).map(|_| ()),
         |pin| archives.modules(pin),
     )
 }
@@ -134,14 +135,7 @@ fn complete(
             .as_normalized()
             .to_owned())
     };
-    let roots = request
-        .packages
-        .iter()
-        .map(|x| x.parse::<MatchSpec>())
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut expand = |names: BTreeSet<PackageName>, fixed: &[RepoDataRecord]| {
-        let mut specs = roots.clone();
-        specs.extend(names.iter().cloned().map(MatchSpec::from));
+    let expand = |specs: Vec<MatchSpec>, fixed: &[RepoDataRecord]| {
         let mut todo = specs
             .iter()
             .map(exact_name)
@@ -158,8 +152,9 @@ fn complete(
         }
         // Most generated names aren't in the shard index. Avoid running a
         // solver over the entire pool for each absent name.
-        if names
+        if specs
             .iter()
+            .filter_map(|spec| spec.name.as_exact())
             .any(|name| pool.get(name.as_normalized()).is_none_or(Vec::is_empty))
         {
             return Ok(Vec::new());
@@ -172,28 +167,7 @@ fn complete(
         validate(&pins)?;
         Ok(pins)
     };
-    if request.packages.is_empty() {
-        return discover::resolve(
-            request,
-            MissingModules::requested(&request.modules)?,
-            Vec::new(),
-            expand,
-            project,
-            inspect,
-        );
-    }
-    let mut selected = expand(BTreeSet::new(), &[])?;
-    let mut missing = match project(&selected) {
-        Ok(pins) => return Ok(pins),
-        Err(err) => err.downcast::<MissingModules>()?,
-    };
-    // If automatic roots are missing, keep the explicit specs, not the
-    // provisional builds or their transitive requirements, for the joint solve.
-    if request.discover.iter().any(|m| missing.0.contains_key(m)) {
-        selected.clear();
-        missing.0.retain(|m, _| request.discover.contains(m));
-    }
-    discover::resolve(request, missing, selected, expand, project, inspect)
+    discover::resolve(request, expand, project, inspect)
 }
 
 #[cfg(test)]

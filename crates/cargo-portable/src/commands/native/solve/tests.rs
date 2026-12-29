@@ -1,5 +1,16 @@
 use super::*;
 use crate::commands::native::Request;
+use serde_json::json;
+
+fn request(modules: serde_json::Value) -> Request {
+    crate::commands::native::manifest::requests(&json!({
+        "targets": ["aarch64-unknown-linux-gnu"], "modules": modules
+    }))
+    .unwrap()
+    .into_values()
+    .next()
+    .unwrap()
+}
 
 fn arm() -> Platform {
     Platform::for_target(&cross_sysroot::Target::parse("aarch64-unknown-linux-gnu").unwrap())
@@ -51,45 +62,40 @@ fn macos_floor_selects_compatible_openssl() -> Result<()> {
 }
 
 #[test]
-fn environment_only_module_does_not_add_a_provider() -> Result<()> {
-    let requests = crate::commands::native::manifest::requests(&serde_json::json!({
-        "targets": ["aarch64-unknown-linux-gnu"],
-        "modules": {"foo": "*", "bar": []}
-    }))?;
-    let result = complete(
-        arm(),
-        &requests["aarch64-unknown-linux-gnu.2.17"],
-        |name| {
-            Ok(match name {
-                "foo" | "bar" => vec![record(name, "a", &[])],
-                _ => vec![],
-            })
-        },
-        |pins| {
-            if pins.len() == 1 {
-                Err(MissingModules::requested(&["bar".into()])?.into())
-            } else {
-                Ok(())
-            }
-        },
-        |pin| {
-            Ok(BTreeSet::from([pin
-                .filename
-                .split('-')
-                .next()
-                .unwrap()
-                .into()]))
-        },
+fn package_bounds_apply_to_probes_and_shared_provider_selection() -> Result<()> {
+    let resolve = |modules| {
+        complete(
+            arm(),
+            &request(modules),
+            |name| {
+                if name != "freetype" {
+                    return Ok(vec![]);
+                }
+                let mut newer = record(name, "new", &[]);
+                newer.package_record.version = "2".parse()?;
+                Ok(vec![record(name, "old", &[]), newer])
+            },
+            |_| Ok(()),
+            |_| Ok(BTreeSet::from(["freetype2".into(), "alias".into()])),
+        )
+    };
+    for modules in [
+        json!({"freetype2":">=1,<2"}),
+        json!({"freetype2":"*","alias":{"package":"freetype","version":"<2"}}),
+    ] {
+        let pins = resolve(modules)?;
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].filename, "freetype-1-old.conda");
+    }
+    assert!(
+        resolve(json!({"freetype2":"<2","alias":{"package":"freetype","version":">=2"}})).is_err()
     );
-    assert!(result.err().unwrap().to_string().contains("bar"));
     Ok(())
 }
 
 #[test]
 fn module_only_requests_verify_providers_and_follow_missing_requirements() -> Result<()> {
-    let request: Request = serde_json::from_value(serde_json::json!({
-        "pkg-config": ["alsa >= 1", "libxml-2.0"]
-    }))?;
+    let request = request(json!({"alsa":">=1", "libxml-2.0":"*"}));
     let pins = complete(
         arm(),
         &request,
@@ -128,11 +134,7 @@ fn module_only_requests_verify_providers_and_follow_missing_requirements() -> Re
 
 #[test]
 fn discovery_rejects_ambiguous_or_unverified_candidates() {
-    let request = Request {
-        packages: vec![],
-        modules: vec!["foo".into()],
-        ..Default::default()
-    };
+    let request = request(json!({"foo":"*"}));
     for (has_module, corrupt, expected) in [
         (true, false, "ambiguous providers"),
         (true, true, "package hash"),
@@ -167,16 +169,8 @@ fn discovery_rejects_ambiguous_or_unverified_candidates() {
 
 #[test]
 fn direct_providers_choose_compatible_builds_and_recheck_ownership() -> Result<()> {
-    let resolve = |explicit: Option<&str>, old_has_module: bool| {
-        let request = Request {
-            packages: explicit.into_iter().map(String::from).collect(),
-            modules: vec!["openssl".into(), "libpq".into()],
-            discover: if explicit.is_some() {
-                vec!["libpq".into()]
-            } else {
-                vec![]
-            },
-        };
+    let resolve = |provider: serde_json::Value, old_has_module: bool| {
+        let request = request(json!({"openssl":provider,"libpq":"*"}));
         complete(
             arm(),
             &request,
@@ -207,31 +201,26 @@ fn direct_providers_choose_compatible_builds_and_recheck_ownership() -> Result<(
             },
         )
     };
-    for explicit in [None, Some("openssl")] {
-        let pins = resolve(explicit, true)?;
+    for provider in [json!("*"), json!({"package":"openssl"})] {
+        let pins = resolve(provider.clone(), true)?;
         assert_eq!(
             pins.iter().map(|p| p.filename.as_str()).collect::<Vec<_>>(),
             ["libpq-1-a.conda", "openssl-1-old.conda"]
         );
+        let error = resolve(provider, false)
+            .err()
+            .expect("accepted a different provider");
+        assert!(
+            error.to_string().contains("openssl-1-old.conda"),
+            "{error:#}"
+        );
     }
-    assert!(resolve(Some("openssl 1 new"), true).is_err());
-    let error = resolve(None, false)
-        .err()
-        .expect("accepted a different provider");
-    assert!(
-        error.to_string().contains("openssl-1-old.conda"),
-        "{error:#}"
-    );
     Ok(())
 }
 
 #[test]
 fn inferred_dependency_cannot_replace_a_selected_runtime() {
-    let request = Request {
-        packages: vec![],
-        modules: vec!["app".into()],
-        ..Default::default()
-    };
+    let request = request(json!({"app":"*"}));
     let error = complete(
         arm(),
         &request,
@@ -260,11 +249,7 @@ fn inferred_dependency_cannot_replace_a_selected_runtime() {
 
 #[test]
 fn module_discovery_stops_at_the_archive_budget() {
-    let request = Request {
-        packages: vec![],
-        modules: (0..17).map(|i| format!("demo{i}")).collect(),
-        ..Default::default()
-    };
+    let request = request((0..17).map(|i| (format!("demo{i}"), json!("*"))).collect());
     let error = complete(
         arm(),
         &request,
@@ -278,15 +263,12 @@ fn module_discovery_stops_at_the_archive_budget() {
 }
 
 #[test]
-fn transitive_requirements_can_add_packages_even_when_declared_environment_only() -> Result<()> {
-    for provider in ["openssl", "*"] {
-        let requests = crate::commands::native::manifest::requests(&serde_json::json!({
-            "targets": ["aarch64-unknown-linux-gnu"],
-            "modules": {"app": "app", "openssl": provider, "zlib": []}
-        }))?;
+fn transitive_requirements_can_add_packages_with_explicit_providers() -> Result<()> {
+    for provider in [json!({"package":"openssl"}), json!("*")] {
+        let req = request(json!({"app":{"package":"app"},"openssl":provider}));
         let pins = complete(
             arm(),
-            &requests["aarch64-unknown-linux-gnu.2.17"],
+            &req,
             |name| {
                 Ok(match name {
                     "app" | "openssl" | "extra" => vec![record(name, "a", &[])],
@@ -318,18 +300,27 @@ fn transitive_requirements_can_add_packages_even_when_declared_environment_only(
 }
 
 #[test]
-fn explicit_root_does_not_discover_a_missing_direct_module() {
-    let request = Request {
-        packages: vec!["libfoo".into()],
-        modules: vec!["foo".into()],
-        ..Default::default()
-    };
+fn swapped_explicit_providers_fail_even_if_the_environment_has_both_modules() {
+    let request = request(json!({"foo":{"package":"bar"},"bar":{"package":"foo"}}));
     let result = complete(
         arm(),
         &request,
         |name| Ok(vec![record(name, "a", &[])]),
-        |_| Err(MissingModules::requested(&request.modules)?.into()),
-        |_| panic!("probed an undeclared provider"),
+        |_| Ok(()),
+        |p| {
+            Ok(BTreeSet::from([p
+                .filename
+                .split('-')
+                .next()
+                .unwrap()
+                .into()]))
+        },
     );
-    assert!(result.err().unwrap().to_string().contains("foo"));
+    assert!(
+        result
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("foo-1-a.conda does not provide bar")
+    );
 }

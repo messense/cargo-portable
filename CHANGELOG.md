@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Discover transitive pkg-config dependencies consistently for explicit and
-  automatic native packages. On refresh, specify the development package or
-  `"*"` for direct modules missing from runtime packages such as `libxml2`.
+- Use `Portable.lock` v3 with module keys and provider package versions such as
+  `modules.openssl = ">=3,<4"`. Use `"*"` for discovery or `{ package = "name" }`
+  to select a provider. Exact targets override OS and shared requirements.
+  Experimental v1/v2 users must update their declarations, move the old lock
+  aside and rerun `cargo portable native lock`.
 - Resolve discovered native providers together so requests such as OpenSSL and
   libpq can select compatible builds while respecting explicit package constraints.
 - Reject conflicting OpenSSL overrides on native macOS and competing import
@@ -23,7 +25,6 @@
   Run `cargo portable native lock` to resolve them into one `Portable.lock`,
   or use `--target` to refresh one entry. All official binaries include this
   experimental command. Source builds opt in with `--features native-lock`.
-  Existing single-target locks remain readable.
 - Accept `-DNAME` compiler flags in locked pkg-config modules such as `libpkgconf`.
 - Use the default CLI to build or `install --path` from `Portable.lock`
   without a solver or host `pkg-config`. Once cached, builds work offline.

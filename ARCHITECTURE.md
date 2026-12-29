@@ -99,15 +99,19 @@ targets = [
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
 ]
-modules.openssl = "openssl >=3,<4"
+modules.openssl = ">=3,<4"
 target.linux.modules.alsa = "*"
 target.macos.modules.libuv = "*"
-target.aarch64-unknown-linux-gnu.modules.libuv = "*"
+target.aarch64-unknown-linux-gnu.modules.libcrypto = { package = "openssl", version = ">=3.5" }
 ```
 
-Common, OS (`linux`, `macos` or `windows`) and exact-target requirements add together. Quote dotted keys such as `"libxml-2.0"` and `"aarch64-unknown-linux-gnu.2.28"`. Use `"*"` for automatic discovery or `">=3,<4"` to also check the module version after discovery. A package name with optional constraints adds a solver root, an array adds several, and `[]` requires the module without adding a root. In mixed requests the solver first checks which modules the explicit packages already supply. It solves missing automatic providers together with the original package constraints, allowing compatible builds to replace provisional ones. The combined environment must supply every declared module.
+Keys name pkg-config modules. Use `"*"` to discover a provider or a comma-separated set of conda comparisons such as `">=3,<4"` to constrain its **package version** during discovery and joint solving. Bare versions such as `"3"` have no implicit Cargo compatibility range and are rejected. Use `{ package = "name" }` with an optional `version` to select a particular provider. Several modules may share one package; it must satisfy all their bounds and supply each `.pc` file. A build script or `.pc` dependency still checks the reported module version, which can differ from the package version (e.g. `freetype2`).
 
-`cargo portable native lock` keeps current pins, resolves missing or changed requests and removes undeclared entries. `--target <spec>` forces a refresh of just that entry. [Writers](crates/cargo-portable/src/commands/native/lockfile.rs) serialize updates and replace the JSON file once, after all solves succeed. Version 2 keys entries by target including the glibc or macOS floor. Version 1 remains readable and upgrades on the next lock write. Builds select one target per invocation and never rewrite the lock. A different floor for a declared triple requires its own entry.
+Different modules accumulate. For the same key an OS declaration (`linux`, `macos` or `windows`) replaces the whole shared requirement, and an exact target overrides both. Quote dotted keys such as `"libxml-2.0"` and `"aarch64-unknown-linux-gnu.2.28"`. Selectors must match declared targets.
+
+`cargo portable native lock` keeps current pins, resolves missing or changed requests and removes undeclared entries. `--target <spec>` forces a refresh of just that entry. [Writers](crates/cargo-portable/src/commands/native/lockfile.rs) serialize updates and replace the JSON file once, after all solves succeed. Version 3 stores the normalized module map, virtual packages and archive pins per target including the glibc or macOS floor. Builds select one target per invocation and never rewrite the lock. A different floor for a declared triple requires its own entry.
+
+To migrate an experimental v1 or v2 project, replace per-target `packages` and `pkg-config` lists with `targets` and `modules`. Replace package strings and arrays with `"*"` or an explicit provider table, and move package bounds into `version`. Review old module bounds because they now select package versions. Move the old `Portable.lock` aside, run `cargo portable native lock` and review the new pins.
 
 Only [the lock command](crates/cargo-portable/src/commands/native.rs) uses [Rattler](crates/cargo-portable/src/commands/native/solve.rs). It verifies conda-forge shards from the [target platform](crates/cross-sysroot/src/native.rs) and `noarch` over HTTPS and solves for the target architecture and OS independently of the host. Linux requests use Linux 5.10 and the target glibc floor (minimum 2.17). Review lock changes as trusted build inputs. Each solve allows up to 100 candidate names and 64 selected `.conda` archives under 32 MiB each.
 
@@ -121,16 +125,7 @@ MSVC uses `win-64` or `win-arm64` with `__win`. Discovery and replay treat `Libr
 
 Each unpacked archive stream must be under 64 MiB and each payload file under 48 MiB. The same limits apply to transitive packages, even when the build needs only a few headers.
 
-In legacy tables, omit `packages` or leave it empty to [discover providers](crates/cargo-portable/src/commands/native/solve/discover.rs) from conda-forge alone:
-
-```toml
-[workspace.metadata.portable.native.aarch64-unknown-linux-gnu]
-pkg-config = ["openssl", "alsa", "libxml-2.0"]
-```
-
-For each missing module the lock command tries its name and variants with common library prefixes, suffixes and ABI versions. It probes one solver-selected build per candidate name. Only a verified archive manifest containing the module qualifies, e.g. `alsa-lib` for `alsa` or `libxml2-devel` for `libxml-2.0`. It rejects ambiguous matches, solves provider names together, and verifies that each selected build still supplies its module before validating the combined prefix. Missing public or private requirements can introduce additional packages in later rounds without replacing previous selections. If discovery fails or you need a particular package version, supply the full `packages` list. Module constraints check `.pc` versions after selection; they do not choose conda package versions.
-
-The same discovery rules apply with or without explicit packages. An explicit package or `[]` does not trigger a search for a missing direct module. For example, use `modules."libxml-2.0" = "libxml2-devel"` or `"*"` because `libxml2` alone lacks the `.pc` file. A `Requires` or `Requires.private` edge can still trigger discovery even when the module is also declared directly. For example, `libpng` can pull in `zlib` even with `modules.zlib = []`. The lock includes any additional runtime dependencies of discovered packages.
+[Provider discovery](crates/cargo-portable/src/commands/native/solve/discover.rs) tries a module's name and variants with common library prefixes, suffixes and ABI versions. It probes one solver-selected build per candidate name, rejects ambiguous matches and solves verified providers together with explicit providers. Each selected provider archive must contain its module before projection. For example, use `modules."libxml-2.0" = { package = "libxml2-devel" }` or `"*"` because `libxml2` alone lacks the `.pc` file. Missing `Requires` and `Requires.private` modules can introduce additional packages in later rounds without replacing previous selections.
 
 Discovery probes at most 16 distinct candidate archives over three rounds. Discovery and replay recognize `lib/pkgconfig` and `share/pkgconfig`, preferring the former at query time. Manifest inspection and projection share an HTTP agent and temporary downloads until the command exits. Invalid metadata, version conflicts and missing header directories do not trigger discovery. Only the original request and final pins enter the lock alongside target metadata. Replay never searches for packages or creates an HTTP agent on a prefix cache hit.
 

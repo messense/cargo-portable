@@ -12,7 +12,7 @@ fn native_build_requires_a_matching_workspace_lock_before_downloads() {
     let manifest = fs::read_to_string(fixture.join("Cargo.toml")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
-        manifest.replace("alsa-lib", "other"),
+        manifest.replace(">=3,<4", ">=3.5,<4"),
     )
     .unwrap();
     let run = |command: &str, extra: &[&str]| {

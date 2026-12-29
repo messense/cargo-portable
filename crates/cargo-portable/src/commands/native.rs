@@ -77,7 +77,7 @@ pub(super) fn locked_prefix(
     }
     let (platform, pins) =
         lockfile::read_entry(workspace.context("missing workspace root")?, spec, req)?;
-    let (prefix, tree) = native::prepare(platform, &pins, &req.modules)?;
+    let (prefix, tree) = native::prepare(platform, &pins, &req.module_names())?;
     if ["ssl", "crypto"].iter().any(|lib| {
         prefix
             .join(format!("lib/lib{lib}{}", platform.format().suffix()))
