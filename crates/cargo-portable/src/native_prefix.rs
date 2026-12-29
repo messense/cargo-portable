@@ -64,7 +64,7 @@ pub(crate) fn check_link(prefix: &Path, args: &[String]) -> Result<()> {
         let locked = prefix.join("lib").join(&name);
         anyhow::ensure!(
             locked.try_exists()?,
-            "{name} was excluded from the locked prefix but its package supplies headers; add its module to pkg-config and rerun `cargo portable native lock --target aarch64-unknown-linux-gnu`"
+            "{name} was excluded from the locked prefix but its package supplies headers; declare its pkg-config module and rerun `cargo portable native lock`"
         );
         let expected = locked.canonicalize()?;
         let check = |candidate: &Path, flag: &Path| -> Result<()> {

@@ -161,7 +161,7 @@ fn real_main() -> Result<ExitCode> {
         CliAction::NativeLock { target, manifest } => {
             #[cfg(feature = "native-lock")]
             {
-                commands::native::lock(&target, manifest.as_deref())?;
+                commands::native::lock(target.as_ref(), manifest.as_deref())?;
                 Ok(ExitCode::SUCCESS)
             }
             #[cfg(not(feature = "native-lock"))]

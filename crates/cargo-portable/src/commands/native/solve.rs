@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use cross_sysroot::{
     data::{hex_encode as hex, hex_sha256},
-    native::{Archives, CHANNEL, MissingModules, Package},
+    native::{Archives, CHANNEL, MissingModules, Package, Platform},
 };
 use rattler_conda_types::{
     EqualityOperator, MatchSpec, Matches, RepoDataRecord, Shard, ShardedRepodata, StringMatcher,
@@ -15,11 +15,11 @@ use std::{
 
 mod discover;
 
-const HINT: &str = "add the provider explicitly to workspace.metadata.portable.native packages";
+const HINT: &str = "set the provider explicitly in native.modules or the legacy packages list";
 const MAX_PROBES: usize = 16;
 const MAX_ROUNDS: usize = 3;
 
-pub(super) fn resolve(request: &super::Request) -> Result<Vec<Package>> {
+pub(super) fn resolve(platform: Platform, request: &super::Request) -> Result<Vec<Package>> {
     let agent = cross_sysroot::download::http_agent()?;
     let channel = CHANNEL;
     let get = |sub: &str, tag: &str| -> Result<Vec<u8>> {
@@ -43,7 +43,7 @@ pub(super) fn resolve(request: &super::Request) -> Result<Vec<Package>> {
         Ok(out)
     };
     let mut indexes = vec![];
-    for sub in ["linux-aarch64", "noarch"] {
+    for sub in [platform.subdir, "noarch"] {
         let index: ShardedRepodata = rmp_serde::from_slice(&get(sub, "repodata_shards")?)?;
         ensure!(
             index.info.subdir == sub
@@ -86,8 +86,9 @@ pub(super) fn resolve(request: &super::Request) -> Result<Vec<Package>> {
         }
         Ok(records)
     };
-    let archives = Archives::for_lock(agent.clone())?;
+    let archives = Archives::for_lock(platform, agent.clone())?;
     complete(
+        platform,
         request,
         load,
         |pins| archives.prepare(pins, &request.modules).map(|_| ()),
@@ -105,14 +106,19 @@ fn pin(x: &RepoDataRecord) -> Result<Package> {
     })
 }
 
-fn solve(pool: Vec<&RepoDataRecord>, specs: Vec<MatchSpec>) -> Result<Vec<RepoDataRecord>> {
+fn solve(
+    platform: Platform,
+    pool: Vec<&RepoDataRecord>,
+    specs: Vec<MatchSpec>,
+) -> Result<Vec<RepoDataRecord>> {
     let mut task = SolverTask::from_iter([pool.into_iter()]);
     task.specs = specs;
-    task.virtual_packages = serde_json::from_value(serde_json::json!(super::VIRTUAL))?;
+    task.virtual_packages = serde_json::from_value(serde_json::json!(platform.virtual_packages()))?;
     Ok(rattler_solve::resolvo::Solver.solve(task)?.records)
 }
 
 fn complete(
+    platform: Platform,
     request: &super::Request,
     mut load: impl FnMut(&str) -> Result<Vec<RepoDataRecord>>,
     validate: impl Fn(&[Package]) -> Result<()>,
@@ -144,7 +150,7 @@ fn complete(
         }
         // Most generated names aren't in the shard index. Avoid running a
         // solver over the entire pool for each absent name.
-        if request.packages.is_empty()
+        if (request.packages.is_empty() || !fixed.is_empty())
             && let [spec] = specs.as_slice()
             && pool.get(&exact_name(spec)?).is_none_or(Vec::is_empty)
         {
@@ -165,7 +171,7 @@ fn complete(
             .flat_map(|(_, records)| records)
             .chain(fixed)
             .collect();
-        solve(available, specs)
+        solve(platform, available, specs)
     };
     let project = |selected: &[RepoDataRecord]| -> Result<Vec<Package>> {
         let mut pins = selected.iter().map(pin).collect::<Result<Vec<_>>>()?;
@@ -174,7 +180,14 @@ fn complete(
         Ok(pins)
     };
     if request.packages.is_empty() {
-        return discover::resolve(&request.modules, expand, project, inspect);
+        return discover::resolve(
+            request,
+            MissingModules::requested(&request.modules)?,
+            Vec::new(),
+            expand,
+            project,
+            inspect,
+        );
     }
     let specs = request
         .packages
@@ -186,6 +199,9 @@ fn complete(
         Ok(pins) => return Ok(pins),
         Err(err) => err.downcast::<MissingModules>()?,
     };
+    if !request.discover.is_empty() {
+        return discover::resolve(request, missing, selected, expand, project, inspect);
+    }
     // The runtime set is fixed. Inspect its companions just once, even
     // when their .pc files reveal further requirements in later rounds.
     let mut inspected = BTreeMap::new();
@@ -265,7 +281,7 @@ fn complete(
             .iter()
             .map(|r| r.package_record.name.as_normalized().parse())
             .collect::<Result<_, _>>()?;
-        solve(selected.iter().collect(), required).with_context(|| {
+        solve(platform, selected.iter().collect(), required).with_context(|| {
             format!("{missing}; companions conflict with the fixed runtime set; {HINT}")
         })?;
         match project(&selected) {

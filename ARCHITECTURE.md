@@ -85,11 +85,25 @@ For embedded Clang, setup pins the archive-specific executable path, cache root,
 
 The [native-lock fixture](tests/fixtures/native-lock/Cargo.toml) declares `packages` and `pkg-config` under `[workspace.metadata.portable.native.aarch64-unknown-linux-gnu]`. Build the CLI with `cargo build --features native-lock`, then run `cargo portable native lock --target aarch64-unknown-linux-gnu` with that binary on `PATH`. Commit the workspace-root `Portable.lock` alongside `Cargo.lock`. A default CLI can run `cargo portable build --target aarch64-unknown-linux-gnu` and, once cached, `--offline`.
 
-Only [the lock command](crates/cargo-portable/src/commands/native.rs) uses [Rattler](crates/cargo-portable/src/commands/native/solve.rs). It reads conda-forge's Linux ARM64 and noarch shard indexes over HTTPS, verifies individual shards, and solves for glibc 2.17, Linux 5.10 and ARM64 independently of the host. It publishes JSON atomically after validating the prefix. Review lock changes as trusted build inputs. The spike supports one target, up to 100 candidate names and 64 selected `.conda` archives under 32 MiB each.
+To share [module declarations](crates/cargo-portable/src/commands/native/manifest.rs), list targets once instead of using the fixture's per-triple tables:
+
+```toml
+[workspace.metadata.portable.native]
+targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+modules.openssl = "openssl >=3,<4"
+target.linux.modules.alsa = "*"
+target.aarch64-unknown-linux-gnu.modules.libuv = "*"
+```
+
+Common, Linux and exact-target requirements add together. Quote dotted keys such as `"libxml-2.0"` and `"aarch64-unknown-linux-gnu.2.28"`. Use `"*"` for automatic discovery or `">=3,<4"` to also check the module version after discovery. A package name with optional constraints adds a solver root, an array adds several, and `[]` requires the module without adding a root. In mixed requests the solver fixes explicit packages first, then searches for automatic modules and their missing dependencies. The combined environment must supply every declared module.
+
+`cargo portable native lock` keeps current pins, resolves missing or changed requests and removes undeclared entries. `--target <spec>` forces a refresh of just that entry. [Writers](crates/cargo-portable/src/commands/native/lockfile.rs) serialize updates and replace the JSON file once, after all solves succeed. Version 2 keys entries by target including the glibc floor. Version 1 remains readable and upgrades on the next lock write. Builds select one target per invocation and never rewrite the lock. A different floor for a declared triple requires its own entry.
+
+Only [the lock command](crates/cargo-portable/src/commands/native.rs) uses [Rattler](crates/cargo-portable/src/commands/native/solve.rs). It verifies conda-forge shards from `linux-aarch64` or `linux-64` plus `noarch` over HTTPS and solves for the target glibc floor (minimum 2.17), Linux 5.10 and target architecture independently of the host. Review lock changes as trusted build inputs. Each solve allows up to 100 candidate names and 64 selected `.conda` archives under 32 MiB each.
 
 Each unpacked archive stream must be under 64 MiB and each payload file under 48 MiB. The same limits apply to transitive packages, even when the build needs only a few headers.
 
-Omit `packages` or leave it empty to [discover providers](crates/cargo-portable/src/commands/native/solve/discover.rs) from conda-forge alone:
+In legacy tables, omit `packages` or leave it empty to [discover providers](crates/cargo-portable/src/commands/native/solve/discover.rs) from conda-forge alone:
 
 ```toml
 [workspace.metadata.portable.native.aarch64-unknown-linux-gnu]

@@ -1,6 +1,11 @@
 use super::*;
 use crate::commands::native::Request;
 
+fn arm() -> Platform {
+    Platform::for_target(&cross_sysroot::Target::parse("aarch64-unknown-linux-gnu").unwrap())
+        .unwrap()
+}
+
 fn record(name: &str, build: &str, deps: &[&str]) -> RepoDataRecord {
     let file = format!("{name}-1-{build}.conda");
     serde_json::from_value(serde_json::json!({
@@ -20,11 +25,47 @@ fn missing(module: &str) -> anyhow::Error {
 }
 
 #[test]
+fn environment_only_module_does_not_add_a_provider() -> Result<()> {
+    let requests = crate::commands::native::manifest::requests(&serde_json::json!({
+        "targets": ["aarch64-unknown-linux-gnu"],
+        "modules": {"foo": "*", "bar": []}
+    }))?;
+    let result = complete(
+        arm(),
+        &requests["aarch64-unknown-linux-gnu.2.17"],
+        |name| {
+            Ok(match name {
+                "foo" | "bar" => vec![record(name, "a", &[])],
+                _ => vec![],
+            })
+        },
+        |pins| {
+            if pins.len() == 1 {
+                Err(missing("bar"))
+            } else {
+                Ok(())
+            }
+        },
+        |pin| {
+            Ok(BTreeSet::from([pin
+                .filename
+                .split('-')
+                .next()
+                .unwrap()
+                .into()]))
+        },
+    );
+    assert!(result.err().unwrap().to_string().contains("bar"));
+    Ok(())
+}
+
+#[test]
 fn module_only_requests_verify_providers_and_follow_missing_requirements() -> Result<()> {
     let request: Request = serde_json::from_value(serde_json::json!({
         "pkg-config": ["alsa >= 1", "libxml-2.0"]
     }))?;
     let pins = complete(
+        arm(),
         &request,
         |name| {
             Ok(match name {
@@ -64,6 +105,7 @@ fn discovery_rejects_ambiguous_or_unverified_candidates() {
     let request = Request {
         packages: vec![],
         modules: vec!["foo".into()],
+        ..Default::default()
     };
     for (has_module, corrupt, expected) in [
         (true, false, "ambiguous providers"),
@@ -71,6 +113,7 @@ fn discovery_rejects_ambiguous_or_unverified_candidates() {
         (false, false, "no verified provider"),
     ] {
         let error = complete(
+            arm(),
             &request,
             |name| {
                 Ok(match name {
@@ -101,8 +144,10 @@ fn inferred_dependency_cannot_replace_a_selected_runtime() {
     let request = Request {
         packages: vec![],
         modules: vec!["app".into()],
+        ..Default::default()
     };
     let error = complete(
+        arm(),
         &request,
         |name| {
             Ok(match name {
@@ -132,8 +177,10 @@ fn module_discovery_stops_at_the_archive_budget() {
     let request = Request {
         packages: vec![],
         modules: (0..17).map(|i| format!("demo{i}")).collect(),
+        ..Default::default()
     };
     let error = complete(
+        arm(),
         &request,
         |name| Ok(vec![record(name, "a", &[])]),
         |_| panic!("published a partial result"),
@@ -149,8 +196,10 @@ fn completes_transitive_modules_only_from_exact_builds() -> Result<()> {
     let request = Request {
         packages: vec!["libfoo".into(), "bar".into()],
         modules: vec!["app".into()],
+        ..Default::default()
     };
     let pins = complete(
+        arm(),
         &request,
         |name| {
             Ok(match name {
@@ -193,9 +242,11 @@ fn new_runtime_dependencies_require_explicit_opt_in() -> Result<()> {
     let mut request = Request {
         packages: vec!["libfoo".into()],
         modules: vec!["app".into()],
+        ..Default::default()
     };
     let solve = |request: &Request| {
         complete(
+            arm(),
             request,
             |name| {
                 Ok(match name {
@@ -232,8 +283,10 @@ fn companion_cannot_downgrade_another_runtime() {
     let request = Request {
         packages: vec!["libfoo".into(), "other".into()],
         modules: vec!["app".into()],
+        ..Default::default()
     };
     let result = complete(
+        arm(),
         &request,
         |name| {
             Ok(match name {
@@ -264,6 +317,7 @@ fn rejects_missing_ambiguous_and_excessive_candidates() {
     let request = Request {
         packages: vec!["libfoo".into()],
         modules: vec!["app".into()],
+        ..Default::default()
     };
     for (count, expected) in [
         (0, "no exact companion for app → foo"),
@@ -271,6 +325,7 @@ fn rejects_missing_ambiguous_and_excessive_candidates() {
         (17, "16 archives"),
     ] {
         let result = complete(
+            arm(),
             &request,
             |name| {
                 Ok(match name {

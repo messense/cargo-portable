@@ -1,10 +1,10 @@
-//! Replay pinned conda-forge packages as a build-only Linux ARM64 prefix.
+//! Replay pinned conda-forge packages as a build-only GNU/Linux prefix.
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{cache, digest};
+use crate::{GlibcVersion, Target, cache, digest};
 
 mod archive;
 mod pc;
@@ -13,6 +13,65 @@ pub use archive::{Archives, libraries};
 pub use pc::MissingModules;
 
 pub const CHANNEL: &str = "https://conda.anaconda.org/conda-forge";
+
+/// Target facts shared by the resolver, offline lock checks and archive replay.
+#[derive(Clone, Copy)]
+pub struct Platform {
+    pub subdir: &'static str,
+    archspec: &'static str,
+    machine: object::Architecture,
+    glibc: GlibcVersion,
+}
+
+impl Platform {
+    pub fn for_target(target: &Target) -> Result<Self> {
+        let (subdir, archspec, machine) = match target.triple.as_str() {
+            "aarch64-unknown-linux-gnu" => {
+                ("linux-aarch64", "aarch64", object::Architecture::Aarch64)
+            }
+            "x86_64-unknown-linux-gnu" => ("linux-64", "x86_64", object::Architecture::X86_64),
+            _ => anyhow::bail!("unsupported native lock target {}", target.spec()),
+        };
+        let glibc = target.glibc().context("native locks require glibc")?;
+        ensure!(
+            glibc >= GlibcVersion::new(2, 17, 0),
+            "native locks require glibc 2.17 or newer"
+        );
+        Ok(Self {
+            subdir,
+            archspec,
+            machine,
+            glibc,
+        })
+    }
+
+    pub fn virtual_packages(self) -> Vec<String> {
+        vec![
+            format!("__glibc={}=0", self.glibc),
+            "__linux=5.10=0".into(),
+            "__unix=0=0".into(),
+            format!("__archspec=1={}", self.archspec),
+        ]
+    }
+
+    pub fn check_packages(self, packages: &[Package]) -> Result<()> {
+        ensure!(
+            (1..=64).contains(&packages.len()),
+            "expected 1–64 native packages"
+        );
+        for pin in packages {
+            pin.validate()?;
+            ensure!(
+                pin.subdir == self.subdir || pin.subdir == "noarch",
+                "unexpected {} package {} for {}",
+                pin.subdir,
+                pin.filename,
+                self.subdir
+            );
+        }
+        Ok(())
+    }
+}
 
 #[derive(Deserialize, Serialize, Ord, PartialOrd, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -25,28 +84,34 @@ pub struct Package {
 
 /// The lock pins upstream archives. The versioned local projection and its
 /// verified digest identify the tool wrappers, not the portable lock.
-pub fn prepare(packages: &[Package], modules: &[String]) -> Result<(PathBuf, String)> {
-    prepare_with(packages, modules, |out, prefix| {
-        Archives::replay()?.project(out, prefix, packages, modules)
+pub fn prepare(
+    platform: Platform,
+    packages: &[Package],
+    modules: &[String],
+) -> Result<(PathBuf, String)> {
+    prepare_with(platform, packages, modules, |out, prefix| {
+        Archives::replay(platform)?.project(out, prefix, packages, modules)
     })
 }
 
 impl Archives {
     pub fn prepare(&self, packages: &[Package], modules: &[String]) -> Result<(PathBuf, String)> {
-        prepare_with(packages, modules, |out, prefix| {
+        prepare_with(self.platform, packages, modules, |out, prefix| {
             self.project(out, prefix, packages, modules)
         })
     }
 }
 
 fn prepare_with(
+    platform: Platform,
     packages: &[Package],
     modules: &[String],
     project: impl FnOnce(&Path, &Path) -> Result<()>,
 ) -> Result<(PathBuf, String)> {
+    platform.check_packages(packages)?;
     ensure!(
-        (1..=64).contains(&packages.len()) && !modules.is_empty(),
-        "expected 1–64 native packages and at least one pkg-config module"
+        !modules.is_empty(),
+        "expected at least one pkg-config module"
     );
     // Relocated C headers embed the published path. A restored cache at a
     // different destination needs a fresh projection, not a new lock.
@@ -54,6 +119,8 @@ fn prepare_with(
     let id = digest::hex_sha256(&serde_json::to_vec(&(
         crate::VERSION,
         &root,
+        platform.subdir,
+        platform.virtual_packages(),
         packages,
         modules,
     ))?);

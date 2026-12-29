@@ -8,7 +8,7 @@ usage:
   cargo portable <build|check|clippy|test|run|rustc|doc|install> [--target <target> [--native-prefix <dir>]] [cargo args]
   cargo portable <other cargo subcommand> [subcommand words] [--target <target>] [args]
   cargo portable targets [--json]
-  cargo portable native lock --target aarch64-unknown-linux-gnu [--manifest-path <path>] (native-lock feature)
+  cargo portable native lock [--target <spec>] [--manifest-path <path>] (native-lock feature)
   cargo portable doctor --target <target> [--json] [--project [--manifest-path <path>] [--native-prefix <dir>]]
   cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|powershell | --json] [--cmake] [--meson] [--bindgen] [--manifest-path <path>] [--offline]
   cargo portable sysroot --target <target> [--offline]

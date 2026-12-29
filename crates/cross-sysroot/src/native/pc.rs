@@ -255,7 +255,7 @@ pub(super) fn query(root: &Path, args: &[String]) -> Result<Selection> {
     for file in &selected.files {
         ensure!(
             root.join(file).is_file(),
-            "missing native input {file}; declare the directly used module in pkg-config and rerun `cargo portable native lock --target aarch64-unknown-linux-gnu`"
+            "missing native input {file}; declare the directly used pkg-config module and rerun `cargo portable native lock`"
         );
     }
     Ok(selected)

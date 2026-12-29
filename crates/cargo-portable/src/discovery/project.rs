@@ -89,11 +89,12 @@ impl Project {
         let metadata: Value =
             serde_json::from_slice(&out.stdout).context("invalid cargo metadata")?;
         let declaration = &metadata["metadata"]["portable"]["native"];
-        let locked = native::requested(declaration, t);
+        let root = metadata["workspace_root"]
+            .as_str()
+            .context("cargo metadata missing workspace root")?;
+        let check = native::check_lock(declaration, t, Path::new(root));
+        let locked = !matches!(check, Ok(false));
         if locked {
-            let root = metadata["workspace_root"]
-                .as_str()
-                .context("cargo metadata missing workspace root")?;
             if self.prefix.is_some() {
                 report.add(
                     Level::Warning,
@@ -101,8 +102,8 @@ impl Project {
                     "Remove --native-prefix to use Portable.lock",
                 );
             }
-            match native::check_lock(declaration, t, Path::new(root)) {
-                Ok(()) => report.add(
+            match check {
+                Ok(_) => report.add(
                     Level::Ok,
                     "native-lock",
                     "Portable.lock matches the workspace request; builds use built-in pkg-config",

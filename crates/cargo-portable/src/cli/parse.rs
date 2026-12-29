@@ -81,10 +81,7 @@ fn parse_action(mut args: Vec<OsString>, offline: &mut bool) -> Result<CliAction
                     bail!("unexpected native lock argument {arg:?}");
                 }
             }
-            Ok(CliAction::NativeLock {
-                target: target.context(MISSING_TARGET_ERR)?,
-                manifest,
-            })
+            Ok(CliAction::NativeLock { target, manifest })
         }
         "cache" => match args.as_slice() {
             [op] if op == "-h" || op == "--help" => Ok(CliAction::Help(CACHE_USAGE)),

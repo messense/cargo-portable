@@ -42,19 +42,28 @@ fn candidates(module: &str) -> BTreeSet<String> {
 }
 
 pub(super) fn resolve(
-    modules: &[String],
+    request: &super::super::Request,
+    mut missing: MissingModules,
+    mut selected: Vec<RepoDataRecord>,
     mut solve: impl FnMut(Vec<MatchSpec>, &[RepoDataRecord]) -> Result<Vec<RepoDataRecord>>,
     project: impl Fn(&[RepoDataRecord]) -> Result<Vec<Package>>,
     inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
 ) -> Result<Vec<Package>> {
-    let mut missing = MissingModules::requested(modules)?;
-    let mut selected: Vec<RepoDataRecord> = Vec::new();
+    let direct = MissingModules::requested(&request.modules)?;
     let mut inspected = BTreeMap::new();
     let mut providers = BTreeMap::new();
     for _ in 0..MAX_ROUNDS {
         ensure!(missing.0.len() <= 64, "too many missing modules; {HINT}");
         let mut additions = BTreeMap::new();
         for (module, chain) in &missing.0 {
+            // Explicit roots and [] must supply their modules from the solved
+            // environment. Only automatic roots and transitive needs can grow it.
+            if !request.discover.is_empty()
+                && direct.0.contains_key(module)
+                && !request.discover.contains(module)
+            {
+                continue;
+            }
             let mut found = None;
             for name in candidates(module) {
                 if selected

@@ -1,4 +1,4 @@
-use super::{CHANNEL, Package, pc};
+use super::{CHANNEL, Package, Platform, pc};
 use crate::digest::{hex_sha256 as hash, is_hex_len};
 use anyhow::{Context, Result, ensure};
 use object::Object;
@@ -135,20 +135,23 @@ fn relocate(bytes: Vec<u8>, row: Row, kind: Input, prefix: &Path) -> Result<Vec<
 /// One source for manifest probes and full projection. Only lock updates need
 /// to reuse downloaded archives between passes.
 pub struct Archives {
+    pub(super) platform: Platform,
     agent: ureq::Agent,
     scratch: Option<tempfile::TempDir>,
 }
 
 impl Archives {
-    pub fn for_lock(agent: ureq::Agent) -> Result<Self> {
+    pub fn for_lock(platform: Platform, agent: ureq::Agent) -> Result<Self> {
         Ok(Self {
+            platform,
             agent,
             scratch: Some(tempfile::tempdir()?),
         })
     }
 
-    pub(super) fn replay() -> Result<Self> {
+    pub(super) fn replay(platform: Platform) -> Result<Self> {
         Ok(Self {
+            platform,
             agent: crate::download::http_agent()?,
             scratch: None,
         })
@@ -234,6 +237,24 @@ fn part(
     Ok(())
 }
 
+impl Package {
+    pub(super) fn validate(&self) -> Result<()> {
+        let file = &self.filename;
+        ensure!(
+            safe(file)
+                && file.ends_with(".conda")
+                && is_hex_len(&self.sha256, 64)
+                && !file.contains('/'),
+            "invalid native package pin: {file}"
+        );
+        ensure!(
+            (1..32 << 20).contains(&self.size),
+            "{file}: compressed archive must be under 32 MiB"
+        );
+        Ok(())
+    }
+}
+
 impl Archives {
     fn open(&self, pin: &Package) -> Result<Archive> {
         let Package {
@@ -242,17 +263,7 @@ impl Archives {
             size,
             sha256: digest,
         } = pin;
-        ensure!(
-            matches!(sub.as_str(), "linux-aarch64" | "noarch")
-                && safe(file)
-                && is_hex_len(digest, 64)
-                && !file.contains('/'),
-            "invalid native package pin: {file}"
-        );
-        ensure!(
-            *size < 32 << 20,
-            "{file}: compressed archive must be under 32 MiB"
-        );
+        self.platform.check_packages(std::slice::from_ref(pin))?;
         let id = file.strip_suffix(".conda").context("format")?;
         // The pin authenticates both payload and metadata; a second hash
         // from the same archive adds no independent verification.
@@ -400,9 +411,10 @@ impl Archives {
                     object::read::elf::ElfFile64::<object::LittleEndian>::parse(bytes.as_slice())
                         .with_context(|| format!("expected an ELF shared library: {path}"))?;
                 ensure!(
-                    elf.architecture() == object::Architecture::Aarch64
+                    elf.architecture() == self.platform.machine
                         && elf.kind() == object::ObjectKind::Dynamic,
-                    "expected an ARM64 shared library: {path}"
+                    "expected a {} shared library: {path}",
+                    self.platform.archspec
                 );
             }
         }
@@ -425,7 +437,8 @@ mod tests {
     use serde_json::json;
 
     fn source(pin: &Package, blob: &[u8]) -> Result<Archives> {
-        let archives = Archives::for_lock(ureq::Agent::new_with_defaults())?;
+        let platform = Platform::for_target(&crate::Target::parse("aarch64-unknown-linux-gnu")?)?;
+        let archives = Archives::for_lock(platform, ureq::Agent::new_with_defaults())?;
         fs::write(
             archives.scratch.as_ref().unwrap().path().join(&pin.sha256),
             blob,

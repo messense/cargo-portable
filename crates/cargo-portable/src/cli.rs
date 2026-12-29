@@ -88,7 +88,7 @@ pub(crate) enum CliAction {
     Licenses,
     Version,
     NativeLock {
-        target: Target,
+        target: Option<Target>,
         manifest: Option<PathBuf>,
     },
     Prepare {
