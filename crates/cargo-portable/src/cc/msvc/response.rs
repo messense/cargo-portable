@@ -18,7 +18,10 @@ pub(super) fn extract(
 ) -> Result<Vec<NamedTempFile>> {
     let mut files = Vec::new();
     for arg in args.iter_mut() {
-        let Some(a) = arg.to_str() else { continue };
+        let Some(a) = arg.to_str() else {
+            anyhow::ensure!(inputs.is_none(), "non-UTF-8 argument in locked MSVC link");
+            continue;
+        };
         if link::selects_linker(a) {
             selectors.push(a.to_owned());
         } else if let Some(path) = a.strip_prefix('@') {
@@ -35,6 +38,22 @@ pub(super) fn extract(
     Ok(files)
 }
 
+pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
+    // In Windows quoting only an even run of backslashes before a quote
+    // changes whether whitespace separates arguments.
+    let mut quoted = false;
+    let mut escaped = false;
+    text.trim_start_matches('\u{feff}')
+        .split(move |c: char| {
+            if c == '"' && !escaped {
+                quoted = !quoted;
+            }
+            escaped = c == '\\' && !escaped;
+            !quoted && c.is_ascii_whitespace()
+        })
+        .filter(|s| !s.is_empty())
+}
+
 fn filter(
     path: &str,
     selectors: &mut Vec<String>,
@@ -48,21 +67,7 @@ fn filter(
     {
         return Ok(None);
     }
-    let text = text.trim_start_matches('\u{feff}');
-    // In Windows quoting only an even run of backslashes before a quote
-    // changes whether whitespace separates arguments.
-    let mut quoted = false;
-    let mut escaped = false;
-    let words: Vec<_> = text
-        .split(|c: char| {
-            if c == '"' && !escaped {
-                quoted = !quoted;
-            }
-            escaped = c == '\\' && !escaped;
-            !quoted && c.is_ascii_whitespace()
-        })
-        .filter(|s| !s.is_empty())
-        .collect();
+    let words: Vec<_> = words(&text).collect();
     let (words, mut changed) = match words.as_slice() {
         [f, l, rest @ ..] if f.trim_matches('"') == "-flavor" && l.trim_matches('"') == "link" => {
             (rest, true)

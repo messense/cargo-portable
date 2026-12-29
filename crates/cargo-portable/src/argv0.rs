@@ -52,7 +52,7 @@ fn dispatch(
             tool == Tool::Cxx,
             replace_process,
         ),
-        Tool::ClangCl => cc::run_clang_cl(&config, args),
+        Tool::ClangCl => cc::run_clang_cl(&config, locked, args),
         Tool::Ar | Tool::Ranlib => archive::wrapper(&config, tool, args),
         Tool::Nm => nm::run(args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),

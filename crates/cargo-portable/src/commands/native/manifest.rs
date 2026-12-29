@@ -77,8 +77,8 @@ impl Request {
                 "invalid pkg-config module `{module}`"
             );
             match provider {
-                Provider::Spec(s) if s == "*" => self.discover.push(module.clone()),
-                Provider::Spec(s) if s.starts_with(['<', '>', '=']) => {
+                Provider::Spec(s) if s.trim() == "*" => self.discover.push(module.clone()),
+                Provider::Spec(s) if s.trim_start().starts_with(['<', '>', '=']) => {
                     self.discover.push(module.clone());
                     for bound in s.split(',').map(str::trim) {
                         ensure!(
@@ -213,9 +213,9 @@ mod tests {
     fn os_scopes_and_deployment_floors_are_independent() -> Result<()> {
         let mut metadata = json!({
             "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu"],
-            "modules": {"openssl": "*"},
+            "modules": {"openssl": " * "},
             "target": {
-                "linux": {"modules": {"alsa": "*"}},
+                "linux": {"modules": {"alsa": " >=1, <2 "}},
                 "macos": {"modules": {"libuv": "*"}},
                 "x86_64-apple-darwin.10.12": {"modules": {"libpng": "*"}}
             }
@@ -229,10 +229,9 @@ mod tests {
             reqs["x86_64-apple-darwin.10.12"].modules,
             ["libpng", "libuv", "openssl"]
         );
-        assert_eq!(
-            reqs["aarch64-unknown-linux-gnu.2.17"].modules,
-            ["alsa", "openssl"]
-        );
+        let linux = &reqs["aarch64-unknown-linux-gnu.2.17"];
+        assert!(linux.packages.is_empty());
+        assert_eq!(linux.modules, ["alsa <2", "alsa >=1", "openssl"]);
         assert!(select(&reqs, &Target::parse("aarch64-apple-darwin.12.0")?).is_err());
         metadata["targets"][2] = json!("aarch64-apple-darwin.11.0");
         assert!(requests(&metadata).is_err());

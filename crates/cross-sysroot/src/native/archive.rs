@@ -149,6 +149,15 @@ fn relocate(bytes: Vec<u8>, row: Row, kind: Input, prefix: &Path) -> Result<Vec<
     );
     let text = String::from_utf8(bytes)?;
     if row._path.starts_with("Library/") {
+        // Only Library/ is projected. A second, bare installation prefix
+        // would otherwise survive replacement in the published header.
+        ensure!(
+            text.split(&ph)
+                .skip(1)
+                .all(|rest| rest.starts_with("/Library")),
+            "unsupported Windows prefix relocation: {}",
+            row._path
+        );
         ph.push_str("/Library");
     }
     ensure!(text.contains(&ph) && !text.contains('\0'));
@@ -401,7 +410,7 @@ impl Archives {
             if paths.clone().any(|p| input(p) == Some(Input::Header)) {
                 libraries.extend(paths.filter_map(library));
             }
-            let id = file.trim_end_matches(".conda");
+            let id = file.strip_suffix(".conda").context("format")?;
             part(&mut zip, &format!("pkg-{id}.tar.zst"), |p, mut e| {
                 let ty = e.header().entry_type();
                 let row = rows.remove(&p).with_context(|| format!("unlisted {p}"))?;
@@ -649,6 +658,24 @@ mod tests {
                 prefix.display().to_string().replace('\\', "/")
             )
         );
+        Ok(())
+    }
+
+    #[test]
+    fn windows_relocation_rejects_partial_replacement() -> Result<()> {
+        let ph = "C:/build/placeholder";
+        let row = || Row {
+            _path: "Library/lib/pkgconfig/demo.pc".into(),
+            path_type: "hardlink".into(),
+            prefix_placeholder: Some(ph.into()),
+            file_mode: Some("text".into()),
+        };
+        let module = |s: String| relocate(s.into_bytes(), row(), Input::Module, Path::new("."));
+        assert_eq!(
+            module(format!("prefix={ph}/Library"))?,
+            b"prefix=${pcfiledir}/../.."
+        );
+        assert!(module(format!("prefix={ph}/Library\nother={ph}/bin")).is_err());
         Ok(())
     }
 

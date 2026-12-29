@@ -74,6 +74,39 @@ fn locked_pkg_config_is_relocatable_and_keeps_private_libs_out() {
 }
 
 #[test]
+fn locked_msvc_drivers_reject_competing_response_file_inputs() {
+    let tmp = TempDir::new("locked MSVC");
+    let root = tmp.path().join("prefix");
+    fs::create_dir_all(root.join("lib")).unwrap();
+    let digest = "a".repeat(64);
+    fs::write(
+        root.join(".cargo-portable-v1"),
+        format!("native-v2/prefix\n{digest}"),
+    )
+    .unwrap();
+    fs::write(root.join(".native-libraries"), r#"["libssl"]"#).unwrap();
+    fs::write(root.join("lib/libssl.lib"), []).unwrap();
+    fs::write(tmp.path().join("libssl.lib"), []).unwrap();
+    fs::write(tmp.path().join("link.rsp"), "\"libssl.lib\"").unwrap();
+    fs::write(
+        tmp.path().join("config"),
+        format!("target=x86_64-pc-windows-msvc\nrust_sysroot=.\nrust_lld=lld\nnative_prefix={}\nnative_tree={digest}\n", root.display()),
+    ).unwrap();
+    for tool in ["clang-cl", "lld-link"] {
+        let out = Command::new(tool_link(tmp.path(), tool))
+            .current_dir(tmp.path())
+            .arg("@link.rsp")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("libssl.lib conflicts with locked"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn archive_probes_report_only_supported_modes() {
     let tmp = TempDir::new("archive probes");
     fs::write(

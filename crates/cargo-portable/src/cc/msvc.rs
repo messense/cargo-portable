@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::{Command, ExitCode};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use cross_sysroot::{Libc, Target};
 
 use super::diagnostics::{exec_lld, trace_command};
@@ -14,7 +14,35 @@ mod response;
 
 /// Use Clang's native CL frontend for cc-rs and CMake. Pass our GNU-only
 /// SDK flags through /clang: without reinterpreting the caller's CL flags.
-pub fn run_clang_cl(config: &Config, args: Vec<OsString>) -> Result<ExitCode> {
+pub fn run_clang_cl(config: &Config, locked: bool, args: Vec<OsString>) -> Result<ExitCode> {
+    if locked && let Some(prefix) = &config.native_prefix {
+        // clang-cl may invoke the system linker directly. Inspect a copy of
+        // its inputs without removing driver options or rewriting @files.
+        let mut inputs = Vec::new();
+        for arg in &args {
+            let arg = arg
+                .to_str()
+                .context("non-UTF-8 argument in locked clang-cl")?;
+            if let Some(path) = arg.strip_prefix('@') {
+                let text = link::response_text(path)?;
+                inputs.extend(response::words(&text).map(|s| s.replace('"', "")));
+            } else {
+                inputs.push(arg.to_owned());
+            }
+        }
+        let compile_only = inputs
+            .iter()
+            .take_while(|a| !matches!(a.as_str(), "/link" | "-link"))
+            .any(|a| {
+                matches!(
+                    a.as_str(),
+                    "/c" | "-c" | "/E" | "-E" | "/EP" | "-EP" | "/P" | "-P"
+                )
+            });
+        if !compile_only {
+            crate::native_prefix::check_msvc_link(prefix, &inputs)?;
+        }
+    }
     let clang = config.clang_for_driver()?;
     let mut cmd = clang.command();
     cmd.arg("--driver-mode=cl");

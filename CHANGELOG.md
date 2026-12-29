@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reject conflicting OpenSSL overrides on native macOS and competing import
+  libraries in locked `clang-cl` links. Reject incomplete Windows prefix relocation.
+- Ignore surrounding whitespace in native module discovery and version requests.
 - Lock native dependencies for x64 and ARM64 Windows MSVC with `target.windows.modules`.
   Replay supplies headers and import libraries. Provide the MSVC SDK and runtime DLLs separately.
   Locked MSVC builds reject conflicting `OPENSSL_LIBS` and `/DEFAULTLIB` inputs

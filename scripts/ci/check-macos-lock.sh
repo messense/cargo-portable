@@ -30,3 +30,13 @@ for spec in aarch64-apple-darwin.11.0 x86_64-apple-darwin.10.12; do
         select(startswith("openssl-")) | split("-")[1]' "$fixture/Portable.lock")
     DYLD_LIBRARY_PATH="$work/frozen/$triple" "$exe" | grep -F "OpenSSL $version "
 done
+
+# On the native target openssl-sys reads these overrides instead of pkg-config.
+host=$(rustc -vV | sed -n 's/^host: //p')
+for setting in OPENSSL_STATIC=1 OPENSSL_LIBS=other; do
+    if env "$setting" target/release/cargo-portable build --frozen --target "$host" \
+        --target-dir "$work/frozen" --manifest-path "$fixture/Cargo.toml" >"$work/log" 2>&1; then
+        exit 1
+    fi
+    grep -F "unset ${setting%=*}: locked OpenSSL" "$work/log"
+done

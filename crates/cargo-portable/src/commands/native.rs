@@ -97,17 +97,22 @@ pub(super) fn locked_prefix(
             }
             Ok(None)
         };
-        if target.libc == cargo_portable::Libc::Msvc {
+        let expected_libs = match target.libc {
+            cargo_portable::Libc::Msvc => Some("libssl:libcrypto"),
+            cargo_portable::Libc::Darwin if target.triple == host => Some("ssl:crypto"),
+            _ => None,
+        };
+        if let Some(libs) = expected_libs {
             if let Some((key, value)) = setting(env_vars::OPENSSL_STATIC)? {
                 ensure!(
                     value.as_os_str() == "0",
-                    "unset {key}: locked MSVC OpenSSL requires dynamic linking"
+                    "unset {key}: locked OpenSSL requires dynamic linking"
                 );
             }
             if let Some((key, value)) = setting(env_vars::OPENSSL_LIBS)? {
                 ensure!(
-                    value.as_os_str() == "libssl:libcrypto",
-                    "unset {key}: locked MSVC OpenSSL requires libssl:libcrypto"
+                    value.as_os_str() == libs,
+                    "unset {key}: locked OpenSSL requires {libs}"
                 );
             }
         }
