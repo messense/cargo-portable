@@ -303,6 +303,9 @@ jobs:
       - run: '"${CLANG:-clang}" --version'
         if: ${{ !matrix.zig }}
       - run: cargo build --release --locked
+      - name: Replay locked OpenSSL on Apple Silicon and Intel
+        if: matrix.host == 'macos-1'
+        run: bash scripts/ci/check-macos-lock.sh
       - name: Check native dependency search paths
         if: matrix.host == 'linux-1'
         run: scripts/ci/check-native-prefix.sh

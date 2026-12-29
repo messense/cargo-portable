@@ -25,6 +25,31 @@ fn missing(module: &str) -> anyhow::Error {
 }
 
 #[test]
+fn macos_floor_selects_compatible_openssl() -> Result<()> {
+    // Reduced osx-64 shard records. Older builds omit the __osx constraint.
+    let openssl = |version: &str, build: &str, deps: &[&str]| {
+        let file = format!("openssl-{version}-{build}.conda");
+        serde_json::from_value(serde_json::json!({
+            "name": "openssl", "version": version, "build": build, "build_number": 0,
+            "subdir": "osx-64", "depends": deps, "fn": file,
+            "url": format!("{CHANNEL}/osx-64/{file}"), "channel": CHANNEL,
+        }))
+    };
+    let old = openssl("3.3.0", "hd75f5a5_0", &[])?;
+    let new = openssl("3.6.5", "h332eb6d_0", &["__osx >=11.0"])?;
+    for (floor, expected) in [("10.12", &old), ("11.0", &new)] {
+        let target = cross_sysroot::Target::parse(&format!("x86_64-apple-darwin.{floor}"))?;
+        let selected = solve(
+            Platform::for_target(&target)?,
+            vec![&old, &new],
+            vec!["openssl >=3,<4".parse()?],
+        )?;
+        assert_eq!(selected, std::slice::from_ref(expected));
+    }
+    Ok(())
+}
+
+#[test]
 fn environment_only_module_does_not_add_a_provider() -> Result<()> {
     let requests = crate::commands::native::manifest::requests(&serde_json::json!({
         "targets": ["aarch64-unknown-linux-gnu"],

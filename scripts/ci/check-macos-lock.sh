@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fixture=tests/fixtures/native-lock
+export CARGO_PORTABLE_CACHE_DIR="$work/cache"
+
+for spec in aarch64-apple-darwin.11.0 x86_64-apple-darwin.10.12; do
+    triple=${spec%%.*}
+    # Force a new link offline, sharing only the downloaded inputs.
+    for mode in locked frozen; do
+        target/release/cargo-portable build "--$mode" --target "$spec" \
+            --target-dir "$work/$mode" --manifest-path "$fixture/Cargo.toml"
+    done
+    exe="$work/frozen/$triple/debug/native-lock-probe"
+    arch=${triple%%-*}
+    [[ $(lipo -archs "$exe") == "${arch/aarch64/arm64}" ]]
+    minimum=$(otool -l "$exe" | awk '
+        $1 == "cmd" { legacy = ($2 == "LC_VERSION_MIN_MACOSX") }
+        $1 == "minos" || (legacy && $1 == "version") { print $2 }
+    ')
+    [[ $minimum == "${spec#*.}" ]]
+    # Homebrew OpenSSL would leave absolute install names in the executable.
+    prefix=$(sed -n 's/^native_prefix=//p' "$work/frozen/cargo-portable/$spec"/*/config)
+    for lib in ssl crypto; do
+        otool -L "$exe" | grep -F "@rpath/lib$lib.3.dylib"
+        ln -s "$prefix/lib/lib$lib.dylib" "$work/frozen/$triple/lib$lib.3.dylib"
+    done
+    version=$(jq -er --arg spec "$spec" '.targets[$spec].packages[].filename |
+        select(startswith("openssl-")) | split("-")[1]' "$fixture/Portable.lock")
+    DYLD_LIBRARY_PATH="$work/frozen/$triple" "$exe" | grep -F "OpenSSL $version "
+done

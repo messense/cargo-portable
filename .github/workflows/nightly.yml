@@ -20,6 +20,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Keep live conda-forge metadata out of the PR checks.
+  native-lock:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --features native-lock
+      - name: Solve the shared fixture from scratch and reuse every pin offline
+        run: |
+          fixture="$RUNNER_TEMP/native-lock"
+          mkdir "$fixture"
+          cp -R tests/fixtures/native-lock/{Cargo.toml,Cargo.lock,src} "$fixture/"
+          target/debug/cargo-portable native lock --manifest-path "$fixture/Cargo.toml"
+          # Only package pins should vary with the channel.
+          filter='.targets | map_values(del(.packages))'
+          diff <(jq -S "$filter" tests/fixtures/native-lock/Portable.lock) <(jq -S "$filter" "$fixture/Portable.lock")
+          cp "$fixture/Portable.lock" "$RUNNER_TEMP/fresh.lock"
+          target/debug/cargo-portable native lock --offline --manifest-path "$fixture/Cargo.toml"
+          cmp "$RUNNER_TEMP/fresh.lock" "$fixture/Portable.lock"
+
   # Test the default STL headers, not the fetched CRT: the other headers,
   # import libraries and runtime come from the licensed Windows runner.
   msvc-stl:

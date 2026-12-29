@@ -1,6 +1,35 @@
 {
   "version": 2,
   "targets": {
+    "aarch64-apple-darwin.11.0": {
+      "virtual_packages": [
+        "__osx=11.0=0",
+        "__unix=0=0",
+        "__archspec=1=arm64"
+      ],
+      "request": {
+        "packages": [
+          "openssl >=3,<4"
+        ],
+        "pkg-config": [
+          "openssl"
+        ]
+      },
+      "packages": [
+        {
+          "subdir": "noarch",
+          "filename": "ca-certificates-2026.11.20-hbd8a1cb_0.conda",
+          "size": 123617,
+          "sha256": "8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1"
+        },
+        {
+          "subdir": "osx-arm64",
+          "filename": "openssl-3.6.5-h55eecbc_0.conda",
+          "size": 3111573,
+          "sha256": "44fbc526456571a9fb8fa18157f6f269d4d4bd40eef20183a93b9c9296f94497"
+        }
+      ]
+    },
     "aarch64-pc-windows-msvc": {
       "virtual_packages": [
         "__win=0=0",
@@ -100,6 +129,35 @@
           "filename": "ca-certificates-2026.11.20-hbd8a1cb_0.conda",
           "size": 123617,
           "sha256": "8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1"
+        }
+      ]
+    },
+    "x86_64-apple-darwin.10.12": {
+      "virtual_packages": [
+        "__osx=10.12=0",
+        "__unix=0=0",
+        "__archspec=1=x86_64"
+      ],
+      "request": {
+        "packages": [
+          "openssl >=3,<4"
+        ],
+        "pkg-config": [
+          "openssl"
+        ]
+      },
+      "packages": [
+        {
+          "subdir": "noarch",
+          "filename": "ca-certificates-2026.11.20-hbd8a1cb_0.conda",
+          "size": 123617,
+          "sha256": "8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1"
+        },
+        {
+          "subdir": "osx-64",
+          "filename": "openssl-3.3.0-hd75f5a5_0.conda",
+          "size": 2541802,
+          "sha256": "d3889b0c89c2742e92e20f01e8f298b64c221df5d577c639b823a0bfe314e2e3"
         }
       ]
     },
