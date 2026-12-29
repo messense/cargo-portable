@@ -163,8 +163,8 @@ jobs:
         with:
           name: artifacts-plan-dist-manifest
           path: target/distrib/
+      # Every target reads dist features with tomllib in rust-notices.py.
       - uses: actions/setup-python@v7
-        if: contains(matrix.packages_install, 'cargo-zigbuild')
         with:
           python-version: '3.13'
       - name: Install dependencies
