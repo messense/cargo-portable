@@ -162,7 +162,7 @@ jobs:
         with:
           key: msvc
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked -p cross-sysroot --lib native::
+      - run: 'cargo test --locked -p cross-sysroot --lib native::'
       - run: cargo test --locked -p cargo-portable --test binary_format locked_pkg_config
       - run: cargo test --locked -p cargo-portable --test binary_format audit_pe_executables
       - run: cargo test --locked -p cargo-portable --features self-update --bin cargo-portable --test binary_format self_update
