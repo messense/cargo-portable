@@ -13,6 +13,14 @@ target=$triple.2.17
 
 export RUSTUP_TOOLCHAIN=stable
 rustc -vV
+# Exercise the packaged lock writer without fetching live channel metadata.
+fixture=tests/fixtures/native-lock
+mkdir "$work/native-lock"
+cp -R "$fixture"/{Cargo.toml,Cargo.lock,src} "$work/native-lock/"
+jq -c . "$fixture/Portable.lock" > "$work/native-lock/Portable.lock"
+"$bin" native lock --manifest-path "$work/native-lock/Cargo.toml"
+cmp "$fixture/Portable.lock" "$work/native-lock/Portable.lock"
+
 for pass in cold offline; do
     export CARGO_TARGET_DIR="$work/$pass"
     args=()

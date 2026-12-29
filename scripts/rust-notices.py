@@ -10,7 +10,22 @@ import sys
 import tomllib
 
 
-# Optional developer tools such as the native lock solver are not shipped.
+# These crates omit the workspace LICENSE. Review it at the revision in
+# .cargo_vcs_info.json before adding a new version to this fallback.
+upstream = {
+    # github.com/conda/rattler
+    ("file_url", "0.3.3"): "rattler",
+    ("rattler_conda_types", "0.61.0"): "rattler",
+    ("rattler_conda_version", "0.4.0"): "rattler",
+    ("rattler_digest", "2.1.1"): "rattler",
+    ("rattler_macros", "1.3.2"): "rattler",
+    ("rattler_redaction", "0.2.8"): "rattler",
+    ("rattler_solve", "17.0.0"): "rattler",
+    # github.com/Canop/lazy-regex and github.com/phylum-dev/purl
+    ("lazy-regex-proc_macros", "3.6.2"): "lazy-regex",
+    ("purl", "0.1.6"): "purl",
+}
+
 dist = tomllib.loads(Path("dist-workspace.toml").read_text())["dist"]
 
 
@@ -52,7 +67,11 @@ for pkg in sorted(packages, key=lambda p: (p["name"], p["version"])):
         and re.match(r"license|licence|copying|notice|copyright|unlicense|authors", p.name, re.I)
     )
     if not files:
-        raise SystemExit(f"missing notices for {name}")
+        repo = upstream.get((name, version))
+        if not repo:
+            raise SystemExit(f"missing notices for {name} {version}")
+        root = Path(__file__).parent / "licenses"
+        files = [root / f"{repo}.LICENSE"]
     for path in files:
         text = "\n".join(
             line.rstrip() for line in path.read_text(encoding="utf-8").splitlines()

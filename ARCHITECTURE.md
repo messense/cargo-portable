@@ -83,7 +83,7 @@ For embedded Clang, setup pins the archive-specific executable path, cache root,
 
 ### Experimental locked native dependencies
 
-The [native-lock fixture](tests/fixtures/native-lock/Cargo.toml) shares OpenSSL between Linux ARM64 and both Windows MSVC targets and adds ALSA on Linux. Build the CLI with `cargo build --features native-lock`, then run `cargo portable native lock` in the fixture with that binary on `PATH`. Commit the workspace-root `Portable.lock` alongside `Cargo.lock`. A default CLI can run `cargo portable build --target aarch64-unknown-linux-gnu` and, once cached, `--offline`.
+The [native-lock fixture](tests/fixtures/native-lock/Cargo.toml) shares OpenSSL between Linux ARM64 and both Windows MSVC targets and adds ALSA on Linux. All official release binaries include the solver. Source builds opt in with `cargo build --features native-lock`. Run `cargo portable native lock` in the fixture with that binary on `PATH`. Commit the workspace-root `Portable.lock` alongside `Cargo.lock`. Even without the feature, the CLI can run `cargo portable build --target aarch64-unknown-linux-gnu` and, once cached, `--offline`.
 
 To share [module declarations](crates/cargo-portable/src/commands/native/manifest.rs), list targets once:
 

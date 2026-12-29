@@ -185,8 +185,6 @@ jobs:
         env:
           CARGO_PORTABLE_DATA: ${{ github.event_name == 'pull_request' && '.cache/pack' || '' }}
         run: python -I scripts/download-headers.py
-      - name: Collect Rust dependency notices
-        run: python -I scripts/rust-notices.py ${{ matrix.targets[0] }}
       - name: Embed verified Clang on hosts with a pinned bundle
         id: compiler
         shell: bash
@@ -200,6 +198,8 @@ jobs:
             sed -i '/^features = /s/"embedded-clang", //' dist-workspace.toml
             echo "embedded=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Collect Rust dependency notices
+        run: python -I scripts/rust-notices.py ${{ matrix.targets[0] }}
       - name: Build artifacts
         env:
           CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/.cache/clang.tar.xz

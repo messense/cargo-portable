@@ -71,6 +71,10 @@ cargo install cargo-portable
 
 Source builds omit bundled Clang, embedded header packs, and `self update` by default.
 
+Official release binaries include the experimental `cargo portable native lock` command.
+To generate or update `Portable.lock` with a source build, use `cargo install cargo-portable --features native-lock`.
+Building from an existing lock works without this feature.
+
 ## Install in GitHub Actions
 
 Use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) in your workflow:
