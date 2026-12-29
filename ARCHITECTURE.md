@@ -83,9 +83,9 @@ For embedded Clang, setup pins the archive-specific executable path, cache root,
 
 ### Experimental locked native dependencies
 
-The [native-lock fixture](tests/fixtures/native-lock/Cargo.toml) declares `packages` and `pkg-config` under `[workspace.metadata.portable.native.aarch64-unknown-linux-gnu]`. Build the CLI with `cargo build --features native-lock`, then run `cargo portable native lock --target aarch64-unknown-linux-gnu` with that binary on `PATH`. Commit the workspace-root `Portable.lock` alongside `Cargo.lock`. A default CLI can run `cargo portable build --target aarch64-unknown-linux-gnu` and, once cached, `--offline`.
+The [native-lock fixture](tests/fixtures/native-lock/Cargo.toml) shares OpenSSL between Linux ARM64 and both Windows MSVC targets and adds ALSA on Linux. Build the CLI with `cargo build --features native-lock`, then run `cargo portable native lock` in the fixture with that binary on `PATH`. Commit the workspace-root `Portable.lock` alongside `Cargo.lock`. A default CLI can run `cargo portable build --target aarch64-unknown-linux-gnu` and, once cached, `--offline`.
 
-To share [module declarations](crates/cargo-portable/src/commands/native/manifest.rs), list targets once instead of using the fixture's per-triple tables:
+To share [module declarations](crates/cargo-portable/src/commands/native/manifest.rs), list targets once:
 
 ```toml
 [workspace.metadata.portable.native]
@@ -96,6 +96,8 @@ targets = [
     "riscv64gc-unknown-linux-gnu.2.39",
     "aarch64-apple-darwin",
     "x86_64-apple-darwin.11.0",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
 ]
 modules.openssl = "openssl >=3,<4"
 target.linux.modules.alsa = "*"
@@ -103,7 +105,7 @@ target.macos.modules.libuv = "*"
 target.aarch64-unknown-linux-gnu.modules.libuv = "*"
 ```
 
-Common, OS (`linux` or `macos`) and exact-target requirements add together. Quote dotted keys such as `"libxml-2.0"` and `"aarch64-unknown-linux-gnu.2.28"`. Use `"*"` for automatic discovery or `">=3,<4"` to also check the module version after discovery. A package name with optional constraints adds a solver root, an array adds several, and `[]` requires the module without adding a root. In mixed requests the solver fixes explicit packages first, then searches for automatic modules and their missing dependencies. The combined environment must supply every declared module.
+Common, OS (`linux`, `macos` or `windows`) and exact-target requirements add together. Quote dotted keys such as `"libxml-2.0"` and `"aarch64-unknown-linux-gnu.2.28"`. Use `"*"` for automatic discovery or `">=3,<4"` to also check the module version after discovery. A package name with optional constraints adds a solver root, an array adds several, and `[]` requires the module without adding a root. In mixed requests the solver fixes explicit packages first, then searches for automatic modules and their missing dependencies. The combined environment must supply every declared module.
 
 `cargo portable native lock` keeps current pins, resolves missing or changed requests and removes undeclared entries. `--target <spec>` forces a refresh of just that entry. [Writers](crates/cargo-portable/src/commands/native/lockfile.rs) serialize updates and replace the JSON file once, after all solves succeed. Version 2 keys entries by target including the glibc or macOS floor. Version 1 remains readable and upgrades on the next lock write. Builds select one target per invocation and never rewrite the lock. A different floor for a declared triple requires its own entry.
 
@@ -112,6 +114,8 @@ Only [the lock command](crates/cargo-portable/src/commands/native.rs) uses [Ratt
 macOS declarations use `osx-arm64` (default 11.0) or `osx-64` (default 10.12). The deployment version sets `__osx`. Bare declarations ignore the lock writer's environment. Builds match the explicit suffix, then `MACOSX_DEPLOYMENT_TARGET`, then the architecture default. Forced Cargo overrides are rejected. [Replay](crates/cross-sysroot/src/native/macho.rs) checks thin Mach-O dylibs for the target CPU, macOS minimum and a relocatable `@rpath` install name. Native builds point `openssl-sys` at locked SSL before it searches Homebrew. Supply versioned dylibs separately at runtime. Replay adds no cache rpath and does not handle Universal2 packages or framework flags.
 
 RISC-V defaults to glibc 2.29. The example explicitly requests 2.39 because the available RISC-V OpenSSL 3 packages require it. Use the same suffix when building. The solver never raises the floor automatically. Replay requires PowerPC64LE ELFv2 and RISC-V LP64D shared objects for those targets. The built-in pkg-config reader accepts bare ASCII macro names such as `-DPKGCONFIG_IS_NOT_STATIC` in `Cflags` only, not assignments or function-like macros.
+
+MSVC uses `win-64` or `win-arm64` with `__win`. Discovery and replay treat `Library/` as the prefix. [COFF validation](crates/cross-sysroot/src/native/coff.rs) accepts short imports for one DLL matching the target CPU and import descriptor. The linker wrapper checks requested `.lib` files and competing `/LIBPATH` directories, including rustc response files. `openssl-sys` skips pkg-config on MSVC, so replay sets target-prefixed `OPENSSL_DIR` and `OPENSSL_STATIC=0` for locked SSL. Other build scripts may still choose vcpkg or bundled sources. Replay does not emulate vcpkg, override Cargo `links`, supply the [MSVC SDK](#windows-msvc-windows-msvc) or install runtime DLLs.
 
 Each unpacked archive stream must be under 64 MiB and each payload file under 48 MiB. The same limits apply to transitive packages, even when the build needs only a few headers.
 
@@ -130,7 +134,7 @@ Both modes probe at most 16 distinct candidate archives and allow three discover
 
 Cargo builds and `install --path` use `cargo metadata --no-deps` for the selected project and reject stale requests, conflicting `--native-prefix` or explicit `PKG_CONFIG` overrides. Registry and Git installs ignore the caller's workspace. `doctor --project` checks the request against `Portable.lock` without downloading packages or probing host pkg-config. [Replay](crates/cross-sysroot/src/native.rs) checks archive sizes, hashes and identities on a cache miss. `native-v2` keys the local projection by generator version, cache root, pins and modules, then verifies its tree against a local receipt at build setup. Moving the cache or changing the generator requires a fresh projection, but the same `Portable.lock` still works.
 
-No package scripts run. Only headers (including `lib/*/include`), reachable `.pc` files and public shared link inputs survive. Text headers use the published prefix for relocation. The [Rust query engine](crates/cross-sysroot/src/native/pc.rs) follows private requirements for includes only, drops runtime search paths and rejects unsupported flags and include or library paths outside the prefix. It does not implement static linking, general CMake discovery or runtime installation. The fixture needs OpenSSL 3 and ALSA on the target. Manual prefixes and standalone `env` retain their existing behavior.
+No package scripts run. Only headers (including `lib/*/include`), reachable `.pc` files and public shared link inputs survive. Text headers use the published prefix for relocation. The [Rust query engine](crates/cross-sysroot/src/native/pc.rs) follows private requirements for includes only, drops runtime search paths and rejects unsupported flags and include or library paths outside the prefix. It does not implement static linking, general CMake discovery or runtime installation. The fixture needs OpenSSL 3 at runtime and ALSA on Linux. Manual prefixes and standalone `env` retain their existing behavior.
 
 Replay copies resolved aliases so it works without filesystem hard links. The query engine expands `pcfiledir` with ordinary absolute paths and canonicalizes only for containment checks. It passes glibc link flags such as `-ldl` through to the target sysroot without projecting those libraries from conda packages.
 

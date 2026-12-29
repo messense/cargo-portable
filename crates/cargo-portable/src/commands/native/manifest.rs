@@ -124,12 +124,14 @@ pub(super) fn requests(metadata: &Value) -> Result<BTreeMap<String, Request>> {
             );
         }
         for (selector, scope) in shared.target {
-            if matches!(selector.as_str(), "linux" | "macos") {
+            if matches!(selector.as_str(), "linux" | "macos" | "windows") {
                 let mut matched = false;
                 for (spec, req) in &mut requests {
                     if matches!(
                         (selector.as_str(), Target::parse(spec)?.libc),
-                        ("macos", Libc::Darwin) | ("linux", Libc::Glibc(_))
+                        ("macos", Libc::Darwin)
+                            | ("linux", Libc::Glibc(_))
+                            | ("windows", Libc::Msvc)
                     ) {
                         req.add(&scope.modules)?;
                         matched = true;

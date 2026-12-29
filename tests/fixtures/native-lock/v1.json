@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "target": "aarch64-unknown-linux-gnu.2.17",
+  "virtual_packages": [
+    "__glibc=2.17=0",
+    "__linux=5.10=0",
+    "__unix=0=0",
+    "__archspec=1=aarch64"
+  ],
+  "request": {
+    "packages": [
+      "openssl >=3,<4",
+      "alsa-lib"
+    ],
+    "pkg-config": [
+      "openssl",
+      "alsa"
+    ]
+  },
+  "packages": [
+    {
+      "subdir": "linux-aarch64",
+      "filename": "_openmp_mutex-4.5-20_gnu.conda",
+      "size": 28926,
+      "sha256": "a2527b1d81792a0ccd2c05850960df119c2b6d8f5fdec97f2db7d25dc23b1068"
+    },
+    {
+      "subdir": "linux-aarch64",
+      "filename": "alsa-lib-1.2.16.1-h5bc82ec_1.conda",
+      "size": 629950,
+      "sha256": "ac5d76b14009cd6591f39dd4e07ea641a91bb3759889fed34f7750e7a7e9a929"
+    },
+    {
+      "subdir": "linux-aarch64",
+      "filename": "libgcc-16.2.0-h205dda4_10.conda",
+      "size": 632304,
+      "sha256": "38a4745c743e4bb6b3bf2aaa8f9945674326389199f51c15d1ee870ea9efc1a3"
+    },
+    {
+      "subdir": "linux-aarch64",
+      "filename": "libgomp-16.2.0-h8acb6b2_10.conda",
+      "size": 620974,
+      "sha256": "c10c513e44fd295b05f2f5528aa2b9beb564ecf377823f8cbde475e30447f590"
+    },
+    {
+      "subdir": "linux-aarch64",
+      "filename": "openssl-3.6.5-he6ad1d5_0.conda",
+      "size": 3716078,
+      "sha256": "238136f1df197ecd89bafd728a34d0642176f3170423d13d8276746d675a9485"
+    },
+    {
+      "subdir": "noarch",
+      "filename": "ca-certificates-2026.11.20-hbd8a1cb_0.conda",
+      "size": 123617,
+      "sha256": "8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1"
+    }
+  ]
+}

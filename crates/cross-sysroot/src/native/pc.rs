@@ -242,10 +242,11 @@ impl Graph {
                                 || crate::glibc::COMPAT_LIBS.contains(&lib)
                         }
                         LibraryFormat::MachO => crate::darwin::SYSTEM_LIBS.contains(&lib),
+                        LibraryFormat::Coff => super::coff::system_library(lib),
                     };
                     if !system {
                         self.files
-                            .insert(format!("lib/lib{lib}{}", self.format.suffix()));
+                            .insert(format!("lib/{}", self.format.filename(lib)));
                     }
                 } else {
                     bail!("{n}: unsupported pkg-config flag {f}");

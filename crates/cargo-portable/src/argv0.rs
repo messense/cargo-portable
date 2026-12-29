@@ -56,7 +56,7 @@ fn dispatch(
         Tool::Ar | Tool::Ranlib => archive::wrapper(&config, tool, args),
         Tool::Nm => nm::run(args),
         Tool::WasmLd => cc::run_wasm_ld(&config, args),
-        Tool::LldLink => cc::run_lld_link(&config, args),
+        Tool::LldLink => cc::run_lld_link(&config, locked, args),
         Tool::PkgConfig => pkg_config::run(&config, locked, args),
         Tool::Dlltool => unreachable!(),
     }

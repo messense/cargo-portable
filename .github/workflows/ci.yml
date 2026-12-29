@@ -157,7 +157,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: i686-pc-windows-msvc, i686-pc-windows-gnullvm, arm64ec-pc-windows-msvc
+          targets: i686-pc-windows-msvc, i686-pc-windows-gnullvm, arm64ec-pc-windows-msvc, aarch64-pc-windows-msvc
       - uses: swatinem/rust-cache@v2
         with:
           key: msvc
@@ -171,6 +171,15 @@ jobs:
         shell: pwsh
         # The runner's Clang 20 cannot compile the latest VS 2026 STL.
         run: ./scripts/ci/msvc-sdk.ps1 -Toolset 14.44 -Arm64
+      - name: Link locked OpenSSL for x64 and ARM64 MSVC
+        shell: pwsh
+        run: |
+          foreach ($target in 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc') {
+            foreach ($mode in '--locked', '--frozen') {
+              target/release/cargo-portable build $mode --target $target --manifest-path tests/fixtures/native-lock/Cargo.toml
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
       - name: Link and run x64 MSVC with mold
         shell: pwsh
         run: |

@@ -1,58 +1,159 @@
 {
-  "version": 1,
-  "target": "aarch64-unknown-linux-gnu.2.17",
-  "virtual_packages": [
-    "__glibc=2.17=0",
-    "__linux=5.10=0",
-    "__unix=0=0",
-    "__archspec=1=aarch64"
-  ],
-  "request": {
-    "packages": [
-      "openssl >=3,<4",
-      "alsa-lib"
-    ],
-    "pkg-config": [
-      "openssl",
-      "alsa"
-    ]
-  },
-  "packages": [
-    {
-      "subdir": "linux-aarch64",
-      "filename": "_openmp_mutex-4.5-20_gnu.conda",
-      "size": 28926,
-      "sha256": "a2527b1d81792a0ccd2c05850960df119c2b6d8f5fdec97f2db7d25dc23b1068"
+  "version": 2,
+  "targets": {
+    "aarch64-pc-windows-msvc": {
+      "virtual_packages": [
+        "__win=0=0",
+        "__archspec=1=arm64"
+      ],
+      "request": {
+        "packages": [
+          "openssl >=3,<4"
+        ],
+        "pkg-config": [
+          "openssl"
+        ]
+      },
+      "packages": [
+        {
+          "subdir": "noarch",
+          "filename": "ca-certificates-2026.11.20-h4c7d964_0.conda",
+          "size": 123558,
+          "sha256": "9e92b9ee484d3042c22db7d6b731f57e821c96f793c05531b37fd714c6041d48"
+        },
+        {
+          "subdir": "win-arm64",
+          "filename": "openssl-3.6.5-h3d85b8a_0.conda",
+          "size": 9135115,
+          "sha256": "61165d50b7057cd4f5e6a54070c2a0a1f0a7b536dad2007130e6a7123b8d4641"
+        },
+        {
+          "subdir": "win-arm64",
+          "filename": "vc-14.5-h6c818e4_46.conda",
+          "size": 18464,
+          "sha256": "6cb3321febb312196ca63c3d1a29344c0cea12c5bc6cb75a0378d55538fa8fa2"
+        },
+        {
+          "subdir": "win-arm64",
+          "filename": "vc14_runtime-14.52.37029-h4411fb7_46.conda",
+          "size": 17968752,
+          "sha256": "945fc8eb77badc267bc0d0d557fd5c4d57f18b659c31cfb9f55f22563c502a95"
+        },
+        {
+          "subdir": "win-arm64",
+          "filename": "vcomp14-14.52.37029-hfab8c92_46.conda",
+          "size": 171252,
+          "sha256": "c3fe43aaaeff6cab36be148f814a6a8342470845bef418848b3e6601cee0a8df"
+        }
+      ]
     },
-    {
-      "subdir": "linux-aarch64",
-      "filename": "alsa-lib-1.2.16.1-h5bc82ec_1.conda",
-      "size": 629950,
-      "sha256": "ac5d76b14009cd6591f39dd4e07ea641a91bb3759889fed34f7750e7a7e9a929"
+    "aarch64-unknown-linux-gnu.2.17": {
+      "virtual_packages": [
+        "__glibc=2.17=0",
+        "__linux=5.10=0",
+        "__unix=0=0",
+        "__archspec=1=aarch64"
+      ],
+      "request": {
+        "packages": [
+          "alsa-lib",
+          "openssl >=3,<4"
+        ],
+        "pkg-config": [
+          "alsa",
+          "openssl"
+        ]
+      },
+      "packages": [
+        {
+          "subdir": "linux-aarch64",
+          "filename": "_openmp_mutex-4.5-20_gnu.conda",
+          "size": 28926,
+          "sha256": "a2527b1d81792a0ccd2c05850960df119c2b6d8f5fdec97f2db7d25dc23b1068"
+        },
+        {
+          "subdir": "linux-aarch64",
+          "filename": "alsa-lib-1.2.16.1-h5bc82ec_1.conda",
+          "size": 629950,
+          "sha256": "ac5d76b14009cd6591f39dd4e07ea641a91bb3759889fed34f7750e7a7e9a929"
+        },
+        {
+          "subdir": "linux-aarch64",
+          "filename": "libgcc-16.2.0-h205dda4_10.conda",
+          "size": 632304,
+          "sha256": "38a4745c743e4bb6b3bf2aaa8f9945674326389199f51c15d1ee870ea9efc1a3"
+        },
+        {
+          "subdir": "linux-aarch64",
+          "filename": "libgomp-16.2.0-h8acb6b2_10.conda",
+          "size": 620974,
+          "sha256": "c10c513e44fd295b05f2f5528aa2b9beb564ecf377823f8cbde475e30447f590"
+        },
+        {
+          "subdir": "linux-aarch64",
+          "filename": "openssl-3.6.5-he6ad1d5_0.conda",
+          "size": 3716078,
+          "sha256": "238136f1df197ecd89bafd728a34d0642176f3170423d13d8276746d675a9485"
+        },
+        {
+          "subdir": "noarch",
+          "filename": "ca-certificates-2026.11.20-hbd8a1cb_0.conda",
+          "size": 123617,
+          "sha256": "8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1"
+        }
+      ]
     },
-    {
-      "subdir": "linux-aarch64",
-      "filename": "libgcc-16.2.0-h205dda4_10.conda",
-      "size": 632304,
-      "sha256": "38a4745c743e4bb6b3bf2aaa8f9945674326389199f51c15d1ee870ea9efc1a3"
-    },
-    {
-      "subdir": "linux-aarch64",
-      "filename": "libgomp-16.2.0-h8acb6b2_10.conda",
-      "size": 620974,
-      "sha256": "c10c513e44fd295b05f2f5528aa2b9beb564ecf377823f8cbde475e30447f590"
-    },
-    {
-      "subdir": "linux-aarch64",
-      "filename": "openssl-3.6.5-he6ad1d5_0.conda",
-      "size": 3716078,
-      "sha256": "238136f1df197ecd89bafd728a34d0642176f3170423d13d8276746d675a9485"
-    },
-    {
-      "subdir": "noarch",
-      "filename": "ca-certificates-2026.11.20-hbd8a1cb_0.conda",
-      "size": 123617,
-      "sha256": "8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1"
+    "x86_64-pc-windows-msvc": {
+      "virtual_packages": [
+        "__win=0=0",
+        "__archspec=1=x86_64"
+      ],
+      "request": {
+        "packages": [
+          "openssl >=3,<4"
+        ],
+        "pkg-config": [
+          "openssl"
+        ]
+      },
+      "packages": [
+        {
+          "subdir": "noarch",
+          "filename": "ca-certificates-2026.11.20-h4c7d964_0.conda",
+          "size": 123558,
+          "sha256": "9e92b9ee484d3042c22db7d6b731f57e821c96f793c05531b37fd714c6041d48"
+        },
+        {
+          "subdir": "win-64",
+          "filename": "openssl-3.6.5-hf411b9b_0.conda",
+          "size": 9402647,
+          "sha256": "bc44625e0c6d83f3e02b5f6adc01e0e3ca7001d3d94e24959591a57f5a011b9a"
+        },
+        {
+          "subdir": "win-64",
+          "filename": "ucrt-10.0.28000.0-h57928b3_0.conda",
+          "size": 682593,
+          "sha256": "46c94185993682f9173d51757b10e4d1856b5c32bc9e4fc77f6be5bba9a14e77"
+        },
+        {
+          "subdir": "win-64",
+          "filename": "vc-14.5-h17caf24_46.conda",
+          "size": 18571,
+          "sha256": "791a1c2304b9bf130e83e9a2bf623271453d4d1ad3add64aeef573cca9664245"
+        },
+        {
+          "subdir": "win-64",
+          "filename": "vc14_runtime-14.52.37029-h0e191be_46.conda",
+          "size": 836967,
+          "sha256": "8291fefd950b3cab8770327ce3db243bb9c6cbe9a4fb9e635dd260bb2bb514d7"
+        },
+        {
+          "subdir": "win-64",
+          "filename": "vcomp14-14.52.37029-h54d7a3b_46.conda",
+          "size": 167036,
+          "sha256": "a4f93f374563607c7411bd1538e49bcfee42f82fb07bfd7891cb692937aafff8"
+        }
+      ]
     }
-  ]
+  }
 }

@@ -1,8 +1,9 @@
 [workspace]
 
-[workspace.metadata.portable.native.aarch64-unknown-linux-gnu]
-packages = ["openssl >=3,<4", "alsa-lib"]
-pkg-config = ["openssl", "alsa"]
+[workspace.metadata.portable.native]
+targets = ["aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+modules.openssl = "openssl >=3,<4"
+target.linux.modules.alsa = "alsa-lib"
 
 [package]
 name = "native-lock-probe"
@@ -12,4 +13,6 @@ publish = false
 
 [dependencies]
 openssl = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.11"

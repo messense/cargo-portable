@@ -14,27 +14,38 @@ use crate::link;
 pub(super) fn extract(
     args: &mut Vec<OsString>,
     selectors: &mut Vec<String>,
+    mut inputs: Option<&mut Vec<String>>,
 ) -> Result<Vec<NamedTempFile>> {
     let mut files = Vec::new();
     for arg in args.iter_mut() {
         let Some(a) = arg.to_str() else { continue };
         if link::selects_linker(a) {
             selectors.push(a.to_owned());
-        } else if let Some(path) = a.strip_prefix('@')
-            && let Some(file) = filter(path, selectors)?
-        {
-            *arg = OsString::from("@");
-            arg.push(file.path());
-            files.push(file);
+        } else if let Some(path) = a.strip_prefix('@') {
+            if let Some(file) = filter(path, selectors, inputs.as_deref_mut())? {
+                *arg = OsString::from("@");
+                arg.push(file.path());
+                files.push(file);
+            }
+        } else if let Some(inputs) = &mut inputs {
+            inputs.push(a.to_owned());
         }
     }
     args.retain(|a| !a.to_str().is_some_and(link::selects_linker));
     Ok(files)
 }
 
-fn filter(path: &str, selectors: &mut Vec<String>) -> Result<Option<NamedTempFile>> {
+fn filter(
+    path: &str,
+    selectors: &mut Vec<String>,
+    mut inputs: Option<&mut Vec<String>>,
+) -> Result<Option<NamedTempFile>> {
     let text = link::response_text(path)?;
-    if !text.contains("-fuse-ld=") && !text.contains("--ld-path=") && !text.contains("-flavor") {
+    if inputs.is_none()
+        && !text.contains("-fuse-ld=")
+        && !text.contains("--ld-path=")
+        && !text.contains("-flavor")
+    {
         return Ok(None);
     }
     let text = text.trim_start_matches('\u{feff}');
@@ -65,6 +76,9 @@ fn filter(path: &str, selectors: &mut Vec<String>) -> Result<Option<NamedTempFil
             selectors.push(arg.replace('"', ""));
             changed = true;
         } else {
+            if let Some(inputs) = &mut inputs {
+                inputs.push(raw.replace('"', ""));
+            }
             body.push_str(raw);
             body.push('\n');
         }

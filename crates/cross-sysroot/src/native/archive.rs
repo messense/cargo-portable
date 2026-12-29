@@ -14,7 +14,20 @@ use std::{
 const LIBRARIES: &str = ".native-libraries";
 
 impl Platform {
+    // Windows conda packages install development inputs under Library/.
+    fn project_path(self, path: &str) -> Option<&str> {
+        if matches!(self.abi, super::Abi::Msvc) {
+            path.strip_prefix("Library/")
+        } else {
+            Some(path)
+        }
+    }
+
     fn check_library(self, path: &str, bytes: &[u8]) -> Result<()> {
+        if matches!(self.abi, super::Abi::Msvc) {
+            return super::coff::check(bytes, self.machine)
+                .with_context(|| format!("invalid MSVC import library {path}"));
+        }
         if let super::Abi::Macos(floor) = self.abi {
             return super::macho::check(bytes, self.machine, floor)
                 .with_context(|| format!("invalid macOS library {path}"));
@@ -122,7 +135,7 @@ fn input(path: &str, format: super::LibraryFormat) -> Option<Input> {
 }
 
 fn relocate(bytes: Vec<u8>, row: Row, kind: Input, prefix: &Path) -> Result<Vec<u8>> {
-    let Some(ph) = row.prefix_placeholder else {
+    let Some(mut ph) = row.prefix_placeholder else {
         return Ok(bytes);
     };
     // Libraries are link inputs only. Never patch binary bytes.
@@ -135,6 +148,9 @@ fn relocate(bytes: Vec<u8>, row: Row, kind: Input, prefix: &Path) -> Result<Vec<
         row._path
     );
     let text = String::from_utf8(bytes)?;
+    if row._path.starts_with("Library/") {
+        ph.push_str("/Library");
+    }
     ensure!(text.contains(&ph) && !text.contains('\0'));
     if kind == Input::Module {
         return Ok(text.replace(&ph, "${pcfiledir}/../..").into_bytes());
@@ -224,6 +240,7 @@ impl Archives {
         Ok(archive
             .rows
             .keys()
+            .filter_map(|p| self.platform.project_path(p))
             .filter_map(|p| pc::module_name(p).map(str::to_owned))
             .collect())
     }
@@ -359,12 +376,13 @@ impl Archives {
         let mut libraries = BTreeSet::new();
         let format = self.platform.format();
         let input = |path: &str| input(path, format);
-        let library = |p: &String| {
+        let library = |p: &str| {
             if input(p) != Some(Input::Library) {
                 return None;
             }
             Some(
-                p.strip_prefix("lib/lib")?
+                p.strip_prefix("lib/")?
+                    .strip_prefix(format.prefix())?
                     .strip_suffix(format.suffix())?
                     .to_owned(),
             )
@@ -379,18 +397,23 @@ impl Archives {
             ensure!(packages.insert(name), "duplicate package: {file}");
             // Runtime-only packages (notably libgcc and libstdcxx) must
             // not reserve names supplied by the compiler's own sysroot.
-            if rows.keys().any(|p| input(p) == Some(Input::Header)) {
-                libraries.extend(rows.keys().filter_map(library));
+            let paths = rows.keys().filter_map(|p| self.platform.project_path(p));
+            if paths.clone().any(|p| input(p) == Some(Input::Header)) {
+                libraries.extend(paths.filter_map(library));
             }
             let id = file.trim_end_matches(".conda");
             part(&mut zip, &format!("pkg-{id}.tar.zst"), |p, mut e| {
                 let ty = e.header().entry_type();
                 let row = rows.remove(&p).with_context(|| format!("unlisted {p}"))?;
-                let Some(kind) = input(&p) else { return Ok(()) };
+                let Some(p) = self.platform.project_path(&p) else {
+                    return Ok(());
+                };
+                let Some(kind) = input(p) else { return Ok(()) };
                 ensure!(
-                    safe(&p) && names.insert(p.to_ascii_lowercase()),
+                    safe(p) && names.insert(p.to_ascii_lowercase()),
                     "bad path {p}"
                 );
+                let p = p.to_owned();
                 if ty.is_symlink() {
                     ensure!(row.path_type == "softlink");
                     let target = link(
@@ -441,7 +464,7 @@ impl Archives {
         // The full transitive environment includes libgcc_s and would shadow
         // the sysroot. Keep only the shared objects named by public Libs fields.
         let selected = pc::select(out, modules, format)?;
-        libraries.extend(selected.files.iter().filter_map(library));
+        libraries.extend(selected.files.iter().filter_map(|p| library(p)));
         fs::write(out.join(LIBRARIES), serde_json::to_vec(&libraries)?)?;
         for path in &selected.files {
             if input(path) == Some(Input::Library) {

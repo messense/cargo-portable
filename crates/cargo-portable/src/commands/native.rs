@@ -85,15 +85,28 @@ pub(super) fn locked_prefix(
     }) {
         // A header-only override leaves no trace on the link line.
         let triple = env_vars::tool_target_suffix(&target.triple).to_ascii_uppercase();
-        let check = |name: &str, subdir: &str| -> Result<bool> {
+        let setting = |name: &str| -> Result<Option<(String, PathBuf)>> {
             for key in [format!("{triple}_{name}"), name.to_owned()] {
                 let inherited = std::env::var_os(&key).map(PathBuf::from);
-                let Some(path) = config
+                if let Some(value) = config
                     .env_override(&key, inherited.is_some())?
                     .or(inherited)
-                else {
-                    continue;
-                };
+                {
+                    return Ok(Some((key, value)));
+                }
+            }
+            Ok(None)
+        };
+        if target.libc == cargo_portable::Libc::Msvc
+            && let Some((key, value)) = setting(env_vars::OPENSSL_STATIC)?
+        {
+            ensure!(
+                value.as_os_str() == "0",
+                "unset {key}: locked MSVC OpenSSL requires dynamic linking"
+            );
+        }
+        let check = |name: &str, subdir: &str| -> Result<bool> {
+            if let Some((key, path)) = setting(name)? {
                 let expected = prefix.join(subdir);
                 ensure!(
                     path.canonicalize().ok() == Some(expected.canonicalize()?),

@@ -67,7 +67,7 @@ pub(super) fn msvc_runtime(target: &Target, args: &[String]) -> Option<&'static 
 
 /// The `lld-link` wrapper for MSVC targets (`CARGO_TARGET_<T>_LINKER`):
 /// Keep rustc's link.exe-style arguments ahead of the SDK library directories.
-pub fn run_lld_link(config: &Config, mut args: Vec<OsString>) -> Result<ExitCode> {
+pub fn run_lld_link(config: &Config, locked: bool, mut args: Vec<OsString>) -> Result<ExitCode> {
     let rust_libdir = config.target_libdir();
     let env = LinkEnv {
         target: &config.target,
@@ -85,7 +85,15 @@ pub fn run_lld_link(config: &Config, mut args: Vec<OsString>) -> Result<ExitCode
         args.drain(..2);
     }
     let mut selectors = Vec::new();
-    let _files = response::extract(&mut args, &mut selectors)?;
+    let mut inputs = locked.then(Vec::new);
+    let _files = response::extract(&mut args, &mut selectors, inputs.as_mut())?;
+    if let (Some(prefix), Some(inputs)) = (&config.native_prefix, inputs) {
+        crate::native_prefix::check_link(
+            prefix,
+            &inputs,
+            cross_sysroot::native::LibraryFormat::Coff,
+        )?;
+    }
     let (linker, note) = link::select_linker(&config.target, &selectors);
     if let Some(note) = note {
         eprintln!("cargo-portable: note: {note}");

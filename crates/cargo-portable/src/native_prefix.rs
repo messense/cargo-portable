@@ -26,9 +26,37 @@ pub(crate) fn link_search_flags(prefix: Option<&Path>) -> impl Iterator<Item = S
 /// script may already have taken headers from the other installation.
 pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) -> Result<()> {
     let mut dirs = Vec::new();
-    let libraries: Vec<_> = crate::link::requested_libraries(args).collect();
+    let mut libraries: Vec<_> = crate::link::requested_libraries(args).collect();
     let mut inputs = Vec::new();
     for (arg, value) in crate::link::options(args) {
+        if format == LibraryFormat::Coff {
+            let mut file = arg;
+            if let Some((flag, operand)) =
+                arg.strip_prefix(['/', '-']).and_then(|s| s.split_once(':'))
+                && flag.bytes().all(|b| b.is_ascii_alphabetic())
+            {
+                if flag.eq_ignore_ascii_case("libpath") {
+                    dirs.push(Path::new(operand));
+                    continue;
+                }
+                if !flag.eq_ignore_ascii_case("defaultlib")
+                    && !flag.eq_ignore_ascii_case("wholearchive")
+                {
+                    continue;
+                }
+                file = operand;
+            }
+            if !file.starts_with('-')
+                && (file != arg || file.to_ascii_lowercase().ends_with(".lib"))
+            {
+                let path = Path::new(file);
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    libraries.push(name);
+                }
+                inputs.push(path);
+                continue;
+            }
+        }
         let dir = match arg {
             "-L" | "--library-path" => value,
             _ => arg
@@ -42,33 +70,36 @@ pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) 
         }
     }
     for lib in cross_sysroot::native::libraries(prefix)? {
-        let name = format!("lib{lib}{}", format.suffix());
+        let name = format.filename(&lib);
         let archive = format!("lib{lib}.a");
         let stub = format!("lib{lib}.tbd");
-        let versioned = match format {
-            LibraryFormat::Elf => format!("{name}."),
-            LibraryFormat::MachO => format!("lib{lib}."),
+        let versioned = if format == LibraryFormat::Elf {
+            format!("{name}.")
+        } else {
+            format!("lib{lib}.")
         };
         let matches = |path: &Path| {
             path.file_name()
                 .and_then(|s| s.to_str())
-                .is_some_and(|file| {
-                    file == archive
-                        || file == name
-                        || (file.starts_with(&versioned)
-                            && match format {
-                                LibraryFormat::Elf => true,
-                                LibraryFormat::MachO => {
-                                    file.ends_with(".dylib") || file.ends_with(".tbd")
-                                }
-                            })
+                .is_some_and(|file| match format {
+                    LibraryFormat::Coff => file.eq_ignore_ascii_case(&name),
+                    LibraryFormat::Elf => {
+                        file == archive || file == name || file.starts_with(&versioned)
+                    }
+                    LibraryFormat::MachO => {
+                        file == archive
+                            || (file.starts_with(&versioned)
+                                && (file.ends_with(".dylib") || file.ends_with(".tbd")))
+                    }
                 })
         };
         let mut requests = libraries
             .iter()
             .copied()
             .filter(|s| {
-                *s == lib
+                (format == LibraryFormat::Coff
+                    && (s.eq_ignore_ascii_case(&name) || s.eq_ignore_ascii_case(&lib)))
+                    || *s == lib
                     || s.strip_prefix(':')
                         .is_some_and(|file| matches(Path::new(file)))
             })
@@ -100,7 +131,11 @@ pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) 
                     check(&dir.join(file), dir)?;
                 } else {
                     check(&dir.join(&name), dir)?;
-                    check(&dir.join(&archive), dir)?;
+                    if format != LibraryFormat::Coff {
+                        check(&dir.join(&archive), dir)?;
+                    } else if library.eq_ignore_ascii_case(&name) && library != name {
+                        check(&dir.join(library), dir)?;
+                    }
                     if format == LibraryFormat::MachO {
                         check(&dir.join(&stub), dir)?;
                     }
@@ -409,6 +444,30 @@ mod tests {
             check_link(root, &args)?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn msvc_checks_requested_imports_but_ignores_outputs() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        fs::create_dir(root.join("lib"))?;
+        fs::write(root.join(".native-libraries"), r#"["libssl","libcrypto"]"#)?;
+        fs::write(root.join("lib/libssl.lib"), [])?;
+        let other = root.join("libssl.lib");
+        fs::write(&other, [])?;
+        let check = |args: &[String]| check_link(root, args, LibraryFormat::Coff);
+        let dir = format!("-LIBPATH:{}", root.display());
+        check(&[
+            dir.clone(),
+            format!("/IMPLIB:{}", other.display()),
+            "kernel32.lib".into(),
+        ])?;
+        for arg in ["LIBSSL.LIB", "/defaultlib:libssl", "-llibssl"] {
+            assert!(check(&[dir.clone(), arg.into()]).is_err());
+        }
+        assert!(check(&[other.display().to_string()]).is_err());
+        assert!(check(&["libcrypto.lib".into()]).is_err());
+        check(&["libssl.lib".into()])
     }
 
     #[test]

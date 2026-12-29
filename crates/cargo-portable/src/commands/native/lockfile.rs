@@ -193,7 +193,7 @@ mod tests {
     fn shared_requests_reuse_legacy_pins_only_for_the_matching_abi() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("Portable.lock");
-        let legacy = include_bytes!("../../../../../tests/fixtures/native-lock/Portable.lock");
+        let legacy = include_bytes!("../../../../../tests/fixtures/native-lock/v1.json");
         fs::write(&path, legacy)?;
         let arm = Target::parse("aarch64-unknown-linux-gnu")?;
         let x86 = Target::parse("x86_64-unknown-linux-gnu")?;

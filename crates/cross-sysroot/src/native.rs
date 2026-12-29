@@ -1,4 +1,4 @@
-//! Replay pinned conda-forge packages as a build-only GNU/Linux or macOS prefix.
+//! Replay pinned conda-forge packages as a build-only target prefix.
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{GlibcVersion, Libc, Target, cache, digest, target::MacosVersion};
 
 mod archive;
+mod coff;
 mod macho;
 mod pc;
 
@@ -28,6 +29,7 @@ pub struct Platform {
 enum Abi {
     Linux(GlibcVersion),
     Macos(MacosVersion),
+    Msvc,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -35,13 +37,23 @@ pub enum LibraryFormat {
     #[default]
     Elf,
     MachO,
+    Coff,
 }
 
 impl LibraryFormat {
+    pub fn filename(self, lib: &str) -> String {
+        format!("{}{lib}{}", self.prefix(), self.suffix())
+    }
+
+    fn prefix(self) -> &'static str {
+        if self == Self::Coff { "" } else { "lib" }
+    }
+
     pub fn suffix(self) -> &'static str {
         match self {
             Self::Elf => ".so",
             Self::MachO => ".dylib",
+            Self::Coff => ".lib",
         }
     }
 }
@@ -49,6 +61,8 @@ impl LibraryFormat {
 impl Platform {
     pub fn for_target(target: &Target) -> Result<Self> {
         let (subdir, archspec, machine) = match target.triple.as_str() {
+            "x86_64-pc-windows-msvc" => ("win-64", "x86_64", object::Architecture::X86_64),
+            "aarch64-pc-windows-msvc" => ("win-arm64", "arm64", object::Architecture::Aarch64),
             "aarch64-apple-darwin" => ("osx-arm64", "arm64", object::Architecture::Aarch64),
             "x86_64-apple-darwin" => ("osx-64", "x86_64", object::Architecture::X86_64),
             "aarch64-unknown-linux-gnu" => {
@@ -63,7 +77,9 @@ impl Platform {
             }
             _ => anyhow::bail!("unsupported native lock target {}", target.spec()),
         };
-        let abi = if target.libc == Libc::Darwin {
+        let abi = if target.libc == Libc::Msvc {
+            Abi::Msvc
+        } else if target.libc == Libc::Darwin {
             Abi::Macos(
                 target
                     .macos_version
@@ -89,6 +105,7 @@ impl Platform {
         match self.abi {
             Abi::Linux(_) => LibraryFormat::Elf,
             Abi::Macos(_) => LibraryFormat::MachO,
+            Abi::Msvc => LibraryFormat::Coff,
         }
     }
 
@@ -96,7 +113,7 @@ impl Platform {
     pub fn declared_spec(target: &Target) -> Result<String> {
         Ok(match Self::for_target(target)?.abi {
             Abi::Macos(v) => format!("{}.{v}", target.triple),
-            Abi::Linux(_) => target.spec(),
+            Abi::Linux(_) | Abi::Msvc => target.spec(),
         })
     }
 
@@ -104,11 +121,12 @@ impl Platform {
         let mut packages = match self.abi {
             Abi::Linux(v) => vec![format!("__glibc={v}=0"), "__linux=5.10=0".into()],
             Abi::Macos(v) => vec![format!("__osx={v}=0")],
+            Abi::Msvc => vec!["__win=0=0".into()],
         };
-        packages.extend([
-            "__unix=0=0".into(),
-            format!("__archspec=1={}", self.archspec),
-        ]);
+        if !matches!(self.abi, Abi::Msvc) {
+            packages.push("__unix=0=0".into());
+        }
+        packages.push(format!("__archspec=1={}", self.archspec));
         packages
     }
 

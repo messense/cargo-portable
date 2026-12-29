@@ -249,17 +249,27 @@ impl Setup {
                 env_vars::MACOSX_DEPLOYMENT_TARGET.into(),
                 target.macos_deployment_target(),
             ));
-            // Native openssl-sys searches Homebrew before consulting pkg-config.
-            if target.triple == tc.host
-                && native_tree.is_some()
-                && let Some(prefix) = &native_prefix
-                && prefix.join("lib/libssl.dylib").is_file()
-            {
-                let triple = env_vars::tool_target_suffix(&target.triple).to_ascii_uppercase();
-                env.push((
-                    format!("{triple}_{}", env_vars::OPENSSL_DIR),
-                    prefix.display().to_string(),
-                ));
+        }
+        // openssl-sys tries Homebrew on native macOS and skips pkg-config
+        // on MSVC, where a .lib alone looks like a static library.
+        if native_tree.is_some()
+            && let [target] = targets
+            && let Some(prefix) = &native_prefix
+            && match target.libc {
+                Libc::Darwin if target.triple == tc.host => {
+                    prefix.join("lib/libssl.dylib").is_file()
+                }
+                Libc::Msvc => prefix.join("lib/libssl.lib").is_file(),
+                _ => false,
+            }
+        {
+            let triple = env_vars::tool_target_suffix(&target.triple).to_ascii_uppercase();
+            env.push((
+                format!("{triple}_{}", env_vars::OPENSSL_DIR),
+                prefix.display().to_string(),
+            ));
+            if target.libc == Libc::Msvc {
+                env.push((format!("{triple}_{}", env_vars::OPENSSL_STATIC), "0".into()));
             }
         }
         let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
