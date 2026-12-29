@@ -118,20 +118,14 @@ pub(crate) fn sdk_inputs(
     Ok((key, tbd, settings, minimum))
 }
 
+pub(crate) const SYSTEM_LIBS: &[&str] = &["System", "c", "m", "pthread", "dl", "info", "rpcsvc"];
+
 /// A minimal macOS SDK with libSystem, its aliases and link-only stubs.
 fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersion) -> Result<()> {
     let lib = out.join("usr/lib");
     fs::create_dir_all(&lib)?;
-    fs::write(lib.join("libSystem.tbd"), tbd)?;
-    for alias in [
-        "libc",
-        "libm",
-        "libpthread",
-        "libdl",
-        "libinfo",
-        "librpcsvc",
-    ] {
-        fs::write(lib.join(format!("{alias}.tbd")), tbd)?;
+    for alias in SYSTEM_LIBS {
+        fs::write(lib.join(format!("lib{alias}.tbd")), tbd)?;
     }
     for &(name, data) in DARWIN_STUBS {
         let text = std::str::from_utf8(data)?;

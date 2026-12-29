@@ -96,6 +96,7 @@ pub fn run(config: &Config, locked: bool, args: Vec<OsString>) -> Result<ExitCod
                 .iter()
                 .map(|s| s.to_string_lossy().into_owned())
                 .collect::<Vec<_>>(),
+            cross_sysroot::native::Platform::for_target(&config.target)?.format(),
         )?;
         writeln!(std::io::stdout().lock(), "{output}")?;
         return Ok(ExitCode::SUCCESS);

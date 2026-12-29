@@ -1,12 +1,13 @@
-//! Replay pinned conda-forge packages as a build-only GNU/Linux prefix.
+//! Replay pinned conda-forge packages as a build-only GNU/Linux or macOS prefix.
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{GlibcVersion, Target, cache, digest};
+use crate::{GlibcVersion, Libc, Target, cache, digest, target::MacosVersion};
 
 mod archive;
+mod macho;
 mod pc;
 
 pub use archive::{Archives, libraries};
@@ -20,12 +21,36 @@ pub struct Platform {
     pub subdir: &'static str,
     archspec: &'static str,
     machine: object::Architecture,
-    glibc: GlibcVersion,
+    abi: Abi,
+}
+
+#[derive(Clone, Copy)]
+enum Abi {
+    Linux(GlibcVersion),
+    Macos(MacosVersion),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum LibraryFormat {
+    #[default]
+    Elf,
+    MachO,
+}
+
+impl LibraryFormat {
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::Elf => ".so",
+            Self::MachO => ".dylib",
+        }
+    }
 }
 
 impl Platform {
     pub fn for_target(target: &Target) -> Result<Self> {
         let (subdir, archspec, machine) = match target.triple.as_str() {
+            "aarch64-apple-darwin" => ("osx-arm64", "arm64", object::Architecture::Aarch64),
+            "x86_64-apple-darwin" => ("osx-64", "x86_64", object::Architecture::X86_64),
             "aarch64-unknown-linux-gnu" => {
                 ("linux-aarch64", "aarch64", object::Architecture::Aarch64)
             }
@@ -38,26 +63,53 @@ impl Platform {
             }
             _ => anyhow::bail!("unsupported native lock target {}", target.spec()),
         };
-        let glibc = target.glibc().context("native locks require glibc")?;
-        ensure!(
-            glibc >= GlibcVersion::new(2, 17, 0),
-            "native locks require glibc 2.17 or newer"
-        );
+        let abi = if target.libc == Libc::Darwin {
+            Abi::Macos(
+                target
+                    .macos_version
+                    .unwrap_or_else(|| MacosVersion::floor(target.arch())),
+            )
+        } else {
+            let glibc = target.glibc().context("native locks require glibc")?;
+            ensure!(
+                glibc >= GlibcVersion::new(2, 17, 0),
+                "native locks require glibc 2.17 or newer"
+            );
+            Abi::Linux(glibc)
+        };
         Ok(Self {
             subdir,
             archspec,
             machine,
-            glibc,
+            abi,
+        })
+    }
+
+    pub fn format(self) -> LibraryFormat {
+        match self.abi {
+            Abi::Linux(_) => LibraryFormat::Elf,
+            Abi::Macos(_) => LibraryFormat::MachO,
+        }
+    }
+
+    /// Declarations never inherit the lock writer's MACOSX_DEPLOYMENT_TARGET.
+    pub fn declared_spec(target: &Target) -> Result<String> {
+        Ok(match Self::for_target(target)?.abi {
+            Abi::Macos(v) => format!("{}.{v}", target.triple),
+            Abi::Linux(_) => target.spec(),
         })
     }
 
     pub fn virtual_packages(self) -> Vec<String> {
-        vec![
-            format!("__glibc={}=0", self.glibc),
-            "__linux=5.10=0".into(),
+        let mut packages = match self.abi {
+            Abi::Linux(v) => vec![format!("__glibc={v}=0"), "__linux=5.10=0".into()],
+            Abi::Macos(v) => vec![format!("__osx={v}=0")],
+        };
+        packages.extend([
             "__unix=0=0".into(),
             format!("__archspec=1={}", self.archspec),
-        ]
+        ]);
+        packages
     }
 
     pub fn check_packages(self, packages: &[Package]) -> Result<()> {
@@ -169,6 +221,6 @@ pub fn check_receipt(prefix: &Path, tree: &str) -> Result<()> {
 }
 
 /// Query a locked prefix after the wrapper has validated its receipt.
-pub fn pkg_config(prefix: &Path, args: &[String]) -> Result<String> {
-    Ok(pc::query(prefix, args)?.output)
+pub fn pkg_config(prefix: &Path, args: &[String], format: LibraryFormat) -> Result<String> {
+    Ok(pc::query(prefix, args, format)?.output)
 }

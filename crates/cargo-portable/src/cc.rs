@@ -197,7 +197,8 @@ pub fn run(
         );
     }
     if locked && let Some(prefix) = &config.native_prefix {
-        crate::native_prefix::check_link(prefix, &args)?;
+        let format = cross_sysroot::native::Platform::for_target(&config.target)?.format();
+        crate::native_prefix::check_link(prefix, &args, format)?;
     }
     drive_link(&config, root, None, args, cxx, || config.clang_for_driver())
 }

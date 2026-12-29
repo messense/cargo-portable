@@ -23,10 +23,10 @@ pub(crate) fn lock(target: Option<&Target>, manifest: Option<&Path>) -> Result<(
 
 pub(crate) fn check_lock(metadata: &Value, target: &Target, workspace: &Path) -> Result<bool> {
     let requests = manifest::requests(metadata)?;
-    let Some(req) = manifest::select(&requests, target)? else {
+    let Some((spec, req)) = manifest::select(&requests, target)? else {
         return Ok(false);
     };
-    lockfile::read_entry(workspace, target, req)?;
+    lockfile::read_entry(workspace, spec, req)?;
     Ok(true)
 }
 
@@ -45,13 +45,21 @@ pub(super) fn locked_prefix(
             matched = Some((target, req));
         }
     }
-    let Some((target, req)) = matched else {
+    let Some((target, (spec, req))) = matched else {
         return Ok(None);
     };
     ensure!(
         targets.len() == 1 && manual.is_none(),
         "native locks require a single target without --native-prefix"
     );
+    if target.libc == cargo_portable::Libc::Darwin {
+        ensure!(
+            config
+                .env_override(env_vars::MACOSX_DEPLOYMENT_TARGET, true)?
+                .is_none(),
+            "remove forced Cargo env.MACOSX_DEPLOYMENT_TARGET to use the locked deployment target"
+        );
+    }
     let keys = target_env_keys(env_vars::PKG_CONFIG, target, target.triple == host);
     for key in &keys {
         ensure!(
@@ -68,9 +76,13 @@ pub(super) fn locked_prefix(
         );
     }
     let (platform, pins) =
-        lockfile::read_entry(workspace.context("missing workspace root")?, target, req)?;
+        lockfile::read_entry(workspace.context("missing workspace root")?, spec, req)?;
     let (prefix, tree) = native::prepare(platform, &pins, &req.modules)?;
-    if prefix.join("lib/libssl.so").is_file() || prefix.join("lib/libcrypto.so").is_file() {
+    if ["ssl", "crypto"].iter().any(|lib| {
+        prefix
+            .join(format!("lib/lib{lib}{}", platform.format().suffix()))
+            .is_file()
+    }) {
         // A header-only override leaves no trace on the link line.
         let triple = env_vars::tool_target_suffix(&target.triple).to_ascii_uppercase();
         let check = |name: &str, subdir: &str| -> Result<bool> {

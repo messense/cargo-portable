@@ -40,7 +40,9 @@ fn read_targets<'de, D: de::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, 
             let mut entries = BTreeMap::new();
             while let Some((key, entry)) = map.next_entry::<String, Entry>()? {
                 let target = Target::parse(&key).map_err(de::Error::custom)?;
-                if key != target.spec() || entries.insert(key.clone(), entry).is_some() {
+                if key != Platform::declared_spec(&target).map_err(de::Error::custom)?
+                    || entries.insert(key.clone(), entry).is_some()
+                {
                     return Err(de::Error::custom(format!(
                         "duplicate or noncanonical target {key}"
                     )));
@@ -99,13 +101,12 @@ fn read(path: &Path) -> Result<Lock> {
 
 pub(super) fn read_entry(
     workspace: &Path,
-    target: &Target,
+    spec: &str,
     req: &Request,
 ) -> Result<(Platform, Vec<Package>)> {
-    let spec = target.spec();
-    let platform = Platform::for_target(target)?;
+    let platform = Platform::for_target(&Target::parse(spec)?)?;
     let mut lock = read(&workspace.join("Portable.lock")).context("invalid Portable.lock")?;
-    let entry = lock.targets.remove(&spec).filter(|e| e.matches(platform, req))
+    let entry = lock.targets.remove(spec).filter(|e| e.matches(platform, req))
         .with_context(|| format!("missing or stale Portable.lock for {spec}; run `cargo portable native lock --target {spec}`"))?;
     platform.check_packages(&entry.packages)?;
     Ok((platform, entry.packages))
@@ -123,7 +124,7 @@ pub(super) fn update(
         !requests.is_empty(),
         "no native targets declared in workspace.metadata.portable.native"
     );
-    let only = target.map(Target::spec);
+    let only = target.map(Platform::declared_spec).transpose()?;
     if let Some(spec) = &only {
         ensure!(requests.contains_key(spec), "no native request for {spec}");
     }

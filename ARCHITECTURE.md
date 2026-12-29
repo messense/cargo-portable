@@ -94,17 +94,22 @@ targets = [
     "x86_64-unknown-linux-gnu",
     "powerpc64le-unknown-linux-gnu",
     "riscv64gc-unknown-linux-gnu.2.39",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin.11.0",
 ]
 modules.openssl = "openssl >=3,<4"
 target.linux.modules.alsa = "*"
+target.macos.modules.libuv = "*"
 target.aarch64-unknown-linux-gnu.modules.libuv = "*"
 ```
 
-Common, Linux and exact-target requirements add together. Quote dotted keys such as `"libxml-2.0"` and `"aarch64-unknown-linux-gnu.2.28"`. Use `"*"` for automatic discovery or `">=3,<4"` to also check the module version after discovery. A package name with optional constraints adds a solver root, an array adds several, and `[]` requires the module without adding a root. In mixed requests the solver fixes explicit packages first, then searches for automatic modules and their missing dependencies. The combined environment must supply every declared module.
+Common, OS (`linux` or `macos`) and exact-target requirements add together. Quote dotted keys such as `"libxml-2.0"` and `"aarch64-unknown-linux-gnu.2.28"`. Use `"*"` for automatic discovery or `">=3,<4"` to also check the module version after discovery. A package name with optional constraints adds a solver root, an array adds several, and `[]` requires the module without adding a root. In mixed requests the solver fixes explicit packages first, then searches for automatic modules and their missing dependencies. The combined environment must supply every declared module.
 
-`cargo portable native lock` keeps current pins, resolves missing or changed requests and removes undeclared entries. `--target <spec>` forces a refresh of just that entry. [Writers](crates/cargo-portable/src/commands/native/lockfile.rs) serialize updates and replace the JSON file once, after all solves succeed. Version 2 keys entries by target including the glibc floor. Version 1 remains readable and upgrades on the next lock write. Builds select one target per invocation and never rewrite the lock. A different floor for a declared triple requires its own entry.
+`cargo portable native lock` keeps current pins, resolves missing or changed requests and removes undeclared entries. `--target <spec>` forces a refresh of just that entry. [Writers](crates/cargo-portable/src/commands/native/lockfile.rs) serialize updates and replace the JSON file once, after all solves succeed. Version 2 keys entries by target including the glibc or macOS floor. Version 1 remains readable and upgrades on the next lock write. Builds select one target per invocation and never rewrite the lock. A different floor for a declared triple requires its own entry.
 
-Only [the lock command](crates/cargo-portable/src/commands/native.rs) uses [Rattler](crates/cargo-portable/src/commands/native/solve.rs). It verifies conda-forge shards from the [target platform](crates/cross-sysroot/src/native.rs) and `noarch` over HTTPS and solves for the target glibc floor (minimum 2.17), Linux 5.10 and target architecture independently of the host. Review lock changes as trusted build inputs. Each solve allows up to 100 candidate names and 64 selected `.conda` archives under 32 MiB each.
+Only [the lock command](crates/cargo-portable/src/commands/native.rs) uses [Rattler](crates/cargo-portable/src/commands/native/solve.rs). It verifies conda-forge shards from the [target platform](crates/cross-sysroot/src/native.rs) and `noarch` over HTTPS and solves for the target architecture and OS independently of the host. Linux requests use Linux 5.10 and the target glibc floor (minimum 2.17). Review lock changes as trusted build inputs. Each solve allows up to 100 candidate names and 64 selected `.conda` archives under 32 MiB each.
+
+macOS declarations use `osx-arm64` (default 11.0) or `osx-64` (default 10.12). The deployment version sets `__osx`. Bare declarations ignore the lock writer's environment. Builds match the explicit suffix, then `MACOSX_DEPLOYMENT_TARGET`, then the architecture default. Forced Cargo overrides are rejected. [Replay](crates/cross-sysroot/src/native/macho.rs) checks thin Mach-O dylibs for the target CPU, macOS minimum and a relocatable `@rpath` install name. Native builds point `openssl-sys` at locked SSL before it searches Homebrew. Supply versioned dylibs separately at runtime. Replay adds no cache rpath and does not handle Universal2 packages or framework flags.
 
 RISC-V defaults to glibc 2.29. The example explicitly requests 2.39 because the available RISC-V OpenSSL 3 packages require it. Use the same suffix when building. The solver never raises the floor automatically. Replay requires PowerPC64LE ELFv2 and RISC-V LP64D shared objects for those targets. The built-in pkg-config reader accepts bare ASCII macro names such as `-DPKGCONFIG_IS_NOT_STATIC` in `Cflags` only, not assignments or function-like macros.
 

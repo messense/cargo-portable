@@ -1,4 +1,5 @@
 //! Small dynamic-link subset used by pkg-config-rs. No host search or fallback.
+use super::LibraryFormat;
 use anyhow::{Context, Result, bail, ensure};
 use rpkg_config::PkgConfig;
 use std::{
@@ -139,6 +140,7 @@ impl std::error::Error for MissingModules {}
 
 #[derive(Default)]
 struct Graph {
+    format: LibraryFormat,
     root: PathBuf,
     stack: Vec<String>,
     missing: MissingModules,
@@ -226,7 +228,6 @@ impl Graph {
                         "{n}: invalid macro definition {f}"
                     );
                 } else if let Some(lib) = f.strip_prefix("-l") {
-                    let path = format!("lib/lib{lib}.so");
                     ensure!(
                         k == "Libs"
                             && !lib.is_empty()
@@ -235,10 +236,16 @@ impl Graph {
                                 .all(|c| c.is_ascii_alphanumeric() || b"_+.-".contains(&c)),
                         "{n}: invalid library {f}"
                     );
-                    if !crate::glibc::CORE_LIBS.contains(&lib)
-                        && !crate::glibc::COMPAT_LIBS.contains(&lib)
-                    {
-                        self.files.insert(path);
+                    let system = match self.format {
+                        LibraryFormat::Elf => {
+                            crate::glibc::CORE_LIBS.contains(&lib)
+                                || crate::glibc::COMPAT_LIBS.contains(&lib)
+                        }
+                        LibraryFormat::MachO => crate::darwin::SYSTEM_LIBS.contains(&lib),
+                    };
+                    if !system {
+                        self.files
+                            .insert(format!("lib/lib{lib}{}", self.format.suffix()));
                     }
                 } else {
                     bail!("{n}: unsupported pkg-config flag {f}");
@@ -257,8 +264,8 @@ pub(super) struct Selection {
     pub output: String,
 }
 
-pub(super) fn query(root: &Path, args: &[String]) -> Result<Selection> {
-    let selected = select(root, args)?;
+pub(super) fn query(root: &Path, args: &[String], format: LibraryFormat) -> Result<Selection> {
+    let selected = select(root, args, format)?;
     for file in &selected.files {
         ensure!(
             root.join(file).is_file(),
@@ -269,8 +276,9 @@ pub(super) fn query(root: &Path, args: &[String]) -> Result<Selection> {
 }
 
 // During archive projection the selected library aliases don't exist yet.
-pub(super) fn select(root: &Path, args: &[String]) -> Result<Selection> {
+pub(super) fn select(root: &Path, args: &[String], format: LibraryFormat) -> Result<Selection> {
     let mut g = Graph {
+        format,
         // pcfiledir is expanded with / and .., which Windows verbatim paths
         // from canonicalize() do not normalize. Canonicalize only for containment.
         root: std::path::absolute(root)?,
@@ -316,6 +324,10 @@ pub(super) fn select(root: &Path, args: &[String]) -> Result<Selection> {
 mod tests {
     use super::*;
     use std::fs;
+
+    fn query(root: &Path, args: &[String]) -> Result<Selection> {
+        super::query(root, args, LibraryFormat::Elf)
+    }
 
     #[test]
     fn private_module_needs_its_own_link_input_when_queried_directly() -> Result<()> {
@@ -406,7 +418,9 @@ mod tests {
             pc.join("helper.pc"),
             "Requires.private: freetype2 >= 21, zlib\n",
         )?;
-        let err = select(root.path(), &["app".into()]).err().unwrap();
+        let err = select(root.path(), &["app".into()], LibraryFormat::Elf)
+            .err()
+            .unwrap();
         let missing = err.downcast::<MissingModules>()?;
         assert_eq!(missing.0.len(), 2);
         assert_eq!(missing.0["freetype2"], "app → helper → freetype2");

@@ -141,7 +141,7 @@ pub fn apple_arch(cpu: &str) -> &str {
 pub struct MacosVersion(pub u16, pub u8, pub u8);
 
 impl MacosVersion {
-    fn floor(arch: &str) -> Self {
+    pub(crate) fn floor(arch: &str) -> Self {
         match arch {
             "aarch64" | "universal2" => Self(11, 0, 0),
             _ => Self(10, 12, 0),

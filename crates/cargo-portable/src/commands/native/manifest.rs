@@ -1,6 +1,6 @@
 //! Expand shared Cargo metadata into independent, canonical requests.
 use anyhow::{Context, Result, ensure};
-use cargo_portable::Target;
+use cargo_portable::{Libc, Target};
 use cross_sysroot::native::{MissingModules, Platform};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -114,21 +114,33 @@ pub(super) fn requests(metadata: &Value) -> Result<BTreeMap<String, Request>> {
         );
         for name in shared.targets {
             let target = Target::parse(&name)?;
-            Platform::for_target(&target)?;
             let mut req = Request::default();
             req.add(&shared.modules)?;
             ensure!(
-                requests.insert(target.spec(), req).is_none(),
+                requests
+                    .insert(Platform::declared_spec(&target)?, req)
+                    .is_none(),
                 "duplicate native target {name}"
             );
         }
         for (selector, scope) in shared.target {
-            if selector == "linux" {
-                for req in requests.values_mut() {
-                    req.add(&scope.modules)?;
+            if matches!(selector.as_str(), "linux" | "macos") {
+                let mut matched = false;
+                for (spec, req) in &mut requests {
+                    if matches!(
+                        (selector.as_str(), Target::parse(spec)?.libc),
+                        ("macos", Libc::Darwin) | ("linux", Libc::Glibc(_))
+                    ) {
+                        req.add(&scope.modules)?;
+                        matched = true;
+                    }
                 }
+                ensure!(
+                    matched,
+                    "native selector {selector} matches no declared target"
+                );
             } else {
-                let spec = Target::parse(&selector)?.spec();
+                let spec = Platform::declared_spec(&Target::parse(&selector)?)?;
                 requests
                     .get_mut(&spec)
                     .with_context(|| {
@@ -149,11 +161,12 @@ pub(super) fn requests(metadata: &Value) -> Result<BTreeMap<String, Request>> {
             .context("expected workspace.metadata.portable.native table")?
         {
             let target = Target::parse(key)?;
-            Platform::for_target(&target)?;
             let req = serde_json::from_value(value.clone())
                 .with_context(|| format!("invalid native request for {key}"))?;
             ensure!(
-                requests.insert(target.spec(), req).is_none(),
+                requests
+                    .insert(Platform::declared_spec(&target)?, req)
+                    .is_none(),
                 "duplicate native target {key}"
             );
         }
@@ -168,16 +181,59 @@ pub(super) fn requests(metadata: &Value) -> Result<BTreeMap<String, Request>> {
 pub(super) fn select<'a>(
     requests: &'a BTreeMap<String, Request>,
     target: &Target,
-) -> Result<Option<&'a Request>> {
-    let req = requests.get(&target.spec());
+) -> Result<Option<(&'a String, &'a Request)>> {
+    if requests.is_empty() {
+        return Ok(None);
+    }
+    let spec = if target.libc == Libc::Darwin {
+        format!("{}.{}", target.triple, target.macos_deployment_version()?)
+    } else {
+        target.spec()
+    };
+    let req = requests.get_key_value(&spec);
     if req.is_none() {
         let prefix = format!("{}.", target.triple);
         let available: Vec<_> = requests.keys().filter(|s| s.starts_with(&prefix)).collect();
         ensure!(
             available.is_empty(),
-            "no native request for {}; declared: {available:?}",
-            target.spec()
+            "no native request for {spec}; declared: {available:?}"
         );
     }
     Ok(req)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn os_scopes_and_deployment_floors_are_independent() -> Result<()> {
+        let mut metadata = json!({
+            "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu"],
+            "modules": {"openssl": "*"},
+            "target": {
+                "linux": {"modules": {"alsa": "*"}},
+                "macos": {"modules": {"libuv": "*"}},
+                "x86_64-apple-darwin.10.12": {"modules": {"libpng": "*"}}
+            }
+        });
+        let reqs = requests(&metadata)?;
+        assert_eq!(
+            reqs["aarch64-apple-darwin.11.0"].modules,
+            ["libuv", "openssl"]
+        );
+        assert_eq!(
+            reqs["x86_64-apple-darwin.10.12"].modules,
+            ["libpng", "libuv", "openssl"]
+        );
+        assert_eq!(
+            reqs["aarch64-unknown-linux-gnu.2.17"].modules,
+            ["alsa", "openssl"]
+        );
+        assert!(select(&reqs, &Target::parse("aarch64-apple-darwin.12.0")?).is_err());
+        metadata["targets"][2] = json!("aarch64-apple-darwin.11.0");
+        assert!(requests(&metadata).is_err());
+        Ok(())
+    }
 }

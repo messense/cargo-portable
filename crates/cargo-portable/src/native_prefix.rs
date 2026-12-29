@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use cross_sysroot::cache;
+use cross_sysroot::{cache, native::LibraryFormat};
 use sha2::{Digest, Sha256};
 
 type Manifest = HashMap<String, [u8; 32]>;
@@ -17,12 +17,14 @@ pub(crate) fn lib_dirs(prefix: Option<&Path>) -> impl Iterator<Item = PathBuf> {
 }
 
 pub(crate) fn link_search_flags(prefix: Option<&Path>) -> impl Iterator<Item = String> {
-    lib_dirs(prefix).map(|p| format!("-L{}", p.display()))
+    lib_dirs(prefix)
+        .filter(|p| p.is_dir())
+        .map(|p| format!("-L{}", p.display()))
 }
 
 /// Diagnose ordinary search conflicts, including losing directories: a build
 /// script may already have taken headers from the other installation.
-pub(crate) fn check_link(prefix: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) -> Result<()> {
     let mut dirs = Vec::new();
     let libraries: Vec<_> = crate::link::requested_libraries(args).collect();
     let mut inputs = Vec::new();
@@ -40,13 +42,27 @@ pub(crate) fn check_link(prefix: &Path, args: &[String]) -> Result<()> {
         }
     }
     for lib in cross_sysroot::native::libraries(prefix)? {
-        let name = format!("lib{lib}.so");
+        let name = format!("lib{lib}{}", format.suffix());
         let archive = format!("lib{lib}.a");
-        let versioned = format!("{name}.");
+        let stub = format!("lib{lib}.tbd");
+        let versioned = match format {
+            LibraryFormat::Elf => format!("{name}."),
+            LibraryFormat::MachO => format!("lib{lib}."),
+        };
         let matches = |path: &Path| {
             path.file_name()
                 .and_then(|s| s.to_str())
-                .is_some_and(|file| file == archive || file == name || file.starts_with(&versioned))
+                .is_some_and(|file| {
+                    file == archive
+                        || file == name
+                        || (file.starts_with(&versioned)
+                            && match format {
+                                LibraryFormat::Elf => true,
+                                LibraryFormat::MachO => {
+                                    file.ends_with(".dylib") || file.ends_with(".tbd")
+                                }
+                            })
+                })
         };
         let mut requests = libraries
             .iter()
@@ -85,6 +101,9 @@ pub(crate) fn check_link(prefix: &Path, args: &[String]) -> Result<()> {
                 } else {
                     check(&dir.join(&name), dir)?;
                     check(&dir.join(&archive), dir)?;
+                    if format == LibraryFormat::MachO {
+                        check(&dir.join(&stub), dir)?;
+                    }
                 }
             }
         }
@@ -323,6 +342,7 @@ mod tests {
 
     #[test]
     fn locked_links_allow_unrelated_inputs_but_reject_losing_providers() -> Result<()> {
+        let check_link = |root: &Path, args: &[String]| check_link(root, args, LibraryFormat::Elf);
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
         let lib = root.join("lib");
@@ -388,6 +408,25 @@ mod tests {
             std::os::unix::fs::symlink(lib.join("libssl.so"), other.join("libssl.so"))?;
             check_link(root, &args)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn darwin_checks_direct_versions_and_competing_stubs() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        fs::create_dir(root.join("lib"))?;
+        fs::write(root.join(".native-libraries"), r#"["ssl"]"#)?;
+        fs::write(root.join("lib/libssl.dylib"), [])?;
+        let check = |args: &[String]| check_link(root, args, LibraryFormat::MachO);
+        let args = [format!("-L{}", root.display()), "-lssl".into()];
+        check(&args)?;
+        let direct = root.join("libssl.3.dylib");
+        fs::write(&direct, [])?;
+        assert!(check(&[direct.display().to_string()]).is_err());
+        check(&args)?;
+        fs::write(root.join("libssl.tbd"), [])?;
+        assert!(check(&args).is_err());
         Ok(())
     }
 

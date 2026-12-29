@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Lock macOS ARM64 and Intel native dependencies alongside Linux targets.
+  Use `target.macos.modules` for macOS-only requirements and a deployment
+  suffix such as `x86_64-apple-darwin.11.0` to pin the minimum OS version.
 - Share conda-forge build dependencies across GNU/Linux ARM64, x86-64,
   PowerPC64LE and RISC-V 64 (`riscv64gc`)
   in `[workspace.metadata.portable.native]` with `targets` and `modules`.

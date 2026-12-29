@@ -15,6 +15,10 @@ const LIBRARIES: &str = ".native-libraries";
 
 impl Platform {
     fn check_library(self, path: &str, bytes: &[u8]) -> Result<()> {
+        if let super::Abi::Macos(floor) = self.abi {
+            return super::macho::check(bytes, self.machine, floor)
+                .with_context(|| format!("invalid macOS library {path}"));
+        }
         // A linker script can silently redirect the link outside the prefix.
         let file = object::read::elf::ElfFile64::<object::LittleEndian>::parse(bytes)
             .with_context(|| format!("expected an ELF shared library: {path}"))?;
@@ -65,7 +69,7 @@ struct Identity {
     build: String,
     subdir: String,
 }
-fn safe(p: &str) -> bool {
+pub(super) fn safe(p: &str) -> bool {
     p.split('/').all(|s| {
         !s.is_empty()
             && !s.ends_with('.')
@@ -98,7 +102,7 @@ enum Input {
     Library,
 }
 
-fn input(path: &str) -> Option<Input> {
+fn input(path: &str, format: super::LibraryFormat) -> Option<Input> {
     if path.starts_with("include/") {
         return Some(Input::Header);
     }
@@ -108,7 +112,11 @@ fn input(path: &str) -> Option<Input> {
     let lib = path.strip_prefix("lib/")?;
     match lib.split_once('/') {
         Some((_, rest)) if rest.starts_with("include/") => Some(Input::Header),
-        None if lib.contains(".so") => Some(Input::Library),
+        None if lib.ends_with(format.suffix())
+            || (format == super::LibraryFormat::Elf && lib.contains(".so.")) =>
+        {
+            Some(Input::Library)
+        }
         _ => None,
     }
 }
@@ -117,7 +125,7 @@ fn relocate(bytes: Vec<u8>, row: Row, kind: Input, prefix: &Path) -> Result<Vec<
     let Some(ph) = row.prefix_placeholder else {
         return Ok(bytes);
     };
-    // Libraries are link inputs only. Never patch ELF bytes.
+    // Libraries are link inputs only. Never patch binary bytes.
     if kind == Input::Library {
         return Ok(bytes);
     }
@@ -349,11 +357,17 @@ impl Archives {
         let mut links = BTreeMap::new();
         let mut packages = BTreeSet::new();
         let mut libraries = BTreeSet::new();
+        let format = self.platform.format();
+        let input = |path: &str| input(path, format);
         let library = |p: &String| {
             if input(p) != Some(Input::Library) {
                 return None;
             }
-            Some(p.strip_prefix("lib/lib")?.strip_suffix(".so")?.to_owned())
+            Some(
+                p.strip_prefix("lib/lib")?
+                    .strip_suffix(format.suffix())?
+                    .to_owned(),
+            )
         };
         for pin in pins {
             let Archive {
@@ -426,11 +440,11 @@ impl Archives {
         }
         // The full transitive environment includes libgcc_s and would shadow
         // the sysroot. Keep only the shared objects named by public Libs fields.
-        let selected = pc::select(out, modules)?;
+        let selected = pc::select(out, modules, format)?;
         libraries.extend(selected.files.iter().filter_map(library));
         fs::write(out.join(LIBRARIES), serde_json::to_vec(&libraries)?)?;
         for path in &selected.files {
-            if path.ends_with(".so") {
+            if input(path) == Some(Input::Library) {
                 materialize(path)?;
                 self.platform
                     .check_library(path, &fs::read(out.join(path))?)?;
@@ -585,7 +599,12 @@ mod tests {
         archives.project(&out, &prefix, &[pin], &["alias".into()])?;
         fs::rename(out, &prefix)?;
         assert_eq!(
-            pc::query(&prefix, &["alias".into(), "--libs".into()])?.output,
+            pc::query(
+                &prefix,
+                &["alias".into(), "--libs".into()],
+                archives.platform.format()
+            )?
+            .output,
             "-ldemo -ldl -lpthread"
         );
         assert_eq!(fs::read(prefix.join("lib/libdemo.so"))?, elf);

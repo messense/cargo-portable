@@ -249,6 +249,18 @@ impl Setup {
                 env_vars::MACOSX_DEPLOYMENT_TARGET.into(),
                 target.macos_deployment_target(),
             ));
+            // Native openssl-sys searches Homebrew before consulting pkg-config.
+            if target.triple == tc.host
+                && native_tree.is_some()
+                && let Some(prefix) = &native_prefix
+                && prefix.join("lib/libssl.dylib").is_file()
+            {
+                let triple = env_vars::tool_target_suffix(&target.triple).to_ascii_uppercase();
+                env.push((
+                    format!("{triple}_{}", env_vars::OPENSSL_DIR),
+                    prefix.display().to_string(),
+                ));
+            }
         }
         let (mut path_prepend, mut path_append) = (Vec::new(), Vec::new());
         let driver = driver_identity(
