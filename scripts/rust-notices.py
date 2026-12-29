@@ -7,10 +7,17 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
+
+
+# Optional developer tools such as the native lock solver are not shipped.
+dist = tomllib.loads(Path("dist-workspace.toml").read_text())["dist"]
 
 
 def cargo(*args):
-    return subprocess.check_output(["cargo", *args, "--locked", "--all-features"], encoding="utf-8")
+    return subprocess.check_output(
+        ["cargo", *args, "--locked", "--features", ",".join(dist["features"])], encoding="utf-8"
+    )
 
 
 target = sys.argv[1]
