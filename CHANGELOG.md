@@ -4,6 +4,8 @@
 
 - Lock native dependencies for x64 and ARM64 Windows MSVC with `target.windows.modules`.
   Replay supplies headers and import libraries. Provide the MSVC SDK and runtime DLLs separately.
+  Locked MSVC builds reject conflicting `OPENSSL_LIBS` and `/DEFAULTLIB` inputs
+  and require flat `lld-link` response files.
 - Lock macOS ARM64 and Intel native dependencies alongside Linux targets.
   Use `target.macos.modules` for macOS-only requirements and a deployment
   suffix such as `x86_64-apple-darwin.11.0` to pin the minimum OS version.

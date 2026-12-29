@@ -88,11 +88,7 @@ pub fn run_lld_link(config: &Config, locked: bool, mut args: Vec<OsString>) -> R
     let mut inputs = locked.then(Vec::new);
     let _files = response::extract(&mut args, &mut selectors, inputs.as_mut())?;
     if let (Some(prefix), Some(inputs)) = (&config.native_prefix, inputs) {
-        crate::native_prefix::check_link(
-            prefix,
-            &inputs,
-            cross_sysroot::native::LibraryFormat::Coff,
-        )?;
+        crate::native_prefix::check_msvc_link(prefix, &inputs)?;
     }
     let (linker, note) = link::select_linker(&config.target, &selectors);
     if let Some(note) = note {

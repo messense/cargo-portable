@@ -22,41 +22,44 @@ pub(crate) fn link_search_flags(prefix: Option<&Path>) -> impl Iterator<Item = S
         .map(|p| format!("-L{}", p.display()))
 }
 
-/// Diagnose ordinary search conflicts, including losing directories: a build
-/// script may already have taken headers from the other installation.
+/// Both the translated cc link plan and rustc's expanded response file use
+/// link.exe syntax. Do not reinterpret -libpath as a GNU -l request.
+pub(crate) fn check_msvc_link(prefix: &Path, args: &[String]) -> Result<()> {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for arg in args {
+        anyhow::ensure!(
+            !arg.starts_with('@'),
+            "unexpanded response file {arg} in locked MSVC link; flatten nested response files"
+        );
+        if let Some((flag, value)) = arg.strip_prefix(['/', '-']).and_then(|s| s.split_once(':'))
+            && flag.bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            match flag.to_ascii_lowercase().as_str() {
+                "libpath" => dirs.push(Path::new(value)),
+                "defaultlib" if Path::new(value).extension().is_none() => {
+                    files.push(format!("{value}.lib"))
+                }
+                "defaultlib" | "wholearchive" => files.push(value.to_owned()),
+                _ => (), // /OUT and /IMPLIB name outputs, not providers.
+            }
+        } else if arg.to_ascii_lowercase().ends_with(".lib") {
+            files.push(arg.clone());
+        }
+    }
+    let inputs: Vec<_> = files.iter().map(Path::new).collect();
+    let libraries: Vec<_> = inputs
+        .iter()
+        .filter_map(|p| p.file_name()?.to_str())
+        .collect();
+    check_inputs(prefix, LibraryFormat::Coff, &dirs, &libraries, &inputs)
+}
+
 pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) -> Result<()> {
     let mut dirs = Vec::new();
-    let mut libraries: Vec<_> = crate::link::requested_libraries(args).collect();
+    let libraries: Vec<_> = crate::link::requested_libraries(args).collect();
     let mut inputs = Vec::new();
     for (arg, value) in crate::link::options(args) {
-        if format == LibraryFormat::Coff {
-            let mut file = arg;
-            if let Some((flag, operand)) =
-                arg.strip_prefix(['/', '-']).and_then(|s| s.split_once(':'))
-                && flag.bytes().all(|b| b.is_ascii_alphabetic())
-            {
-                if flag.eq_ignore_ascii_case("libpath") {
-                    dirs.push(Path::new(operand));
-                    continue;
-                }
-                if !flag.eq_ignore_ascii_case("defaultlib")
-                    && !flag.eq_ignore_ascii_case("wholearchive")
-                {
-                    continue;
-                }
-                file = operand;
-            }
-            if !file.starts_with('-')
-                && (file != arg || file.to_ascii_lowercase().ends_with(".lib"))
-            {
-                let path = Path::new(file);
-                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-                    libraries.push(name);
-                }
-                inputs.push(path);
-                continue;
-            }
-        }
         let dir = match arg {
             "-L" | "--library-path" => value,
             _ => arg
@@ -69,6 +72,18 @@ pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) 
             inputs.push(Path::new(arg));
         }
     }
+    check_inputs(prefix, format, &dirs, &libraries, &inputs)
+}
+
+/// Diagnose ordinary search conflicts, including losing directories: a build
+/// script may already have taken headers from the other installation.
+fn check_inputs(
+    prefix: &Path,
+    format: LibraryFormat,
+    dirs: &[&Path],
+    libraries: &[&str],
+    inputs: &[&Path],
+) -> Result<()> {
     for lib in cross_sysroot::native::libraries(prefix)? {
         let name = format.filename(&lib);
         let archive = format!("lib{lib}.a");
@@ -97,8 +112,7 @@ pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) 
             .iter()
             .copied()
             .filter(|s| {
-                (format == LibraryFormat::Coff
-                    && (s.eq_ignore_ascii_case(&name) || s.eq_ignore_ascii_case(&lib)))
+                (format == LibraryFormat::Coff && s.eq_ignore_ascii_case(&name))
                     || *s == lib
                     || s.strip_prefix(':')
                         .is_some_and(|file| matches(Path::new(file)))
@@ -126,7 +140,7 @@ pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) 
             Ok(())
         };
         for library in requests {
-            for dir in &dirs {
+            for dir in dirs {
                 if let Some(file) = library.strip_prefix(':') {
                     check(&dir.join(file), dir)?;
                 } else {
@@ -455,16 +469,33 @@ mod tests {
         fs::write(root.join("lib/libssl.lib"), [])?;
         let other = root.join("libssl.lib");
         fs::write(&other, [])?;
-        let check = |args: &[String]| check_link(root, args, LibraryFormat::Coff);
+        let check = |args: &[String]| check_msvc_link(root, args);
         let dir = format!("-LIBPATH:{}", root.display());
         check(&[
             dir.clone(),
             format!("/IMPLIB:{}", other.display()),
             "kernel32.lib".into(),
         ])?;
-        for arg in ["LIBSSL.LIB", "/defaultlib:libssl", "-llibssl"] {
+        for arg in [
+            "LIBSSL.LIB",
+            "/defaultlib:libssl",
+            "-wholearchive:libssl.lib",
+        ] {
             assert!(check(&[dir.clone(), arg.into()]).is_err());
         }
+        let default = format!("/DEFAULTLIB:{}", root.join("libssl").display());
+        assert!(
+            check(&[default])
+                .unwrap_err()
+                .to_string()
+                .contains("conflicts")
+        );
+        assert!(
+            check(&["@inner.rsp".into()])
+                .unwrap_err()
+                .to_string()
+                .contains("nested response")
+        );
         assert!(check(&[other.display().to_string()]).is_err());
         assert!(check(&["libcrypto.lib".into()]).is_err());
         check(&["libssl.lib".into()])

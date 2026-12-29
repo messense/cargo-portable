@@ -97,13 +97,19 @@ pub(super) fn locked_prefix(
             }
             Ok(None)
         };
-        if target.libc == cargo_portable::Libc::Msvc
-            && let Some((key, value)) = setting(env_vars::OPENSSL_STATIC)?
-        {
-            ensure!(
-                value.as_os_str() == "0",
-                "unset {key}: locked MSVC OpenSSL requires dynamic linking"
-            );
+        if target.libc == cargo_portable::Libc::Msvc {
+            if let Some((key, value)) = setting(env_vars::OPENSSL_STATIC)? {
+                ensure!(
+                    value.as_os_str() == "0",
+                    "unset {key}: locked MSVC OpenSSL requires dynamic linking"
+                );
+            }
+            if let Some((key, value)) = setting(env_vars::OPENSSL_LIBS)? {
+                ensure!(
+                    value.as_os_str() == "libssl:libcrypto",
+                    "unset {key}: locked MSVC OpenSSL requires libssl:libcrypto"
+                );
+            }
         }
         let check = |name: &str, subdir: &str| -> Result<bool> {
             if let Some((key, path)) = setting(name)? {

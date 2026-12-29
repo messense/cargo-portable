@@ -170,7 +170,7 @@ pub fn standalone(
     let mut config = Config::new(tc, &sysroot, None);
     config.libstdcxx = libstdcxx;
     config.native_prefix = native_prefix;
-    drive_link(&config, None, Some(tc), args, cxx, || {
+    drive_link(&config, None, Some(tc), false, args, cxx, || {
         cross_sysroot::clang::for_driver(target, Some(&rust), warn)
     })
 }
@@ -196,11 +196,16 @@ pub fn run(
             replace_process,
         );
     }
-    if locked && let Some(prefix) = &config.native_prefix {
+    if locked
+        && config.target.libc != Libc::Msvc
+        && let Some(prefix) = &config.native_prefix
+    {
         let format = cross_sysroot::native::Platform::for_target(&config.target)?.format();
         crate::native_prefix::check_link(prefix, &args, format)?;
     }
-    drive_link(&config, root, None, args, cxx, || config.clang_for_driver())
+    drive_link(&config, root, None, locked, args, cxx, || {
+        config.clang_for_driver()
+    })
 }
 
 fn normalize(
@@ -298,6 +303,7 @@ fn drive_link(
     config: &Config,
     runtime_root: Option<&Path>,
     standalone: Option<&Toolchain>,
+    locked: bool,
     mut args: Vec<String>,
     cxx: bool,
     resolve: impl Fn() -> Result<Clang>,
@@ -351,6 +357,7 @@ fn drive_link(
             .and_then(|tc| compiler_rt::cached_for_toolchain(runtime_root?, &config.target, tc));
         return link(
             config,
+            locked,
             &link_args(args),
             cxx,
             compiler,
@@ -376,7 +383,17 @@ fn drive_link(
             Ok(cmd)
         },
         |cmd| exec_compile(cmd, &settings, false),
-        |objects| link(config, &objects, cxx, compiler, runtime_root, runtime),
+        |objects| {
+            link(
+                config,
+                locked,
+                &objects,
+                cxx,
+                compiler,
+                runtime_root,
+                runtime,
+            )
+        },
     )
 }
 
@@ -529,6 +546,7 @@ fn compile_command(
 
 fn link<'a>(
     config: &Config,
+    locked: bool,
     args: &[String],
     cxx: bool,
     compiler: impl Fn() -> Result<&'a Clang>,
@@ -615,6 +633,13 @@ fn link<'a>(
         return query.print(config, &linker, &env, args);
     }
     let mut plan = linker.plan(&env, args)?;
+    if locked
+        && msvc
+        && let Some(prefix) = &config.native_prefix
+    {
+        // Check the translated MSVC arguments exactly as lld-link sees them.
+        crate::native_prefix::check_msvc_link(prefix, &plan.body)?;
+    }
     if let Some(name) = link::powerpc_profiler(&config.target, args)
         && rust_libdir.join(name).is_file()
     {
