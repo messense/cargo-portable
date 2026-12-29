@@ -3,21 +3,14 @@ use cross_sysroot::{
     data::{hex_encode as hex, hex_sha256},
     native::{Archives, CHANNEL, MissingModules, Package, Platform},
 };
-use rattler_conda_types::{
-    EqualityOperator, MatchSpec, Matches, PackageName, RepoDataRecord, Shard, ShardedRepodata,
-    StringMatcher, VersionSpec,
-};
+use rattler_conda_types::{MatchSpec, PackageName, RepoDataRecord, Shard, ShardedRepodata};
 use rattler_solve::{SolverImpl, SolverTask};
 use std::{
-    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet},
     io::Read,
 };
 
 mod discover;
-
-const HINT: &str = "set the provider explicitly in native.modules or the legacy packages list";
-const MAX_PROBES: usize = 16;
-const MAX_ROUNDS: usize = 3;
 
 pub(super) fn resolve(platform: Platform, request: &super::Request) -> Result<Vec<Package>> {
     let agent = cross_sysroot::download::http_agent()?;
@@ -194,99 +187,13 @@ fn complete(
         Ok(pins) => return Ok(pins),
         Err(err) => err.downcast::<MissingModules>()?,
     };
-    if !request.discover.is_empty() {
-        // An explicit-only projection can already supply automatic modules.
-        // If any are missing, keep the specs, not these provisional builds or
-        // their transitive .pc requirements, for the joint root solve.
-        if request.discover.iter().any(|m| missing.0.contains_key(m)) {
-            selected.clear();
-            missing.0.retain(|m, _| request.discover.contains(m));
-        }
-        return discover::resolve(request, missing, selected, expand, project, inspect);
+    // If automatic roots are missing, keep the explicit specs, not the
+    // provisional builds or their transitive requirements, for the joint solve.
+    if request.discover.iter().any(|m| missing.0.contains_key(m)) {
+        selected.clear();
+        missing.0.retain(|m, _| request.discover.contains(m));
     }
-    // The runtime set is fixed. Inspect its companions just once, even
-    // when their .pc files reveal further requirements in later rounds.
-    let mut inspected = BTreeMap::new();
-    for runtime in &selected {
-        let name = runtime.package_record.name.as_normalized();
-        let exact_dependency = |dep: &String| {
-            let Ok(spec) = dep.parse::<MatchSpec>() else {
-                return false;
-            };
-            matches!(
-                spec.version,
-                Some(VersionSpec::Exact(EqualityOperator::Equals, _))
-            ) && spec.name.as_exact().is_some()
-                && matches!(spec.build, Some(StringMatcher::Exact(_)))
-                && spec.matches(runtime)
-        };
-        let devel = format!("{name}-devel");
-        for candidate in [name.strip_prefix("lib"), Some(devel.as_str())]
-            .into_iter()
-            .flatten()
-        {
-            if candidate.is_empty()
-                || selected
-                    .iter()
-                    .any(|r| r.package_record.name.as_normalized() == candidate)
-            {
-                continue;
-            }
-            if !pool.contains_key(candidate) {
-                pool.insert(candidate.to_owned(), load(candidate)?);
-            }
-            for record in &pool[candidate] {
-                if !record.package_record.depends.iter().any(exact_dependency) {
-                    continue;
-                }
-                let count = inspected.len();
-                if let Entry::Vacant(entry) = inspected.entry(pin(record)?) {
-                    ensure!(
-                        count < MAX_PROBES,
-                        "{missing}; companion discovery exceeds {MAX_PROBES} archives; {HINT}"
-                    );
-                    let modules = inspect(entry.key())?;
-                    entry.insert((record.clone(), modules));
-                }
-            }
-        }
-    }
-    drop(pool);
-    for _ in 0..MAX_ROUNDS {
-        for (module, chain) in &missing.0 {
-            let mut matches = inspected
-                .values()
-                .filter(|(_, modules)| modules.contains(module));
-            let (provider, _) = matches
-                .next()
-                .with_context(|| format!("no exact companion for {chain}; {HINT}"))?;
-            if let Some((other, _)) = matches.next() {
-                anyhow::bail!(
-                    "ambiguous providers for {chain}: {} and {}; {HINT}",
-                    provider.identifier,
-                    other.identifier
-                );
-            }
-            if !selected.contains(provider) {
-                ensure!(
-                    !selected
-                        .iter()
-                        .any(|r| r.package_record.name == provider.package_record.name),
-                    "conflicting companion builds for {chain}; {HINT}"
-                );
-                selected.push(provider.clone());
-            }
-        }
-        // An empty pool lets Rattler check the pins without adding runtimes.
-        solve(platform, vec![], vec![], &selected).with_context(|| {
-            format!("{missing}; companions conflict with the fixed runtime set; {HINT}")
-        })?;
-        match project(&selected) {
-            Ok(pins) => return Ok(pins),
-            Err(err) => missing = err.downcast::<MissingModules>()?,
-        }
-    }
-    anyhow::bail!("{missing}; companion discovery exceeded {MAX_ROUNDS} rounds; {HINT}")
+    discover::resolve(request, missing, selected, expand, project, inspect)
 }
 
 #[cfg(test)]

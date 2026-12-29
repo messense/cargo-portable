@@ -67,7 +67,7 @@ fn environment_only_module_does_not_add_a_provider() -> Result<()> {
         },
         |pins| {
             if pins.len() == 1 {
-                Err(missing("bar"))
+                Err(MissingModules::requested(&["bar".into()])?.into())
             } else {
                 Ok(())
             }
@@ -278,154 +278,58 @@ fn module_discovery_stops_at_the_archive_budget() {
 }
 
 #[test]
-fn completes_transitive_modules_only_from_exact_builds() -> Result<()> {
-    let request = Request {
-        packages: vec!["libfoo".into(), "bar".into()],
-        modules: vec!["app".into()],
-        ..Default::default()
-    };
-    let pins = complete(
-        arm(),
-        &request,
-        |name| {
-            Ok(match name {
-                "libfoo" => vec![record(name, "a", &[])],
-                "foo" => vec![
-                    record(name, "b", &["libfoo 1 a", "bar"]),
-                    record(name, "wrong", &["libfoo 1 other", "historical"]),
-                    record(name, "loose", &["libfoo >=1"]),
-                ],
-                "bar" => vec![record(name, "c", &[])],
-                "bar-devel" => vec![record(name, "d", &["bar ==1 c"])],
-                "historical" => panic!("expanded an unselected companion build"),
-                _ => vec![],
-            })
-        },
-        |pins| {
-            if !pins.iter().any(|p| p.filename == "foo-1-b.conda") {
-                return Err(missing("foo2"));
-            }
-            if !pins.iter().any(|p| p.filename == "bar-devel-1-d.conda") {
-                return Err(missing("bar-1.0"));
-            }
-            Ok(())
-        },
-        |pin| {
-            Ok(BTreeSet::from([match pin.filename.as_str() {
-                "foo-1-b.conda" => "foo2".into(),
-                "bar-devel-1-d.conda" => "bar-1.0".into(),
-                other => panic!("unexpected candidate {other}"),
-            }]))
-        },
-    )?;
-    assert_eq!(pins.len(), 4);
-    assert!(pins.iter().any(|p| p.filename == "libfoo-1-a.conda"));
-    Ok(())
-}
-
-#[test]
-fn new_runtime_dependencies_require_explicit_opt_in() -> Result<()> {
-    let mut request = Request {
-        packages: vec!["libfoo".into()],
-        modules: vec!["app".into()],
-        ..Default::default()
-    };
-    let solve = |request: &Request| {
-        complete(
+fn transitive_requirements_can_add_packages_even_when_declared_environment_only() -> Result<()> {
+    for provider in ["openssl", "*"] {
+        let requests = crate::commands::native::manifest::requests(&serde_json::json!({
+            "targets": ["aarch64-unknown-linux-gnu"],
+            "modules": {"app": "app", "openssl": provider, "zlib": []}
+        }))?;
+        let pins = complete(
             arm(),
-            request,
+            &requests["aarch64-unknown-linux-gnu.2.17"],
             |name| {
                 Ok(match name {
-                    "libfoo" | "extra" => vec![record(name, "a", &[])],
-                    "foo" => vec![record(name, "b", &["libfoo 1 a", "extra"])],
+                    "app" | "openssl" | "extra" => vec![record(name, "a", &[])],
+                    "zlib" => vec![record(name, "a", &["extra"])],
                     _ => vec![],
                 })
             },
             |pins| {
-                if pins.iter().any(|p| p.filename == "foo-1-b.conda") {
-                    Ok(())
-                } else {
-                    Err(missing("foo2"))
+                if !pins.iter().any(|p| p.filename == "openssl-1-a.conda") {
+                    return Err(MissingModules::requested(&["openssl".into()])?.into());
                 }
+                if !pins.iter().any(|p| p.filename == "zlib-1-a.conda") {
+                    return Err(missing("zlib"));
+                }
+                Ok(())
             },
-            |_| Ok(BTreeSet::from(["foo2".into()])),
-        )
-    };
-    let error = solve(&request)
-        .err()
-        .expect("automatic companion added a runtime");
-    assert!(error.to_string().contains("explicitly"), "{error:#}");
-    request.packages.push("foo".into());
-    assert!(
-        solve(&request)?
-            .iter()
-            .any(|p| p.filename == "extra-1-a.conda")
-    );
+            |p| {
+                Ok(BTreeSet::from([p
+                    .filename
+                    .split('-')
+                    .next()
+                    .unwrap()
+                    .into()]))
+            },
+        )?;
+        assert!(pins.iter().any(|p| p.filename == "extra-1-a.conda"));
+    }
     Ok(())
 }
 
 #[test]
-fn companion_cannot_downgrade_another_runtime() {
+fn explicit_root_does_not_discover_a_missing_direct_module() {
     let request = Request {
-        packages: vec!["libfoo".into(), "other".into()],
-        modules: vec!["app".into()],
+        packages: vec!["libfoo".into()],
+        modules: vec!["foo".into()],
         ..Default::default()
     };
     let result = complete(
         arm(),
         &request,
-        |name| {
-            Ok(match name {
-                "libfoo" => vec![record(name, "a", &[])],
-                "other" => {
-                    let mut newer = record(name, "new", &[]);
-                    newer.package_record.build_number = 1;
-                    vec![record(name, "old", &[]), newer]
-                }
-                "foo" => vec![record(name, "b", &["libfoo 1 a", "other 1 old"])],
-                _ => vec![],
-            })
-        },
-        |pins| {
-            if pins.iter().any(|p| p.filename == "foo-1-b.conda") {
-                return Ok(());
-            }
-            assert!(pins.iter().any(|p| p.filename == "other-1-new.conda"));
-            Err(missing("foo"))
-        },
-        |_| Ok(BTreeSet::from(["foo".into()])),
+        |name| Ok(vec![record(name, "a", &[])]),
+        |_| Err(MissingModules::requested(&request.modules)?.into()),
+        |_| panic!("probed an undeclared provider"),
     );
-    assert!(result.is_err());
-}
-
-#[test]
-fn rejects_missing_ambiguous_and_excessive_candidates() {
-    let request = Request {
-        packages: vec!["libfoo".into()],
-        modules: vec!["app".into()],
-        ..Default::default()
-    };
-    for (count, expected) in [
-        (0, "no exact companion for app → foo"),
-        (2, "ambiguous providers"),
-        (17, "16 archives"),
-    ] {
-        let result = complete(
-            arm(),
-            &request,
-            |name| {
-                Ok(match name {
-                    "libfoo" => vec![record(name, "a", &[])],
-                    "foo" => (0..count)
-                        .map(|i| record(name, &format!("b{i}"), &["libfoo 1 a"]))
-                        .collect(),
-                    _ => vec![],
-                })
-            },
-            |_| Err(missing("foo")),
-            |_| Ok(BTreeSet::from(["foo".into()])),
-        );
-        let err = result.err().unwrap().to_string();
-        assert!(err.contains(expected), "{err}");
-    }
+    assert!(result.err().unwrap().to_string().contains("foo"));
 }

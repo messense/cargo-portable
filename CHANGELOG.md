@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Discover transitive pkg-config dependencies consistently for explicit and
+  automatic native packages. On refresh, specify the development package or
+  `"*"` for direct modules missing from runtime packages such as `libxml2`.
 - Resolve discovered native providers together so requests such as OpenSSL and
   libpq can select compatible builds while respecting explicit package constraints.
 - Reject conflicting OpenSSL overrides on native macOS and competing import

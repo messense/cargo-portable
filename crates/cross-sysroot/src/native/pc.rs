@@ -107,8 +107,9 @@ fn runtime_path(flag: &str, flags: &mut impl Iterator<Item = Vec<u8>>) -> Result
     Ok(true)
 }
 
-/// Only absent modules can trigger companion discovery. Invalid metadata,
+/// Only absent modules can trigger discovery. Invalid metadata,
 /// version conflicts and filesystem errors must propagate unchanged.
+/// The chain equals the module name only for direct-only requirements.
 #[derive(Debug, Default)]
 pub struct MissingModules(pub BTreeMap<String, String>);
 
@@ -168,10 +169,12 @@ impl Graph {
                 req.check(&found)?;
                 versions.push(found);
             } else {
-                self.missing
-                    .0
-                    .entry(req.name.into())
-                    .or_insert_with(|| self.stack.join(" → "));
+                // Keep the first transitive chain even if the caller also
+                // requested this module directly, in either order.
+                let chain = self.missing.0.entry(req.name.into()).or_default();
+                if chain.is_empty() || chain == req.name {
+                    *chain = self.stack.join(" → ");
+                }
             }
             self.stack.pop();
         }
@@ -419,13 +422,17 @@ mod tests {
             pc.join("helper.pc"),
             "Requires.private: freetype2 >= 21, zlib\n",
         )?;
-        let err = select(root.path(), &["app".into()], LibraryFormat::Elf)
-            .err()
-            .unwrap();
+        let err = select(
+            root.path(),
+            &["zlib".into(), "app".into(), "freetype2".into()],
+            LibraryFormat::Elf,
+        )
+        .err()
+        .unwrap();
         let missing = err.downcast::<MissingModules>()?;
         assert_eq!(missing.0.len(), 2);
         assert_eq!(missing.0["freetype2"], "app → helper → freetype2");
-        assert!(missing.0.contains_key("zlib"));
+        assert_eq!(missing.0["zlib"], "app → helper → zlib");
         Ok(())
     }
 

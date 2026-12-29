@@ -1,10 +1,14 @@
-//! Module-only requests. Names are hints; only a verified archive containing
+//! Names are hints; only a verified archive containing
 //! the requested .pc file can become a root of the joint solve.
-use super::{HINT, MAX_PROBES, MAX_ROUNDS, MissingModules, Package, RepoDataRecord, pin};
+use super::{MissingModules, Package, RepoDataRecord, pin};
 use anyhow::{Context, Result, bail, ensure};
 use rattler_conda_types::PackageName;
 use rattler_solve::SolveError;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+
+const HINT: &str = "set the provider explicitly in native.modules or the legacy packages list";
+const MAX_PROBES: usize = 16;
+const MAX_ROUNDS: usize = 3;
 
 fn candidates(module: &str) -> BTreeSet<String> {
     let name = module.to_ascii_lowercase();
@@ -47,7 +51,7 @@ pub(super) fn resolve(
     project: impl Fn(&[RepoDataRecord]) -> Result<Vec<Package>>,
     inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
 ) -> Result<Vec<Package>> {
-    let direct = MissingModules::requested(&request.modules)?;
+    let discover_all = request.packages.is_empty() && request.discover.is_empty();
     let mut inspected = BTreeMap::new();
     let mut provides = |record: &RepoDataRecord, module: &str| -> Result<bool> {
         let count = inspected.len();
@@ -69,12 +73,9 @@ pub(super) fn resolve(
         ensure!(missing.0.len() <= 64, "too many missing modules; {HINT}");
         let mut additions = BTreeMap::new();
         for (module, chain) in &missing.0 {
-            // Explicit roots and [] must supply their modules from the solved
-            // environment. Only automatic roots and transitive needs can grow it.
-            if !request.discover.is_empty()
-                && direct.0.contains_key(module)
-                && !request.discover.contains(module)
-            {
+            // Explicit roots and [] cannot initiate discovery, but an
+            // independent Requires edge for the same module can.
+            if chain == module && !discover_all && !request.discover.contains(module) {
                 continue;
             }
             let mut found = None;
