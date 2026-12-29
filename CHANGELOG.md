@@ -3,9 +3,10 @@
 ## Unreleased
 
 - Experimentally support conda-forge build dependencies for
-  `aarch64-unknown-linux-gnu`. Declare packages and pkg-config modules in
+  `aarch64-unknown-linux-gnu`. Declare pkg-config modules in
   `Cargo.toml`, then use `cargo portable native lock` with the `native-lock`
-  feature to discover matching development packages and write `Portable.lock`.
+  feature to discover providers and write `Portable.lock`. Set `packages`
+  explicitly to choose providers or constrain package versions.
 - Use the default CLI to build or `install --path` from `Portable.lock`
   without a solver or host `pkg-config`. Once cached, builds work offline.
   `doctor --project` checks that the lock matches the workspace declaration.

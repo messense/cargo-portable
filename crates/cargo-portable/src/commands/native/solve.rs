@@ -13,6 +13,12 @@ use std::{
     io::Read,
 };
 
+mod discover;
+
+const HINT: &str = "add the provider explicitly to workspace.metadata.portable.native packages";
+const MAX_PROBES: usize = 16;
+const MAX_ROUNDS: usize = 3;
+
 pub(super) fn resolve(request: &super::Request) -> Result<Vec<Package>> {
     let agent = cross_sysroot::download::http_agent()?;
     let channel = CHANNEL;
@@ -112,11 +118,6 @@ fn complete(
     validate: impl Fn(&[Package]) -> Result<()>,
     inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
 ) -> Result<Vec<Package>> {
-    let specs: Vec<MatchSpec> = request
-        .packages
-        .iter()
-        .map(|x| x.parse())
-        .collect::<Result<_, _>>()?;
     let mut pool = BTreeMap::new();
     let exact_name = |spec: &MatchSpec| -> Result<String> {
         Ok(spec
@@ -126,32 +127,65 @@ fn complete(
             .as_normalized()
             .to_owned())
     };
-    let mut todo = specs
-        .iter()
-        .map(exact_name)
-        .collect::<Result<BTreeSet<_>>>()?;
-    while let Some(name) = todo.pop_first() {
-        if name.starts_with("__") || pool.contains_key(&name) {
-            continue;
+    let mut expand = |mut specs: Vec<MatchSpec>, fixed: &[RepoDataRecord]| {
+        let mut todo = specs
+            .iter()
+            .map(exact_name)
+            .collect::<Result<BTreeSet<_>>>()?;
+        while let Some(name) = todo.pop_first() {
+            if name.starts_with("__") || pool.contains_key(&name) {
+                continue;
+            }
+            let records = load(&name)?;
+            for dep in records.iter().flat_map(|r| &r.package_record.depends) {
+                todo.insert(exact_name(&dep.parse()?)?);
+            }
+            pool.insert(name, records);
         }
-        let records = load(&name)?;
-        for dep in records.iter().flat_map(|r| &r.package_record.depends) {
-            todo.insert(exact_name(&dep.parse()?)?);
+        // Most generated names aren't in the shard index. Avoid running a
+        // solver over the entire pool for each absent name.
+        if request.packages.is_empty()
+            && let [spec] = specs.as_slice()
+            && pool.get(&exact_name(spec)?).is_none_or(Vec::is_empty)
+        {
+            return Ok(Vec::new());
         }
-        pool.insert(name, records);
-    }
+        specs.extend(
+            fixed
+                .iter()
+                .map(|r| MatchSpec::from(r.package_record.name.clone())),
+        );
+        let available = pool
+            .iter()
+            .filter(|(name, _)| {
+                !fixed
+                    .iter()
+                    .any(|r| r.package_record.name.as_normalized() == *name)
+            })
+            .flat_map(|(_, records)| records)
+            .chain(fixed)
+            .collect();
+        solve(available, specs)
+    };
     let project = |selected: &[RepoDataRecord]| -> Result<Vec<Package>> {
         let mut pins = selected.iter().map(pin).collect::<Result<Vec<_>>>()?;
         pins.sort();
         validate(&pins)?;
         Ok(pins)
     };
-    let mut selected = solve(pool.values().flatten().collect(), specs)?;
+    if request.packages.is_empty() {
+        return discover::resolve(&request.modules, expand, project, inspect);
+    }
+    let specs = request
+        .packages
+        .iter()
+        .map(|x| x.parse())
+        .collect::<Result<_, _>>()?;
+    let mut selected = expand(specs, &[])?;
     let mut missing = match project(&selected) {
         Ok(pins) => return Ok(pins),
         Err(err) => err.downcast::<MissingModules>()?,
     };
-    let hint = "add the provider explicitly to workspace.metadata.portable.native packages";
     // The runtime set is fixed. Inspect its companions just once, even
     // when their .pc files reveal further requirements in later rounds.
     let mut inspected = BTreeMap::new();
@@ -190,8 +224,8 @@ fn complete(
                 let count = inspected.len();
                 if let Entry::Vacant(entry) = inspected.entry(pin(record)?) {
                     ensure!(
-                        count < 16,
-                        "{missing}; companion discovery exceeds 16 archives; {hint}"
+                        count < MAX_PROBES,
+                        "{missing}; companion discovery exceeds {MAX_PROBES} archives; {HINT}"
                     );
                     let modules = inspect(entry.key())?;
                     entry.insert((record.clone(), modules));
@@ -200,17 +234,17 @@ fn complete(
         }
     }
     drop(pool);
-    for _ in 0..3 {
+    for _ in 0..MAX_ROUNDS {
         for (module, chain) in &missing.0 {
             let mut matches = inspected
                 .values()
                 .filter(|(_, modules)| modules.contains(module));
             let (provider, _) = matches
                 .next()
-                .with_context(|| format!("no exact companion for {chain}; {hint}"))?;
+                .with_context(|| format!("no exact companion for {chain}; {HINT}"))?;
             if let Some((other, _)) = matches.next() {
                 anyhow::bail!(
-                    "ambiguous providers for {chain}: {} and {}; {hint}",
+                    "ambiguous providers for {chain}: {} and {}; {HINT}",
                     provider.identifier,
                     other.identifier
                 );
@@ -220,7 +254,7 @@ fn complete(
                     !selected
                         .iter()
                         .any(|r| r.package_record.name == provider.package_record.name),
-                    "conflicting companion builds for {chain}; {hint}"
+                    "conflicting companion builds for {chain}; {HINT}"
                 );
                 selected.push(provider.clone());
             }
@@ -232,14 +266,14 @@ fn complete(
             .map(|r| r.package_record.name.as_normalized().parse())
             .collect::<Result<_, _>>()?;
         solve(selected.iter().collect(), required).with_context(|| {
-            format!("{missing}; companions conflict with the fixed runtime set; {hint}")
+            format!("{missing}; companions conflict with the fixed runtime set; {HINT}")
         })?;
         match project(&selected) {
             Ok(pins) => return Ok(pins),
             Err(err) => missing = err.downcast::<MissingModules>()?,
         }
     }
-    anyhow::bail!("{missing}; companion discovery exceeded three rounds; {hint}")
+    anyhow::bail!("{missing}; companion discovery exceeded {MAX_ROUNDS} rounds; {HINT}")
 }
 
 #[cfg(test)]

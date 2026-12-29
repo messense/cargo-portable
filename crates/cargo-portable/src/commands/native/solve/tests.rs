@@ -20,6 +20,131 @@ fn missing(module: &str) -> anyhow::Error {
 }
 
 #[test]
+fn module_only_requests_verify_providers_and_follow_missing_requirements() -> Result<()> {
+    let request: Request = serde_json::from_value(serde_json::json!({
+        "pkg-config": ["alsa >= 1", "libxml-2.0"]
+    }))?;
+    let pins = complete(
+        &request,
+        |name| {
+            Ok(match name {
+                "alsa" | "alsa-lib" | "libxml2-devel" | "zlib" => vec![record(name, "a", &[])],
+                _ => vec![],
+            })
+        },
+        |pins| {
+            if pins.iter().any(|p| p.filename == "zlib-1-a.conda") {
+                Ok(())
+            } else {
+                Err(missing("zlib"))
+            }
+        },
+        |pin| {
+            Ok(BTreeSet::from([match pin.filename.as_str() {
+                "alsa-lib-1-a.conda" => "alsa".into(),
+                "libxml2-devel-1-a.conda" => "libxml-2.0".into(),
+                "zlib-1-a.conda" => "zlib".into(),
+                _ => "unrelated".into(),
+            }]))
+        },
+    )?;
+    assert_eq!(
+        pins.iter().map(|p| p.filename.as_str()).collect::<Vec<_>>(),
+        [
+            "alsa-lib-1-a.conda",
+            "libxml2-devel-1-a.conda",
+            "zlib-1-a.conda"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn discovery_rejects_ambiguous_or_unverified_candidates() {
+    let request = Request {
+        packages: vec![],
+        modules: vec!["foo".into()],
+    };
+    for (has_module, corrupt, expected) in [
+        (true, false, "ambiguous providers"),
+        (true, true, "package hash"),
+        (false, false, "no verified provider"),
+    ] {
+        let error = complete(
+            &request,
+            |name| {
+                Ok(match name {
+                    "foo" | "libfoo" => vec![record(name, "a", &[])],
+                    _ => vec![],
+                })
+            },
+            |_| panic!("unverified selection"),
+            |pin| {
+                if corrupt && pin.filename.starts_with("libfoo-") {
+                    anyhow::bail!("package hash mismatch");
+                }
+                Ok(if has_module {
+                    BTreeSet::from(["foo".into()])
+                } else {
+                    BTreeSet::new()
+                })
+            },
+        )
+        .err()
+        .unwrap();
+        assert!(error.to_string().contains(expected), "{error:#}");
+    }
+}
+
+#[test]
+fn inferred_dependency_cannot_replace_a_selected_runtime() {
+    let request = Request {
+        packages: vec![],
+        modules: vec!["app".into()],
+    };
+    let error = complete(
+        &request,
+        |name| {
+            Ok(match name {
+                "app" => vec![record(name, "a", &["runtime"])],
+                "runtime" => {
+                    let mut newer = record(name, "new", &[]);
+                    newer.package_record.build_number = 1;
+                    vec![record(name, "old", &[]), newer]
+                }
+                "helper" => vec![record(name, "a", &["runtime 1 old"])],
+                _ => vec![],
+            })
+        },
+        |pins| {
+            assert!(pins.iter().any(|p| p.filename == "runtime-1-new.conda"));
+            Err(missing("helper"))
+        },
+        |_| Ok(BTreeSet::from(["app".into(), "helper".into()])),
+    )
+    .err()
+    .unwrap();
+    assert!(error.to_string().contains("app → helper"), "{error:#}");
+}
+
+#[test]
+fn module_discovery_stops_at_the_archive_budget() {
+    let request = Request {
+        packages: vec![],
+        modules: (0..17).map(|i| format!("demo{i}")).collect(),
+    };
+    let error = complete(
+        &request,
+        |name| Ok(vec![record(name, "a", &[])]),
+        |_| panic!("published a partial result"),
+        |_| Ok(BTreeSet::new()),
+    )
+    .err()
+    .unwrap();
+    assert!(error.to_string().contains("16 archives"), "{error:#}");
+}
+
+#[test]
 fn completes_transitive_modules_only_from_exact_builds() -> Result<()> {
     let request = Request {
         packages: vec!["libfoo".into(), "bar".into()],

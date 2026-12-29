@@ -25,6 +25,7 @@ const VIRTUAL: [&str; 4] = [
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Request {
+    #[serde(default)]
     packages: Vec<String>,
     #[serde(rename = "pkg-config")]
     modules: Vec<String>,
@@ -61,13 +62,12 @@ fn request(metadata: &Value, target: &Target) -> Result<Request> {
     let req: Request = serde_json::from_value(value.clone())
         .context("invalid workspace.metadata.portable.native request")?;
     ensure!(
-        !req.packages.is_empty()
-            && !req.modules.is_empty()
+        !req.modules.is_empty()
             && req
                 .modules
                 .iter()
                 .all(|m| !m.trim().is_empty() && !m.trim().starts_with('-')),
-        "expected packages and pkg-config module names"
+        "expected pkg-config module names"
     );
     Ok(req)
 }
