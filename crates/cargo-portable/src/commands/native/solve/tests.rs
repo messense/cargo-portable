@@ -36,6 +36,79 @@ fn missing(module: &str) -> anyhow::Error {
 }
 
 #[test]
+fn loads_only_selected_dependencies_and_backtracks_when_they_conflict() -> Result<()> {
+    let pins = complete(
+        arm(),
+        &request(json!({"app":{"package":"app"}})),
+        |name| {
+            Ok(match name {
+                "app" => {
+                    let mut latest = record(name, "new", &["runtime >=2"]);
+                    latest.package_record.build_number = 2;
+                    let mut current = record(name, "current", &["runtime", "helper"]);
+                    current.package_record.build_number = 1;
+                    vec![record(name, "old", &["obsolete"]), current, latest]
+                }
+                "runtime" => vec![record(name, "a", &[])],
+                "helper" => vec![record(name, "a", &["runtime"])],
+                _ => panic!("unexpected shard {name}"),
+            })
+        },
+        |_| Ok(()),
+        |_| Ok(BTreeSet::from(["app".into()])),
+    )?;
+    assert_eq!(
+        pins.iter().map(|p| p.filename.as_str()).collect::<Vec<_>>(),
+        [
+            "app-1-current.conda",
+            "helper-1-a.conda",
+            "runtime-1-a.conda"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn split_inputs_require_the_exact_provider_and_exclude_tool_dependencies() -> Result<()> {
+    let resolve = |dependency: &str| {
+        complete(
+            arm(),
+            &request(json!({"demo":{"package":"libdemo"}})),
+            |name| {
+                Ok(match name {
+                    "libdemo" | "python" => vec![record(name, "a", &[])],
+                    "demo" => vec![record(name, "b", &[dependency, "python"])],
+                    _ => vec![],
+                })
+            },
+            |pins| {
+                if !pins.iter().any(|p| p.filename == "demo-1-b.conda") {
+                    return Err(cross_sysroot::native::MissingDevelopment(BTreeMap::from([(
+                        "lib/demo/include/".into(),
+                        "libdemo-1-a.conda".into(),
+                    )]))
+                    .into());
+                }
+                Ok(())
+            },
+            |p| {
+                Ok(BTreeSet::from([if p.filename.starts_with("libdemo-") {
+                    "demo"
+                } else {
+                    "lib/demo/include/"
+                }
+                .into()]))
+            },
+        )
+    };
+    let pins = resolve("libdemo ==1 a")?;
+    assert_eq!(pins.len(), 2);
+    assert!(resolve("libdemo >=1").is_err());
+    assert!(resolve("libdemo ==1 other").is_err());
+    Ok(())
+}
+
+#[test]
 fn macos_floor_selects_compatible_openssl() -> Result<()> {
     // Reduced osx-64 shard records. Older builds omit the __osx constraint.
     let openssl = |version: &str, build: &str, deps: &[&str]| {

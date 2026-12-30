@@ -107,7 +107,7 @@ fn runtime_path(flag: &str, flags: &mut impl Iterator<Item = Vec<u8>>) -> Result
     Ok(true)
 }
 
-/// Only absent modules can trigger discovery. Invalid metadata,
+/// Missing modules can trigger provider discovery. Invalid metadata,
 /// version conflicts and filesystem errors must propagate unchanged.
 /// The chain equals the module name only for direct-only requirements.
 #[derive(Debug, Default)]
@@ -131,7 +131,9 @@ struct Graph {
     stack: Vec<String>,
     missing: MissingModules,
     done: HashSet<(String, bool)>,
-    files: HashSet<String>,
+    // Input path -> the .pc file that requests it. A trailing slash denotes
+    // a dedicated include directory, never the whole shared include tree.
+    files: BTreeMap<String, String>,
     c: Vec<String>,
     l: Vec<String>,
 }
@@ -169,7 +171,7 @@ impl Graph {
     fn visit(&mut self, n: &str, file: String, public: bool) -> Result<String> {
         let p = PkgConfig::open(&self.root.join(&file))
             .with_context(|| format!("loading {file} from native prefix"))?;
-        self.files.insert(file);
+        self.files.insert(file.clone(), file.clone());
         let field = |k: &str| -> Result<String> {
             Ok(String::from_utf8(
                 p.key_bytes_expanded(k)?.unwrap_or_default(),
@@ -199,9 +201,35 @@ impl Graph {
                 };
                 if let Some(dir) = f.strip_prefix(if k == "Cflags" { "-I" } else { "-L" }) {
                     let path = PathBuf::from(dir);
+                    // A split package can supply a module-specific header tree.
+                    // Accept only paths rooted at this prefix, including the
+                    // pcfiledir/../.. spelling produced by relocation.
+                    let relative = path.strip_prefix(&self.root).ok().map(|p| {
+                        DIRS.iter()
+                            .find_map(|d| p.strip_prefix(format!("{d}../..")).ok())
+                            .unwrap_or(p)
+                    });
+                    let dedicated = relative
+                        .and_then(Path::to_str)
+                        .map(|s| s.replace(std::path::MAIN_SEPARATOR, "/"))
+                        .filter(|s| {
+                            k == "Cflags"
+                                && super::archive::safe(s)
+                                && (s.starts_with("include/")
+                                    || (s.starts_with("lib/")
+                                        && s.ends_with("/include")
+                                        && s.matches('/').count() == 2))
+                        });
+                    if let Some(dir) = &dedicated {
+                        self.files.insert(format!("{dir}/"), file.clone());
+                    }
                     if !path.is_absolute()
-                        || !path.is_dir()
-                        || !path.canonicalize()?.starts_with(self.root.canonicalize()?)
+                        || if path.try_exists()? {
+                            !path.is_dir()
+                                || !path.canonicalize()?.starts_with(self.root.canonicalize()?)
+                        } else {
+                            dedicated.is_none()
+                        }
                     {
                         bail!("{n}: path outside native prefix or missing: {f}");
                     }
@@ -213,7 +241,7 @@ impl Graph {
                         k == "Cflags"
                             && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                             && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-                        "{n}: invalid macro definition {f}"
+                        "{file}: invalid {k} macro definition {f}; only bare -DNAME flags are supported. Choose another provider or version for modules.\"{n}\" in Cargo.toml"
                     );
                 } else if let Some(lib) = f.strip_prefix("-l") {
                     ensure!(
@@ -234,10 +262,12 @@ impl Graph {
                     };
                     if !system {
                         self.files
-                            .insert(format!("lib/{}", self.format.filename(lib)));
+                            .insert(format!("lib/{}", self.format.filename(lib)), file.clone());
                     }
                 } else {
-                    bail!("{n}: unsupported pkg-config flag {f}");
+                    bail!(
+                        "{file}: unsupported {k} flag {f}; choose another provider or version for modules.\"{n}\" in Cargo.toml, or use --native-prefix without a lock for this target"
+                    );
                 }
                 list.push(f);
             }
@@ -249,15 +279,19 @@ impl Graph {
     }
 }
 pub(super) struct Selection {
-    pub files: HashSet<String>,
+    pub files: BTreeMap<String, String>,
     pub output: String,
 }
 
 pub(super) fn query(root: &Path, args: &[String], format: LibraryFormat) -> Result<Selection> {
     let selected = select(root, args, format)?;
-    for file in &selected.files {
+    for file in selected.files.keys() {
         ensure!(
-            root.join(file).is_file(),
+            if file.ends_with('/') {
+                root.join(file).is_dir()
+            } else {
+                root.join(file).is_file()
+            },
             "missing native input {file}; declare the directly used pkg-config module and rerun `cargo portable native lock`"
         );
     }
@@ -358,9 +392,14 @@ mod tests {
             "Cflags: -D2FAST",
             "Cflags: -DX=1",
             "Cflags: -DA-B",
+            "Libs: -framework",
         ] {
             fs::write(&pc, format!("{field}\n"))?;
-            assert!(query(root.path(), &args).is_err(), "{field}");
+            let error = query(root.path(), &args).err().unwrap().to_string();
+            let (key, flag) = field.split_once(": ").unwrap();
+            for detail in ["demo.pc", key, flag, "Cargo.toml"] {
+                assert!(error.contains(detail), "{error}");
+            }
         }
         Ok(())
     }

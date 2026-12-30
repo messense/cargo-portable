@@ -8,8 +8,9 @@
   conda-forge build dependencies in `Portable.lock` v3. Official binaries include
   the solver; source builds enable it with `--features native-lock`. Builds and
   `install --path` replay cached inputs offline without a solver or host pkg-config.
-  Only packages that provide reachable modules or public link inputs contribute
-  headers, so runtime dependencies no longer shadow SDK headers.
+  Discover split development inputs such as GLib's headers and linker alias,
+  skip unused historical dependency graphs and report unsupported pkg-config
+  flags with their source file and provider guidance.
   On macOS, locked builds check the libraries the linker opened, including
   versioned and implicit requests, and allow unused search paths.
   Locked `clang-cl` builds check forwarded linker inputs, including `/clang:-l`

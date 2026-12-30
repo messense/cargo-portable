@@ -13,6 +13,21 @@ use std::{
 
 const LIBRARIES: &str = ".native-libraries";
 
+/// Missing development path -> archive owning the requesting .pc file.
+#[derive(Debug)]
+pub struct MissingDevelopment(pub BTreeMap<String, String>);
+
+impl std::fmt::Display for MissingDevelopment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "missing native development inputs: {}",
+            self.0.keys().cloned().collect::<Vec<_>>().join(", ")
+        )
+    }
+}
+impl std::error::Error for MissingDevelopment {}
+
 impl Platform {
     // Windows conda packages install development inputs under Library/.
     fn project_path(self, path: &str) -> Option<&str> {
@@ -256,13 +271,39 @@ impl Archives {
     /// Probe only the authenticated manifest. A selected provider must still
     /// pass the full payload checks in the combined projection.
     pub fn modules(&self, pin: &Package) -> Result<BTreeSet<String>> {
-        let archive = self.open(pin)?;
-        Ok(archive
+        Ok(self
+            .inputs(pin)?
+            .into_iter()
+            .filter(|key| !key.contains('/'))
+            .collect())
+    }
+
+    /// Module names never contain a slash. Development inputs are prefix-relative
+    /// paths, with a trailing slash for directories containing headers.
+    pub fn inputs(&self, pin: &Package) -> Result<BTreeSet<String>> {
+        let mut inputs = BTreeSet::new();
+        for path in self
+            .open(pin)?
             .rows
             .keys()
             .filter_map(|p| self.platform.project_path(p))
-            .filter_map(|p| pc::module_name(p).map(str::to_owned))
-            .collect())
+        {
+            match input(path, self.platform.format()) {
+                Some(Input::Module) => {
+                    inputs.insert(pc::module_name(path).unwrap().to_owned());
+                }
+                Some(Input::Library) => {
+                    inputs.insert(path.to_owned());
+                }
+                Some(Input::Header) => {
+                    for (i, _) in path.match_indices('/') {
+                        inputs.insert(path[..=i].to_owned());
+                    }
+                }
+                None => (),
+            }
+        }
+        Ok(inputs)
     }
 }
 
@@ -471,10 +512,23 @@ impl Archives {
         // inputs bring their headers. Runtime dependencies must not shadow
         // the SDK, e.g. libxml2's transitive iconv.h on macOS.
         let mut owners = BTreeSet::new();
-        for path in &selected.files {
-            let (owner, _) = tree.get(path).with_context(|| format!(
-                "missing native input {path}; declare its pkg-config module in native.modules and regenerate Portable.lock. Packages without a module cannot be added directly"
-            ))?;
+        let mut missing = BTreeMap::new();
+        let mut includes = Vec::new();
+        for (path, module) in &selected.files {
+            if path.ends_with('/')
+                && tree
+                    .range(path.clone()..)
+                    .next()
+                    .is_some_and(|(p, _)| p.starts_with(path))
+            {
+                includes.push(path);
+                continue;
+            }
+            let Some((owner, _)) = tree.get(path) else {
+                let (provider, _) = tree.get(module).context("missing pkg-config provider")?;
+                missing.insert(path.clone(), (*provider).clone());
+                continue;
+            };
             owners.insert(*owner);
             if input(path) == Some(Input::Library) {
                 materialize(path)?;
@@ -482,11 +536,17 @@ impl Archives {
                     .check_library(path, &fs::read(out.join(path))?)?;
             }
         }
+        if !missing.is_empty() {
+            return Err(MissingDevelopment(missing).into());
+        }
         let mut header_owners = BTreeSet::new();
         for (path, (owner, alias)) in &tree {
-            if input(path) == Some(Input::Header) && owners.contains(owner) {
+            if input(path) == Some(Input::Header)
+                && (owners.contains(owner)
+                    || includes.iter().any(|dir| path.starts_with(dir.as_str())))
+            {
                 header_owners.insert(*owner);
-            } else if selected.files.contains(path)
+            } else if selected.files.contains_key(path)
                 || (alias.is_some() && input(path) == Some(Input::Library))
             {
                 // Unselected library aliases were never materialized.
@@ -499,7 +559,7 @@ impl Archives {
         let libraries: BTreeSet<_> = tree
             .iter()
             .filter(|(path, (owner, _))| {
-                header_owners.contains(owner) || selected.files.contains(*path)
+                header_owners.contains(owner) || selected.files.contains_key(*path)
             })
             .filter_map(|(path, _)| library(path))
             .collect();

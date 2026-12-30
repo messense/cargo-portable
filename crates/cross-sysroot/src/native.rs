@@ -11,7 +11,7 @@ mod coff;
 mod macho;
 mod pc;
 
-pub use archive::{Archives, libraries};
+pub use archive::{Archives, MissingDevelopment, libraries};
 pub use pc::MissingModules;
 
 pub const CHANNEL: &str = "https://conda.anaconda.org/conda-forge";

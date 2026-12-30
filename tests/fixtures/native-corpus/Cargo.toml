@@ -1,0 +1,30 @@
+[workspace]
+
+[workspace.metadata.portable.native]
+targets = ["aarch64-unknown-linux-gnu"]
+modules.openssl = ">=3,<4"
+modules.libcurl = "*"
+modules.zlib = "*"
+modules.libpq = "*"
+modules.sqlite3 = "*"
+modules.freetype2 = "*"
+modules."glib-2.0" = "*"
+modules."gobject-2.0" = "*"
+
+[package]
+name = "native-corpus"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+curl = "0.4"
+freetype-rs = "0.39"
+glib-sys = "0.22"
+openssl = "0.10"
+pq-sys = "0.7"
+rusqlite = "0.37"
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

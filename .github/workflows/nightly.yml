@@ -26,6 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
       - run: cargo build --locked --features native-lock
       - name: Solve the shared fixture from scratch and reuse every pin offline
         run: |
@@ -39,6 +41,21 @@ jobs:
           cp "$fixture/Portable.lock" "$RUNNER_TEMP/fresh.lock"
           target/debug/cargo-portable native lock --offline --manifest-path "$fixture/Cargo.toml"
           cmp "$RUNNER_TEMP/fresh.lock" "$fixture/Portable.lock"
+      - name: Cross-build downstream bindings and verify dynamic imports offline
+        run: |
+          fixture="$RUNNER_TEMP/native-corpus"
+          mkdir "$fixture"
+          cp -R tests/fixtures/native-corpus/{Cargo.toml,Cargo.lock,build.rs,glib.c,src} "$fixture/"
+          target/debug/cargo-portable native lock --manifest-path "$fixture/Cargo.toml"
+          target=aarch64-unknown-linux-gnu
+          for mode in --locked --frozen; do
+            target/debug/cargo-portable build "$mode" --target "$target" \
+              --manifest-path "$fixture/Cargo.toml" --target-dir "$fixture/$mode"
+          done
+          imports=$(readelf -d "$fixture/--frozen/$target/debug/native-corpus")
+          for lib in crypto curl pq sqlite3 freetype glib-2.0; do
+            grep -F "[lib$lib.so." <<< "$imports"
+          done
 
   # Test the default STL headers, not the fetched CRT: the other headers,
   # import libraries and runtime come from the licensed Windows runner.

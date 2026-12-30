@@ -2,13 +2,45 @@
 //! the requested .pc file can become a root of the joint solve.
 use super::{MissingModules, Package, RepoDataRecord, pin};
 use anyhow::{Context, Result, bail, ensure};
-use rattler_conda_types::{MatchSpec, PackageName, ParseStrictness, VersionSpec};
+use cross_sysroot::native::MissingDevelopment;
+use rattler_conda_types::{
+    EqualityOperator, MatchSpec, Matches, PackageName, ParseStrictness, StringMatcher, VersionSpec,
+};
 use rattler_solve::SolveError;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-const HINT: &str = "set the provider in native.modules with { package = \"name\" }";
+const HINT: &str = "choose a provider in Cargo.toml under [workspace.metadata.portable.native] and rerun `cargo portable native lock`";
 const MAX_PROBES: usize = 16;
 const MAX_ROUNDS: usize = 3;
+
+fn probe(
+    solve: &mut impl FnMut(Vec<MatchSpec>, &[RepoDataRecord]) -> Result<Vec<RepoDataRecord>>,
+    roots: &[MatchSpec],
+    selected: &[RepoDataRecord],
+    spec: &MatchSpec,
+) -> Result<Option<RepoDataRecord>> {
+    let name = spec
+        .name
+        .as_exact()
+        .context("expected exact candidate name")?;
+    if selected.iter().any(|r| &r.package_record.name == name) {
+        return Ok(None);
+    }
+    let mut specs = roots.to_vec();
+    specs.push(spec.clone());
+    match solve(specs, selected) {
+        Ok(records) => Ok(records.into_iter().find(|r| &r.package_record.name == name)),
+        Err(e)
+            if matches!(
+                e.downcast_ref::<SolveError>(),
+                Some(SolveError::Unsolvable(_))
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
 
 fn candidates(module: &str) -> BTreeSet<String> {
     let name = module.to_ascii_lowercase();
@@ -104,43 +136,20 @@ pub(super) fn resolve(
             }
             let mut found = None;
             for name in candidates(module) {
-                if selected
-                    .iter()
-                    .any(|r| r.package_record.name.as_normalized() == name)
-                {
-                    continue;
-                }
                 let Ok(candidate) = name.parse::<PackageName>() else {
                     continue;
                 };
                 let mut spec = MatchSpec::from(candidate);
                 spec.version = versions.get(module).cloned();
-                let mut probe = roots.clone();
-                probe.push(spec.clone());
-                let records = match solve(probe, &selected) {
-                    Ok(records) => records,
-                    Err(e)
-                        if matches!(
-                            e.downcast_ref::<SolveError>(),
-                            Some(SolveError::Unsolvable(_))
-                        ) =>
-                    {
-                        continue;
-                    }
-                    Err(e) => return Err(e),
-                };
-                let Some(record) = records
-                    .into_iter()
-                    .find(|r| r.package_record.name.as_normalized() == name)
-                else {
+                let Some(record) = probe(&mut solve, &roots, &selected, &spec)? else {
                     continue;
                 };
                 if provides(&record, module, true)?
                     && let Some(other) = found.replace(spec)
                 {
                     bail!(
-                        "ambiguous providers for {chain}: {} and {name}; {HINT}",
-                        other.name
+                        "ambiguous providers for {chain}: {} and {name}; choose one in Cargo.toml, e.g. modules.\"{module}\" = {{ package = \"{name}\" }}",
+                        other.name,
                     );
                 }
             }
@@ -149,10 +158,13 @@ pub(super) fn resolve(
                 versions.remove(module);
             }
         }
-        ensure!(
-            !additions.is_empty(),
-            "no verified provider for {missing}; {HINT}"
-        );
+        if additions.is_empty()
+            && let Some(module) = missing.0.keys().next()
+        {
+            bail!(
+                "no verified provider for {missing}; {HINT}. Set modules.\"{module}\" = {{ package = \"<package containing {module}.pc>\" }}"
+            );
+        }
         // An unrelated name (libcrypto in openssl) may belong to another
         // root. Learn its owner before fixing any builds, then solve again
         // with all bounds. Unbounded aliases need only pass projection.
@@ -208,15 +220,88 @@ pub(super) fn resolve(
                 providers.insert(module, name.as_normalized().to_owned());
             }
         }
-        match project(&selected) {
-            Ok(pins) => {
-                for (module, name) in providers {
-                    eprintln!("Discovered {module} in {name}");
+        let pins = match project(&selected) {
+            Ok(pins) => pins,
+            Err(err) if err.is::<MissingDevelopment>() => {
+                let needed = err.downcast::<MissingDevelopment>()?;
+                ensure!(
+                    needed.0.len() <= 64,
+                    "too many missing development inputs: {needed}"
+                );
+                // Only project the split build inputs. Their tools (e.g. Python
+                // for GLib) must be jointly solvable but are never executed.
+                let mut extra = BTreeMap::new();
+                for file in needed.0.values().collect::<BTreeSet<_>>() {
+                    let owner = selected
+                        .iter()
+                        .find(|r| r.identifier.to_string() == *file)
+                        .context("unknown module owner")?;
+                    let name = owner.package_record.name.as_normalized();
+                    let stem = name.strip_prefix("lib").unwrap_or(name);
+                    let mut found = BTreeSet::new();
+                    let paths = needed
+                        .0
+                        .iter()
+                        .filter(|(_, f)| *f == file)
+                        .map(|(path, _)| path);
+                    for hint in BTreeSet::from([
+                        stem.to_owned(),
+                        format!("{stem}-devel"),
+                        format!("{name}-devel"),
+                        format!("{stem}-tools"),
+                    ]) {
+                        let Ok(candidate) = hint.parse::<PackageName>() else {
+                            continue;
+                        };
+                        let Some(record) =
+                            probe(&mut solve, &[], &selected, &MatchSpec::from(candidate))?
+                        else {
+                            continue;
+                        };
+                        // A name resemblance is insufficient. The development
+                        // archive must pin the exact build that requested it.
+                        if record.package_record.depends.iter().any(|dep| {
+                            dep.parse::<MatchSpec>().is_ok_and(|s| {
+                                s.matches(owner)
+                                    && matches!(
+                                        s.version,
+                                        Some(VersionSpec::Exact(EqualityOperator::Equals, _))
+                                    )
+                                    && matches!(s.build, Some(StringMatcher::Exact(_)))
+                            })
+                        }) {
+                            for path in paths.clone() {
+                                if provides(&record, path, true)? {
+                                    ensure!(
+                                        found.insert(path),
+                                        "ambiguous development providers for {path} required by {file}"
+                                    );
+                                    extra
+                                        .insert(record.package_record.name.clone(), record.clone());
+                                }
+                            }
+                        }
+                    }
+                    for path in paths {
+                        ensure!(
+                            found.contains(path),
+                            "no matching development package for {path} required by {file}; choose a different provider version or use --native-prefix without a lock"
+                        );
+                    }
                 }
-                return Ok(pins);
+                selected.extend(extra.into_values());
+                solve(vec![], &selected).context("incompatible development packages")?;
+                project(&selected)?
             }
-            Err(err) => missing = err.downcast::<MissingModules>()?,
+            Err(err) => {
+                missing = err.downcast::<MissingModules>()?;
+                continue;
+            }
+        };
+        for (module, name) in providers {
+            eprintln!("Discovered {module} in {name}");
         }
+        return Ok(pins);
     }
     bail!("{missing}; discovery exceeded {MAX_ROUNDS} rounds; {HINT}")
 }

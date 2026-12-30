@@ -86,7 +86,7 @@ pub(super) fn resolve(platform: Platform, request: &super::Request) -> Result<Ve
         request,
         load,
         |pins| archives.prepare(pins, &modules).map(|_| ()),
-        |pin| archives.modules(pin),
+        |pin| archives.inputs(pin),
     )
 }
 
@@ -126,7 +126,11 @@ fn complete(
     validate: impl Fn(&[Package]) -> Result<()>,
     inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
 ) -> Result<Vec<Package>> {
-    let mut pool = BTreeMap::new();
+    let mut pool = BTreeMap::<String, Vec<RepoDataRecord>>::new();
+    // Delay edges to unloaded shards, not entire versions. If the solver
+    // picks a build with a delayed edge, restore it for every build and
+    // solve again. Only a solution with all its dependencies can escape.
+    let mut pending = BTreeMap::<String, Vec<(String, usize, String)>>::new();
     let exact_name = |spec: &MatchSpec| -> Result<String> {
         Ok(spec
             .name
@@ -140,26 +144,57 @@ fn complete(
             .iter()
             .map(exact_name)
             .collect::<Result<BTreeSet<_>>>()?;
-        while let Some(name) = todo.pop_first() {
-            if name.starts_with("__") || pool.contains_key(&name) {
-                continue;
+        loop {
+            while let Some(name) = todo.pop_first() {
+                if pool.contains_key(&name) {
+                    continue;
+                }
+                let mut records = load(&name)?;
+                for (i, record) in records.iter_mut().enumerate() {
+                    let deps = &mut record.package_record.depends;
+                    for dep in std::mem::take(deps) {
+                        let key = exact_name(&dep.parse()?)?;
+                        if key.starts_with("__") || key == name || pool.contains_key(&key) {
+                            deps.push(dep);
+                        } else {
+                            pending.entry(key).or_default().push((name.clone(), i, dep));
+                        }
+                    }
+                }
+                for (owner, i, dep) in pending.remove(&name).unwrap_or_default() {
+                    pool.get_mut(&owner).unwrap()[i]
+                        .package_record
+                        .depends
+                        .push(dep);
+                }
+                pool.insert(name, records);
             }
-            let records = load(&name)?;
-            for dep in records.iter().flat_map(|r| &r.package_record.depends) {
-                todo.insert(exact_name(&dep.parse()?)?);
+            if specs
+                .iter()
+                .filter_map(|s| s.name.as_exact())
+                .any(|name| pool[name.as_normalized()].is_empty())
+            {
+                return Ok(Vec::new());
             }
-            pool.insert(name, records);
+            let selected = solve(
+                platform,
+                pool.values().flatten().collect(),
+                specs.clone(),
+                fixed,
+            )?;
+            let urls: BTreeSet<_> = selected.iter().map(|r| &r.url).collect();
+            for (name, edges) in &pending {
+                if edges
+                    .iter()
+                    .any(|(owner, i, _)| urls.contains(&pool[owner][*i].url))
+                {
+                    todo.insert(name.clone());
+                }
+            }
+            if todo.is_empty() {
+                return Ok(selected);
+            }
         }
-        // Most generated names aren't in the shard index. Avoid running a
-        // solver over the entire pool for each absent name.
-        if specs
-            .iter()
-            .filter_map(|spec| spec.name.as_exact())
-            .any(|name| pool.get(name.as_normalized()).is_none_or(Vec::is_empty))
-        {
-            return Ok(Vec::new());
-        }
-        solve(platform, pool.values().flatten().collect(), specs, fixed)
     };
     let project = |selected: &[RepoDataRecord]| -> Result<Vec<Package>> {
         let mut pins = selected.iter().map(pin).collect::<Result<Vec<_>>>()?;
