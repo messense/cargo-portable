@@ -51,6 +51,7 @@ pub fn run_clang_cl(config: &Config, locked: bool, args: Vec<OsString>) -> Resul
         }) || super::args::groups(&forwarded)
             .any(|(_, group)| group[0] == "-c" || super::args::no_object(&group[0]));
         if !compile_only {
+            crate::native_prefix::reject_msvc_flags(crate::env_vars::MSVC_CL_FLAGS)?;
             inputs.extend(link::options(&forwarded).map(|(flag, _)| flag.to_owned()));
             crate::native_prefix::check_msvc_link(prefix, &inputs)?;
             link_dir = Some(prefix.join("lib"));

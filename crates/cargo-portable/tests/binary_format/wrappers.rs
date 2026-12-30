@@ -93,7 +93,26 @@ fn locked_msvc_drivers_check_competing_inputs_only_for_links() {
         format!("target=x86_64-pc-windows-msvc\nrust_sysroot=.\nrust_lld=lld\nnative_prefix={}\nnative_tree={digest}\n", root.display()),
     ).unwrap();
     let clang_cl = tool_link(tmp.path(), "clang-cl");
-    for exe in [&clang_cl, &tool_link(tmp.path(), "lld-link")] {
+    let lld_link = tool_link(tmp.path(), "lld-link");
+    for (exe, name) in [
+        (&clang_cl, "CL"),
+        (&clang_cl, "_CL_"),
+        (&lld_link, "LINK"),
+        (&lld_link, "_LINK_"),
+    ] {
+        let out = Command::new(exe)
+            .current_dir(&root)
+            .env(name, "/libpath:..")
+            .arg("probe.obj")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(&format!("unset {name}")),
+            "{out:?}"
+        );
+    }
+    for exe in [&clang_cl, &lld_link] {
         let search = format!("unused;{}", tmp.path().display());
         for (cwd, lib) in [(tmp.path(), ""), (root.as_path(), search.as_str())] {
             let out = Command::new(exe)
@@ -147,6 +166,8 @@ fn locked_msvc_drivers_check_competing_inputs_only_for_links() {
         let out = Command::new(&clang_cl)
             .current_dir(&root)
             .env("CARGO_PORTABLE_MSVC_SDK", &root)
+            .env("CL", "/DPROBE")
+            .env("LINK", "/libpath:..")
             .args(["/WX", flag, "probe.c"])
             .output()
             .unwrap();

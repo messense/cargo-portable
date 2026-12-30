@@ -22,9 +22,21 @@ pub(crate) fn link_search_flags(prefix: Option<&Path>) -> impl Iterator<Item = S
         .map(|p| format!("-L{}", p.display()))
 }
 
+/// The driver and linker inject these flags after wrapper argument inspection.
+pub(crate) fn reject_msvc_flags(names: [&str; 2]) -> Result<()> {
+    for name in names {
+        anyhow::ensure!(
+            std::env::var_os(name).is_none_or(|value| value.is_empty()),
+            "unset {name} for locked MSVC links; pass flags explicitly instead"
+        );
+    }
+    Ok(())
+}
+
 /// Both the translated cc link plan and rustc's expanded response file use
 /// link.exe syntax. Do not reinterpret -libpath as a GNU -l request.
 pub(crate) fn check_msvc_link(prefix: &Path, args: &[String]) -> Result<()> {
+    reject_msvc_flags(crate::env_vars::MSVC_LINK_FLAGS)?;
     // lld-link uses Windows separators even on Unix hosts.
     let lib = std::env::var_os(crate::env_vars::LIB).unwrap_or_default();
     let lib = lib.to_str().context("non-UTF-8 MSVC LIB search path")?;
