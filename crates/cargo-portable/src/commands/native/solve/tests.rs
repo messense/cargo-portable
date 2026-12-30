@@ -1,6 +1,14 @@
 use super::*;
 use crate::commands::native::Request;
+use cross_sysroot::native::{DevelopmentInput, MissingDevelopment};
 use serde_json::json;
+
+fn modules<const N: usize>(names: [&str; N]) -> ArchiveInputs {
+    ArchiveInputs {
+        modules: names.map(str::to_owned).into(),
+        ..Default::default()
+    }
+}
 
 fn request(modules: serde_json::Value) -> Request {
     crate::commands::native::manifest::requests(&json!({
@@ -55,7 +63,7 @@ fn loads_only_selected_dependencies_and_backtracks_when_they_conflict() -> Resul
             })
         },
         |_| Ok(()),
-        |_| Ok(BTreeSet::from(["app".into()])),
+        |_| Ok(modules(["app"])),
     )?;
     assert_eq!(
         pins.iter().map(|p| p.filename.as_str()).collect::<Vec<_>>(),
@@ -70,41 +78,52 @@ fn loads_only_selected_dependencies_and_backtracks_when_they_conflict() -> Resul
 
 #[test]
 fn split_inputs_require_the_exact_provider_and_exclude_tool_dependencies() -> Result<()> {
-    let resolve = |dependency: &str| {
+    let shared = DevelopmentInput::Include("lib/demo/include".into());
+    let resolve = |dependency: &str, competing: bool| {
         complete(
             arm(),
-            &request(json!({"demo":{"package":"libdemo"}})),
+            &request(json!({"demo":{"package":"libdemo"}, "client":{"package":"client"}})),
             |name| {
                 Ok(match name {
-                    "libdemo" | "python" => vec![record(name, "a", &[])],
+                    "libdemo" | "client" | "python" => vec![record(name, "a", &[])],
                     "demo" => vec![record(name, "b", &[dependency, "python"])],
+                    "client-devel" if competing => vec![record(name, "b", &["client ==1 a"])],
                     _ => vec![],
                 })
             },
             |pins| {
                 if !pins.iter().any(|p| p.filename == "demo-1-b.conda") {
-                    return Err(cross_sysroot::native::MissingDevelopment(BTreeMap::from([(
-                        "lib/demo/include/".into(),
-                        "libdemo-1-a.conda".into(),
-                    )]))
+                    return Err(MissingDevelopment(BTreeMap::from([
+                        ("client-1-a.conda".into(), BTreeSet::from([shared.clone()])),
+                        ("libdemo-1-a.conda".into(), BTreeSet::from([shared.clone()])),
+                    ]))
                     .into());
                 }
                 Ok(())
             },
             |p| {
-                Ok(BTreeSet::from([if p.filename.starts_with("libdemo-") {
-                    "demo"
-                } else {
-                    "lib/demo/include/"
-                }
-                .into()]))
+                Ok(match p.filename.as_str() {
+                    "libdemo-1-a.conda" => modules(["demo"]),
+                    "client-1-a.conda" => modules(["client"]),
+                    _ => ArchiveInputs {
+                        development: BTreeSet::from([shared.clone()]),
+                        ..Default::default()
+                    },
+                })
             },
         )
     };
-    let pins = resolve("libdemo ==1 a")?;
-    assert_eq!(pins.len(), 2);
-    assert!(resolve("libdemo >=1").is_err());
-    assert!(resolve("libdemo ==1 other").is_err());
+    let pins = resolve("libdemo ==1 a", false)?;
+    assert_eq!(pins.len(), 3);
+    assert!(resolve("libdemo >=1", false).is_err());
+    assert!(resolve("libdemo ==1 other", false).is_err());
+    assert!(
+        resolve("libdemo ==1 a", true)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("ambiguous")
+    );
     Ok(())
 }
 
@@ -136,10 +155,10 @@ fn macos_floor_selects_compatible_openssl() -> Result<()> {
 
 #[test]
 fn package_bounds_apply_to_probes_and_shared_provider_selection() -> Result<()> {
-    let resolve = |modules| {
+    let resolve = |declarations| {
         complete(
             arm(),
-            &request(modules),
+            &request(declarations),
             |name| {
                 if name != "freetype" {
                     return Ok(vec![]);
@@ -149,7 +168,7 @@ fn package_bounds_apply_to_probes_and_shared_provider_selection() -> Result<()> 
                 Ok(vec![record(name, "old", &[]), newer])
             },
             |_| Ok(()),
-            |_| Ok(BTreeSet::from(["freetype2".into(), "alias".into()])),
+            |_| Ok(modules(["freetype2", "alias"])),
         )
     };
     for modules in [
@@ -189,11 +208,11 @@ fn module_only_requests_verify_providers_and_follow_missing_requirements() -> Re
             }
         },
         |pin| {
-            Ok(BTreeSet::from([match pin.filename.as_str() {
-                "alsa-lib-1-a.conda" => "alsa".into(),
-                "libxml2-devel-1-a.conda" => "libxml-2.0".into(),
-                "zlib-1-a.conda" => "zlib".into(),
-                _ => "unrelated".into(),
+            Ok(modules([match pin.filename.as_str() {
+                "alsa-lib-1-a.conda" => "alsa",
+                "libxml2-devel-1-a.conda" => "libxml-2.0",
+                "zlib-1-a.conda" => "zlib",
+                _ => "unrelated",
             }]))
         },
     )?;
@@ -231,9 +250,9 @@ fn discovery_rejects_ambiguous_or_unverified_candidates() {
                     anyhow::bail!("package hash mismatch");
                 }
                 Ok(if has_module {
-                    BTreeSet::from(["foo".into()])
+                    modules(["foo"])
                 } else {
-                    BTreeSet::new()
+                    modules([])
                 })
             },
         )
@@ -270,9 +289,9 @@ fn direct_providers_choose_compatible_builds_and_recheck_ownership() -> Result<(
             },
             |pin| {
                 Ok(match pin.filename.as_str() {
-                    "libpq-1-a.conda" => BTreeSet::from(["libpq".into()]),
-                    "openssl-1-old.conda" if !old_has_module => BTreeSet::new(),
-                    _ => BTreeSet::from(["openssl".into()]),
+                    "libpq-1-a.conda" => modules(["libpq"]),
+                    "openssl-1-old.conda" if !old_has_module => modules([]),
+                    _ => modules(["openssl"]),
                 })
             },
         )
@@ -316,7 +335,7 @@ fn inferred_dependency_cannot_replace_a_selected_runtime() {
             assert!(pins.iter().any(|p| p.filename == "runtime-1-new.conda"));
             Err(missing("helper"))
         },
-        |_| Ok(BTreeSet::from(["app".into(), "helper".into()])),
+        |_| Ok(modules(["app", "helper"])),
     )
     .err()
     .unwrap();
@@ -338,13 +357,7 @@ fn explicit_providers_do_not_spend_discovery_probes() -> Result<()> {
         &req,
         |name| Ok(vec![record(name, "a", &[])]),
         |_| Ok(()),
-        |pin| {
-            Ok(BTreeSet::from([pin
-                .filename
-                .strip_suffix("-1-a.conda")
-                .unwrap()
-                .to_owned()]))
-        },
+        |pin| Ok(modules([pin.filename.strip_suffix("-1-a.conda").unwrap()])),
     )?;
     assert_eq!(pins.len(), 17);
     Ok(())
@@ -358,7 +371,7 @@ fn module_discovery_stops_at_the_archive_budget() {
         &request,
         |name| Ok(vec![record(name, "a", &[])]),
         |_| panic!("published a partial result"),
-        |_| Ok(BTreeSet::new()),
+        |_| Ok(modules([])),
     )
     .err()
     .unwrap();
@@ -388,14 +401,7 @@ fn transitive_requirements_can_add_packages_with_explicit_providers() -> Result<
                 }
                 Ok(())
             },
-            |p| {
-                Ok(BTreeSet::from([p
-                    .filename
-                    .split('-')
-                    .next()
-                    .unwrap()
-                    .into()]))
-            },
+            |p| Ok(modules([p.filename.split('-').next().unwrap()])),
         )?;
         assert!(pins.iter().any(|p| p.filename == "extra-1-a.conda"));
     }
@@ -410,14 +416,7 @@ fn swapped_explicit_providers_fail_even_if_the_environment_has_both_modules() {
         &request,
         |name| Ok(vec![record(name, "a", &[])]),
         |_| Ok(()),
-        |p| {
-            Ok(BTreeSet::from([p
-                .filename
-                .split('-')
-                .next()
-                .unwrap()
-                .into()]))
-        },
+        |p| Ok(modules([p.filename.split('-').next().unwrap()])),
     );
     assert!(
         result

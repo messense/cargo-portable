@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use cross_sysroot::{
     data::{hex_encode as hex, hex_sha256},
-    native::{Archives, CHANNEL, MissingModules, Package, Platform},
+    native::{ArchiveInputs, Archives, CHANNEL, MissingModules, Package, Platform},
 };
 use rattler_conda_types::{MatchSpec, RepoDataRecord, Shard, ShardedRepodata};
 use rattler_solve::{SolverImpl, SolverTask};
@@ -124,7 +124,7 @@ fn complete(
     request: &super::Request,
     mut load: impl FnMut(&str) -> Result<Vec<RepoDataRecord>>,
     validate: impl Fn(&[Package]) -> Result<()>,
-    inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
+    inspect: impl Fn(&Package) -> Result<ArchiveInputs>,
 ) -> Result<Vec<Package>> {
     let mut pool = BTreeMap::<String, Vec<RepoDataRecord>>::new();
     // Delay edges to unloaded shards, not entire versions. If the solver

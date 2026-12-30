@@ -76,7 +76,7 @@ target.linux.modules."libxml-2.0" = { package = "libxml2-devel" }
 
 To constrain an explicit provider, use a declaration such as `modules.libcrypto = { package = "openssl", version = ">=3.5,<4" }`. The version applies to the package, which can differ from the version reported by `pkg-config`.
 
-For GLib, declare `modules."glib-2.0" = "*"`. The solver looks for matching packages that supply the missing include directory and linker alias. Do not add `glib-tools` as a module.
+For GLib on ARM64 or x86-64 Linux, declare `modules."glib-2.0" = "*"`. The solver looks for matching packages that supply the missing include directory and linker alias. Do not add `glib-tools` as a module. If you link GObject directly, also declare `modules."gobject-2.0" = "*"`.
 
 If the solver reports a missing development input or an unsupported flag in a `.pc` file, select another provider or constrain its version. Regenerate the lock. If no compatible build exists, remove the affected target from the lock declarations and [supply a manual prefix](c-and-cpp.md#link-prebuilt-target-libraries-with-native-prefix).
 

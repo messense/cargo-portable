@@ -1,4 +1,4 @@
-use super::{CHANNEL, Package, Platform, pc};
+use super::{CHANNEL, DevelopmentInput, Package, Platform, pc};
 use crate::digest::{hex_sha256 as hash, is_hex_len};
 use anyhow::{Context, Result, ensure};
 use object::{Architecture, Object, elf};
@@ -13,16 +13,27 @@ use std::{
 
 const LIBRARIES: &str = ".native-libraries";
 
-/// Missing development path -> archive owning the requesting .pc file.
+#[derive(Default)]
+pub struct ArchiveInputs {
+    pub modules: BTreeSet<String>,
+    pub development: BTreeSet<DevelopmentInput>,
+}
+
+/// Missing inputs grouped by the archive owning each requesting .pc file.
 #[derive(Debug)]
-pub struct MissingDevelopment(pub BTreeMap<String, String>);
+pub struct MissingDevelopment(pub BTreeMap<String, BTreeSet<DevelopmentInput>>);
 
 impl std::fmt::Display for MissingDevelopment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
             "missing native development inputs: {}",
-            self.0.keys().cloned().collect::<Vec<_>>().join(", ")
+            self.0
+                .values()
+                .flatten()
+                .map(DevelopmentInput::path)
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     }
 }
@@ -271,17 +282,11 @@ impl Archives {
     /// Probe only the authenticated manifest. A selected provider must still
     /// pass the full payload checks in the combined projection.
     pub fn modules(&self, pin: &Package) -> Result<BTreeSet<String>> {
-        Ok(self
-            .inputs(pin)?
-            .into_iter()
-            .filter(|key| !key.contains('/'))
-            .collect())
+        Ok(self.inputs(pin)?.modules)
     }
 
-    /// Module names never contain a slash. Development inputs are prefix-relative
-    /// paths, with a trailing slash for directories containing headers.
-    pub fn inputs(&self, pin: &Package) -> Result<BTreeSet<String>> {
-        let mut inputs = BTreeSet::new();
+    pub fn inputs(&self, pin: &Package) -> Result<ArchiveInputs> {
+        let mut inputs = ArchiveInputs::default();
         for path in self
             .open(pin)?
             .rows
@@ -290,14 +295,20 @@ impl Archives {
         {
             match input(path, self.platform.format()) {
                 Some(Input::Module) => {
-                    inputs.insert(pc::module_name(path).unwrap().to_owned());
+                    inputs
+                        .modules
+                        .insert(pc::module_name(path).unwrap().to_owned());
                 }
                 Some(Input::Library) => {
-                    inputs.insert(path.to_owned());
+                    inputs
+                        .development
+                        .insert(DevelopmentInput::Library(path.to_owned()));
                 }
                 Some(Input::Header) => {
                     for (i, _) in path.match_indices('/') {
-                        inputs.insert(path[..=i].to_owned());
+                        inputs
+                            .development
+                            .insert(DevelopmentInput::Include(path[..i].to_owned()));
                     }
                 }
                 None => (),
@@ -483,20 +494,25 @@ impl Archives {
             })?;
             ensure!(rows.is_empty(), "missing paths {file}");
         }
-        let materialize = |k: &str| -> Result<()> {
-            let mut v = k;
+        let resolve = |k: &str| {
+            let (mut v, mut entry) = tree.get_key_value(k).context("missing input")?;
             let mut seen = BTreeSet::new();
-            while let Some((_, Some(next))) = tree.get(v) {
+            while let Some(next) = &entry.1 {
                 ensure!(
                     seen.insert(v) && input(next) == input(k),
                     "invalid alias {k} -> {next}"
                 );
-                v = next;
+                (v, entry) = tree
+                    .get_key_value(next)
+                    .with_context(|| format!("dangling {k} -> {next}"))?;
             }
+            Ok((v, entry.0))
+        };
+        let materialize = |k: &str| -> Result<()> {
+            let (v, _) = resolve(k)?;
             if v == k {
                 return Ok(());
             }
-            ensure!(tree.contains_key(v), "dangling {k} -> {v}");
             let p = out.join(k);
             fs::create_dir_all(p.parent().unwrap())?;
             fs::copy(out.join(v), p)?;
@@ -512,32 +528,47 @@ impl Archives {
         // inputs bring their headers. Runtime dependencies must not shadow
         // the SDK, e.g. libxml2's transitive iconv.h on macOS.
         let mut owners = BTreeSet::new();
-        let mut missing = BTreeMap::new();
-        let mut includes = Vec::new();
-        for (path, module) in &selected.files {
-            if path.ends_with('/')
-                && tree
-                    .range(path.clone()..)
-                    .next()
-                    .is_some_and(|(p, _)| p.starts_with(path))
-            {
-                includes.push(path);
-                continue;
-            }
-            let Some((owner, _)) = tree.get(path) else {
-                let (provider, _) = tree.get(module).context("missing pkg-config provider")?;
-                missing.insert(path.clone(), (*provider).clone());
-                continue;
-            };
-            owners.insert(*owner);
-            if input(path) == Some(Input::Library) {
-                materialize(path)?;
-                self.platform
-                    .check_library(path, &fs::read(out.join(path))?)?;
+        let mut missing = MissingDevelopment(BTreeMap::new());
+        let mut includes = BTreeSet::new();
+        let mut libraries = BTreeSet::new();
+        for (module, inputs) in &selected.modules {
+            let &(provider, _) = tree.get(module).context("missing pkg-config provider")?;
+            owners.insert(provider);
+            for needed in inputs {
+                match needed {
+                    DevelopmentInput::Include(dir) => {
+                        let prefix = format!("{dir}/");
+                        if tree
+                            .range(prefix.clone()..)
+                            .next()
+                            .is_some_and(|(p, _)| p.starts_with(&prefix))
+                        {
+                            includes.insert(prefix);
+                            continue;
+                        }
+                    }
+                    DevelopmentInput::Library(path) => {
+                        if let Some((owner, _)) = tree.get(path) {
+                            owners.insert(*owner);
+                            libraries.insert(path.clone());
+                            continue;
+                        }
+                    }
+                }
+                missing
+                    .0
+                    .entry(provider.clone())
+                    .or_default()
+                    .insert(needed.clone());
             }
         }
-        if !missing.is_empty() {
-            return Err(MissingDevelopment(missing).into());
+        if !missing.0.is_empty() {
+            return Err(missing.into());
+        }
+        for path in &libraries {
+            materialize(path)?;
+            self.platform
+                .check_library(path, &fs::read(out.join(path))?)?;
         }
         let mut header_owners = BTreeSet::new();
         for (path, (owner, alias)) in &tree {
@@ -546,7 +577,8 @@ impl Archives {
                     || includes.iter().any(|dir| path.starts_with(dir.as_str())))
             {
                 header_owners.insert(*owner);
-            } else if selected.files.contains_key(path)
+            } else if selected.modules.contains_key(path)
+                || libraries.contains(path)
                 || (alias.is_some() && input(path) == Some(Input::Library))
             {
                 // Unselected library aliases were never materialized.
@@ -555,15 +587,20 @@ impl Archives {
                 fs::remove_file(out.join(path))?;
             }
         }
-        // Reserve omitted siblings only when their headers are visible.
-        let libraries: BTreeSet<_> = tree
+        // Split packages can put the unversioned alias in a tools archive
+        // while its backing library and headers belong to the runtime.
+        let reserved: BTreeSet<_> = tree
             .iter()
-            .filter(|(path, (owner, _))| {
-                header_owners.contains(owner) || selected.files.contains_key(*path)
+            .filter_map(|(path, (owner, alias))| {
+                let name = library(path)?;
+                (header_owners.contains(owner)
+                    || libraries.contains(path)
+                    || (alias.is_some()
+                        && resolve(path).is_ok_and(|(_, backing)| header_owners.contains(backing))))
+                .then_some(name)
             })
-            .filter_map(|(path, _)| library(path))
             .collect();
-        fs::write(out.join(LIBRARIES), serde_json::to_vec(&libraries)?)?;
+        fs::write(out.join(LIBRARIES), serde_json::to_vec(&reserved)?)?;
         Ok(())
     }
 }
@@ -584,19 +621,36 @@ mod tests {
         Ok(archives)
     }
 
+    const PH: &str = "/opt/conda/placeholder";
+
     fn fixture(alias: &str, library: &[u8]) -> Result<(Package, Vec<u8>)> {
-        const PH: &str = "/opt/conda/placeholder";
         let module = format!(
             "prefix={PH}\nVersion: 1\nCflags: -I${{prefix}}/lib/demo/include\nLibs: -ldemo -ldl -lpthread\n"
         );
         let header = format!("#define PREFIX \"{PH}\"\n");
+        package(
+            "demo",
+            &[
+                ("share/pkgconfig/demo.pc", module.as_bytes()),
+                ("lib/demo/include/config.h", header.as_bytes()),
+                ("lib/libdemo.so.1", library),
+            ],
+            &[
+                ("share/pkgconfig/alias.pc", alias),
+                ("lib/libdemo.so", "libdemo.so.1"),
+                ("lib/libunused.so", "missing.so"),
+            ],
+        )
+    }
+
+    fn package(
+        name: &str,
+        files: &[(&str, &[u8])],
+        aliases: &[(&str, &str)],
+    ) -> Result<(Package, Vec<u8>)> {
         let mut pkg = tar::Builder::new(Vec::new());
         let mut paths = Vec::new();
-        for (path, data) in [
-            ("share/pkgconfig/demo.pc", module.as_bytes()),
-            ("lib/demo/include/config.h", header.as_bytes()),
-            ("lib/libdemo.so.1", library),
-        ] {
+        for &(path, data) in files {
             let mut h = tar::Header::new_gnu();
             h.set_size(data.len() as u64);
             pkg.append_data(&mut h, path, data)?;
@@ -607,11 +661,7 @@ mod tests {
             }
             paths.push(row);
         }
-        for (path, target) in [
-            ("share/pkgconfig/alias.pc", alias),
-            ("lib/libdemo.so", "libdemo.so.1"),
-            ("lib/libunused.so", "missing.so"),
-        ] {
+        for &(path, target) in aliases {
             let mut h = tar::Header::new_gnu();
             h.set_entry_type(tar::EntryType::Symlink);
             h.set_size(0);
@@ -622,7 +672,7 @@ mod tests {
         for (path, value) in [
             (
                 "info/index.json",
-                json!({"name":"demo","version":"1","build":"0","subdir":"linux-aarch64"}),
+                json!({"name":name,"version":"1","build":"0","subdir":"linux-aarch64"}),
             ),
             ("info/paths.json", json!({"paths_version":1,"paths":paths})),
         ] {
@@ -637,7 +687,7 @@ mod tests {
         zip.start_file("metadata.json", options)?;
         zip.write_all(br#"{"conda_pkg_format_version":2}"#)?;
         for (kind, tar) in [("info", info), ("pkg", pkg)] {
-            zip.start_file(format!("{kind}-demo-1-0.tar.zst"), options)?;
+            zip.start_file(format!("{kind}-{name}-1-0.tar.zst"), options)?;
             zip.write_all(&compress_to_vec(
                 tar.into_inner()?.as_slice(),
                 CompressionLevel::Fastest,
@@ -646,11 +696,47 @@ mod tests {
         let blob = zip.finish()?.into_inner();
         let pin = Package {
             subdir: "linux-aarch64".into(),
-            filename: "demo-1-0.conda".into(),
+            filename: format!("{name}-1-0.conda"),
             size: blob.len() as u64,
             sha256: hash(&blob),
         };
         Ok((pin, blob))
+    }
+
+    #[test]
+    fn shared_missing_inputs_keep_both_requesters_in_either_order() -> Result<()> {
+        let pc = format!("Cflags: -I{PH}/lib/base/include\nLibs: -lbase\n");
+        let (base, bytes) = package("base", &[("lib/pkgconfig/base.pc", pc.as_bytes())], &[])?;
+        let archives = source(&base, &bytes)?;
+        let (client, bytes) =
+            package("client", &[("lib/pkgconfig/client.pc", pc.as_bytes())], &[])?;
+        fs::write(
+            archives
+                .scratch
+                .as_ref()
+                .unwrap()
+                .path()
+                .join(&client.sha256),
+            bytes,
+        )?;
+        let pins = [base, client];
+        for names in [["base", "client"], ["client", "base"]] {
+            let out = tempfile::tempdir()?;
+            let missing = archives
+                .project(out.path(), out.path(), &pins, &names.map(String::from))
+                .unwrap_err()
+                .downcast::<MissingDevelopment>()?;
+            for pin in &pins {
+                assert_eq!(
+                    missing.0[&pin.filename],
+                    BTreeSet::from([
+                        DevelopmentInput::Library("lib/libbase.so".into()),
+                        DevelopmentInput::Include("lib/base/include".into()),
+                    ])
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -702,7 +788,25 @@ mod tests {
             archives.modules(&pin)?,
             BTreeSet::from(["alias".into(), "demo".into()])
         );
-        archives.project(&out, &prefix, &[pin], &["alias".into()])?;
+        let (tools, bytes) = package(
+            "tools",
+            &[],
+            &[
+                ("lib/libsibling.so", "libsibling.so.1"),
+                ("lib/libsibling.so.1", "libdemo.so.1"),
+                ("lib/libunrelated.so", "missing.so"),
+            ],
+        )?;
+        fs::write(
+            archives
+                .scratch
+                .as_ref()
+                .unwrap()
+                .path()
+                .join(&tools.sha256),
+            bytes,
+        )?;
+        archives.project(&out, &prefix, &[pin, tools], &["alias".into()])?;
         fs::rename(out, &prefix)?;
         assert_eq!(
             pc::query(
@@ -716,10 +820,11 @@ mod tests {
         assert_eq!(fs::read(prefix.join("lib/libdemo.so"))?, elf);
         assert_eq!(
             libraries(&prefix)?,
-            BTreeSet::from(["demo".into(), "unused".into()])
+            BTreeSet::from(["demo".into(), "sibling".into(), "unused".into()])
         );
         for path in [
             "lib/libdemo.so.1",
+            "lib/libsibling.so",
             "lib/libunused.so",
             "share/pkgconfig/demo.pc",
         ] {

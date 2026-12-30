@@ -11,6 +11,8 @@
   Discover split development inputs such as GLib's headers and linker alias,
   skip unused historical dependency graphs and report unsupported pkg-config
   flags with their source file and provider guidance.
+  Check all requesters of shared development inputs and reject competing
+  libraries when a separate package provides the linker alias for a locked library.
   On macOS, locked builds check the libraries the linker opened, including
   versioned and implicit requests, and allow unused search paths.
   Locked `clang-cl` builds check forwarded linker inputs, including `/clang:-l`

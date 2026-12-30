@@ -1,6 +1,6 @@
 //! Names are hints; only a verified archive containing
 //! the requested .pc file can become a root of the joint solve.
-use super::{MissingModules, Package, RepoDataRecord, pin};
+use super::{ArchiveInputs, MissingModules, Package, RepoDataRecord, pin};
 use anyhow::{Context, Result, bail, ensure};
 use cross_sysroot::native::MissingDevelopment;
 use rattler_conda_types::{
@@ -8,6 +8,7 @@ use rattler_conda_types::{
 };
 use rattler_solve::SolveError;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::rc::Rc;
 
 const HINT: &str = "choose a provider in Cargo.toml under [workspace.metadata.portable.native] and rerun `cargo portable native lock`";
 const MAX_PROBES: usize = 16;
@@ -75,11 +76,83 @@ fn candidates(module: &str) -> BTreeSet<String> {
     names
 }
 
+// A shared input needs one verified supplier, not a separate one per requester.
+fn development(
+    needed: MissingDevelopment,
+    selected: &[RepoDataRecord],
+    solve: &mut impl FnMut(Vec<MatchSpec>, &[RepoDataRecord]) -> Result<Vec<RepoDataRecord>>,
+    inspect: &mut impl FnMut(&RepoDataRecord, bool) -> Result<Rc<ArchiveInputs>>,
+) -> Result<Vec<RepoDataRecord>> {
+    let required: BTreeSet<_> = needed.0.values().flatten().collect();
+    ensure!(
+        required.len() <= 64,
+        "too many missing development inputs: {needed}"
+    );
+    let mut suppliers = BTreeMap::new();
+    let mut extra = BTreeMap::new();
+    for (file, inputs) in &needed.0 {
+        let owner = selected
+            .iter()
+            .find(|r| r.identifier.to_string() == *file)
+            .context("unknown module owner")?;
+        let name = owner.package_record.name.as_normalized();
+        let stem = name.strip_prefix("lib").unwrap_or(name);
+        for hint in BTreeSet::from([
+            stem.to_owned(),
+            format!("{stem}-devel"),
+            format!("{name}-devel"),
+            format!("{stem}-tools"),
+        ]) {
+            let Ok(candidate) = hint.parse::<PackageName>() else {
+                continue;
+            };
+            let Some(record) = probe(solve, &[], selected, &MatchSpec::from(candidate))? else {
+                continue;
+            };
+            // Name similarity alone is insufficient. Require an exact runtime build.
+            if !record.package_record.depends.iter().any(|dep| {
+                dep.parse::<MatchSpec>().is_ok_and(|s| {
+                    s.matches(owner)
+                        && matches!(
+                            s.version,
+                            Some(VersionSpec::Exact(EqualityOperator::Equals, _))
+                        )
+                        && matches!(s.build, Some(StringMatcher::Exact(_)))
+                })
+            }) {
+                continue;
+            }
+            let archive = inspect(&record, true)?;
+            let mut used = false;
+            for input in inputs.intersection(&archive.development) {
+                let previous = suppliers.insert(input.clone(), record.identifier.clone());
+                ensure!(
+                    previous.is_none_or(|id| id == record.identifier),
+                    "ambiguous development providers for {} required by {file}",
+                    input.path()
+                );
+                used = true;
+            }
+            if used {
+                extra.insert(record.package_record.name.clone(), record);
+            }
+        }
+    }
+    for input in required {
+        ensure!(
+            suppliers.contains_key(input),
+            "no matching development package for {}; choose a different provider version or use --native-prefix without a lock",
+            input.path()
+        );
+    }
+    Ok(extra.into_values().collect())
+}
+
 pub(super) fn resolve(
     request: &super::super::Request,
     mut solve: impl FnMut(Vec<MatchSpec>, &[RepoDataRecord]) -> Result<Vec<RepoDataRecord>>,
     project: impl Fn(&[RepoDataRecord]) -> Result<Vec<Package>>,
-    inspect: impl Fn(&Package) -> Result<BTreeSet<String>>,
+    inspect: impl Fn(&Package) -> Result<ArchiveInputs>,
 ) -> Result<Vec<Package>> {
     let mut missing = MissingModules(
         request
@@ -108,7 +181,7 @@ pub(super) fn resolve(
     }
     let mut inspected = BTreeMap::new();
     let mut probes = 0;
-    let mut provides = |record: &RepoDataRecord, module: &str, speculative: bool| -> Result<bool> {
+    let mut inputs = |record: &RepoDataRecord, speculative: bool| -> Result<Rc<ArchiveInputs>> {
         let files = match inspected.entry(pin(record)?) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
@@ -116,14 +189,15 @@ pub(super) fn resolve(
                     probes += 1;
                     ensure!(
                         probes <= MAX_PROBES,
-                        "{module}: discovery exceeds {MAX_PROBES} archives; {HINT}"
+                        "{}: discovery exceeds {MAX_PROBES} archives; {HINT}",
+                        record.identifier
                     );
                 }
                 let files = inspect(entry.key())?;
-                entry.insert(files)
+                entry.insert(Rc::new(files))
             }
         };
-        Ok(files.contains(module))
+        Ok(Rc::clone(files))
     };
     let mut providers = BTreeMap::new();
     for _ in 0..MAX_ROUNDS {
@@ -144,7 +218,7 @@ pub(super) fn resolve(
                 let Some(record) = probe(&mut solve, &roots, &selected, &spec)? else {
                     continue;
                 };
-                if provides(&record, module, true)?
+                if inputs(&record, true)?.modules.contains(module)
                     && let Some(other) = found.replace(spec)
                 {
                     bail!(
@@ -177,7 +251,7 @@ pub(super) fn resolve(
                     if additions
                         .values()
                         .any(|spec| spec.name.as_exact() == Some(name))
-                        && provides(record, &module, false)?
+                        && inputs(record, false)?.modules.contains(&module)
                     {
                         ensure!(
                             owner.replace(name.clone()).is_none(),
@@ -208,7 +282,7 @@ pub(super) fn resolve(
                     format!("missing provider {} for {module}", name.as_normalized())
                 })?;
             ensure!(
-                provides(record, &module, false)?,
+                inputs(record, false)?.modules.contains(&module),
                 "{} does not provide {module}; {HINT}",
                 record.identifier
             );
@@ -224,72 +298,9 @@ pub(super) fn resolve(
             Ok(pins) => pins,
             Err(err) if err.is::<MissingDevelopment>() => {
                 let needed = err.downcast::<MissingDevelopment>()?;
-                ensure!(
-                    needed.0.len() <= 64,
-                    "too many missing development inputs: {needed}"
-                );
                 // Only project the split build inputs. Their tools (e.g. Python
                 // for GLib) must be jointly solvable but are never executed.
-                let mut extra = BTreeMap::new();
-                for file in needed.0.values().collect::<BTreeSet<_>>() {
-                    let owner = selected
-                        .iter()
-                        .find(|r| r.identifier.to_string() == *file)
-                        .context("unknown module owner")?;
-                    let name = owner.package_record.name.as_normalized();
-                    let stem = name.strip_prefix("lib").unwrap_or(name);
-                    let mut found = BTreeSet::new();
-                    let paths = needed
-                        .0
-                        .iter()
-                        .filter(|(_, f)| *f == file)
-                        .map(|(path, _)| path);
-                    for hint in BTreeSet::from([
-                        stem.to_owned(),
-                        format!("{stem}-devel"),
-                        format!("{name}-devel"),
-                        format!("{stem}-tools"),
-                    ]) {
-                        let Ok(candidate) = hint.parse::<PackageName>() else {
-                            continue;
-                        };
-                        let Some(record) =
-                            probe(&mut solve, &[], &selected, &MatchSpec::from(candidate))?
-                        else {
-                            continue;
-                        };
-                        // A name resemblance is insufficient. The development
-                        // archive must pin the exact build that requested it.
-                        if record.package_record.depends.iter().any(|dep| {
-                            dep.parse::<MatchSpec>().is_ok_and(|s| {
-                                s.matches(owner)
-                                    && matches!(
-                                        s.version,
-                                        Some(VersionSpec::Exact(EqualityOperator::Equals, _))
-                                    )
-                                    && matches!(s.build, Some(StringMatcher::Exact(_)))
-                            })
-                        }) {
-                            for path in paths.clone() {
-                                if provides(&record, path, true)? {
-                                    ensure!(
-                                        found.insert(path),
-                                        "ambiguous development providers for {path} required by {file}"
-                                    );
-                                    extra
-                                        .insert(record.package_record.name.clone(), record.clone());
-                                }
-                            }
-                        }
-                    }
-                    for path in paths {
-                        ensure!(
-                            found.contains(path),
-                            "no matching development package for {path} required by {file}; choose a different provider version or use --native-prefix without a lock"
-                        );
-                    }
-                }
-                selected.extend(extra.into_values());
+                selected.extend(development(needed, &selected, &mut solve, &mut inputs)?);
                 solve(vec![], &selected).context("incompatible development packages")?;
                 project(&selected)?
             }

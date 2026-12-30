@@ -3,7 +3,7 @@ use super::LibraryFormat;
 use anyhow::{Context, Result, bail, ensure};
 use rpkg_config::PkgConfig;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -124,6 +124,20 @@ impl std::fmt::Display for MissingModules {
 }
 impl std::error::Error for MissingModules {}
 
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum DevelopmentInput {
+    Library(String),
+    Include(String),
+}
+
+impl DevelopmentInput {
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Library(path) | Self::Include(path) => path,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Graph {
     format: LibraryFormat,
@@ -131,9 +145,8 @@ struct Graph {
     stack: Vec<String>,
     missing: MissingModules,
     done: HashSet<(String, bool)>,
-    // Input path -> the .pc file that requests it. A trailing slash denotes
-    // a dedicated include directory, never the whole shared include tree.
-    files: BTreeMap<String, String>,
+    // Keep all requesters when multiple modules use the same input.
+    modules: BTreeMap<String, BTreeSet<DevelopmentInput>>,
     c: Vec<String>,
     l: Vec<String>,
 }
@@ -171,7 +184,7 @@ impl Graph {
     fn visit(&mut self, n: &str, file: String, public: bool) -> Result<String> {
         let p = PkgConfig::open(&self.root.join(&file))
             .with_context(|| format!("loading {file} from native prefix"))?;
-        self.files.insert(file.clone(), file.clone());
+        let inputs = self.modules.entry(file.clone()).or_default();
         let field = |k: &str| -> Result<String> {
             Ok(String::from_utf8(
                 p.key_bytes_expanded(k)?.unwrap_or_default(),
@@ -221,7 +234,7 @@ impl Graph {
                                         && s.matches('/').count() == 2))
                         });
                     if let Some(dir) = &dedicated {
-                        self.files.insert(format!("{dir}/"), file.clone());
+                        inputs.insert(DevelopmentInput::Include(dir.clone()));
                     }
                     if !path.is_absolute()
                         || if path.try_exists()? {
@@ -261,8 +274,10 @@ impl Graph {
                         LibraryFormat::Coff => super::coff::system_library(lib),
                     };
                     if !system {
-                        self.files
-                            .insert(format!("lib/{}", self.format.filename(lib)), file.clone());
+                        inputs.insert(DevelopmentInput::Library(format!(
+                            "lib/{}",
+                            self.format.filename(lib)
+                        )));
                     }
                 } else {
                     bail!(
@@ -279,18 +294,18 @@ impl Graph {
     }
 }
 pub(super) struct Selection {
-    pub files: BTreeMap<String, String>,
+    pub modules: BTreeMap<String, BTreeSet<DevelopmentInput>>,
     pub output: String,
 }
 
 pub(super) fn query(root: &Path, args: &[String], format: LibraryFormat) -> Result<Selection> {
     let selected = select(root, args, format)?;
-    for file in selected.files.keys() {
+    for input in selected.modules.values().flatten() {
+        let file = input.path();
         ensure!(
-            if file.ends_with('/') {
-                root.join(file).is_dir()
-            } else {
-                root.join(file).is_file()
+            match input {
+                DevelopmentInput::Include(_) => root.join(file).is_dir(),
+                DevelopmentInput::Library(_) => root.join(file).is_file(),
             },
             "missing native input {file}; declare the directly used pkg-config module and rerun `cargo portable native lock`"
         );
@@ -322,7 +337,7 @@ pub(super) fn select(root: &Path, args: &[String], format: LibraryFormat) -> Res
     ensure!(!versions.is_empty(), "expected a pkg-config module");
     if args.iter().any(|x| x == "--modversion") {
         return Ok(Selection {
-            files: g.files,
+            modules: g.modules,
             output: versions.join("\n"),
         });
     }
@@ -334,7 +349,7 @@ pub(super) fn select(root: &Path, args: &[String], format: LibraryFormat) -> Res
         out.extend(g.l)
     }
     Ok(Selection {
-        files: g.files,
+        modules: g.modules,
         output: out
             .iter()
             .map(|x| x.replace('\\', "\\\\").replace(' ', "\\ "))
