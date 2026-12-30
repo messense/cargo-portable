@@ -4,10 +4,10 @@ use cross_sysroot::native::{DevelopmentInput, MissingDevelopment};
 use serde_json::json;
 
 fn modules<const N: usize>(names: [&str; N]) -> ArchiveInputs {
-    ArchiveInputs {
-        modules: names.map(str::to_owned).into(),
-        ..Default::default()
-    }
+    names
+        .into_iter()
+        .map(|name| format!("lib/pkgconfig/{name}.pc"))
+        .collect()
 }
 
 fn request(modules: serde_json::Value) -> Request {
@@ -95,7 +95,13 @@ fn split_inputs_require_the_exact_provider_and_exclude_tool_dependencies() -> Re
                 if !pins.iter().any(|p| p.filename == "demo-1-b.conda") {
                     return Err(MissingDevelopment(BTreeMap::from([
                         ("client-1-a.conda".into(), BTreeSet::from([shared.clone()])),
-                        ("libdemo-1-a.conda".into(), BTreeSet::from([shared.clone()])),
+                        (
+                            "libdemo-1-a.conda".into(),
+                            BTreeSet::from([
+                                shared.clone(),
+                                DevelopmentInput::Library("lib/libdemo.so".into()),
+                            ]),
+                        ),
                     ]))
                     .into());
                 }
@@ -105,10 +111,10 @@ fn split_inputs_require_the_exact_provider_and_exclude_tool_dependencies() -> Re
                 Ok(match p.filename.as_str() {
                     "libdemo-1-a.conda" => modules(["demo"]),
                     "client-1-a.conda" => modules(["client"]),
-                    _ => ArchiveInputs {
-                        development: BTreeSet::from([shared.clone()]),
-                        ..Default::default()
-                    },
+                    _ => ["lib/demo/include/nested/demo.h", "lib/libdemo.so"]
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
                 })
             },
         )

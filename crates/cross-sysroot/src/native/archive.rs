@@ -13,10 +13,36 @@ use std::{
 
 const LIBRARIES: &str = ".native-libraries";
 
-#[derive(Default)]
-pub struct ArchiveInputs {
-    pub modules: BTreeSet<String>,
-    pub development: BTreeSet<DevelopmentInput>,
+/// Projectable manifest paths. Keep no per-header index of parent directories.
+pub struct ArchiveInputs(BTreeMap<String, ()>);
+
+impl FromIterator<String> for ArchiveInputs {
+    fn from_iter<T: IntoIterator<Item = String>>(paths: T) -> Self {
+        Self(paths.into_iter().map(|path| (path, ())).collect())
+    }
+}
+
+impl ArchiveInputs {
+    pub fn has_module(&self, name: &str) -> bool {
+        pc::module_paths(name).any(|path| self.0.contains_key(&path))
+    }
+
+    pub fn provides(&self, input: &DevelopmentInput) -> bool {
+        input.lookup(&self.0).is_some()
+    }
+}
+
+impl DevelopmentInput {
+    fn lookup<'a, T>(&self, paths: &'a BTreeMap<String, T>) -> Option<&'a T> {
+        match self {
+            Self::Library(path) => paths.get(path),
+            Self::Include(dir) => {
+                let prefix = format!("{dir}/");
+                let (path, value) = paths.range(prefix.clone()..).next()?;
+                path.starts_with(&prefix).then_some(value)
+            }
+        }
+    }
 }
 
 /// Missing inputs grouped by the archive owning each requesting .pc file.
@@ -282,39 +308,23 @@ impl Archives {
     /// Probe only the authenticated manifest. A selected provider must still
     /// pass the full payload checks in the combined projection.
     pub fn modules(&self, pin: &Package) -> Result<BTreeSet<String>> {
-        Ok(self.inputs(pin)?.modules)
+        Ok(self
+            .inputs(pin)?
+            .0
+            .keys()
+            .filter_map(|p| pc::module_name(p).map(str::to_owned))
+            .collect())
     }
 
     pub fn inputs(&self, pin: &Package) -> Result<ArchiveInputs> {
-        let mut inputs = ArchiveInputs::default();
-        for path in self
+        Ok(self
             .open(pin)?
             .rows
             .keys()
-            .filter_map(|p| self.platform.project_path(p))
-        {
-            match input(path, self.platform.format()) {
-                Some(Input::Module) => {
-                    inputs
-                        .modules
-                        .insert(pc::module_name(path).unwrap().to_owned());
-                }
-                Some(Input::Library) => {
-                    inputs
-                        .development
-                        .insert(DevelopmentInput::Library(path.to_owned()));
-                }
-                Some(Input::Header) => {
-                    for (i, _) in path.match_indices('/') {
-                        inputs
-                            .development
-                            .insert(DevelopmentInput::Include(path[..i].to_owned()));
-                    }
-                }
-                None => (),
-            }
-        }
-        Ok(inputs)
+            .filter_map(|path| self.platform.project_path(path))
+            .filter(|path| input(path, self.platform.format()).is_some())
+            .map(str::to_owned)
+            .collect())
     }
 }
 
@@ -535,31 +545,23 @@ impl Archives {
             let &(provider, _) = tree.get(module).context("missing pkg-config provider")?;
             owners.insert(provider);
             for needed in inputs {
+                let Some((owner, _)) = needed.lookup(&tree) else {
+                    missing
+                        .0
+                        .entry(provider.clone())
+                        .or_default()
+                        .insert(needed.clone());
+                    continue;
+                };
                 match needed {
                     DevelopmentInput::Include(dir) => {
-                        let prefix = format!("{dir}/");
-                        if tree
-                            .range(prefix.clone()..)
-                            .next()
-                            .is_some_and(|(p, _)| p.starts_with(&prefix))
-                        {
-                            includes.insert(prefix);
-                            continue;
-                        }
+                        includes.insert(format!("{dir}/"));
                     }
                     DevelopmentInput::Library(path) => {
-                        if let Some((owner, _)) = tree.get(path) {
-                            owners.insert(*owner);
-                            libraries.insert(path.clone());
-                            continue;
-                        }
+                        owners.insert(*owner);
+                        libraries.insert(path.clone());
                     }
                 }
-                missing
-                    .0
-                    .entry(provider.clone())
-                    .or_default()
-                    .insert(needed.clone());
             }
         }
         if !missing.0.is_empty() {
@@ -784,6 +786,13 @@ mod tests {
         let out = root.path().join("staging");
         let prefix = root.path().join("RUNNER~1 José 東京");
         let archives = source(&pin, &blob)?;
+        let inputs = archives.inputs(&pin)?;
+        assert!(inputs.has_module("demo"));
+        assert!(!inputs.has_module("dem"));
+        assert!(inputs.provides(&DevelopmentInput::Include("lib/demo/include".into())));
+        assert!(!inputs.provides(&DevelopmentInput::Include("lib/demo/inc".into())));
+        assert!(inputs.provides(&DevelopmentInput::Library("lib/libdemo.so".into())));
+        assert!(!inputs.provides(&DevelopmentInput::Library("lib/libdemo.so.2".into())));
         assert_eq!(
             archives.modules(&pin)?,
             BTreeSet::from(["alias".into(), "demo".into()])

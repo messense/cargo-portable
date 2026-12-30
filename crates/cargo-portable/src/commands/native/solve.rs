@@ -126,20 +126,50 @@ fn complete(
     validate: impl Fn(&[Package]) -> Result<()>,
     inspect: impl Fn(&Package) -> Result<ArchiveInputs>,
 ) -> Result<Vec<Package>> {
-    let mut pool = BTreeMap::<String, Vec<RepoDataRecord>>::new();
+    Resolver {
+        platform,
+        load: &mut load,
+        validate: &validate,
+        inspect: &inspect,
+        pool: BTreeMap::new(),
+        pending: BTreeMap::new(),
+        inspected: BTreeMap::new(),
+        probes: 0,
+    }
+    .resolve(request)
+}
+
+struct Resolver<'a> {
+    platform: Platform,
+    load: &'a mut dyn FnMut(&str) -> Result<Vec<RepoDataRecord>>,
+    validate: &'a dyn Fn(&[Package]) -> Result<()>,
+    inspect: &'a dyn Fn(&Package) -> Result<ArchiveInputs>,
+    pool: BTreeMap<String, Vec<RepoDataRecord>>,
+    pending: BTreeMap<String, Vec<(String, usize, String)>>,
+    inspected: BTreeMap<Package, ArchiveInputs>,
+    probes: usize,
+}
+
+fn exact_name(spec: &MatchSpec) -> Result<String> {
+    Ok(spec
+        .name
+        .as_exact()
+        .context("expected an exact package name")?
+        .as_normalized()
+        .to_owned())
+}
+
+impl Resolver<'_> {
     // Delay edges to unloaded shards, not entire versions. If the solver
     // picks a build with a delayed edge, restore it for every build and
     // solve again. Only a solution with all its dependencies can escape.
-    let mut pending = BTreeMap::<String, Vec<(String, usize, String)>>::new();
-    let exact_name = |spec: &MatchSpec| -> Result<String> {
-        Ok(spec
-            .name
-            .as_exact()
-            .context("expected an exact package name")?
-            .as_normalized()
-            .to_owned())
-    };
-    let expand = |specs: Vec<MatchSpec>, fixed: &[RepoDataRecord]| {
+    fn solve(
+        &mut self,
+        specs: Vec<MatchSpec>,
+        fixed: &[RepoDataRecord],
+    ) -> Result<Vec<RepoDataRecord>> {
+        let pool = &mut self.pool;
+        let pending = &mut self.pending;
         let mut todo = specs
             .iter()
             .map(exact_name)
@@ -149,7 +179,7 @@ fn complete(
                 if pool.contains_key(&name) {
                     continue;
                 }
-                let mut records = load(&name)?;
+                let mut records = (self.load)(&name)?;
                 for (i, record) in records.iter_mut().enumerate() {
                     let deps = &mut record.package_record.depends;
                     for dep in std::mem::take(deps) {
@@ -177,13 +207,13 @@ fn complete(
                 return Ok(Vec::new());
             }
             let selected = solve(
-                platform,
+                self.platform,
                 pool.values().flatten().collect(),
                 specs.clone(),
                 fixed,
             )?;
             let urls: BTreeSet<_> = selected.iter().map(|r| &r.url).collect();
-            for (name, edges) in &pending {
+            for (name, edges) in pending.iter() {
                 if edges
                     .iter()
                     .any(|(owner, i, _)| urls.contains(&pool[owner][*i].url))
@@ -195,14 +225,14 @@ fn complete(
                 return Ok(selected);
             }
         }
-    };
-    let project = |selected: &[RepoDataRecord]| -> Result<Vec<Package>> {
+    }
+
+    fn project(&self, selected: &[RepoDataRecord]) -> Result<Vec<Package>> {
         let mut pins = selected.iter().map(pin).collect::<Result<Vec<_>>>()?;
         pins.sort();
-        validate(&pins)?;
+        (self.validate)(&pins)?;
         Ok(pins)
-    };
-    discover::resolve(request, expand, project, inspect)
+    }
 }
 
 #[cfg(test)]

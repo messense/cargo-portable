@@ -9,6 +9,10 @@ use std::{
 
 const DIRS: [&str; 2] = ["lib/pkgconfig/", "share/pkgconfig/"];
 
+pub(super) fn module_paths(name: &str) -> impl Iterator<Item = String> {
+    DIRS.into_iter().map(move |dir| format!("{dir}{name}.pc"))
+}
+
 pub(super) fn module_name(path: &str) -> Option<&str> {
     let name = DIRS
         .iter()
@@ -157,8 +161,7 @@ impl Graph {
         for req in parse_requirements(text)? {
             self.stack.push(req.name.to_owned());
             let mut file = None;
-            for dir in DIRS {
-                let candidate = format!("{dir}{}.pc", req.name);
+            for candidate in module_paths(req.name) {
                 if self.root.join(&candidate).try_exists()? {
                     file = Some(candidate);
                     break;
