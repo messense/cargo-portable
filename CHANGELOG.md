@@ -8,6 +8,8 @@
   conda-forge build dependencies in `Portable.lock` v3. Official binaries include
   the solver; source builds enable it with `--features native-lock`. Builds and
   `install --path` replay cached inputs offline without a solver or host pkg-config.
+  Download up to four native archives concurrently during lock generation and
+  cold builds, keeping archive processing in lock order.
   Discover split development inputs such as GLib's headers and linker alias,
   skip unused historical dependency graphs and report unsupported pkg-config
   flags with their source file and provider guidance.

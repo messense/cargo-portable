@@ -125,6 +125,8 @@ Locked `clang-cl` links check `/clang:-llibssl` and `/clang:-l /clang:libssl` as
 
 `openssl-sys` skips pkg-config on MSVC, so replay sets target-prefixed `OPENSSL_DIR` and `OPENSSL_STATIC=0` for locked SSL. MSVC and native macOS require dynamic OpenSSL. Leave `OPENSSL_LIBS` unset or use the platform default (`libssl:libcrypto` on MSVC, `ssl:crypto` on macOS). Other build scripts may still choose vcpkg or bundled sources. Replay does not emulate vcpkg, override Cargo `links`, supply the [MSVC SDK](#windows-msvc-windows-msvc) or install runtime DLLs.
 
+[Archive downloads](crates/cross-sysroot/src/native/archive/fetch.rs) overlap during projection. The window holds at most four archives and 64 MiB of compressed data, including the archive being processed. Projection consumes verified archives in lock order and reads scratch hits on demand.
+
 Each unpacked archive stream must be under 64 MiB and each payload file under 48 MiB. The same limits apply to transitive packages, even when the build needs only a few headers.
 
 [Provider discovery](crates/cargo-portable/src/commands/native/solve/discover.rs) tries a module's name and variants with common library prefixes, suffixes and ABI versions. It probes one solver-selected build per candidate name, rejects ambiguous matches and solves verified providers together with explicit providers. Each selected provider archive must contain its module before projection. For example, use `modules."libxml-2.0" = { package = "libxml2-devel" }` or `"*"` because `libxml2` alone lacks the `.pc` file. Missing `Requires` and `Requires.private` modules can introduce additional packages in later rounds without replacing previous selections.

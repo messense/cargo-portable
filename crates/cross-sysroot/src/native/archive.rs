@@ -13,6 +13,8 @@ use std::{
 
 const LIBRARIES: &str = ".native-libraries";
 
+mod fetch;
+
 /// Projectable manifest paths. Keep no per-header index of parent directories.
 pub struct ArchiveInputs(BTreeMap<String, ()>);
 
@@ -269,42 +271,6 @@ impl Archives {
         })
     }
 
-    fn fetch(&self, pin: &Package) -> Result<Vec<u8>> {
-        let verify = |blob: &[u8]| -> Result<()> {
-            ensure!(
-                blob.len() as u64 == pin.size && hash(blob) == pin.sha256,
-                "package hash: {}",
-                pin.filename
-            );
-            Ok(())
-        };
-        let cached = self
-            .scratch
-            .as_ref()
-            .map(|dir| dir.path().join(&pin.sha256));
-        if let Some(path) = &cached
-            && path.try_exists()?
-        {
-            let blob = fs::read(path)?;
-            verify(&blob)?;
-            return Ok(blob);
-        }
-        let mut blob = Vec::new();
-        self.agent
-            .get(format!("{CHANNEL}/{}/{}", pin.subdir, pin.filename))
-            .call()
-            .with_context(|| format!("fetch {}", pin.filename))?
-            .into_body()
-            .as_reader()
-            .take(pin.size + 1)
-            .read_to_end(&mut blob)?;
-        verify(&blob)?;
-        if let Some(path) = cached {
-            fs::write(path, &blob)?;
-        }
-        Ok(blob)
-    }
-
     /// Probe only the authenticated manifest. A selected provider must still
     /// pass the full payload checks in the combined projection.
     pub fn modules(&self, pin: &Package) -> Result<BTreeSet<String>> {
@@ -317,8 +283,8 @@ impl Archives {
     }
 
     pub fn inputs(&self, pin: &Package) -> Result<ArchiveInputs> {
-        Ok(self
-            .open(pin)?
+        self.platform.check_packages(std::slice::from_ref(pin))?;
+        Ok(Archive::open(pin, self.fetch(pin)?)?
             .rows
             .keys()
             .filter_map(|path| self.platform.project_path(path))
@@ -389,16 +355,14 @@ impl Package {
     }
 }
 
-impl Archives {
-    fn open(&self, pin: &Package) -> Result<Archive> {
+impl Archive {
+    fn open(pin: &Package, blob: Vec<u8>) -> Result<Self> {
         let Package {
             subdir: sub,
             filename: file,
             ..
         } = pin;
-        self.platform.check_packages(std::slice::from_ref(pin))?;
         let id = file.strip_suffix(".conda").context("format")?;
-        let blob = self.fetch(pin)?;
         let mut zip = zip::ZipArchive::new(Cursor::new(blob))?;
         ensure!(zip.len() == 3 && !zip.has_overlapping_entries()?);
         let meta: serde_json::Value =
@@ -434,7 +398,9 @@ impl Archives {
             rows,
         })
     }
+}
 
+impl Archives {
     // Never unpack an archive path directly or create symlinks on disk. Resolve
     // aliases only after verifying all packages and their file manifests.
     pub(super) fn project(
@@ -462,12 +428,12 @@ impl Archives {
                     .to_owned(),
             )
         };
-        for pin in pins {
+        self.prefetch(pins, |pin, blob| {
             let Archive {
                 mut zip,
                 name,
                 mut rows,
-            } = self.open(pin)?;
+            } = Archive::open(pin, blob)?;
             let file = &pin.filename;
             ensure!(packages.insert(name), "duplicate package: {file}");
             let id = file.strip_suffix(".conda").context("format")?;
@@ -503,7 +469,8 @@ impl Archives {
                 Ok(())
             })?;
             ensure!(rows.is_empty(), "missing paths {file}");
-        }
+            Ok(())
+        })?;
         let resolve = |k: &str| {
             let (mut v, mut entry) = tree.get_key_value(k).context("missing input")?;
             let mut seen = BTreeSet::new();
@@ -703,6 +670,33 @@ mod tests {
             sha256: hash(&blob),
         };
         Ok((pin, blob))
+    }
+
+    #[test]
+    fn prefetch_stops_at_first_corrupt_archive_in_lock_order() -> Result<()> {
+        let (first, blob) = package("first", &[], &[])?;
+        let archives = source(&first, &blob)?;
+        let mut pins = vec![first];
+        for name in ["second", "third"] {
+            let (pin, mut bytes) = package(name, &[], &[])?;
+            bytes.push(0);
+            fs::write(
+                archives.scratch.as_ref().unwrap().path().join(&pin.sha256),
+                bytes,
+            )?;
+            pins.push(pin);
+        }
+        let mut seen = Vec::new();
+        let err = archives
+            .prefetch(&pins, |pin, bytes| {
+                assert_eq!(bytes, blob);
+                seen.push(&pin.filename);
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(seen, [&pins[0].filename]);
+        assert!(err.to_string().contains(&pins[1].filename));
+        Ok(())
     }
 
     #[test]
