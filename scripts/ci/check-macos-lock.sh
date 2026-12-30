@@ -39,6 +39,28 @@ EOF
             otool -L "$work/iconv" | grep -F /usr/lib/libiconv.2.dylib
             otool -L "$work/iconv" | grep -F @rpath/libxml2.
         done
+
+        # A losing directory is harmless. Opening its versioned library,
+        # even through an object file's implicit request, must reject the link.
+        cc=("$work/frozen/cargo-portable/$spec"/*/cc)
+        cp "$prefix/lib/libcrypto.dylib" "$work/libcrypto.dylib"
+        cp "$prefix/lib/libcrypto.dylib" "$work/libcrypto.3.dylib"
+        cat >"$work/crypto.c" <<'EOF'
+#ifdef AUTO
+#pragma comment(lib, "crypto.3")
+#endif
+extern unsigned long OpenSSL_version_num(void);
+int main(void) { return OpenSSL_version_num() == 0; }
+EOF
+        "${cc[0]}" "$work/crypto.c" -L"$prefix/lib" -L"$work" -lcrypto -o "$work/ok"
+        for flag in -lcrypto.3 -Wl,-weak-lcrypto.3 -DAUTO; do
+            if "${cc[0]}" -fms-extensions "$work/crypto.c" -L"$work" "$flag" \
+                -o "$work/rejected" >"$work/log" 2>&1; then
+                exit 1
+            fi
+            grep -F 'libcrypto.3.dylib conflicts with locked' "$work/log"
+            [[ ! -e $work/rejected ]]
+        done
     fi
     for lib in ssl crypto; do
         otool -L "$exe" | grep -F "@rpath/lib$lib.3.dylib"

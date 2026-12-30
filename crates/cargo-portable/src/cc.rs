@@ -197,11 +197,10 @@ pub fn run(
         );
     }
     if locked
-        && config.target.libc != Libc::Msvc
+        && config.target.is_elf()
         && let Some(prefix) = &config.native_prefix
     {
-        let format = cross_sysroot::native::Platform::for_target(&config.target)?.format();
-        crate::native_prefix::check_link(prefix, &args, format)?;
+        crate::native_prefix::check_elf_link(prefix, &args)?;
     }
     drive_link(&config, root, None, locked, args, cxx, || {
         config.clang_for_driver()
@@ -680,7 +679,7 @@ fn link<'a>(
     let mut cmd = query::linker_command(config, &linker, link::is_relocatable(&plan.body))?;
     diagnostics::trace_args(cmd.get_program(), plan.args());
     cmd.args(&plan.prefix);
-    let capture = if config.target.libc == Libc::Darwin && config.sdkroot.is_none() {
+    let capture = if config.target.libc == Libc::Darwin && (locked || config.sdkroot.is_none()) {
         Some(DarwinOutput::capture(&mut cmd, &mut plan.body)?)
     } else {
         None
@@ -691,14 +690,17 @@ fn link<'a>(
         return msvc::exec_link(cmd, config, &linker);
     }
     let code = exec_lld(cmd, config, &env.extra_lib_dirs);
+    if let Some(capture) = capture {
+        let prefix = config.native_prefix.as_deref().filter(|_| locked);
+        let replay = capture.finish(config, prefix, matches!(code, Ok(ExitCode::SUCCESS)));
+        if code.is_ok() {
+            replay?;
+        }
+    }
     if let Some(evidence) = evidence
         && matches!(code, Ok(ExitCode::SUCCESS))
     {
         evidence.finish(&config.target)?;
-    }
-    if let Some(capture) = capture {
-        let replay = capture.finish(&config.target, matches!(code, Ok(ExitCode::SUCCESS)));
-        return code.and_then(|code| replay.map(|()| code));
     }
     code
 }
@@ -738,7 +740,7 @@ impl DarwinOutput {
         Ok(Self { stdout, reports })
     }
 
-    fn finish(mut self, target: &Target, success: bool) -> Result<()> {
+    fn finish(mut self, config: &Config, prefix: Option<&Path>, success: bool) -> Result<()> {
         let mut check = Ok(());
         let mut stdout_is_image = false;
         let mut report = None;
@@ -764,10 +766,24 @@ impl DarwinOutput {
                 let output = std::str::from_utf8(
                     output.context("missing output in linker dependency info")?,
                 )?;
-                if stdout_is_image {
-                    check = crate::macho::check_link(self.stdout.try_clone()?, target);
-                } else if Path::new(output).is_file() {
-                    check = Self::check_file(output, target);
+                let on_disk = !stdout_is_image && Path::new(output).is_file();
+                if let Some(prefix) = prefix {
+                    check = crate::native_prefix::check_darwin_link(prefix, &records);
+                }
+                // An explicit SDK opts out of the generated SDK's import audit,
+                // not the locked prefix's provider checks.
+                if check.is_ok() && config.sdkroot.is_none() {
+                    if stdout_is_image {
+                        check = crate::macho::check_link(self.stdout.try_clone()?, &config.target);
+                    } else if on_disk {
+                        check = std::fs::File::open(output)
+                            .with_context(|| format!("reading {output}"))
+                            .and_then(|file| crate::macho::check_link(file, &config.target));
+                    }
+                }
+                if on_disk && let Err(err) = &check {
+                    std::fs::remove_file(output)
+                        .with_context(|| format!("{err}; removing {output}"))?;
                 }
             }
             if destination.as_deref() == Some("-") {
@@ -786,15 +802,6 @@ impl DarwinOutput {
             stdout.write_all(&records)?;
         }
         check
-    }
-
-    fn check_file(output: &str, target: &Target) -> Result<()> {
-        let file = std::fs::File::open(output).with_context(|| format!("reading {output}"))?;
-        if let Err(err) = crate::macho::check_link(file, target) {
-            std::fs::remove_file(output).with_context(|| format!("{err}; removing {output}"))?;
-            return Err(err);
-        }
-        Ok(())
     }
 }
 

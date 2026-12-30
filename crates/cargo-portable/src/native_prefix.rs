@@ -62,7 +62,7 @@ pub(crate) fn check_msvc_link(prefix: &Path, args: &[String]) -> Result<()> {
     check_inputs(prefix, LibraryFormat::Coff, &dirs, &libraries, &inputs)
 }
 
-pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) -> Result<()> {
+pub(crate) fn check_elf_link(prefix: &Path, args: &[String]) -> Result<()> {
     let mut dirs = Vec::new();
     let libraries: Vec<_> = crate::link::requested_libraries(args).collect();
     let mut inputs = Vec::new();
@@ -79,7 +79,59 @@ pub(crate) fn check_link(prefix: &Path, args: &[String], format: LibraryFormat) 
             inputs.push(Path::new(arg));
         }
     }
-    check_inputs(prefix, format, &dirs, &libraries, &inputs)
+    check_inputs(prefix, LibraryFormat::Elf, &dirs, &libraries, &inputs)
+}
+
+/// ld64 reports opened inputs (0x10) separately from failed lookups (0x11).
+/// This includes implicit library requests embedded in object files.
+pub(crate) fn check_darwin_link(prefix: &Path, records: &[u8]) -> Result<()> {
+    let reserved = cross_sysroot::native::libraries(prefix)?;
+    'inputs: for record in records.split(|&b| b == 0) {
+        let Some(bytes) = record.strip_prefix(&[0x10]) else {
+            continue;
+        };
+        let path = Path::new(std::str::from_utf8(bytes)?);
+        let Some((mut name, "dylib" | "tbd" | "a")) = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix("lib"))
+            .and_then(|s| s.rsplit_once('.'))
+        else {
+            continue;
+        };
+        // A versioned backing file may have been pruned after copying its
+        // public alias. Prefer an exact projected name, then the ABI family.
+        let mut omitted = None;
+        loop {
+            if reserved.contains(name) {
+                let locked = prefix.join("lib").join(format!("lib{name}.dylib"));
+                if locked.try_exists()? {
+                    anyhow::ensure!(
+                        path.canonicalize()? == locked.canonicalize()?,
+                        "{} conflicts with locked {}; link with -l{name}",
+                        path.display(),
+                        locked.display()
+                    );
+                    continue 'inputs;
+                }
+                omitted = Some(name);
+            }
+            let Some((base, version)) = name.rsplit_once('.') else {
+                break;
+            };
+            if version.is_empty() || !version.bytes().all(|c| c.is_ascii_digit()) {
+                break;
+            }
+            name = base;
+        }
+        if let Some(lib) = omitted {
+            anyhow::bail!(
+                "{} conflicts with excluded lib{lib}.dylib; declare its pkg-config module and rerun `cargo portable native lock`",
+                path.display()
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Diagnose ordinary search conflicts, including losing directories: a build
@@ -94,12 +146,7 @@ fn check_inputs(
     for lib in cross_sysroot::native::libraries(prefix)? {
         let name = format.filename(&lib);
         let archive = format!("lib{lib}.a");
-        let stub = format!("lib{lib}.tbd");
-        let versioned = if format == LibraryFormat::Elf {
-            format!("{name}.")
-        } else {
-            format!("lib{lib}.")
-        };
+        let versioned = format!("{name}.");
         let matches = |path: &Path| {
             path.file_name()
                 .and_then(|s| s.to_str())
@@ -108,11 +155,7 @@ fn check_inputs(
                     LibraryFormat::Elf => {
                         file == archive || file == name || file.starts_with(&versioned)
                     }
-                    LibraryFormat::MachO => {
-                        file == archive
-                            || (file.starts_with(&versioned)
-                                && (file.ends_with(".dylib") || file.ends_with(".tbd")))
-                    }
+                    LibraryFormat::MachO => unreachable!("Darwin uses linker dependency records"),
                 })
         };
         let mut requests = libraries
@@ -156,9 +199,6 @@ fn check_inputs(
                         check(&dir.join(&archive), dir)?;
                     } else if library.eq_ignore_ascii_case(&name) && library != name {
                         check(&dir.join(library), dir)?;
-                    }
-                    if format == LibraryFormat::MachO {
-                        check(&dir.join(&stub), dir)?;
                     }
                 }
             }
@@ -398,7 +438,7 @@ mod tests {
 
     #[test]
     fn locked_links_allow_unrelated_inputs_but_reject_losing_providers() -> Result<()> {
-        let check_link = |root: &Path, args: &[String]| check_link(root, args, LibraryFormat::Elf);
+        use super::check_elf_link as check_link;
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
         let lib = root.join("lib");
@@ -509,21 +549,35 @@ mod tests {
     }
 
     #[test]
-    fn darwin_checks_direct_versions_and_competing_stubs() -> Result<()> {
+    fn darwin_checks_only_opened_providers_and_numeric_aliases() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
         fs::create_dir(root.join("lib"))?;
-        fs::write(root.join(".native-libraries"), r#"["ssl"]"#)?;
-        fs::write(root.join("lib/libssl.dylib"), [])?;
-        let check = |args: &[String]| check_link(root, args, LibraryFormat::MachO);
-        let args = [format!("-L{}", root.display()), "-lssl".into()];
-        check(&args)?;
-        let direct = root.join("libssl.3.dylib");
-        fs::write(&direct, [])?;
-        assert!(check(&[direct.display().to_string()]).is_err());
-        check(&args)?;
-        fs::write(root.join("libssl.tbd"), [])?;
-        assert!(check(&args).is_err());
+        fs::write(root.join(".native-libraries"), r#"["ssl","ssl.3","z"]"#)?;
+        let locked = root.join("lib/libssl.dylib");
+        fs::write(&locked, [])?;
+        check_darwin_link(
+            root,
+            format!(
+                "\x10{}\0\x11libssl.tbd\0\x10libssl.extra.dylib\0\x40libz.dylib\0",
+                locked.display()
+            )
+            .as_bytes(),
+        )?;
+        for file in ["libssl.3.dylib", "libssl.3.1.tbd", "libssl.a", "libz.1.tbd"] {
+            let other = root.join(file);
+            fs::write(&other, [])?;
+            let err = check_darwin_link(root, format!("\x10{}\0", other.display()).as_bytes())
+                .unwrap_err();
+            assert!(
+                err.to_string().contains(if file.starts_with("libssl") {
+                    "conflicts with locked"
+                } else {
+                    "excluded"
+                }),
+                "{err}"
+            );
+        }
         Ok(())
     }
 

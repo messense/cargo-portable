@@ -10,6 +10,8 @@
   `install --path` replay cached inputs offline without a solver or host pkg-config.
   Only packages that provide reachable modules or public link inputs contribute
   headers, so runtime dependencies no longer shadow SDK headers.
+  On macOS, locked builds check the libraries the linker opened, including
+  versioned and implicit requests, and allow unused search paths.
   Supply runtime libraries and the MSVC SDK separately.
 
 ## 0.11.5
