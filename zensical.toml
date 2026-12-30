@@ -23,6 +23,7 @@ nav = [
     { "Install and update" = "getting-started/installation.md" },
     { "Build and pin targets" = "guides/building.md" },
     { "Build C and C++ dependencies" = "guides/c-and-cpp.md" },
+    { "Lock native dependencies" = "guides/native-dependencies.md" },
     { "Standalone C and C++ projects" = "guides/standalone-c-and-cpp.md" },
     { "Cross-compile for macOS" = "guides/macos.md" },
     { "Build Android and iOS libraries" = "guides/mobile.md" },

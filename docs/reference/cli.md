@@ -50,6 +50,24 @@ cargo portable targets [--json]
 | `mappings[].clang` | string or `null` | Clang target triple, or `null` for Rust-only targets without native wrappers. |
 | `mappings[].baseline` | string or `null` | Default OS or ABI baseline description, or `null` when none applies. |
 
+## `cargo portable native lock`
+
+```text
+cargo portable native lock [--target <spec>] [--manifest-path <path>] [--offline]
+```
+
+This experimental command requires the `native-lock` feature. It reads `[workspace.metadata.portable.native]` and writes `Portable.lock` at the workspace root. By default it resolves missing or changed requests against conda-forge, keeps current pins and removes undeclared targets. A failed solve leaves the previous lock intact.
+
+| Option | Description |
+| --- | --- |
+| `--target <spec>` | Refresh one declared target even if its pins are current. Leave other entries unchanged. |
+| `--manifest-path <path>` | Select the Cargo manifest used to locate the workspace. |
+| `--offline` | Forbid downloads. Any request that needs a new solve fails. |
+
+`targets` lists target specs. `modules` maps `pkg-config` names to `"*"`, a package version constraint or a table with `package` and optional `version`. `target.<selector>.modules` replaces individual declarations. Exact target settings take precedence over `linux`, `macos` or `windows` settings, which take precedence over shared settings.
+
+Cargo builds use one matching target per invocation without the solver. They reject missing or stale entries and do not rewrite `Portable.lock`. See [Lock native dependencies](../guides/native-dependencies.md) for an example.
+
 ## `cargo portable doctor`
 
 Check host tools, Rust target installation, deployment baselines, SDKs, cache directory metadata, and optional project metadata without installing targets, preparing sysroots, downloading assets, or writing to the cache. Exits nonzero on any `blocker` check.

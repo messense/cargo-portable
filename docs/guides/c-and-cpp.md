@@ -69,6 +69,8 @@ Clang still compiles the code while querying `g++` for headers and linking `libs
 
 ## Link prebuilt target libraries with `--native-prefix`
 
+If you want `cargo-portable` to fetch and pin shared libraries from conda-forge, [lock native dependencies](native-dependencies.md) instead.
+
 When a crate depends on a prebuilt target library such as ICU or Fontconfig, install the library and its headers for the target architecture and libc under one prefix directory (for example `/opt/deps/aarch64/include` and `/opt/deps/aarch64/lib`), then pass `--native-prefix`:
 
 ```sh

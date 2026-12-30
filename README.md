@@ -16,6 +16,7 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 - Cross-compile to Linux (glibc and musl), [macOS](docs/guides/macos.md) (including `universal2`), Windows (`gnu`, `gnullvm`, and [`msvc`](docs/guides/windows-msvc.md)), FreeBSD, NetBSD, OpenBSD, DragonFly BSD, GNU/Hurd, Haiku, OpenHarmony, illumos, Solaris, WASI, [iOS, and Android](docs/guides/mobile.md).
 - Pin minimum OS versions per build, such as `aarch64-unknown-linux-gnu.2.17`, `aarch64-apple-darwin.13.0`, or `x86_64-unknown-freebsd.15`.
 - Build [C and C++ dependencies](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled Clang, system Clang, or Zig.
+- [Lock native dependencies](docs/guides/native-dependencies.md) from conda-forge in `Portable.lock` for GNU/Linux, macOS and Windows MSVC builds (experimental).
 - Cross-compile [standalone C and C++ projects](docs/guides/standalone-c-and-cpp.md) with `cargo portable cc`, `cargo portable c++`, Make, or CMake.
 - [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, runtime dependencies, and RPATH policies.
 - Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/guides/integration/maturin-and-napi.md).
