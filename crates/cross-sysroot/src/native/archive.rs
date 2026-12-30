@@ -218,6 +218,14 @@ impl Archives {
     }
 
     fn fetch(&self, pin: &Package) -> Result<Vec<u8>> {
+        let verify = |blob: &[u8]| -> Result<()> {
+            ensure!(
+                blob.len() as u64 == pin.size && hash(blob) == pin.sha256,
+                "package hash: {}",
+                pin.filename
+            );
+            Ok(())
+        };
         let cached = self
             .scratch
             .as_ref()
@@ -225,7 +233,9 @@ impl Archives {
         if let Some(path) = &cached
             && path.try_exists()?
         {
-            return Ok(fs::read(path)?);
+            let blob = fs::read(path)?;
+            verify(&blob)?;
+            return Ok(blob);
         }
         let mut blob = Vec::new();
         self.agent
@@ -236,6 +246,7 @@ impl Archives {
             .as_reader()
             .take(pin.size + 1)
             .read_to_end(&mut blob)?;
+        verify(&blob)?;
         if let Some(path) = cached {
             fs::write(path, &blob)?;
         }
@@ -321,18 +332,11 @@ impl Archives {
         let Package {
             subdir: sub,
             filename: file,
-            size,
-            sha256: digest,
+            ..
         } = pin;
         self.platform.check_packages(std::slice::from_ref(pin))?;
         let id = file.strip_suffix(".conda").context("format")?;
-        // The pin authenticates both payload and metadata; a second hash
-        // from the same archive adds no independent verification.
         let blob = self.fetch(pin)?;
-        ensure!(
-            blob.len() as u64 == *size && hash(&blob) == *digest,
-            "package hash: {file}"
-        );
         let mut zip = zip::ZipArchive::new(Cursor::new(blob))?;
         ensure!(zip.len() == 3 && !zip.has_overlapping_entries()?);
         let meta: serde_json::Value =
