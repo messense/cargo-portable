@@ -177,7 +177,17 @@ impl Resolver<'_> {
         }
     }
 
-    pub(super) fn resolve(&mut self, request: &super::super::Request) -> Result<Vec<Package>> {
+    pub(super) fn resolve(
+        mut self,
+        request: &super::super::Request,
+        validate: impl Fn(&[Package]) -> Result<()>,
+    ) -> Result<Vec<Package>> {
+        let project = |selected: &[RepoDataRecord]| -> Result<Vec<Package>> {
+            let mut pins = selected.iter().map(pin).collect::<Result<Vec<_>>>()?;
+            pins.sort();
+            validate(&pins)?;
+            Ok(pins)
+        };
         let mut missing = MissingModules(
             request
                 .modules
@@ -299,7 +309,7 @@ impl Resolver<'_> {
                     providers.insert(module, name.as_normalized().to_owned());
                 }
             }
-            let pins = match self.project(&selected) {
+            let pins = match project(&selected) {
                 Ok(pins) => pins,
                 Err(err) if err.is::<MissingDevelopment>() => {
                     let needed = err.downcast::<MissingDevelopment>()?;
@@ -308,7 +318,7 @@ impl Resolver<'_> {
                     selected.extend(self.development(needed, &selected)?);
                     self.solve(vec![], &selected)
                         .context("incompatible development packages")?;
-                    self.project(&selected)?
+                    project(&selected)?
                 }
                 Err(err) => {
                     missing = err.downcast::<MissingModules>()?;

@@ -100,7 +100,7 @@ fn pin(x: &RepoDataRecord) -> Result<Package> {
     })
 }
 
-fn solve(
+fn solve_once(
     platform: Platform,
     pool: Vec<&RepoDataRecord>,
     specs: Vec<MatchSpec>,
@@ -129,23 +129,28 @@ fn complete(
     Resolver {
         platform,
         load: &mut load,
-        validate: &validate,
         inspect: &inspect,
         pool: BTreeMap::new(),
         pending: BTreeMap::new(),
         inspected: BTreeMap::new(),
         probes: 0,
     }
-    .resolve(request)
+    .resolve(request, validate)
+}
+
+struct DeferredDependency {
+    owner: String,
+    // A loaded shard stays in its original order until resolution finishes.
+    record: usize,
+    spec: String,
 }
 
 struct Resolver<'a> {
     platform: Platform,
     load: &'a mut dyn FnMut(&str) -> Result<Vec<RepoDataRecord>>,
-    validate: &'a dyn Fn(&[Package]) -> Result<()>,
     inspect: &'a dyn Fn(&Package) -> Result<ArchiveInputs>,
     pool: BTreeMap<String, Vec<RepoDataRecord>>,
-    pending: BTreeMap<String, Vec<(String, usize, String)>>,
+    pending: BTreeMap<String, Vec<DeferredDependency>>,
     inspected: BTreeMap<Package, ArchiveInputs>,
     probes: usize,
 }
@@ -187,15 +192,19 @@ impl Resolver<'_> {
                         if key.starts_with("__") || key == name || pool.contains_key(&key) {
                             deps.push(dep);
                         } else {
-                            pending.entry(key).or_default().push((name.clone(), i, dep));
+                            pending.entry(key).or_default().push(DeferredDependency {
+                                owner: name.clone(),
+                                record: i,
+                                spec: dep,
+                            });
                         }
                     }
                 }
-                for (owner, i, dep) in pending.remove(&name).unwrap_or_default() {
-                    pool.get_mut(&owner).unwrap()[i]
+                for edge in pending.remove(&name).unwrap_or_default() {
+                    pool.get_mut(&edge.owner).unwrap()[edge.record]
                         .package_record
                         .depends
-                        .push(dep);
+                        .push(edge.spec);
                 }
                 pool.insert(name, records);
             }
@@ -206,7 +215,7 @@ impl Resolver<'_> {
             {
                 return Ok(Vec::new());
             }
-            let selected = solve(
+            let selected = solve_once(
                 self.platform,
                 pool.values().flatten().collect(),
                 specs.clone(),
@@ -216,7 +225,7 @@ impl Resolver<'_> {
             for (name, edges) in pending.iter() {
                 if edges
                     .iter()
-                    .any(|(owner, i, _)| urls.contains(&pool[owner][*i].url))
+                    .any(|edge| urls.contains(&pool[&edge.owner][edge.record].url))
                 {
                     todo.insert(name.clone());
                 }
@@ -225,13 +234,6 @@ impl Resolver<'_> {
                 return Ok(selected);
             }
         }
-    }
-
-    fn project(&self, selected: &[RepoDataRecord]) -> Result<Vec<Package>> {
-        let mut pins = selected.iter().map(pin).collect::<Result<Vec<_>>>()?;
-        pins.sort();
-        (self.validate)(&pins)?;
-        Ok(pins)
     }
 }
 

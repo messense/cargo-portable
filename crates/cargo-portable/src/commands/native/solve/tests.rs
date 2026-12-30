@@ -148,7 +148,7 @@ fn macos_floor_selects_compatible_openssl() -> Result<()> {
     let new = openssl("3.6.5", "h332eb6d_0", &["__osx >=11.0"])?;
     for (floor, expected) in [("10.12", &old), ("11.0", &new)] {
         let target = cross_sysroot::Target::parse(&format!("x86_64-apple-darwin.{floor}"))?;
-        let selected = solve(
+        let selected = solve_once(
             Platform::for_target(&target)?,
             vec![&old, &new],
             vec!["openssl >=3,<4".parse()?],
@@ -266,6 +266,29 @@ fn discovery_rejects_ambiguous_or_unverified_candidates() {
         .unwrap();
         assert!(error.to_string().contains(expected), "{error:#}");
     }
+}
+
+#[test]
+fn unsatisfiable_providers_do_not_make_discovery_ambiguous() -> Result<()> {
+    for dependency in ["runtime >=2", "missing", "helper"] {
+        let pins = complete(
+            arm(),
+            &request(json!({"demo":"*"})),
+            |name| {
+                Ok(match name {
+                    "demo" => vec![record(name, "a", &[dependency])],
+                    "helper" => vec![record(name, "a", &["runtime >=2"])],
+                    "runtime" | "libdemo" => vec![record(name, "a", &[])],
+                    _ => vec![],
+                })
+            },
+            |_| Ok(()),
+            |_| Ok(modules(["demo"])),
+        )?;
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].filename, "libdemo-1-a.conda");
+    }
+    Ok(())
 }
 
 #[test]
