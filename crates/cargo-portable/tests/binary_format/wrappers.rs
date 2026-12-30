@@ -131,6 +131,9 @@ fn locked_msvc_drivers_check_competing_inputs_only_for_links() {
     for args in [
         "/clang:-Xlinker /clang:/LIBPATH:.. libssl.lib",
         "-clang:-Wl,/LIBPATH:..,/DEFAULTLIB:libssl",
+        "/clang:-llibssl /link /LIBPATH:..",
+        "/clang:-l /clang:libssl /link /LIBPATH:..",
+        "/clang:-llibssl.lib /link /LIBPATH:..",
     ] {
         fs::write(root.join("forward.rsp"), args).unwrap();
         let out = Command::new(&clang_cl)

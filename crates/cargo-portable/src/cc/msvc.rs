@@ -52,7 +52,20 @@ pub fn run_clang_cl(config: &Config, locked: bool, args: Vec<OsString>) -> Resul
             .any(|(_, group)| group[0] == "-c" || super::args::no_object(&group[0]));
         if !compile_only {
             crate::native_prefix::reject_msvc_flags(crate::env_vars::MSVC_CL_FLAGS)?;
-            inputs.extend(link::options(&forwarded).map(|(flag, _)| flag.to_owned()));
+            for (_, group) in super::args::groups(&forwarded) {
+                // Only driver -l requests become import libraries. A forwarded
+                // -Xlinker -libpath:... already uses native linker syntax.
+                if let Some(name) = group[0].strip_prefix("-l") {
+                    let name = if name.is_empty() {
+                        group.get(1).context("-l needs a value")?
+                    } else {
+                        name
+                    };
+                    inputs.push(format!("{}.lib", name.strip_suffix(".lib").unwrap_or(name)));
+                } else {
+                    inputs.extend(link::options(group).map(|(flag, _)| flag.to_owned()));
+                }
+            }
             crate::native_prefix::check_msvc_link(prefix, &inputs)?;
             link_dir = Some(prefix.join("lib"));
         }
