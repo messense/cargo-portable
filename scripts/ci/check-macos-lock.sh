@@ -22,6 +22,24 @@ for spec in aarch64-apple-darwin.11.0 x86_64-apple-darwin.10.12; do
     [[ $minimum == "${spec#*.}" ]]
     # Homebrew OpenSSL would leave absolute install names in the executable.
     prefix=$(sed -n 's/^native_prefix=//p' "$work/frozen/cargo-portable/$spec"/*/config)
+    if [[ $arch == aarch64 ]]; then
+        # libxml2 depends on conda iconv at runtime. Its header would redirect
+        # C calls to libiconv_open, which the SDK doesn't export.
+        cat >"$work/iconv.c" <<'EOF'
+#include <iconv.h>
+#include <libxml/parser.h>
+int main(void) {
+    xmlInitParser();
+    return iconv_close(iconv_open("UTF-8", "UTF-8"));
+}
+EOF
+        for lib in iconv iconv.2; do
+            "$work/frozen/cargo-portable/$spec"/*/cc -I"$prefix/include/libxml2" \
+                "$work/iconv.c" -lxml2 "-l$lib" -o "$work/iconv"
+            otool -L "$work/iconv" | grep -F /usr/lib/libiconv.2.dylib
+            otool -L "$work/iconv" | grep -F @rpath/libxml2.
+        done
+    fi
     for lib in ssl crypto; do
         otool -L "$exe" | grep -F "@rpath/lib$lib.3.dylib"
         ln -s "$prefix/lib/lib$lib.dylib" "$work/frozen/$triple/lib$lib.3.dylib"

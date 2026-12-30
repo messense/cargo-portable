@@ -8,6 +8,8 @@
   conda-forge build dependencies in `Portable.lock` v3. Official binaries include
   the solver; source builds enable it with `--features native-lock`. Builds and
   `install --path` replay cached inputs offline without a solver or host pkg-config.
+  Only packages that provide reachable modules or public link inputs contribute
+  headers, so runtime dependencies no longer shadow SDK headers.
   Supply runtime libraries and the MSVC SDK separately.
 
 ## 0.11.5

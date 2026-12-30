@@ -120,16 +120,6 @@ pub(crate) fn sdk_inputs(
 
 pub(crate) const SYSTEM_LIBS: &[&str] = &["System", "c", "m", "pthread", "dl", "info", "rpcsvc"];
 
-pub(crate) fn sdk_library(lib: &str) -> bool {
-    SYSTEM_LIBS.contains(&lib)
-        || DARWIN_STUBS
-            .iter()
-            .any(|(name, _)| name.strip_prefix("lib") == Some(lib))
-        || DARWIN_LIB_ALIASES
-            .iter()
-            .any(|(alias, _)| alias.strip_prefix("lib") == Some(lib))
-}
-
 /// A minimal macOS SDK with libSystem, its aliases and link-only stubs.
 fn build_darwin_sdk(tbd: &str, settings: &[u8], out: &Path, minimum: MacosVersion) -> Result<()> {
     let lib = out.join("usr/lib");

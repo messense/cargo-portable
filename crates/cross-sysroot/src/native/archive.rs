@@ -379,10 +379,10 @@ impl Archives {
         modules: &[String],
     ) -> Result<()> {
         let mut names = BTreeSet::new();
-        let mut tree = BTreeSet::new();
-        let mut links = BTreeMap::new();
+        // Each projected path belongs to the archive declaring it, even for
+        // an alias whose backing file comes from another package.
+        let mut tree = BTreeMap::new();
         let mut packages = BTreeSet::new();
-        let mut libraries = BTreeSet::new();
         let format = self.platform.format();
         let input = |path: &str| input(path, format);
         let library = |p: &str| {
@@ -404,16 +404,6 @@ impl Archives {
             } = self.open(pin)?;
             let file = &pin.filename;
             ensure!(packages.insert(name), "duplicate package: {file}");
-            // Runtime-only packages (notably libgcc and libstdcxx) must
-            // not reserve names supplied by the compiler's own sysroot.
-            let paths = rows.keys().filter_map(|p| self.platform.project_path(p));
-            if paths.clone().any(|p| input(p) == Some(Input::Header)) {
-                // Apple's libc crate links SDK iconv even when a transitive
-                // package has headers for it. Selected inputs are added below.
-                libraries.extend(paths.filter_map(library).filter(|lib| {
-                    format != super::LibraryFormat::MachO || !crate::darwin::sdk_library(lib)
-                }));
-            }
             let id = file.strip_suffix(".conda").context("format")?;
             part(&mut zip, &format!("pkg-{id}.tar.zst"), |p, mut e| {
                 let ty = e.header().entry_type();
@@ -433,7 +423,7 @@ impl Archives {
                         &p,
                         std::str::from_utf8(&e.link_name_bytes().context("link")?)?,
                     )?;
-                    links.insert(p, target);
+                    tree.insert(p, (file, Some(target)));
                     return Ok(());
                 }
                 ensure!(ty.is_file() && row.path_type == "hardlink");
@@ -443,57 +433,73 @@ impl Archives {
                 let path = out.join(&p);
                 fs::create_dir_all(path.parent().unwrap())?;
                 fs::File::create_new(path)?.write_all(&bytes)?;
-                tree.insert(p);
+                tree.insert(p, (file, None));
                 Ok(())
             })?;
             ensure!(rows.is_empty(), "missing paths {file}");
         }
         let materialize = |k: &str| -> Result<()> {
-            if tree.contains(k) {
-                return Ok(());
-            }
             let mut v = k;
             let mut seen = BTreeSet::new();
-            while let Some(next) = links.get(v) {
+            while let Some((_, Some(next))) = tree.get(v) {
                 ensure!(
                     seen.insert(v) && input(next) == input(k),
                     "invalid alias {k} -> {next}"
                 );
                 v = next;
             }
-            ensure!(
-                v != k,
-                "missing native input {k}; declare its pkg-config module in native.modules and regenerate Portable.lock. Packages without a module cannot be added directly"
-            );
-            ensure!(tree.contains(v), "dangling {k} -> {v}");
+            if v == k {
+                return Ok(());
+            }
+            ensure!(tree.contains_key(v), "dangling {k} -> {v}");
             let p = out.join(k);
             fs::create_dir_all(p.parent().unwrap())?;
             fs::copy(out.join(v), p)?;
             Ok(())
         };
-        for path in links.keys().filter(|p| input(p) != Some(Input::Library)) {
-            materialize(path)?;
+        for (path, (_, alias)) in &tree {
+            if alias.is_some() && input(path) != Some(Input::Library) {
+                materialize(path)?;
+            }
         }
-        // The full transitive environment includes libgcc_s and would shadow
-        // the sysroot. Keep only the shared objects named by public Libs fields.
         let selected = pc::select(out, modules, format)?;
-        libraries.extend(selected.files.iter().filter_map(|p| library(p)));
-        fs::write(out.join(LIBRARIES), serde_json::to_vec(&libraries)?)?;
+        // Reachable modules (including Requires.private) and public link
+        // inputs bring their headers. Runtime dependencies must not shadow
+        // the SDK, e.g. libxml2's transitive iconv.h on macOS.
+        let mut owners = BTreeSet::new();
         for path in &selected.files {
+            let (owner, _) = tree.get(path).with_context(|| format!(
+                "missing native input {path}; declare its pkg-config module in native.modules and regenerate Portable.lock. Packages without a module cannot be added directly"
+            ))?;
+            owners.insert(*owner);
             if input(path) == Some(Input::Library) {
                 materialize(path)?;
                 self.platform
                     .check_library(path, &fs::read(out.join(path))?)?;
             }
         }
-        for path in tree
-            .iter()
-            .chain(links.keys().filter(|p| input(p) == Some(Input::Module)))
-        {
-            if input(path) != Some(Input::Header) && !selected.files.contains(path) {
+        let mut header_owners = BTreeSet::new();
+        for (path, (owner, alias)) in &tree {
+            if input(path) == Some(Input::Header) && owners.contains(owner) {
+                header_owners.insert(*owner);
+            } else if selected.files.contains(path)
+                || (alias.is_some() && input(path) == Some(Input::Library))
+            {
+                // Unselected library aliases were never materialized.
+                continue;
+            } else {
                 fs::remove_file(out.join(path))?;
             }
         }
+        // Reserve omitted siblings only when their headers are visible.
+        let libraries: BTreeSet<_> = tree
+            .iter()
+            .filter(|(path, (owner, _))| {
+                header_owners.contains(owner) || selected.files.contains(*path)
+            })
+            .filter_map(|(path, _)| library(path))
+            .collect();
+        fs::write(out.join(LIBRARIES), serde_json::to_vec(&libraries)?)?;
         Ok(())
     }
 }
