@@ -12,6 +12,7 @@
   headers, so runtime dependencies no longer shadow SDK headers.
   On macOS, locked builds check the libraries the linker opened, including
   versioned and implicit requests, and allow unused search paths.
+  Locked `clang-cl` builds check forwarded linker inputs and support `/WX /Zs`.
   Supply runtime libraries and the MSVC SDK separately.
 
 ## 0.11.5

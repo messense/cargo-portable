@@ -74,7 +74,7 @@ fn locked_pkg_config_is_relocatable_and_keeps_private_libs_out() {
 }
 
 #[test]
-fn locked_msvc_drivers_reject_competing_response_file_inputs() {
+fn locked_msvc_drivers_check_competing_inputs_only_for_links() {
     let tmp = TempDir::new("locked MSVC");
     let root = tmp.path().join("prefix");
     fs::create_dir_all(root.join("lib")).unwrap();
@@ -92,11 +92,11 @@ fn locked_msvc_drivers_reject_competing_response_file_inputs() {
         tmp.path().join("config"),
         format!("target=x86_64-pc-windows-msvc\nrust_sysroot=.\nrust_lld=lld\nnative_prefix={}\nnative_tree={digest}\n", root.display()),
     ).unwrap();
-    for tool in ["clang-cl", "lld-link"] {
-        let exe = tool_link(tmp.path(), tool);
+    let clang_cl = tool_link(tmp.path(), "clang-cl");
+    for exe in [&clang_cl, &tool_link(tmp.path(), "lld-link")] {
         let search = format!("unused;{}", tmp.path().display());
         for (cwd, lib) in [(tmp.path(), ""), (root.as_path(), search.as_str())] {
-            let out = Command::new(&exe)
+            let out = Command::new(exe)
                 .current_dir(cwd)
                 .env("LIB", lib)
                 .arg(format!("@{}", tmp.path().join("link.rsp").display()))
@@ -108,6 +108,49 @@ fn locked_msvc_drivers_reject_competing_response_file_inputs() {
                 "{out:?}"
             );
         }
+    }
+    for args in [
+        "/clang:-Xlinker /clang:/LIBPATH:.. libssl.lib",
+        "-clang:-Wl,/LIBPATH:..,/DEFAULTLIB:libssl",
+    ] {
+        fs::write(root.join("forward.rsp"), args).unwrap();
+        let out = Command::new(&clang_cl)
+            .current_dir(&root)
+            .env_remove("LIB")
+            .arg("@forward.rsp")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("libssl.lib conflicts with locked"),
+            "{out:?}"
+        );
+    }
+
+    let target = cross_sysroot::Target::parse("x86_64-pc-windows-msvc").unwrap();
+    if cross_sysroot::clang::find(&target).is_err() {
+        return;
+    }
+    for dir in [
+        "include",
+        "crt/include",
+        "crt/lib/x86_64",
+        "sdk/include/ucrt",
+        "sdk/include/um",
+        "sdk/include/shared",
+        "sdk/include/winrt",
+    ] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("probe.c"), "int main(void) { return 0; }").unwrap();
+    for flag in ["/Zs", "/clang:-fsyntax-only"] {
+        let out = Command::new(&clang_cl)
+            .current_dir(&root)
+            .env("CARGO_PORTABLE_MSVC_SDK", &root)
+            .args(["/WX", flag, "probe.c"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}: {out:?}");
     }
 }
 

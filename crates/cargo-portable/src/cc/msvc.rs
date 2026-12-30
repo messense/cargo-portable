@@ -31,16 +31,27 @@ pub fn run_clang_cl(config: &Config, locked: bool, args: Vec<OsString>) -> Resul
                 inputs.push(arg.to_owned());
             }
         }
-        let compile_only = inputs
+        // clang-cl collects /clang: arguments into a separate driver command
+        // line. Everything after /link already uses native linker syntax.
+        let mut driver = inputs
             .iter()
-            .take_while(|a| !matches!(a.as_str(), "/link" | "-link"))
-            .any(|a| {
-                matches!(
-                    a.as_str(),
-                    "/c" | "-c" | "/E" | "-E" | "/EP" | "-EP" | "/P" | "-P"
+            .map(String::as_str)
+            .take_while(|a| !matches!(*a, "/link" | "-link"));
+        let forwarded: Vec<_> = driver
+            .clone()
+            .filter_map(|arg| arg.strip_prefix(['/', '-'])?.strip_prefix("clang:"))
+            .map(str::to_owned)
+            .collect();
+        let compile_only = driver.any(|a| {
+            matches!(a, "-fsyntax-only" | "--version")
+                || matches!(
+                    a.strip_prefix(['/', '-']),
+                    Some("c" | "E" | "EP" | "P" | "Zs" | "?" | "help")
                 )
-            });
+        }) || super::args::groups(&forwarded)
+            .any(|(_, group)| group[0] == "-c" || super::args::no_object(&group[0]));
         if !compile_only {
+            inputs.extend(link::options(&forwarded).map(|(flag, _)| flag.to_owned()));
             crate::native_prefix::check_msvc_link(prefix, &inputs)?;
             link_dir = Some(prefix.join("lib"));
         }
