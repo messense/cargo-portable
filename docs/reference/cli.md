@@ -32,9 +32,13 @@ For `cargo portable metadata --filter-platform`, supported glibc and BSD version
 
 `pixi install --locked` rejects stale locks. Cargo offline mode also sets `PIXI_OFFLINE=true` for Pixi. The environment stays inactive. Its prefix supplies target headers and libraries, without changing the host's `PATH`.
 
-Without `--runtime`, `--runner qemu` downloads SHA-256-pinned packages and caches the Linux loader, glibc libraries and `libgcc_s` for the exact target version. `--offline` requires a cached runtime. Other Linux glibc combinations require `--runtime`. QEMU itself must be on `PATH`.
+For Linux glibc targets, `--runner qemu` selects the first available runtime in this order. QEMU itself must be on `PATH`.
 
-| glibc | Automatic runtime targets |
+1. An explicit `--runtime` overrides discovery. An invalid root causes an error.
+2. With `--pixi`, the selected environment's `sysroot_<subdir>` package must match the target's exact glibc version and contain the target loader and `libc.so.6`. The sysroot or the environment must provide `libgcc_s.so.1`. A virtual `glibc` constraint alone does not install these files.
+3. If the Pixi runtime is absent, incomplete or mismatched, cargo-portable uses the pinned packages below. It verifies their SHA-256 digests and caches the loader, glibc libraries and `libgcc_s`. `--offline` requires a cache hit for this fallback.
+
+| glibc | Pinned runtime targets |
 | --- | --- |
 | 2.17 | `{aarch64,i686,powerpc64le,s390x,x86_64}-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` |
 | 2.29 | `riscv64gc-unknown-linux-gnu` |

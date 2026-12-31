@@ -61,11 +61,18 @@ impl Runner {
         cargo: &mut Command,
         target: &Target,
         native_prefix: Option<&Path>,
+        pixi_subdir: Option<&str>,
     ) -> Result<()> {
         let triple = &target.triple;
         let automatic = self.runtime.is_none() && target.glibc().is_some();
         let runtime = if automatic {
-            Some(glibc::provision_runtime(target)?)
+            let installed = pixi_subdir
+                .zip(native_prefix)
+                .and_then(|(subdir, prefix)| crate::pixi::sysroot(prefix, subdir, target));
+            Some(match installed {
+                Some(root) => root,
+                None => glibc::provision_runtime(target)?,
+            })
         } else {
             self.runtime
         };

@@ -373,19 +373,18 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     ) {
         preflight_linkers(&tc, &targets, config)?;
     }
-    let native_prefix = match native_prefix {
-        Some(NativePrefix::Directory(path)) => Some(path),
-        Some(NativePrefix::Pixi { subdir, name }) => Some(crate::pixi::install(
-            subdir,
-            manifest_path.as_deref(),
-            name.as_deref(),
-        )?),
-        None => None,
+    let (native_prefix, pixi_subdir) = match native_prefix {
+        Some(NativePrefix::Directory(path)) => (Some(path), None),
+        Some(NativePrefix::Pixi { subdir, name }) => {
+            let prefix = crate::pixi::install(subdir, manifest_path.as_deref(), name.as_deref())?;
+            (Some(prefix), Some(subdir))
+        }
+        None => (None, None),
     };
     if let Some(runner) = runner
         && !config.has_target_setting(&tc.rustc, &targets[0].triple, "runner")?
     {
-        runner.apply(&mut c, &targets[0], native_prefix.as_deref())?;
+        runner.apply(&mut c, &targets[0], native_prefix.as_deref(), pixi_subdir)?;
     }
     let CargoDirs {
         wrappers: root,

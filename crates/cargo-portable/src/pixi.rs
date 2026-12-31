@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
-use cargo_portable::{Target, env_vars};
+use cargo_portable::{Target, env_vars, native_lib_dirs};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -154,6 +154,50 @@ pub(crate) fn install(
         env.name
     );
     Ok(env.prefix.clone())
+}
+
+// A platform's virtual __glibc constraint does not install a runtime. Only
+// consider the actual Conda package in the environment Pixi just installed.
+pub(crate) fn sysroot(prefix: &Path, subdir: &str, target: &Target) -> Option<PathBuf> {
+    #[derive(Deserialize)]
+    struct Record {
+        name: String,
+        version: String,
+        files: Vec<PathBuf>,
+    }
+
+    let name = format!("sysroot_{subdir}");
+    let version = target.glibc()?;
+    let loader = cross_sysroot::glibc::ldso(target)
+        .ok()?
+        .trim_start_matches('/');
+    let records = std::fs::read_dir(prefix.join("conda-meta")).ok()?;
+    let package = format!("{name}-");
+    let entry = records.flatten().find(|entry| {
+        let filename = entry.file_name();
+        let filename = filename.to_string_lossy();
+        filename.starts_with(&package) && filename.ends_with(".json")
+    })?;
+    let record: Record = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+    if record.name != name || record.version.parse().ok() != Some(version) {
+        return None;
+    }
+    // Use the package's own triplet (e.g. riscv64, not Rust's riscv64gc).
+    let root = record.files.iter().find_map(|file| {
+        let mut components = file.components();
+        let std::path::Component::Normal(triplet) = components.next()? else {
+            return None;
+        };
+        let rest = components.as_path().strip_prefix("sysroot").ok()?;
+        (rest == Path::new("lib64/libc.so.6") || rest == Path::new("lib/libc.so.6"))
+            .then(|| prefix.join(triplet).join("sysroot"))
+    })?;
+    (root.join(loader).is_file()
+        && native_lib_dirs(Some(&root)).any(|dir| dir.join("libc.so.6").is_file())
+        && native_lib_dirs(Some(&root))
+            .chain(native_lib_dirs(Some(prefix)))
+            .any(|dir| dir.join("libgcc_s.so.1").is_file()))
+    .then_some(root)
 }
 
 #[cfg(test)]

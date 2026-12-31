@@ -210,6 +210,36 @@ install)
 esac
 "#).unwrap();
     fs::set_permissions(&pixi, fs::Permissions::from_mode(0o755)).unwrap();
+    let prefix = dir.join("detached prefix");
+    let sysroot = prefix.join("x86_64-conda-linux-gnu/sysroot");
+    fs::create_dir_all(sysroot.join("lib64")).unwrap();
+    fs::create_dir_all(prefix.join("conda-meta")).unwrap();
+    fs::create_dir_all(prefix.join("lib")).unwrap();
+    fs::write(sysroot.join("lib64/ld-linux-x86-64.so.2"), "").unwrap();
+    fs::write(sysroot.join("lib64/libc.so.6"), "").unwrap();
+    fs::write(prefix.join("lib/libgcc_s.so.1"), "").unwrap();
+    let record = prefix.join("conda-meta/sysroot_linux-64-2.17-build.json");
+    let metadata = r#"{"name":"sysroot_linux-64","version":"2.17","files":["x86_64-conda-linux-gnu/sysroot/lib64/libc.so.6"]}"#;
+    fs::write(&record, metadata).unwrap();
+    let mut discovered = command("test");
+    discovered
+        .env("PIXI_EXE", &pixi)
+        .env("EXPECTED_ROOT", &sysroot)
+        .env("CARGO_PORTABLE_CACHE_DIR", dir.join("empty cache"))
+        .env_remove("QEMU_SET_ENV")
+        .env_remove("QEMU_UNSET_ENV")
+        .args(["--pixi", "--offline", "--", "--exact", "selected"]);
+    let installed = discovered.output().unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    assert!(
+        String::from_utf8_lossy(&installed.stderr).contains(&format!(
+            "guest=LD_LIBRARY_PATH={}/lib64:{}/lib",
+            sysroot.display(),
+            prefix.display()
+        ))
+    );
+
+    // An explicit root still wins over a complete installed sysroot.
     let auto = command("test")
         .env("PIXI_EXE", pixi)
         .env_remove("QEMU_SET_ENV")
@@ -230,6 +260,22 @@ esac
             .contains(&format!(":{}/detached prefix/lib", dir.display())),
         "{auto:?}"
     );
+
+    // Neither an incompatible nor an incomplete package may mask a cache miss.
+    let check_fallback = |cmd: &mut Command| {
+        let fallback = cmd.output().unwrap();
+        assert!(!fallback.status.success());
+        assert!(
+            String::from_utf8_lossy(&fallback.stderr)
+                .contains("cannot provision QEMU runtime for x86_64-unknown-linux-gnu.2.17"),
+            "{fallback:?}"
+        );
+    };
+    fs::write(&record, metadata.replace("2.17", "2.28")).unwrap();
+    check_fallback(&mut discovered);
+    fs::write(&record, metadata).unwrap();
+    fs::remove_file(prefix.join("lib/libgcc_s.so.1")).unwrap();
+    check_fallback(&mut discovered);
 
     let env = command("r")
         .env(
