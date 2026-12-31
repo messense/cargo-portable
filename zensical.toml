@@ -35,6 +35,7 @@ nav = [
     { "Integrations" = [
       { "GitHub Actions" = "guides/integration/github-actions.md" },
       { "Cargo, maturin, and napi-rs" = "guides/integration/maturin-and-napi.md" },
+      { "Native dependencies with Pixi" = "guides/integration/pixi.md" },
     ] },
   ] },
   { "Reference" = [

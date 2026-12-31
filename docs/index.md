@@ -31,6 +31,7 @@ Task-focused guides for real-world cross-compilation workflows:
 - **Integrations:**
   - [Cross-compile in GitHub Actions](guides/integration/github-actions.md): set up pinned, audited, and matrix workflows with [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable).
   - [Integrate plain Cargo, maturin, and napi-rs](guides/integration/maturin-and-napi.md): export target-scoped environments with `cargo portable env`, consume JSON output from scripts, build `manylinux`/`musllinux` wheels, and build Node.js addons.
+  - [Manage native dependencies with Pixi](guides/integration/pixi.md): lock target libraries for x86-64 and ARM64 Linux while keeping build tools on the host.
 
 ## Reference
 
