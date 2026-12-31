@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use lzma_rust2::XzReader;
 
-use crate::{Target, ar, cache, download};
+use crate::{Target, ar, cache, digest, download};
 
 const LIBS: &[&str] = &[
     "libc.so.6",
@@ -28,15 +28,29 @@ struct Package {
     sha256: String,
 }
 
+fn manifest() -> Result<BTreeMap<String, Vec<Package>>> {
+    Ok(serde_json::from_str(include_str!("runtime.json"))?)
+}
+
+// Bump the layout version when extraction changes. Unrelated sysroot generator
+// changes and mirror URL updates should not force another toolchain download.
+fn runtime_key(spec: &str, sources: &[Package]) -> String {
+    let pins: String = sources.iter().map(|p| p.sha256.as_str()).collect();
+    format!(
+        "{}/{spec}-v1-{}",
+        cache::Namespace::GlibcRuntime.as_str(),
+        digest::hex_sha256(pins.as_bytes())
+    )
+}
+
 pub fn provision_runtime(target: &Target) -> Result<PathBuf> {
     let spec = target.spec();
-    let packages: BTreeMap<String, Vec<Package>> =
-        serde_json::from_str(include_str!("runtime.json"))?;
+    let packages = manifest()?;
     let sources = packages
         .get(&spec)
         .with_context(|| format!("no automatic QEMU runtime for {spec}; pass --runtime <root>"))?;
     let loader = Path::new(super::ldso(target)?.trim_start_matches('/'));
-    let key = cache::Namespace::GlibcRuntime.generated(&spec, &[]);
+    let key = runtime_key(&spec, sources);
     cache::checked_entry(
         &cache::root()?,
         &key,
@@ -162,3 +176,6 @@ fn install(reader: &mut impl Read, root: &Path, loader: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

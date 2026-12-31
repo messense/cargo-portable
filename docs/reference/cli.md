@@ -41,7 +41,7 @@ Without `--runtime`, `--runner qemu` downloads SHA-256-pinned packages and cache
 | 2.36 | `loongarch64-unknown-linux-gnu` |
 | 2.41 | All targets above plus `{powerpc,powerpc64,riscv32gc}-unknown-linux-gnu` and `arm-unknown-linux-gnueabi` |
 
-Automatic glibc runtimes set the guest's `LD_LIBRARY_PATH` through `QEMU_SET_ENV`. Explicit glibc runtimes do so when `--native-prefix <dir>` contains `lib` or `lib64`. The path includes existing `lib` and `lib64` directories under the runtime root, its `usr` directory, then the native prefix, in that order. An explicit `LD_LIBRARY_PATH` in `QEMU_SET_ENV` or `QEMU_UNSET_ENV` takes precedence. Generated search paths cannot contain `,`, `:`, `;` or `$`.
+Automatic glibc runtimes set the guest's `LD_LIBRARY_PATH` through `QEMU_SET_ENV`. Explicit glibc runtimes do so when the native prefix contains `lib` or `lib64`. The loader searches existing `lib` and `lib64` directories under the runtime root and its `usr` directory, then `lib/<multiarch>` and `usr/lib/<multiarch>` (for example, `usr/lib/aarch64-linux-gnu`), then the native prefix's `lib` and `lib64`. An explicit `LD_LIBRARY_PATH` in `QEMU_SET_ENV` or `QEMU_UNSET_ENV` takes precedence. Generated search paths cannot contain `,`, `:`, `;` or `$`.
 
 ## `cargo portable targets`
 

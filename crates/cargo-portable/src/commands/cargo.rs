@@ -375,8 +375,8 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     }
     let native_prefix = match native_prefix {
         Some(NativePrefix::Directory(path)) => Some(path),
-        Some(NativePrefix::Pixi(name)) => Some(crate::pixi::install(
-            &targets[0],
+        Some(NativePrefix::Pixi { subdir, name }) => Some(crate::pixi::install(
+            subdir,
             manifest_path.as_deref(),
             name.as_deref(),
         )?),

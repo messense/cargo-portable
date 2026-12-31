@@ -16,6 +16,7 @@ pack archive changes there instead of in individual scripts.
 | Test published Rust applications | [`check-apps.py`](check-apps.py) builds and runs pinned applications. |
 | Test standalone C and C++ projects | [`check-standalone.py`](check-standalone.py) cross-builds pinned sources and runs them under QEMU (see below). |
 | Compare glibc stubs with real libraries | [`check-glibc-abi.py`](check-glibc-abi.py) accepts two directories or `--pinned` and a cargo-portable binary. The `glibc-abi` job sets up the toolchains. |
+| Verify QEMU runtime archives | Run [`python3 scripts/check-glibc-runtimes.py`](check-glibc-runtimes.py) to verify all downloads against `runtime.json`. After reviewing new source URLs, pass `--update aarch64-unknown-linux-gnu.2.17` to regenerate just that spec's checksums. |
 | Regenerate ABI snapshots | [`update-cabi.py`](update-cabi.py) uses the generators and checksums in [`cabi/`](cabi/). |
 | Refresh Zig data or build header packs | [`update-data.py`](update-data.py) refreshes vendored files. [`build-header-pack.py`](build-header-pack.py) produces packs for [`check-header-pack.sh`](check-header-pack.sh) to verify. |
 | Prepare release inputs | [`download-clang.sh`](download-clang.sh), [`download-headers.py`](download-headers.py) and [`rust-notices.py`](rust-notices.py) supply the embedded build features. |

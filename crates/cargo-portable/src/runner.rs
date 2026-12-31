@@ -84,7 +84,13 @@ impl Runner {
                 );
             }
             if target.glibc().is_some() && (automatic || native_prefix.is_some()) {
-                guest_library_path(cargo, &root, native_prefix, automatic)?;
+                guest_library_path(
+                    cargo,
+                    &root,
+                    native_prefix,
+                    automatic,
+                    glibc::multiarch(target)?,
+                )?;
             }
             // Equivalent to qemu -L, without Cargo splitting a path at spaces.
             cargo.env(env_vars::QEMU_LD_PREFIX, root);
@@ -105,6 +111,7 @@ fn guest_library_path(
     root: &Path,
     prefix: Option<&Path>,
     automatic: bool,
+    multiarch: &str,
 ) -> Result<()> {
     let mut set = std::env::var_os(env_vars::QEMU_SET_ENV).unwrap_or_default();
     let unset = std::env::var_os(env_vars::QEMU_UNSET_ENV).unwrap_or_default();
@@ -131,6 +138,10 @@ fn guest_library_path(
     let usr = root.join("usr");
     let runtime = native_lib_dirs(Some(root))
         .chain(native_lib_dirs(Some(&usr)))
+        .chain([
+            root.join("lib").join(multiarch),
+            usr.join("lib").join(multiarch),
+        ])
         .filter(|p| p.is_dir());
     if !set.is_empty() {
         set.push(",");

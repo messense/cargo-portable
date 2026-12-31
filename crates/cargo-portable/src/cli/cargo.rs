@@ -92,7 +92,7 @@ pub(super) fn parse_cargo(
             if name.as_deref() == Some("") {
                 bail!("use --pixi or --pixi=<environment>");
             }
-            set_once(&mut pixi, NativePrefix::Pixi(name), "pass --pixi only once")?;
+            set_once(&mut pixi, name, "pass --pixi only once")?;
         } else if let Some(v) = option_value(&a, "--target", &mut it)? {
             specs.push(os_to_utf8(&v, "--target")?);
         } else if is_build && a == "--audit" {
@@ -126,14 +126,6 @@ pub(super) fn parse_cargo(
             rest.push(a);
         }
     }
-    if pixi.is_some() {
-        if native_prefix.is_some() {
-            bail!("pass either --pixi or --native-prefix, not both");
-        }
-        if specs.len() != 1 || TargetKind::of(&specs[0]).rust_only()?.is_some() {
-            bail!("--pixi requires one Linux glibc target");
-        }
-    }
     let mut wasm_count = 0;
     let mut apple_spec = None;
     if build.sbom {
@@ -147,6 +139,7 @@ pub(super) fn parse_cargo(
     for spec in &specs {
         match TargetKind::of(spec) {
             TargetKind::Native => {}
+            _ if pixi.is_some() => bail!("--pixi requires one supported Linux glibc target"),
             TargetKind::Apple(spec, _) => apple_spec = Some(spec),
             TargetKind::Wasm(_) => wasm_count += 1,
             TargetKind::Sgx => {
@@ -200,6 +193,14 @@ pub(super) fn parse_cargo(
         });
     }
     let (targets, universal) = expand_targets(&specs)?;
+    let native_prefix = match (native_prefix, pixi) {
+        (Some(_), Some(_)) => bail!("pass either --pixi or --native-prefix, not both"),
+        (None, Some(name)) => Some(NativePrefix::Pixi {
+            subdir: crate::pixi::subdir(&targets)?,
+            name,
+        }),
+        (path, None) => path.map(NativePrefix::Directory),
+    };
     if build.audit {
         for target in &targets {
             check_audit_target(target)?;
@@ -214,7 +215,7 @@ pub(super) fn parse_cargo(
         build,
         subcommand: subcommand.to_string(),
         targets,
-        native_prefix: pixi.or_else(|| native_prefix.map(NativePrefix::Directory)),
+        native_prefix,
         rest,
         universal,
         manifest_path,

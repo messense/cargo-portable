@@ -47,22 +47,33 @@ impl Info {
         if candidates.iter().any(|(env, p)| env.name == p.name) {
             candidates.retain(|(env, p)| env.name == p.name);
         }
-        match candidates.as_slice() {
-            [pair] => Ok(*pair),
+        let (env, platform) = match candidates.as_slice() {
+            [pair] => *pair,
             [] => bail!("no matching Pixi environment for {subdir}; check pixi.toml and --pixi"),
             _ => bail!(
                 "multiple Pixi matches for {subdir}; select a dedicated environment with --pixi=<name>"
             ),
+        };
+        if env.selected_platform_source.as_deref() == Some("installed")
+            && let Some(current) = &env.selected_platform
+            && current.name != platform.name
+        {
+            bail!(
+                "Pixi environment `{}` already contains {}; use a separate environment for {}",
+                env.name,
+                current.name,
+                platform.name
+            );
         }
+        Ok((env, platform))
     }
 }
 
-pub(crate) fn install(
-    target: &Target,
-    cargo_manifest: Option<&Path>,
-    requested: Option<&str>,
-) -> Result<PathBuf> {
-    let subdir = match target.triple.as_str() {
+pub(crate) fn subdir(targets: &[Target]) -> Result<&'static str> {
+    let [target] = targets else {
+        bail!("--pixi requires one supported Linux glibc target");
+    };
+    Ok(match target.triple.as_str() {
         "x86_64-unknown-linux-gnu" => "linux-64",
         "i686-unknown-linux-gnu" => "linux-32",
         "aarch64-unknown-linux-gnu" => "linux-aarch64",
@@ -75,9 +86,24 @@ pub(crate) fn install(
         "riscv64gc-unknown-linux-gnu" => "linux-riscv64",
         "s390x-unknown-linux-gnu" => "linux-s390x",
         "loongarch64-unknown-linux-gnu" => "linux-loongarch64",
-        triple => bail!("no --pixi platform for {triple}; use --native-prefix"),
-    };
-    let start = std::path::absolute(cargo_manifest.unwrap_or(Path::new(".")))?;
+        triple => {
+            bail!("--pixi requires one supported Linux glibc target; no Pixi platform for {triple}")
+        }
+    })
+}
+
+pub(crate) fn install(
+    subdir: &str,
+    cargo_manifest: Option<&Path>,
+    requested: Option<&str>,
+) -> Result<PathBuf> {
+    let dir = cargo_manifest
+        .and_then(Path::parent)
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let start = dir
+        .canonicalize()
+        .with_context(|| format!("cannot resolve manifest directory {}", dir.display()))?;
     let manifest = start
         .ancestors()
         .map(|dir| dir.join("pixi.toml"))
@@ -110,17 +136,6 @@ pub(crate) fn install(
     let info: Info = serde_json::from_slice(&output.stdout)
         .context("expected `pixi info --json` from Pixi 0.87 or later")?;
     let (env, platform) = info.select(subdir, requested)?;
-    if env.selected_platform_source.as_deref() == Some("installed")
-        && let Some(current) = &env.selected_platform
-        && current.name != platform.name
-    {
-        bail!(
-            "Pixi environment `{}` already contains {}; use a separate environment for {}",
-            env.name,
-            current.name,
-            platform.name
-        );
-    }
     let status = pixi("install")
         .args([
             "--locked",
@@ -139,4 +154,29 @@ pub(crate) fn install(
         env.name
     );
     Ok(env.prefix.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_prefers_dedicated_then_named_and_protects_installed_platform() {
+        let mut info: Info = serde_json::from_str(r#"{"environments_info":[
+            {"name":"default","prefix":"shared","platforms":[{"name":"host","subdir":"linux-64"},{"name":"arm64","subdir":"linux-aarch64"}],"selected_platform_source":"installed","selected_platform":{"name":"host","subdir":"linux-64"}},
+            {"name":"deps","prefix":"libs","platforms":[{"name":"arm64","subdir":"linux-aarch64"}]},
+            {"name":"arm64","prefix":"target","platforms":[{"name":"arm64","subdir":"linux-aarch64"}]}
+        ]}"#).unwrap();
+        let arm = "linux-aarch64";
+        assert_eq!(info.select(arm, None).unwrap().0.name, "arm64");
+        assert_eq!(info.select(arm, Some("deps")).unwrap().0.name, "deps");
+        assert!(info.select(arm, Some("default")).is_err());
+        assert!(info.select("linux-64", Some("default")).is_ok());
+        info.environments_info[0].selected_platform_source = Some("host_match".into());
+        assert!(info.select(arm, Some("default")).is_ok());
+        info.environments_info[2].name = "other".into();
+        assert!(info.select(arm, None).is_err());
+        info.environments_info.pop();
+        assert_eq!(info.select(arm, None).unwrap().0.name, "deps");
+    }
 }

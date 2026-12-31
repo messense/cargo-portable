@@ -351,7 +351,6 @@ impl Namespace {
         match self {
             Self::Data => PrunePolicy::PackDate,
             Self::Glibc
-            | Self::GlibcRuntime
             | Self::Musl
             | Self::MuslRuntime
             | Self::Android
@@ -370,6 +369,7 @@ impl Namespace {
             | Self::CompilerRt
             | Self::Profiler => PrunePolicy::GeneratorVersion,
             Self::Clang
+            | Self::GlibcRuntime
             | Self::Rustc
             | Self::RustStd
             | Self::Provenance

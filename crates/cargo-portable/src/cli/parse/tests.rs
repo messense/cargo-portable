@@ -391,9 +391,27 @@ fn parse_cli_limits_runners_to_run_and_test() {
         assert!(runner.is_some());
         assert_eq!(
             native_prefix,
-            Some(crate::cli::NativePrefix::Pixi(Some("arm64".into())))
+            Some(crate::cli::NativePrefix::Pixi {
+                subdir: "linux-aarch64",
+                name: Some("arm64".into())
+            })
         );
         assert_eq!(rest, os(&["--", "--runtime", "--runner=wine", "--pixi"]));
+    }
+    for target in [
+        "aarch64-unknown-linux-musl",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-hurd-gnu",
+        "universal2-apple-darwin",
+        "sparc64-unknown-linux-gnu",
+        "wasm32-unknown-unknown",
+    ] {
+        let err = parse_cli(os(&["test", "--target", target, "--pixi"])).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("--pixi requires one supported Linux glibc target"),
+            "{target}: {err}"
+        );
     }
     for extra in [
         "--pixi",

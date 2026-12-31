@@ -200,7 +200,10 @@ pub(crate) struct BuildOptions {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NativePrefix {
     Directory(PathBuf),
-    Pixi(Option<String>),
+    Pixi {
+        subdir: &'static str,
+        name: Option<String>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]

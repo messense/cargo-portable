@@ -47,7 +47,7 @@ fn main() {
     fs::write(
         &shim,
         r#"#!/bin/sh
-test "$QEMU_LD_PREFIX" = / || exit 9
+test "$QEMU_LD_PREFIX" = "${EXPECTED_ROOT:-/}" || exit 9
 echo via-qemu
 echo "guest=$QEMU_SET_ENV" >&2
 exec "$@"
@@ -105,19 +105,30 @@ exec "$@"
     assert_eq!(run.status.code(), Some(37), "{run:?}");
     assert_eq!(run.stdout, b"via-qemu\n");
     fs::create_dir_all(dir.join("native libs/lib64")).unwrap();
+    let root = dir.join("root");
+    fs::create_dir_all(root.join("lib64")).unwrap();
+    fs::write(root.join("lib64/ld-linux-x86-64.so.2"), "").unwrap();
+    for base in ["lib", "usr/lib"] {
+        fs::create_dir_all(root.join(base).join("x86_64-linux-gnu")).unwrap();
+    }
     let test = command("test")
+        .env("EXPECTED_ROOT", &root)
         .env_remove("QEMU_UNSET_ENV")
         .env("QEMU_SET_ENV", "FOO=bar")
         .args(["--native-prefix", "native libs"])
-        .args(["--runtime", "/", "--", "--exact", "selected"])
+        .args(["--runtime", "root", "--", "--exact", "selected"])
         .output()
         .unwrap();
     assert!(test.status.success(), "{test:?}");
     let stderr = String::from_utf8_lossy(&test.stderr);
     assert!(
         stderr.lines().any(|line| {
-            line.starts_with("guest=FOO=bar,LD_LIBRARY_PATH=/lib:")
-                && line.ends_with(&format!(":{}/native libs/lib64", dir.display()))
+            line.starts_with("guest=FOO=bar,LD_LIBRARY_PATH=")
+                && line.ends_with(&format!(
+                    ":{0}/lib/x86_64-linux-gnu:{0}/usr/lib/x86_64-linux-gnu:{1}/native libs/lib64",
+                    root.display(),
+                    dir.display()
+                ))
         }),
         "{stderr}"
     );
@@ -125,6 +136,60 @@ exec "$@"
     assert!(
         stdout.contains("via-qemu") && stdout.contains("1 passed"),
         "{stdout}"
+    );
+
+    fs::create_dir_all(dir.join("bad,prefix/lib")).unwrap();
+    let mut custom = command("test");
+    custom
+        .args([
+            "--runtime=/",
+            "--native-prefix=bad,prefix",
+            "--",
+            "--exact",
+            "selected",
+        ])
+        .env_remove("QEMU_SET_ENV")
+        .env_remove("QEMU_UNSET_ENV");
+    let invalid = custom.output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr)
+            .contains("unsupported character in QEMU library path")
+    );
+    for (set, unset) in [
+        ("LD_LIBRARY_PATH=/custom", "OTHER"),
+        ("FOO=bar", "LD_LIBRARY_PATH"),
+    ] {
+        let output = custom
+            .env("QEMU_SET_ENV", set)
+            .env("QEMU_UNSET_ENV", unset)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .any(|line| line == format!("guest={set}"))
+        );
+    }
+
+    // A lexical parent of the manifest path need not be an ancestor of the crate.
+    fs::write(dir.join("src/pixi.toml"), "").unwrap();
+    let missing = command("test")
+        .args([
+            "--pixi",
+            "--manifest-path=src/../Cargo.toml",
+            "--runtime=/",
+            "--offline",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr)
+            .trim_end()
+            .ends_with(&format!("no pixi.toml at or above {}", dir.display())),
+        "{missing:?}"
     );
 
     // A detached Pixi prefix need not live under .pixi/envs or have the platform's name.
