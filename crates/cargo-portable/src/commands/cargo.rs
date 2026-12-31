@@ -381,11 +381,14 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         }
         None => (None, None),
     };
-    if let Some(runner) = runner
+    // Keep the private QEMU root alive for all of Cargo's test processes.
+    let _runner_root = if let Some(runner) = runner
         && !config.has_target_setting(&tc.rustc, &targets[0].triple, "runner")?
     {
-        runner.apply(&mut c, &targets[0], native_prefix.as_deref(), pixi_subdir)?;
-    }
+        runner.apply(&mut c, &targets[0], native_prefix.as_deref(), pixi_subdir)?
+    } else {
+        None
+    };
     let CargoDirs {
         wrappers: root,
         workspace,

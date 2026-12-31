@@ -62,11 +62,17 @@ fn main() {
     fs::write(
         &shim,
         r#"#!/bin/sh
-test "$QEMU_LD_PREFIX" = "${EXPECTED_ROOT:-/}" || exit 9
+test "$QEMU_LD_PREFIX/lib64/ld-linux-x86-64.so.2" -ef "${EXPECTED_ROOT:-/}/lib64/ld-linux-x86-64.so.2" || exit 9
 echo via-qemu
 echo "guest=$QEMU_SET_ENV" >&2
 if test -n "$CHECK_CHILD"; then
-    export LD_LIBRARY_PATH="${QEMU_SET_ENV#*LD_LIBRARY_PATH=}"
+    paths=${QEMU_SET_ENV#*LD_LIBRARY_PATH=}
+    first=${paths%%:*}
+    test -d "$first" && test ! -e "$first/libgcc_s.so.1" || exit 10
+    case "$paths" in *,*) exit 13;; esac
+    test "$QEMU_LD_PREFIX$first/libgcc_s.so.1" -ef "$CHECK_CHILD/lib/x86_64-linux-gnu/libgcc_s.so.1" || exit 11
+    test ! -e "$QEMU_LD_PREFIX$first/libz.so.1" || exit 12
+    export LD_LIBRARY_PATH="$paths"
 fi
 exec "$@"
 "#,
@@ -129,11 +135,15 @@ exec "$@"
     for base in ["lib", "usr/lib"] {
         fs::create_dir_all(root.join(base).join("x86_64-linux-gnu")).unwrap();
     }
+    for name in ["libgcc_s.so.1", "libz.so.1"] {
+        fs::write(root.join("lib/x86_64-linux-gnu").join(name), "").unwrap();
+    }
     let test = command("test")
         .env("EXPECTED_ROOT", &root)
         .env("CHECK_CHILD", &root)
         .env_remove("QEMU_UNSET_ENV")
         .env("QEMU_SET_ENV", "FOO=bar")
+        .arg("--target-dir=target,comma")
         .args(["--native-prefix", "native libs"])
         .args(["--runtime", "root", "--", "--exact", "selected"])
         .output()
@@ -142,11 +152,9 @@ exec "$@"
     let stderr = String::from_utf8_lossy(&test.stderr);
     assert!(
         stderr.lines().any(|line| {
-            line.starts_with("guest=FOO=bar,LD_LIBRARY_PATH=")
-                && line.contains(&format!(
-                    ":/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:{}/native libs/lib64:",
-                    dir.display()
-                ))
+            line.strip_prefix("guest=FOO=bar,LD_LIBRARY_PATH=")
+                .and_then(|paths| paths.split(':').nth(1))
+                .is_some_and(|path| Path::new(path) == dir.join("native libs/lib64"))
         }),
         "{stderr}"
     );
@@ -154,6 +162,26 @@ exec "$@"
     assert!(
         stdout.contains("via-qemu") && stdout.contains("1 passed"),
         "{stdout}"
+    );
+
+    let configured = command("test")
+        .env_remove("QEMU_SET_ENV")
+        .env_remove("QEMU_UNSET_ENV")
+        .args([
+            "--runtime=/",
+            "--native-prefix=native libs",
+            "--config=env.QEMU_SET_ENV='LD_LIBRARY_PATH=/custom'",
+            "--",
+            "--exact",
+            "selected",
+        ])
+        .output()
+        .unwrap();
+    assert!(configured.status.success(), "{configured:?}");
+    assert!(
+        String::from_utf8_lossy(&configured.stderr)
+            .lines()
+            .any(|line| line == "guest=LD_LIBRARY_PATH=/custom")
     );
 
     fs::create_dir_all(dir.join("bad,prefix/lib")).unwrap();
@@ -250,10 +278,7 @@ esac
     let installed = discovered.output().unwrap();
     assert!(installed.status.success(), "{installed:?}");
     assert!(
-        String::from_utf8_lossy(&installed.stderr).contains(&format!(
-            "guest=LD_LIBRARY_PATH=/lib64:{}/lib:",
-            prefix.display()
-        ))
+        String::from_utf8_lossy(&installed.stderr).contains(&format!(":{}/lib:", prefix.display()))
     );
 
     // An explicit root still wins over a complete installed sysroot.

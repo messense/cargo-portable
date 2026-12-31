@@ -16,6 +16,8 @@
   and `--native-prefix` to load additional shared libraries.
 - Preserve Cargo's dynamic library paths under QEMU, keep guest glibc paths
   out of native child processes and include `libutil` for older glibc targets.
+- Prefer native prefix dependencies over host libraries under QEMU, honor
+  Cargo's guest library path overrides and support commas in target directories.
 
 ## 0.11.5
 

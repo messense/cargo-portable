@@ -7,7 +7,7 @@ mod nonshared;
 mod runtime;
 
 #[doc(hidden)]
-pub use runtime::provision_runtime;
+pub use runtime::{RUNTIME_LIBS, provision_runtime};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

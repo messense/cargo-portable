@@ -10,7 +10,7 @@ use lzma_rust2::XzReader;
 
 use crate::{GlibcVersion, Target, ar, cache, digest, download};
 
-const LIBS: &[&str] = &[
+pub const RUNTIME_LIBS: &[&str] = &[
     "libc.so.6",
     "libgcc_s.so.1",
     "libpthread.so.0",
@@ -60,7 +60,7 @@ pub fn provision_runtime(target: &Target) -> Result<PathBuf> {
                 root.join(loader).is_file() && root.join("etc/ld.so.cache").is_file(),
                 "incomplete runtime for {spec}"
             );
-            for name in LIBS {
+            for name in RUNTIME_LIBS {
                 // glibc 2.34 folded libutil into libc. Newer ports such as
                 // LoongArch never shipped the compatibility DSO.
                 if *name == "libutil.so.1" && target.glibc() >= Some(GlibcVersion::new(2, 34, 0)) {
@@ -176,7 +176,7 @@ fn install(reader: &mut impl Read, root: &Path, loader: &Path) -> Result<()> {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(root.join(loader), fs::Permissions::from_mode(0o755))?;
             }
-        } else if LIBS.contains(&name) {
+        } else if RUNTIME_LIBS.contains(&name) {
             fs::write(root.join("lib").join(name), &data)?;
         }
     }
