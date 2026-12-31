@@ -236,6 +236,7 @@ pub(crate) enum Namespace {
     CompilerRt,
     Data,
     Glibc,
+    GlibcRuntime,
     Musl,
     MuslRuntime,
     Android,
@@ -282,6 +283,7 @@ impl Namespace {
         Self::CompilerRt,
         Self::Data,
         Self::Glibc,
+        Self::GlibcRuntime,
         Self::Musl,
         Self::MuslRuntime,
         Self::Android,
@@ -316,6 +318,7 @@ impl Namespace {
             Self::CompilerRt => "compiler-rt",
             Self::Data => "data",
             Self::Glibc => "glibc",
+            Self::GlibcRuntime => "glibc-runtime",
             Self::Musl => "musl",
             Self::MuslRuntime => "musl-runtime",
             Self::Android => "android",
@@ -348,6 +351,7 @@ impl Namespace {
         match self {
             Self::Data => PrunePolicy::PackDate,
             Self::Glibc
+            | Self::GlibcRuntime
             | Self::Musl
             | Self::MuslRuntime
             | Self::Android

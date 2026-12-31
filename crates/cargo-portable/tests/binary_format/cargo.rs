@@ -46,7 +46,12 @@ fn main() {
     let shim = dir.join("qemu-x86_64");
     fs::write(
         &shim,
-        "#!/bin/sh\ntest \"$QEMU_LD_PREFIX\" = / || exit 9\necho via-qemu\nexec \"$@\"\n",
+        r#"#!/bin/sh
+test "$QEMU_LD_PREFIX" = / || exit 9
+echo via-qemu
+echo "guest=$QEMU_SET_ENV" >&2
+exec "$@"
+"#,
     )
     .unwrap();
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
@@ -68,9 +73,19 @@ fn main() {
             ]);
         c
     };
-    let missing = command("run").output().unwrap();
+    let missing = command("run")
+        .env("CARGO_PORTABLE_CACHE_DIR", dir.join("empty cache"))
+        .arg("--offline")
+        .output()
+        .unwrap();
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("--runtime"));
+    let error = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        error.contains("offline")
+            && error.contains("--runtime")
+            && error.contains("x86_64-unknown-linux-gnu.2.17"),
+        "{error}"
+    );
     let invalid = command("run").arg("--runtime=src").output().unwrap();
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("ld-linux-x86-64.so.2"));
@@ -89,15 +104,66 @@ fn main() {
         .unwrap();
     assert_eq!(run.status.code(), Some(37), "{run:?}");
     assert_eq!(run.stdout, b"via-qemu\n");
+    fs::create_dir_all(dir.join("native libs/lib64")).unwrap();
     let test = command("test")
+        .env_remove("QEMU_UNSET_ENV")
+        .env("QEMU_SET_ENV", "FOO=bar")
+        .args(["--native-prefix", "native libs"])
         .args(["--runtime", "/", "--", "--exact", "selected"])
         .output()
         .unwrap();
     assert!(test.status.success(), "{test:?}");
+    let stderr = String::from_utf8_lossy(&test.stderr);
+    assert!(
+        stderr.lines().any(|line| {
+            line.starts_with("guest=FOO=bar,LD_LIBRARY_PATH=/lib:")
+                && line.ends_with(&format!(":{}/native libs/lib64", dir.display()))
+        }),
+        "{stderr}"
+    );
     let stdout = String::from_utf8_lossy(&test.stdout);
     assert!(
         stdout.contains("via-qemu") && stdout.contains("1 passed"),
         "{stdout}"
+    );
+
+    // A detached Pixi prefix need not live under .pixi/envs or have the platform's name.
+    fs::write(dir.join("pixi.toml"), "").unwrap();
+    fs::write(dir.join("pixi.lock"), "").unwrap();
+    let pixi = dir.join("pixi");
+    fs::write(&pixi, r#"#!/bin/sh
+set -eu
+test "$PIXI_OFFLINE" = true
+case "$1" in
+info) echo '{"environments_info":[{"name":"default","prefix":"host","platforms":[{"name":"host","subdir":"linux-64"},{"name":"arm","subdir":"linux-aarch64"}]},{"name":"deps","prefix":"detached prefix","platforms":[{"name":"x64","subdir":"linux-64"}]}]}' ;;
+install)
+    case " $* " in *' --locked '*) ;; *) exit 1;; esac
+    case " $* " in *' --environment deps '*) ;; *) exit 2;; esac
+    case " $* " in *' --platform x64 '*) ;; *) exit 3;; esac
+    mkdir -p 'detached prefix/lib' ;;
+*) exit 4;;
+esac
+"#).unwrap();
+    fs::set_permissions(&pixi, fs::Permissions::from_mode(0o755)).unwrap();
+    let auto = command("test")
+        .env("PIXI_EXE", pixi)
+        .env_remove("QEMU_SET_ENV")
+        .env_remove("QEMU_UNSET_ENV")
+        .args([
+            "--pixi",
+            "--offline",
+            "--runtime=/",
+            "--",
+            "--exact",
+            "selected",
+        ])
+        .output()
+        .unwrap();
+    assert!(auto.status.success(), "{auto:?}");
+    assert!(
+        String::from_utf8_lossy(&auto.stderr)
+            .contains(&format!(":{}/detached prefix/lib", dir.display())),
+        "{auto:?}"
     );
 
     let env = command("r")

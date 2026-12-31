@@ -368,20 +368,48 @@ fn parse_cli_passes_installed_subcommands_to_cargo() {
 #[test]
 fn parse_cli_limits_runners_to_run_and_test() {
     for cmd in ["run", "r", "test", "t"] {
-        let CliAction::Cargo(CargoArgs { runner, rest, .. }) = parse_cli(os(&[
+        let CliAction::Cargo(CargoArgs {
+            runner,
+            rest,
+            native_prefix,
+            ..
+        }) = parse_cli(os(&[
             cmd,
             "--target=aarch64-unknown-linux-gnu",
             "--runtime=real root",
             "--runner=qemu",
+            "--pixi=arm64",
             "--",
             "--runtime",
             "--runner=wine",
+            "--pixi",
         ]))
-        .unwrap() else {
+        .unwrap()
+        else {
             panic!()
         };
         assert!(runner.is_some());
-        assert_eq!(rest, os(&["--", "--runtime", "--runner=wine"]));
+        assert_eq!(
+            native_prefix,
+            Some(crate::cli::NativePrefix::Pixi(Some("arm64".into())))
+        );
+        assert_eq!(rest, os(&["--", "--runtime", "--runner=wine", "--pixi"]));
+    }
+    for extra in [
+        "--pixi",
+        "--pixi=",
+        "--native-prefix=deps",
+        "--target=i686-unknown-linux-gnu",
+    ] {
+        assert!(
+            parse_cli(os(&[
+                "test",
+                "--target=aarch64-unknown-linux-gnu",
+                "--pixi",
+                extra
+            ]))
+            .is_err()
+        );
     }
     let CliAction::Cargo(CargoArgs { runner, rest, .. }) = parse_cli(os(&[
         "nextest",
@@ -442,7 +470,7 @@ fn parse_cli_preserves_double_dash_and_trailing_args() {
                 "--help"
             ]),
             universal: false,
-            native_prefix: Some("deps".into()),
+            native_prefix: Some(crate::cli::NativePrefix::Directory("deps".into())),
             manifest_path: None,
             user_message_format: None,
             runner: None,

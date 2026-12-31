@@ -11,7 +11,7 @@ use super::options::{
     expand_targets, native_prefix_arg, option_value, passthrough_option, set_once,
 };
 use super::target::TargetKind;
-use super::{BuildOptions, CargoArgs, CliAction, os_to_utf8, strip_os_prefix};
+use super::{BuildOptions, CargoArgs, CliAction, NativePrefix, os_to_utf8, strip_os_prefix};
 use crate::runner;
 
 /// Cargo queries rustc for cfg values using the unversioned triple. Leave
@@ -64,6 +64,7 @@ pub(super) fn parse_cargo(
     let mut manifest_path = None;
     let mut user_message_format = None;
     let mut native_prefix = None;
+    let mut pixi = None;
     // --target-dir may precede --isolated. Otherwise leave it to Cargo.
     let mut build = BuildOptions {
         isolated: is_build
@@ -84,6 +85,14 @@ pub(super) fn parse_cargo(
             break;
         } else if native_prefix_arg(&a, &mut it, &mut native_prefix)? {
             continue;
+        } else if execution && (a == "--pixi" || strip_os_prefix(&a, "--pixi=").is_some()) {
+            let name = strip_os_prefix(&a, "--pixi=")
+                .map(|v| os_to_utf8(v, "--pixi"))
+                .transpose()?;
+            if name.as_deref() == Some("") {
+                bail!("use --pixi or --pixi=<environment>");
+            }
+            set_once(&mut pixi, NativePrefix::Pixi(name), "pass --pixi only once")?;
         } else if let Some(v) = option_value(&a, "--target", &mut it)? {
             specs.push(os_to_utf8(&v, "--target")?);
         } else if is_build && a == "--audit" {
@@ -115,6 +124,14 @@ pub(super) fn parse_cargo(
         } else {
             *offline |= a == "--offline" || a == "--frozen";
             rest.push(a);
+        }
+    }
+    if pixi.is_some() {
+        if native_prefix.is_some() {
+            bail!("pass either --pixi or --native-prefix, not both");
+        }
+        if specs.len() != 1 || TargetKind::of(&specs[0]).rust_only()?.is_some() {
+            bail!("--pixi requires one Linux glibc target");
         }
     }
     let mut wasm_count = 0;
@@ -197,7 +214,7 @@ pub(super) fn parse_cargo(
         build,
         subcommand: subcommand.to_string(),
         targets,
-        native_prefix,
+        native_prefix: pixi.or_else(|| native_prefix.map(NativePrefix::Directory)),
         rest,
         universal,
         manifest_path,

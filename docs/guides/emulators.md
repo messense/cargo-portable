@@ -19,7 +19,13 @@ cargo portable test --target armv7-unknown-linux-musleabihf --runner qemu -- --n
 !!! warning
     Do not pass `cargo-portable`'s generated sysroot to `--runtime`. The generated sysroot contains link-time stubs without executable code. See [Link stubs instead of runtime sysroots](../explanation/how-it-works.md#link-stubs-instead-of-runtime-sysroots).
 
-For glibc or dynamic musl binaries, pass `--runtime <root>` pointing to a directory containing the target dynamic loader and real shared libraries (for example on Debian or Ubuntu, install `qemu-user`, `libc6-arm64-cross`, and `libgcc-s1-arm64-cross`):
+For a [supported glibc runtime](../reference/cli.md), run the command once online to download and cache the matching loader and libraries. You can then repeat the command with `--offline`.
+
+```sh
+cargo portable test --target aarch64-unknown-linux-gnu.2.17 --runner qemu
+```
+
+For other glibc versions, dynamic musl binaries or a custom runtime, pass `--runtime <root>` pointing to a directory containing the target dynamic loader and real shared libraries. For example, on Debian or Ubuntu, install `qemu-user`, `libc6-arm64-cross` and `libgcc-s1-arm64-cross`:
 
 ```sh
 cargo portable run --target aarch64-unknown-linux-gnu.2.17 \
@@ -27,6 +33,16 @@ cargo portable run --target aarch64-unknown-linux-gnu.2.17 \
 ```
 
 `--runner qemu` selects the matching QEMU user-mode binary (such as `qemu-aarch64`), and `--runtime` sets `QEMU_LD_PREFIX`.
+
+For Linux glibc targets, install the target packages in a [native prefix](../reference/cli.md) that matches your runtime. Pass the same prefix to `run` or `test` to load its shared libraries without copying them into the runtime. For example, use an ARM64 Pixi environment named `arm64` with a glibc 2.41 runtime.
+
+```sh
+cargo portable test --target aarch64-unknown-linux-gnu.2.41 \
+  --native-prefix .pixi/envs/arm64 \
+  --runner qemu
+```
+
+Configure data files such as CA bundles separately. QEMU user mode does not isolate the host filesystem.
 
 For dynamic musl targets (`riscv64gc`, `loongarch64`, `powerpc64`) or CPU-specific targets (`riscv64a23`, MIPS Release 6), see the runtime and `QEMU_CPU` notes in [Supported targets](../reference/targets.md).
 

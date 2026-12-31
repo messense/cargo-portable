@@ -1,10 +1,10 @@
 //! Supply a target runner to Cargo, which owns executable selection and argv.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Result, bail};
-use cargo_portable::env_vars;
+use anyhow::{Result, bail, ensure};
+use cargo_portable::{env_vars, native_lib_dirs, resolve_native_prefix};
 use cross_sysroot::{Libc, Target, glibc, musl};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -56,9 +56,20 @@ impl Runner {
         Ok(Self { program, runtime })
     }
 
-    pub(super) fn apply(self, cargo: &mut Command, target: &Target) -> Result<()> {
+    pub(super) fn apply(
+        self,
+        cargo: &mut Command,
+        target: &Target,
+        native_prefix: Option<&Path>,
+    ) -> Result<()> {
         let triple = &target.triple;
-        if let Some(root) = self.runtime {
+        let automatic = self.runtime.is_none() && target.glibc().is_some();
+        let runtime = if automatic {
+            Some(glibc::provision_runtime(target)?)
+        } else {
+            self.runtime
+        };
+        if let Some(root) = runtime {
             let root = std::path::absolute(root)?;
             let interpreter = match target.libc {
                 Libc::Glibc(_) => glibc::ldso(target)?.to_owned(),
@@ -72,21 +83,74 @@ impl Runner {
                     loader.display()
                 );
             }
+            if target.glibc().is_some() && (automatic || native_prefix.is_some()) {
+                guest_library_path(cargo, &root, native_prefix, automatic)?;
+            }
             // Equivalent to qemu -L, without Cargo splitting a path at spaces.
             cargo.env(env_vars::QEMU_LD_PREFIX, root);
         } else if target.libc == Libc::Ohos {
             bail!(
                 "--runner qemu for `{triple}` requires --runtime <root> with the OpenHarmony loader"
             );
-        } else if target.glibc().is_some() {
-            bail!(
-                "--runner qemu for `{triple}` requires --runtime <root> with a real Linux loader and libraries; generated link stubs cannot run programs"
-            );
         }
         let prefix = env_vars::cargo_target_prefix(triple);
         cargo.env(format!("{prefix}_RUNNER"), self.program);
         Ok(())
     }
+}
+
+// Keep target libraries out of Cargo's and QEMU's own loader search paths.
+fn guest_library_path(
+    cargo: &mut Command,
+    root: &Path,
+    prefix: Option<&Path>,
+    automatic: bool,
+) -> Result<()> {
+    let mut set = std::env::var_os(env_vars::QEMU_SET_ENV).unwrap_or_default();
+    let unset = std::env::var_os(env_vars::QEMU_UNSET_ENV).unwrap_or_default();
+    if set
+        .to_string_lossy()
+        .split(',')
+        .any(|v| v.starts_with("LD_LIBRARY_PATH="))
+        || unset
+            .to_string_lossy()
+            .split(',')
+            .any(|v| v == "LD_LIBRARY_PATH")
+    {
+        return Ok(());
+    }
+
+    let prefix = prefix.map(resolve_native_prefix).transpose()?;
+    let mut libs = native_lib_dirs(prefix.as_deref())
+        .filter(|p| p.is_dir())
+        .peekable();
+    if !automatic && libs.peek().is_none() {
+        return Ok(());
+    }
+    // Prefer the runtime's libc and libgcc_s over copies in the native prefix.
+    let usr = root.join("usr");
+    let runtime = native_lib_dirs(Some(root))
+        .chain(native_lib_dirs(Some(&usr)))
+        .filter(|p| p.is_dir());
+    if !set.is_empty() {
+        set.push(",");
+    }
+    set.push("LD_LIBRARY_PATH=");
+    for (i, dir) in runtime.chain(libs).enumerate() {
+        // QEMU separates assignments with commas; glibc splits on ':' and ';'
+        // and expands dynamic string tokens such as $ORIGIN.
+        ensure!(
+            !dir.to_string_lossy().contains([',', ':', ';', '$']),
+            "unsupported character in QEMU library path: {}",
+            dir.display()
+        );
+        if i != 0 {
+            set.push(":");
+        }
+        set.push(dir);
+    }
+    cargo.env(env_vars::QEMU_SET_ENV, set);
+    Ok(())
 }
 
 #[cfg(test)]

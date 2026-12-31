@@ -7,6 +7,11 @@
   set `LIBCLANG_PATH` and select the matching driver for bindgen. Shell and Cargo
   `[env]` overrides take precedence. Native macOS builds using only `clang-sys`
   keep Xcode driver discovery for SDK headers.
+- Add `--pixi` to `run` and `test` to install a locked Linux target environment
+  from `pixi.toml` and use it as the native prefix.
+- Download and cache matching Linux glibc runtimes for supported `run` and
+  `test` targets with `--runner qemu`. Pass `--runtime` to override the runtime
+  and `--native-prefix` to load additional shared libraries.
 
 ## 0.11.5
 

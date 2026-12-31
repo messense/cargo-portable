@@ -34,8 +34,9 @@ usage:
 
 Without --target, Cargo subcommands run without cross-compilation setup.
 
-run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [-- <args>...]
-  QEMU needs a real --runtime for glibc, not the generated link stubs.
+run and test: [--runner qemu|wine|wasmtime] [--runtime <root>] [--pixi[=<env>]] [-- <args>...]
+  --pixi installs a locked Linux glibc target environment instead of --native-prefix.
+  QEMU downloads and caches supported glibc runtimes unless you pass --runtime.
   Existing Cargo runners take precedence.
 
 Run `cargo portable targets` to list supported targets.

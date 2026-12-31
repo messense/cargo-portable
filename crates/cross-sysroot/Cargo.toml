@@ -24,6 +24,8 @@ tar = { workspace = true, optional = true }
 [dependencies]
 anyhow.workspace = true
 ar_archive_writer.workspace = true
+cpio = "0.5"
+goblin.workspace = true
 base64 = "0.23"
 object = { workspace = true, features = ["read_core", "archive", "elf", "macho", "coff", "std", "write_core"] }
 dirs.workspace = true

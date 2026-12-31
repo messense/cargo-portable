@@ -15,6 +15,7 @@ mod cargo_config;
 mod cli;
 mod commands;
 mod discovery;
+mod pixi;
 mod runner;
 #[cfg(feature = "self-update")]
 mod self_update;

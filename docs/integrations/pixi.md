@@ -47,6 +47,19 @@ dependencies = { python = "3.12.*", pkgconf = "*" }
 build = "python build.py"
 ```
 
+### Run Linux tests with a locked Pixi environment
+
+On Linux, install QEMU user mode and `pkg-config` on the host. Create the lockfile once and commit it with `pixi.toml`.
+
+```sh
+pixi lock
+cargo portable test --target aarch64-unknown-linux-gnu.2.17 --runner qemu --pixi
+```
+
+The command installs `arm64` without activating it. Cargo uses the environment's headers and libraries for the target build. QEMU loads the shared libraries from the same prefix. You do not need the Python task below for this command.
+
+If several environments match, pass `--pixi=arm64`. After changing dependencies, run `pixi lock` again and review the changes. To repeat a test with cached packages and runtime files, add `--offline`.
+
 ### Build from the host environment
 
 Run the task in the default environment. Install the Linux target environment without activating it so Linux executables stay off your host's `PATH`.

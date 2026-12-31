@@ -4,6 +4,10 @@
 
 mod hurd;
 mod nonshared;
+mod runtime;
+
+#[doc(hidden)]
+pub use runtime::provision_runtime;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

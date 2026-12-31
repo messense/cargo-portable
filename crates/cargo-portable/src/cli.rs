@@ -198,11 +198,17 @@ pub(crate) struct BuildOptions {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NativePrefix {
+    Directory(PathBuf),
+    Pixi(Option<String>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CargoArgs {
     pub(crate) build: BuildOptions,
     pub(crate) subcommand: String,
     pub(crate) targets: Vec<Target>,
-    pub(crate) native_prefix: Option<PathBuf>,
+    pub(crate) native_prefix: Option<NativePrefix>,
     pub(crate) rest: Vec<OsString>,
     pub(crate) universal: bool,
     pub(crate) manifest_path: Option<PathBuf>,

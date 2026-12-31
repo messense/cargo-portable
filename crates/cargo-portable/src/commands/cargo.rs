@@ -15,7 +15,7 @@ use cross_sysroot::target::DefaultLinker;
 use super::rustflags::linker_in_rustflags;
 use crate::build;
 use crate::cargo_config::CargoConfig;
-use crate::cli::{CARGO_COMMANDS, CargoArgs, cargo_configs, cargo_flag_value};
+use crate::cli::{CARGO_COMMANDS, CargoArgs, NativePrefix, cargo_configs, cargo_flag_value};
 
 pub(crate) fn cargo() -> OsString {
     // A frontend may set CARGO to this very binary.
@@ -373,10 +373,19 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     ) {
         preflight_linkers(&tc, &targets, config)?;
     }
+    let native_prefix = match native_prefix {
+        Some(NativePrefix::Directory(path)) => Some(path),
+        Some(NativePrefix::Pixi(name)) => Some(crate::pixi::install(
+            &targets[0],
+            manifest_path.as_deref(),
+            name.as_deref(),
+        )?),
+        None => None,
+    };
     if let Some(runner) = runner
         && !config.has_target_setting(&tc.rustc, &targets[0].triple, "runner")?
     {
-        runner.apply(&mut c, &targets[0])?;
+        runner.apply(&mut c, &targets[0], native_prefix.as_deref())?;
     }
     let CargoDirs {
         wrappers: root,
