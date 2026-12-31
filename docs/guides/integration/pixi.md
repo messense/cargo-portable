@@ -61,6 +61,8 @@ info=$("$PIXI_EXE" info --json | jq -ec --arg name "$1" '
 prefix=$(jq -er '.prefix' <<< "$info")
 glibc=$(jq -er '.selected_platform.virtual_packages[] |
   capture("^glibc=(?<v>[0-9]+[.][0-9]+)$").v' <<< "$info")
+# Bypass the conda-forge wrapper because it adds host directories to PKG_CONFIG_LIBDIR.
+export "PKG_CONFIG_${arch}_unknown_linux_gnu=$CONDA_PREFIX/bin/pkg-config.bin"
 exec cargo portable build --locked --target "$arch-unknown-linux-gnu.$glibc" \
   --native-prefix "$prefix"
 ```
