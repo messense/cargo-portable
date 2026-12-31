@@ -427,69 +427,85 @@ impl Setup {
 
     /// Host libclang (when bundled) and target-specific bindgen header flags.
     pub fn bindgen_env(&self) -> Result<Vec<(String, String)>> {
-        self.bindgen_env_for(|_| true)
+        let library = self.libclang_env()?;
+        let mut out = Vec::new();
+        for flags in self.bindgen_flags(|_| true, library.is_some()) {
+            out.push(flags?);
+        }
+        out.extend(library);
+        Ok(out)
     }
 
-    /// Native builds can use the host library without downloading target headers.
-    pub fn bindgen_env_for(
-        &self,
-        use_pack: impl Fn(&Target) -> bool,
-    ) -> Result<Vec<(String, String)>> {
-        let mut out = Vec::new();
+    /// Runtime library for clang-sys, independent of target header availability.
+    pub fn libclang_env(&self) -> Result<Option<(String, String)>> {
         #[cfg(feature = "embedded-clang")]
-        let library = if std::env::var_os(env_vars::LIBCLANG_PATH).is_none()
+        if std::env::var_os(env_vars::LIBCLANG_PATH).is_none()
             && let Some(bundle) = self.clang.as_ref().and_then(|c| c.embedded.as_ref())
+            && let Some(dir) = bundle.libclang_dir()?
         {
-            bundle.libclang_dir()?
-        } else {
-            None
-        };
-        #[cfg(feature = "embedded-clang")]
-        if let Some(dir) = &library {
-            out.push((
+            return Ok(Some((
                 env_vars::LIBCLANG_PATH.into(),
                 dir.to_str()
                     .context("non-UTF-8 libclang directory")?
                     .to_owned(),
-            ));
+            )));
         }
-        for bt in &self.bindgen_targets {
-            let mut args = Vec::new();
-            // libclang on Windows can resolve the build script executable
-            // instead of the DLL when locating Clang's builtin headers.
-            #[cfg(all(windows, feature = "embedded-clang"))]
-            if let Some(dir) = &library {
-                let major = cross_sysroot::clang::EMBEDDED_MAJOR;
-                args.push(format!(
-                    "-resource-dir={}",
-                    dir.parent()
-                        .unwrap()
-                        .join(format!("lib/clang/{major}"))
-                        .display()
-                ));
-            }
-            if !use_pack(&bt.target) {
-                if !args.is_empty() {
-                    out.push(format_bindgen_env(&bt.target, &args));
+        Ok(None)
+    }
+
+    /// Resolve each target separately so one missing pack cannot suppress the others.
+    pub fn bindgen_flags(
+        &self,
+        use_pack: impl Fn(&Target) -> bool,
+        bundled: bool,
+    ) -> impl Iterator<Item = Result<(String, String)>> {
+        // Windows libclang may look for builtin headers next to the build script.
+        let resource = self
+            .clang
+            .as_ref()
+            .filter(|_| cfg!(windows) && bundled)
+            .and_then(|c| {
+                let root = c.exe.parent()?.parent()?;
+                let dir = root
+                    .join("lib")
+                    .join("clang")
+                    .join(cross_sysroot::clang::EMBEDDED_MAJOR.to_string());
+                Some(format!("-resource-dir={}", dir.display()))
+            });
+        let has_resource = resource.is_some();
+        self.bindgen_targets
+            .iter()
+            .filter_map(move |bt| {
+                let pack = use_pack(&bt.target);
+                if !pack
+                    && (!has_resource
+                        || target_env_keys(env_vars::BINDGEN_EXTRA_CLANG_ARGS, &bt.target, true)
+                            .iter()
+                            .any(|k| std::env::var_os(k).is_some()))
+                {
+                    return None;
                 }
-                continue;
-            }
-            args.extend(cross_sysroot::clang::bindgen_args(
-                &bt.target,
-                self.clang.as_ref(),
-                bt.sdkroot.as_deref(),
-            )?);
-            for dir in &bt.cxx_includes {
-                args.push("-cxx-isystem".into());
-                args.push(dir.display().to_string());
-            }
-            if let Some(prefix) = &bt.native_prefix {
-                args.push("-isystem".into());
-                args.push(prefix.join("include").display().to_string());
-            }
-            out.push(format_bindgen_env(&bt.target, &args));
-        }
-        Ok(out)
+                Some((bt, pack))
+            })
+            .map(move |(bt, pack)| {
+                let mut args = resource.iter().cloned().collect::<Vec<_>>();
+                if pack {
+                    args.extend(cross_sysroot::clang::bindgen_args(
+                        &bt.target,
+                        self.clang.as_ref(),
+                        bt.sdkroot.as_deref(),
+                    )?);
+                    for dir in &bt.cxx_includes {
+                        args.push("-cxx-isystem".into());
+                        args.push(dir.display().to_string());
+                    }
+                    if let Some(prefix) = &bt.native_prefix {
+                        args.push("-isystem".into());
+                        args.push(prefix.join("include").display().to_string());
+                    }
+                }
+                Ok(format_bindgen_env(&bt.target, &args))
+            })
     }
 
     /// Apply this setup's environment variables to a command.

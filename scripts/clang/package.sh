@@ -9,6 +9,8 @@ if [[ $(uname) == Darwin ]]; then
     strip -x lib/libclang.dylib
     otool -L bin/clang | grep -F '@rpath/libclang.dylib '
     otool -L lib/libclang.dylib | grep -F '@rpath/libLLVM.dylib '
+    otool -l bin/clang | grep -F 'path @loader_path/../lib '
+    otool -l lib/libclang.dylib | grep -F 'path @loader_path '
     codesign --force --sign - lib/libclang.dylib
     codesign --force --sign - bin/clang
 else

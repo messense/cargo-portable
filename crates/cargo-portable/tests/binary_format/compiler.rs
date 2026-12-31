@@ -736,6 +736,40 @@ fn embedded_clang_supplies_bindgen_before_any_wrapper_runs() {
     fs::File::create(&library).unwrap().set_len(len).unwrap();
     assert_eq!(run(&mut cmd), automatic);
     assert_eq!(cross_sysroot::data::hash_file(&library).unwrap(), expected);
+
+    // A missing header pack must not hide the local library from build.rs.
+    fs::remove_file(tmp.path().join("parts/wasi")).unwrap();
+    fs::write(tmp.path().join("Cargo.toml"), "[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n[lib]\npath='lib.rs'\n[workspace]\n").unwrap();
+    fs::write(tmp.path().join("lib.rs"), "").unwrap();
+    fs::write(
+        tmp.path().join("build.rs"),
+        r#"
+        fn main() {
+            assert_eq!(std::env::var_os("LIBCLANG_PATH"), std::env::var_os("EXPECTED_DIR"));
+            assert!(std::env::var_os("BINDGEN_EXTRA_CLANG_ARGS_wasm32_wasip1").is_none());
+        }
+    "#,
+    )
+    .unwrap();
+    let out = Command::new(cargo_portable_bin())
+        .current_dir(tmp.path())
+        .env_remove("CLANG")
+        .env_remove("LIBCLANG_PATH")
+        .env_remove("CARGO_PORTABLE_BINDGEN")
+        .env_remove("BINDGEN_EXTRA_CLANG_ARGS_wasm32_wasip1")
+        .env_remove("CARGO_TARGET_DIR")
+        .env("EXPECTED_DIR", dir)
+        .env("CARGO_PORTABLE_DATA", tmp.path())
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .args([
+            "check",
+            "--offline",
+            "--all-features",
+            "--target=wasm32-wasip1",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
 }
 
 #[cfg(feature = "embedded-clang")]

@@ -8,5 +8,9 @@ target_sources(libclang PRIVATE
 target_link_libraries(libclang PRIVATE clangCodeGen clangFrontendTool)
 set_property(TARGET libclang PROPERTY VERSION)
 set_property(TARGET libclang PROPERTY SOVERSION)
+if(APPLE)
+  # A build script can load the dylib without the launcher's rpath.
+  set_property(TARGET libclang PROPERTY INSTALL_RPATH "@loader_path")
+endif()
 add_executable(portable-clang portable/main.c)
 target_link_libraries(portable-clang PRIVATE libclang)

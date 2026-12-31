@@ -67,6 +67,7 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -property installationPath
           $arch = if ($env:TARGET -like 'aarch64-*') { 'arm64' } else { 'amd64' }
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch $arch -HostArch $arch
+          ./scripts/ci/msvc-sdk.ps1 -Native
           mkdir dist
           cd dist
           & "$env:ProgramFiles\Git\bin\bash.exe" ../scripts/build-clang.sh $env:TARGET
@@ -134,10 +135,6 @@ jobs:
           LD_BIND_NOW=1 ./bin/clang --version
           echo '#include <stddef.h>' | ./bin/clang --target=aarch64-linux-musl -ffreestanding -x c -c - -o probe.o
           test -s probe.o
-      - name: Map the installed Windows SDK for the native fixture
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/ci/msvc-sdk.ps1 -Toolset '14.*' -Arm64:($env:TARGET -like 'aarch64-*')
       - name: Exercise automatic libclang discovery with bindgen
         env:
           CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/dist/clang-${{ matrix.target }}.tar.xz
