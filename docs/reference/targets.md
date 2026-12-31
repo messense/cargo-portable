@@ -4,9 +4,9 @@ icon: lucide/target
 
 # Supported targets
 
-Reference for supported target triples, default OS baselines, version suffix syntax, and per-platform constraints. Run `cargo portable targets` to list every mapping and see whether the active Rust toolchain has each standard library installed. In `cargo portable targets` output, a dash in the `CLANG TARGET` column means the target has no C or C++ wrapper.
+Reference for supported target triples, default OS baselines, version suffix syntax, and per-platform constraints. Run `cargo portable targets` to list every mapping and see whether the active Rust toolchain has each standard library installed. In `cargo portable targets` output, a dash in the `CLANG TARGET` column means no Clang triple applies (`wasm32v1-none` and `x86_64-fortanix-unknown-sgx`). Non-iOS Apple static-library targets show their Clang triple alongside `(Rust staticlib only)`, and iOS targets show `(Rust staticlib, standalone cc and c++)`.
 
-For freestanding WebAssembly, Fortanix SGX, and Apple static libraries, `doctor` checks the Rust toolchain only. These Cargo targets have no native wrappers, so `env` and `doctor --project` do not apply. You can still [compile standalone C and C++ for iOS](../guides/standalone-c-and-cpp.md#compile-c-for-ios).
+For freestanding WebAssembly, Fortanix SGX, and Apple static libraries, `doctor` checks the Rust toolchain only. These Cargo targets have no native wrappers, so `env` and `doctor --project` do not apply. You can still [compile standalone C and C++ for iOS](../guides/standalone-c-and-cpp.md#compile-c-and-c-for-ios).
 
 ## Standard targets
 
@@ -58,7 +58,7 @@ Targets that `rustc` recognizes without prebuilt `rustup` packages require night
 
 - On first use, `cargo-portable` builds `std` with `-Zbuild-std` in a private workspace and caches the result by compiler and target without modifying `rustup`.
 - The initial build requires Cargo dependency access and a host linker for build scripts. A failed `rustup target add` on a published target never falls back to a source build.
-- Source-built musl targets require Clang or Zig even for pure Rust projects: `cargo-portable` downloads and verifies `musl` 1.2.5, builds its startup files, and generates dynamic link stubs. Deploy with the matching musl loader and `libgcc_s.so.1`.
+- Source-built musl targets require Clang or Zig even for pure Rust projects. `cargo-portable` downloads and verifies `musl` 1.2.5, builds its startup files, and generates dynamic link stubs. Deploy with the matching musl loader and `libgcc_s.so.1`.
 - MIPS Release 6 under QEMU requires `QEMU_CPU=mips32r6-generic` (32-bit) or `QEMU_CPU=I6400` (64-bit).
 
 | Targets | Default baseline | Notes |
@@ -99,7 +99,7 @@ When running `rustup target add` manually, omit the version suffix.
 
 ### Android JNI libraries
 
-For JNI build and Gradle packaging steps, see [Build Android and iOS libraries](../guides/mobile.md#call-rust-from-android).
+For JNI build and Gradle packaging steps, see [Build Android and iOS libraries](../guides/mobile.md#call-rust-from-android). Android JNI builds follow these target specifications:
 
 - **Default backend (`ndk`):** Requires [Android NDK](https://developer.android.com/ndk/downloads) r28 or newer pointed to by `ANDROID_NDK_HOME`. Uses the NDK's Clang, archiver, headers, and runtime in place without redistributing the NDK.
 - **API suffix:** Required on `--target`; corresponds to the app's `minSdk` (at least 21 and within the NDK's supported range), not `targetSdk`. Direct imports of newer symbols fail at link time.
@@ -119,6 +119,8 @@ On Linux, `CARGO_PORTABLE_ANDROID_BACKEND=portable` selects the NDK-free backend
 
 #### RISC-V Android
 
+RISC-V Android builds have these requirements and limits:
+
 - `riscv64-linux-android.<minSdk>` (API 35 to 37) selects the `portable` backend automatically and rejects `CARGO_PORTABLE_ANDROID_BACKEND=ndk`.
 - Requires nightly Rust with `rust-src` and a Clang with RISC-V support (such as Clang 20). Use the same nightly toolchain for `cargo +nightly portable cc`.
 - Provisional ABI requires LP64D and `rv64gcv_zba_zbb_zbs`.
@@ -126,11 +128,11 @@ On Linux, `CARGO_PORTABLE_ANDROID_BACKEND=portable` selects the NDK-free backend
 
 ### iOS static libraries
 
-For Swift bridging and build steps, see [Build Android and iOS libraries](../guides/mobile.md#call-rust-from-ios).
+For Swift bridging and build steps, see [Build Android and iOS libraries](../guides/mobile.md#call-rust-from-ios). iOS targets follow these specifications:
 
 - **Scope:** Pure Rust static libraries (`crate-type = ["staticlib"]`) built on any host without Xcode or an Apple SDK.
 - **Rust commands:** `cargo portable build` (`b`) builds one target at a time. `cargo portable audit` checks archives. If `--message-format` is passed to `build`, it must be JSON so `cargo-portable` can locate and verify the archive.
-- **Standalone C:** `cargo portable cc` supports `-c`, `-S` and `-E` without an SDK or target Rust standard library. Apple headers and links require an external iPhoneOS or iPhoneSimulator SDK. `-isysroot` overrides `SDKROOT` for both phases. Standalone `c++`, `env` and `sysroot` are unsupported.
+- **Standalone C and C++:** `cargo portable cc` supports `-c`, `-S`, and `-E` without an SDK or target Rust standard library. `cargo portable c++`, Apple headers, and links require an external iPhoneOS or iPhoneSimulator SDK selected by `-isysroot` or `SDKROOT`, where `-isysroot` overrides `SDKROOT`. `env` and `sysroot` are unsupported.
 - **Deployment baseline:** Explicit suffix overrides `IPHONEOS_DEPLOYMENT_TARGET`; otherwise the table default applies. The consuming app's minimum iOS version must be at least as high as the library's.
 - **Out of scope:** Cargo builds with native dependencies, final app linking and [XCFramework packaging](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle) require Xcode and the iOS SDK. `fetch-macos-sdk` does not provide iOS SDKs.
 
@@ -149,24 +151,32 @@ Xcode is required for Apple headers, final linking, and runtime testing.
 
 ### Freestanding WebAssembly
 
+Freestanding WebAssembly targets follow these rules:
+
 - `wasm32-unknown-unknown` includes `std` without working OS facilities (files, threads).
 - `wasm32v1-none` targets WebAssembly 1.0 with `core` and `alloc` only (`#![no_std]` with a user-supplied panic handler and optional allocator).
-- Cargo builds install missing `rustup` targets and leave linking to `rustc`, without native wrappers. [Standalone C and C++](../guides/standalone-c-and-cpp.md#compile-freestanding-c-for-webassembly) need no target `rust-std` and supply no startup objects, libc, libc++, C++ standard library headers or WASI runtime. The `cc` and `c++` drivers accept `wasm32-unknown-unknown` and its `wasm32-freestanding` alias. C++ defaults to `-fno-exceptions -fno-rtti -fno-threadsafe-statics`; explicit flags override these defaults without adding runtime libraries.
+- Cargo builds install missing `rustup` targets and leave linking to `rustc`, without native wrappers. [Standalone C and C++](../guides/standalone-c-and-cpp.md#compile-freestanding-c-and-c-for-webassembly) need no target `rust-std` and supply no startup objects, libc, libc++, C++ standard library headers or WASI runtime. The `cc` and `c++` drivers accept `wasm32-unknown-unknown` and its `wasm32-freestanding` alias. C++ defaults to `-fno-exceptions -fno-rtti -fno-threadsafe-statics`; explicit flags override these defaults without adding runtime libraries.
 - Build separately from other platforms. `--isolated` is supported; `--native-prefix`, `--audit`, and `--runner` do not apply. Use a WASI target for `wasi-libc` or `--runner wasmtime`.
 
 ### Dynamic musl targets
 
+Dynamic musl targets use these ABI and linking rules:
+
 - `riscv64gc-unknown-linux-musl`, `loongarch64-unknown-linux-musl`, and `powerpc64-unknown-linux-musl` link dynamically by default.
-- Native C dependencies must match the target ABI: ILP32D on RV32GC, LP64D on RV64GC and LoongArch, big-endian ELFv2 on `powerpc64`.
+- Native C dependencies must match the target ABI (ILP32D on RV32GC, LP64D on RV64GC and LoongArch, and big-endian ELFv2 on `powerpc64`).
 - Under QEMU (`--runner qemu --runtime <root>`), provide a matching musl root (Alpine provides `riscv64` and `loongarch64`; `powerpc64` requires a big-endian musl root with `/lib/ld-musl-powerpc64.so.1`).
 - Static executables on targets with `rustup`'s self-contained musl opt in via `RUSTFLAGS='-C target-feature=+crt-static'` (Rust skips `cdylib` output when `+crt-static` is enabled).
 
 ### Sanitizer targets
 
+Sanitizer targets enforce these instrumentation and glibc requirements:
+
 - For `x86_64-unknown-linux-gnumsan`, C and C++ wrappers pass `-fsanitize=memory` so MemorySanitizer tracks native writes into Rust buffers. External native dependencies must also be rebuilt with MemorySanitizer to avoid false positives; `audit` cannot verify instrumentation coverage.
 - Rust's prebuilt sanitizer runtimes call `sysconf(_SC_SIGSTKSZ)` to size the alternate signal stack, which can abort before `main` on glibc older than 2.34. `audit --target` warns if a sanitizer triple pins glibc below 2.34. Running on older glibc requires setting `ASAN_OPTIONS=use_sigaltstack=0`, `MSAN_OPTIONS=use_sigaltstack=0`, or `TSAN_OPTIONS=use_sigaltstack=0`.
 
 ### OpenHarmony
+
+OpenHarmony targets follow these toolchain and linking rules:
 
 - Requires Clang with the target backend even for pure Rust builds. The `ohos` header pack supplies public C headers, libc symbol lists, startup sources, and LLVM `libunwind` without an OpenHarmony SDK.
 - Uses the bare triple without an API suffix.
@@ -174,6 +184,8 @@ Xcode is required for Apple headers, final linking, and runtime testing.
 - Never deploy the generated `libc.so` stub; run on a device or supply a real OpenHarmony loader via `--runner qemu --runtime <root>`.
 
 ### Haiku
+
+Haiku targets have these requirements and limits:
 
 - Targets `x86_64-unknown-haiku` and `i686-unknown-haiku` (Haiku R1/beta6) on nightly Rust with `rust-src`.
 - Pure Rust builds require no Haiku downloads. C builds use Clang and the `haiku` header pack and link `libroot` (including pthreads and math) by default; pass `-lnetwork`, `-lbsd`, or `-lgnu` for supplemental API subsets.

@@ -6,9 +6,11 @@ icon: lucide/workflow
 
 Use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-portable) to install a verified `cargo-portable` release, add Rust targets, configure Clang, and cache sysroots in GitHub Actions workflows.
 
-For the full list of action inputs, outputs, cache key fields, and runner requirements, see [GitHub Action (`setup-cargo-portable`) reference](../../reference/github-action.md).
+For the full list of action inputs, outputs, cache key fields, and runner requirements, see [GitHub Action (`setup-cargo-portable`) reference](../reference/github-action.md).
 
 ## Cross-compile a Linux ARM64 binary
+
+Run `messense/setup-cargo-portable` after `actions/checkout` and Rust toolchain setup so `rust-toolchain.toml` is active when the action adds targets.
 
 Save this workflow as `.github/workflows/cross-build.yml` to build for Linux ARM64 pinned to glibc 2.17 on an Ubuntu runner:
 
@@ -31,9 +33,10 @@ jobs:
       - run: cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
-Run `messense/setup-cargo-portable` after `actions/checkout` and Rust toolchain setup so `rust-toolchain.toml` is active when targets are added.
-
 ## Prepare Windows MSVC targets
+
+!!! warning
+    Leave action caching off (`cache: 'false'`) unless you can store the fetched Microsoft SDK in the GitHub Actions cache under Microsoft's license terms.
 
 The action runs `prepare` before the next workflow step. A later SDK install comes too late. If you accept the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714), set consent on the action step only. Use `cargo-portable` 0.11.2 or newer.
 
@@ -50,7 +53,7 @@ The action runs `prepare` before the next workflow step. A later SDK install com
     prepare: 'true'
 ```
 
-For older releases or pinned SDK versions, keep all targets and set `prepare: 'false'`. If you accept the license, run these commands after setup and before building.
+For older releases or pinned SDK versions, keep all targets and set `prepare: 'false'`. If you accept the license, run these commands after setup and before building:
 
 ```sh
 cargo portable fetch-msvc-sdk --accept-license --arch x86_64,aarch64
@@ -58,11 +61,11 @@ cargo portable prepare --target x86_64-unknown-linux-gnu.2.28 \
   --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
 ```
 
-To [reuse an existing SDK](../windows-msvc.md#reuse-an-existing-xwin-sdk), set `CARGO_PORTABLE_MSVC_SDK` for both preparation and builds instead. Leave action caching off unless you can store the SDK in that cache under Microsoft's terms.
+To [reuse an existing SDK](../guides/windows-msvc.md#reuse-an-existing-xwin-sdk), set `CARGO_PORTABLE_MSVC_SDK` for both preparation and builds instead.
 
 ## Pin the release checksum and audit the binary
 
-Pin the action commit, `cargo-portable` version, and host archive SHA-256 separately, then build with `--frozen` and audit the resulting executable. The `sha256` digest below matches the **x86_64 GNU/Linux runner** even though the output targets ARM64; update it from the matching [GitHub release assets](https://github.com/messense/cargo-portable/releases/tag/v0.9.0) when changing runner architecture or version.
+Pin the action commit, `cargo-portable` version, and host archive SHA-256 separately, then build with `--frozen` and audit the resulting executable. The `sha256` digest below matches the **x86_64 GNU/Linux runner** even though the output targets ARM64. Replace `<version>` and `<host-archive-sha256>` with values from the [GitHub Releases page](https://github.com/messense/cargo-portable/releases) when changing runner architecture or version (see [GitHub Action (`setup-cargo-portable`) reference](../reference/github-action.md)).
 
 ```yaml
 name: Build and audit Linux ARM64
@@ -77,8 +80,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: messense/setup-cargo-portable@6496d04d90bc36e4479ca514fd992c14ff20b345
         with:
-          version: '0.9.0'
-          sha256: 7619751bc72d26ef2bd47695336b42578dc74c053dffb33be2f4d226c5ab32a9
+          version: '<version>'
+          sha256: <host-archive-sha256>
           targets: aarch64-unknown-linux-gnu.2.17
           prepare: 'true'
           cache: 'true'
@@ -88,9 +91,11 @@ jobs:
       - run: cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unknown-linux-gnu/release/my-app
 ```
 
+Adjust the workflow for C++, dependency auditing, or air-gapped runners as needed:
+
 - Set `prepare: cxx` if your crates compile C++ dependencies with bundled `libc++`.
-- To embed a Rust dependency inventory, install [`cargo-auditable`](../building.md#embed-rust-dependencies-with-cargo-auditable) before building offline, run `cargo portable auditable build --frozen --release --target ...`, and keep the separate `cargo portable audit` step.
-- For air-gapped runners, transfer the verified `cargo-portable` binary, Rust toolchain with target libraries, Cargo dependencies, and [prepared caches](../offline-and-cache.md) before the job starts.
+- To embed a Rust dependency inventory, install [`cargo-auditable`](../guides/building.md#embed-rust-dependencies-with-cargo-auditable) before building offline, run `cargo portable auditable build --frozen --release --target ...`, and keep the separate `cargo portable audit` step.
+- For air-gapped runners, transfer the verified `cargo-portable` binary, Rust toolchain with target libraries, Cargo dependencies, and [prepared caches](../guides/offline-and-cache.md) before the job starts.
 
 ## Build a pure Rust cross-build matrix
 
@@ -121,4 +126,4 @@ jobs:
       - run: cargo portable build --release --target "${{ matrix.target }}"
 ```
 
-Cache Cargo dependencies separately (for example with `Swatinem/rust-cache`); `setup-cargo-portable`'s `cache` input caches only `CARGO_PORTABLE_CACHE_DIR`.
+Cache Cargo dependencies separately (for example with `Swatinem/rust-cache`). The `setup-cargo-portable` `cache` input caches only `CARGO_PORTABLE_CACHE_DIR`.

@@ -51,7 +51,7 @@ cargo portable c++ --target aarch64-unknown-linux-gnu.2.17 hello.o -o hello-cxx
 
 Direct `-c`, `-S`, and `-E` commands need a compiler and target headers. They skip the linker sysroot and don't need the target's Rust standard library (`rust-std`). Linking uses the host Rust toolchain and usually its `rust-lld` linker.
 
-- For direct macOS, Windows MSVC, Android NDK and [iOS](#compile-c-for-ios) links, skip `rustup target add`. The SDK or built-in stubs supply the link inputs. [Static Hexagon C links](c-and-cpp.md#build-a-static-hexagon-linux-executable) build their own runtime instead.
+- For direct macOS, Windows MSVC, Android NDK and [iOS](#compile-c-and-c-for-ios) links, skip `rustup target add`. The SDK or built-in stubs supply the link inputs. [Static Hexagon C links](#build-a-static-hexagon-linux-executable) build their own runtime instead.
 - Freestanding WebAssembly links use the host `rust-lld` without target `rust-std` or a default C or C++ runtime.
 - To combine sources or objects on ELF, WASI, or portable Android targets without installing `rust-std`, use `-r` without libraries or linker scripts. Portable Android still needs its headers for source files. If you link libraries during a partial link, pass `-L` for their directories, especially on musl and portable Android.
 - For a WASI program that supplies its own startup code and runtime, use `-nostdlib` without library requests or linker scripts to skip `rust-std`.
@@ -88,7 +88,12 @@ CXX='cargo-portable c++ -target aarch64-linux-gnu.2.17' \
 
 ## Use a single compiler executable
 
-If a build system expects one path in `CC` or `CXX`, link directly to the installed `cargo-portable` binary. For example, from the directory containing `hello.c` and `hello.cpp`:
+If a build system expects one path in `CC` or `CXX`, link directly to the installed `cargo-portable` binary.
+
+!!! warning
+    Keep target-prefixed links in a dedicated directory like `tools/`. In a directory named `bin/`, they treat `../config` as a generated wrapper configuration if it exists. For example, avoid `~/.cargo/bin` if you have a legacy `~/.cargo/config` file.
+
+For example, from the directory containing `hello.c` and `hello.cpp`:
 
 ```sh
 mkdir tools
@@ -101,13 +106,11 @@ export CXX="$PWD/tools/aarch64-linux-gnu.2.17-c++"
 "$CXX" hello.cpp -o hello-cxx
 ```
 
-Use an absolute path for `driver`. On Windows, copy `cargo-portable.exe` under the same names with `.exe` appended. The prefix acts like `--target`, so a conflicting target or ABI floor is an error. The suffixes `-gcc` and `-clang` also select the C driver; `-g++` and `-clang++` select C++.
+Use an absolute path for `driver`. On Windows, copy `cargo-portable.exe` under the same names with `.exe` appended. The prefix acts like `--target`, so a conflicting target or ABI floor is an error. The suffixes `-gcc` and `-clang` also select the C driver. The suffixes `-g++` and `-clang++` select C++.
 
 Use the same prefix for `ar`, `ranlib` and `nm`. For example, `x86_64-windows-gnu-ar` writes GNU indexes for MinGW, while `x86_64-windows-msvc-ar` writes COFF indexes. The generic `portable-ar` defaults to GNU indexes for Windows objects. Pass `--format=coff` for MSVC and specify `--format` for new empty archives.
 
 For a reusable compiler that takes `-target` at invocation time, name the links `portable-cc` and `portable-c++`. Without a target they use the host default. These links need no `cargo portable env` step, but the [usual compiler and link requirements](#prepare-only-the-tools-you-need) still apply.
-
-Keep target-prefixed links in a dedicated directory like `tools/`. In a directory named `bin/`, they treat `../config` as a generated wrapper configuration if it exists. For example, avoid `~/.cargo/bin` if you have a legacy `~/.cargo/config` file.
 
 ## Create a static library
 
@@ -183,15 +186,17 @@ Add `--native-prefix <dir>` to `env` to search an installation of target `.pc` f
 
 ## Adapt the build to another platform
 
-Check [C++ runtime support and linker requirements](../reference/compilers.md) before changing targets. Pass one target per invocation. The standalone drivers don't accept `universal2-apple-darwin`.
+Check [C++ runtime support and linker requirements](../reference/compilers.md) before changing targets. Pass one target per invocation. The standalone drivers do not accept `universal2-apple-darwin`.
+
+Follow these platform requirements when targeting macOS, Windows MSVC, or Android:
 
 - For macOS, use the built-in stubs where possible. [Supply a full SDK](macos.md#use-a-full-macos-sdk) for missing headers or frameworks.
 - For Windows MSVC, [fetch or select the Microsoft SDK](windows-msvc.md) for the target architecture. C++ uses the Microsoft STL.
 - For Android C++, set `ANDROID_NDK_HOME` or, on Linux, `CARGO_PORTABLE_ANDROID_BACKEND=portable`. Run `cargo portable c++ --target aarch64-linux-android.21 hello.cpp -o hello`. See [runtime packaging](../reference/targets.md#android-jni-libraries). Use the NDK's own CMake toolchain instead of `env --cmake`.
 
-## Compile freestanding C for WebAssembly
+## Compile freestanding C and C++ for WebAssembly
 
-Use `wasm32-freestanding` or `wasm32-unknown-unknown` with `cc` to build a core WebAssembly module. For example, save this as `diff.c`:
+Use Clang with a WebAssembly backend and target `wasm32-freestanding` or `wasm32-unknown-unknown` to build a core WebAssembly module. For example, save this as `diff.c` and compile it with `cc`:
 
 ```c
 #include <stdint.h>
@@ -202,9 +207,9 @@ int32_t difference(int32_t a, int32_t b) { return a - b; }
 cargo portable cc --target=wasm32-freestanding -O2 diff.c -Wl,--export=difference -o diff.wasm
 ```
 
-Use Clang with a WebAssembly backend. The driver uses `-ffreestanding` and Clang's built-in headers for preprocessing (`-E`), assembly output (`-S`) and compilation (`-c`). Pass `-I` for your own headers instead of setting `CPATH`, `C_INCLUDE_PATH` or `CPLUS_INCLUDE_PATH`.
+The driver uses `-ffreestanding` and Clang's built-in headers for preprocessing (`-E`), assembly output (`-S`), and compilation (`-c`). Pass `-I` for your own headers instead of setting `CPATH`, `C_INCLUDE_PATH`, or `CPLUS_INCLUDE_PATH`.
 
-To link separately, pass an object instead of `diff.c`. The driver passes `--no-entry` to `rust-lld` by default. Export each function you need explicitly. The driver adds no startup objects, libc, compiler runtime or target `rust-std`. Supply any required helper functions yourself.
+To link separately, pass an object instead of `diff.c`. The driver passes `--no-entry` to `rust-lld` by default. Export each function you need explicitly. The driver adds no startup objects, libc, compiler runtime, or target `rust-std`. Supply any required helper functions yourself.
 
 For freestanding C++, save this as `diff.cpp`:
 
@@ -220,9 +225,9 @@ cargo portable c++ --target=wasm32-freestanding -c diff.cpp -o diff.o
 cargo portable c++ --target=wasm32-freestanding diff.o -Wl,--export=difference -o diff.wasm
 ```
 
-Use `extern "C"` for unmangled exports. C++ defaults disable exceptions, RTTI and thread-safe local static guards. Explicit compiler flags can override these defaults, but you must provide any required runtime helpers. No C++ standard library headers or libc++ are supplied. Use a WASI target for libc or the C++ standard library.
+Use `extern "C"` for unmangled exports. C++ defaults disable exceptions, RTTI, and thread-safe local static guards. Explicit compiler flags can override these defaults, but you must provide any required runtime helpers. The driver supplies no C++ standard library headers or libc++. Use a WASI target for libc or the C++ standard library.
 
-## Compile C for iOS
+## Compile C and C++ for iOS
 
 For code that needs only Clang's built-in headers, use `-c`, `-S` or `-E` without an SDK. Choose the [device or simulator triple](../reference/targets.md#ios-static-libraries) and pin the minimum iOS version.
 
@@ -242,4 +247,21 @@ For C++, supply the matching SDK for both compilation and linking. The driver us
 
 ```sh
 SDKROOT=/path/to/iPhoneOS.sdk cargo portable c++ --target aarch64-apple-ios.15.0 main.cpp -o device
+```
+
+## Build a static Hexagon Linux executable
+
+Use Clang with the Hexagon backend and the musl header pack. Standalone `cc` builds static non-PIE C executables only. You need the host `rust-lld` but not target `rust-std` or Zig.
+
+Run the first link online to download and build musl and compiler-rt. Run the result with QEMU:
+
+```sh
+CLANG=clang-20 cargo portable cc -target hexagon-linux-musl hello.c -o hello
+qemu-hexagon ./hello
+```
+
+To compile an object without building the runtime, pass `-c`:
+
+```sh
+CLANG=clang-20 cargo portable cc -target hexagon-linux-musl -c hello.c
 ```

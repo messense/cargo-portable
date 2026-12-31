@@ -14,9 +14,9 @@ icon: lucide/sliders-horizontal
 | `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE` | `true`, `yes`, or `1` (case-insensitive) accepts the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714) and allows online `prepare` to fetch missing MSVC SDKs. Other values give no consent. No other command uses this variable. |
 | `CARGO_PORTABLE_MSVC_SDK` | Path to a Visual C++ runtime and Windows SDK in `xwin splat` layout for `*-pc-windows-msvc`, used instead of `fetch-msvc-sdk`. |
 | `CARGO_PORTABLE_GXX` | Select [GCC `libstdc++`](compilers.md#c-standard-library-selection) on GNU/Linux by pointing at the target `g++` executable. |
-| `CARGO_PORTABLE_BINDGEN` | Override automatic `bindgen` header setup in build commands: `1` always exports `BINDGEN_EXTRA_CLANG_ARGS_<target>` (including host targets), `0` never exports it. |
+| `CARGO_PORTABLE_BINDGEN` | Override automatic `bindgen` header setup in build commands. Set to `1` to always export `BINDGEN_EXTRA_CLANG_ARGS_<target>` (including host targets), or `0` to never export it. |
 | `CARGO_PORTABLE_ANDROID_BACKEND` | `ndk` (default) or [`portable`](targets.md#experimental-android-builds-without-an-ndk) for NDK-free Android builds. [RISC-V Android](targets.md#risc-v-android) always uses `portable` and rejects `ndk`. |
-| `CARGO_PORTABLE_VERBOSE` | When non-empty, print every `rust-lld` command line to stderr. |
+| `CARGO_PORTABLE_VERBOSE` | When non-empty, print every linker command line (`rust-lld`, `mold`, `wild`, or GNU `ld`) to stderr. |
 
 ## Offline and custom asset overrides
 

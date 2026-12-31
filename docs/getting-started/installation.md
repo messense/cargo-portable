@@ -4,7 +4,7 @@ icon: lucide/download
 
 # Install and update cargo-portable
 
-Install `cargo-portable` using a standalone installer, `cargo-binstall`, Cargo from source, or GitHub Actions. Prebuilt releases are published for Linux (glibc and static musl), macOS, and Windows; see [Supported host platforms](../reference/compilers.md#supported-host-platforms) for the full architecture list. The targets you can cross-compile to do not depend on your host.
+Install `cargo-portable` using a standalone installer, `cargo-binstall`, Cargo from source, or GitHub Actions. GitHub releases provide prebuilt binaries for Linux (glibc and static musl), macOS, and Windows. See [Supported host platforms](../reference/compilers.md#supported-host-platforms) for the full architecture list. The targets you can cross-compile to do not depend on your host.
 
 ## Install with a standalone installer
 
@@ -20,7 +20,7 @@ On Windows, run the PowerShell installer:
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/messense/cargo-portable/releases/latest/download/cargo-portable-installer.ps1 | iex"
 ```
 
-Windows MSI installers are attached to each [GitHub release](https://github.com/messense/cargo-portable/releases). If the shell installer cannot detect your Linux ABI, download `cargo-portable-<host-triple>.tar.xz` from the release page, unpack it, and place `cargo-portable` on `PATH`.
+Each [GitHub release](https://github.com/messense/cargo-portable/releases) includes Windows MSI installers. If the shell installer cannot detect your Linux ABI, download `cargo-portable-<host-triple>.tar.xz` from the release page, unpack it, and place `cargo-portable` on `PATH`.
 
 ### Verify a downloaded archive
 
@@ -33,7 +33,7 @@ gh attestation verify cargo-portable-x86_64-unknown-linux-gnu.tar.xz \
   --deny-self-hosted-runners
 ```
 
-## Updating cargo-portable
+## Update cargo-portable
 
 If you installed `cargo-portable` with the shell or PowerShell installer, update in place with `self update`. By default, installation requires a recent [GitHub CLI](https://cli.github.com/) signed in with `gh auth login` so `cargo-portable` can verify the release attestation. `--dry-run` does not require `gh`.
 
@@ -51,8 +51,10 @@ The updater verifies the archive's SHA-256 checksum, checks its GitHub build att
 
 If you trust the release independently, run `cargo portable self update --skip-attestation` to install without `gh` for this update only. The updater warns before extraction and still checks the install receipt, checksum, and binary version.
 
+Keep these upgrade caveats in mind:
+
 - For manual archives, MSIs, package managers, or `cargo install` (which omits the `self-update` feature by default), update with your original installation method.
-- Releases at or before 0.6.0 lack build attestations; rerun the shell or PowerShell installer to upgrade from them.
+- Releases at or before 0.6.0 lack build attestations. Rerun the shell or PowerShell installer to upgrade from them.
 - If an interrupted Windows update leaves `cargo-portable.exe` missing, rename `cargo-portable.previous.exe` in the same directory back to `cargo-portable.exe`. If the executable and install receipt disagree, rerun the installer.
 
 ## Install with `cargo-binstall`
@@ -84,11 +86,13 @@ Use [`messense/setup-cargo-portable`](https://github.com/messense/setup-cargo-po
     cache: 'true'
 ```
 
-See [Cross-compile in GitHub Actions](../guides/integration/github-actions.md) for pinned workflows, matrix builds, and auditing.
+See [Cross-compile in GitHub Actions](../integrations/github-actions.md) for pinned workflows, matrix builds, and auditing.
 
 ## Prerequisites
 
-- **Pure Rust builds:** Standard published targets require only a `rustup` toolchain; `cargo-portable` installs missing target libraries automatically. Targets without prebuilt `std` require nightly Rust with `rust-src`, and a few architectures require [external linkers](../reference/compilers.md#targets-requiring-external-linkers). See [Supported targets](../reference/targets.md).
+Requirements depend on the targets and native dependencies you build:
+
+- **Pure Rust builds:** Standard published targets require only a `rustup` toolchain. `cargo-portable` installs missing target libraries automatically. Targets without prebuilt `std` require nightly Rust with `rust-src`, and a few architectures require [external linkers](../reference/compilers.md#targets-requiring-external-linkers). See [Supported targets](../reference/targets.md).
 - **C and C++ dependencies:** Official `x86_64` and `aarch64` releases on GNU/Linux, macOS, and Windows ship [bundled Clang](../reference/compilers.md#bundled-clang-and-embedded-headers). Other hosts and source builds require system `clang` or `zig`. `libc++` requires Clang 16 or newer, Apple Clang 15 or newer, or a compatible `zig clang`.
 - **Windows MSVC targets:** Fetch Microsoft's Visual C++ runtime and Windows SDK with `cargo portable fetch-msvc-sdk`, or point `CARGO_PORTABLE_MSVC_SDK` at an existing SDK. See [Cross-compile for Windows MSVC](../guides/windows-msvc.md).
 - **Android targets:** Install Android NDK r28 or newer (`ANDROID_NDK_HOME`), or use the [portable backend](../reference/targets.md#experimental-android-builds-without-an-ndk) on Linux.

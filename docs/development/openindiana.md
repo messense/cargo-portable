@@ -31,7 +31,7 @@ tar --format=ustar -cf "$out/test.tar" -C "$bin" abi fde hello ctest xpg.so
 
 ## Boot an isolated guest
 
-This pins the OpenIndiana Hipster 2025.12 appliance with its Niagara QEMU build. The entrypoint override enables buffered disk I/O on hosts where direct I/O fails. Keep networking off because the appliance automates root login. Start the console watcher immediately. Boot took about 11 minutes in testing.
+This pins the OpenIndiana Hipster 2025.12 appliance with its Niagara QEMU build. The entrypoint override enables buffered disk I/O on hosts where direct I/O fails. Keep networking off because the appliance automates root login. Start the console watcher immediately. Boot takes about 11 minutes.
 
 ```bash
 image=ghcr.io/ryancnelson/sparc64-qemu-openindiana-20g@sha256:fa0e671daa2ce6b2af33e49a207bd6f09d8f9ef5d5965b1fed8b6066749684f9
@@ -83,6 +83,8 @@ guest 'lib=$LD_LIBRARY_PATH_64/libgcc_s.so.1; test "$(digest -a sha256 "$lib")" 
 guest 'printf "\377\377" | dd of=linear/libgcc_s.so.1 bs=1 seek=1138 conv=notrunc'
 guest 'export LD_LIBRARY_PATH_64=$PWD/linear'
 ```
+
+Run `fde` and `hello`:
 
 ```bash
 guest './fde && LD_PRELOAD_64=./xpg.so ./hello'

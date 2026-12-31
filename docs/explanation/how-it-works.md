@@ -10,7 +10,7 @@ icon: lucide/cog
 
 A linker does not need real target shared libraries to produce an executable or shared library. It only needs to know which symbols exist, their ABI versions, and the target's startup object files.
 
-`cargo-portable` uses `rustc` (`--emit=obj` with `global_asm!`) as a cross-assembler to generate target startup objects and minimal shared-library stubs from vendored ABI symbol tables, then links with `rust-lld` (or `mold` and GNU `ld` on targets where `rust-lld` lacks support). Generated sysroots are cached by target and baseline so later builds reuse them.
+`cargo-portable` uses `rustc` (`--emit=obj` with `global_asm!`) as a cross-assembler to generate target startup objects and minimal shared-library stubs from vendored ABI symbol tables, then links with `rust-lld` (or `mold` and GNU `ld` on targets where `rust-lld` lacks support). `cargo-portable` caches generated sysroots by target and baseline so later builds reuse them.
 
 Because these stubs contain symbol metadata without executable code, a generated sysroot is only valid at link time:
 
@@ -27,7 +27,7 @@ The same boundary applies to dependency discovery:
 
 - **`pkg-config`:** For cross targets and all Linux glibc targets, `cargo-portable` sets a target-scoped `PKG_CONFIG_LIBDIR_<target>` to an empty value unless you override it. This stops `pkg-config` from linking host system libraries into target binaries.
 - **CMake:** Generated toolchain files restrict CMake's `find_path` and `find_library` to the target sysroot and any `--native-prefix` directory.
-- **Autotools:** Target-prefixed wrappers such as `aarch64-unknown-linux-gnu-gcc` are prepended to `PATH` while unprefixed `gcc` remains the host compiler.
+- **Autotools:** `cargo-portable` prepends target-prefixed wrappers such as `aarch64-unknown-linux-gnu-gcc` to `PATH`, while unprefixed `gcc` remains the host compiler.
 - **Global search paths:** Variables such as `CPATH`, `LIBRARY_PATH`, and `CMAKE_PREFIX_PATH` apply to every compiler invocation and can leak host headers into a cross-build. `cargo portable doctor` flags them as `host-search-path` warnings.
 
 ## Wrapper baking in `cargo portable env`

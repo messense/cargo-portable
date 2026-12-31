@@ -17,7 +17,7 @@ cargo new --bin hello
 cd hello
 ```
 
-You should see `Created binary (application) \`hello\` package`.
+You should see ``Created binary (application) `hello` package``.
 
 ## 2. Check your environment with `doctor`
 
@@ -80,6 +80,8 @@ target/aarch64-unknown-linux-gnu/release/hello:
 `cargo portable audit` exits with status `0` because the binary is an AArch64 ELF executable using the standard loader and requiring glibc 2.17 or older.
 
 ## Where to go next
+
+Continue with these pages to explore more workflows and concepts:
 
 - Learn how generated link sysroots and host isolation work in [How cargo-portable works](../explanation/how-it-works.md).
 - Pin versions, isolate multiple builds, and pass `--audit` during builds in [Build and pin targets](../guides/building.md).

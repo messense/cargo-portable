@@ -4,11 +4,13 @@ icon: lucide/wifi-off
 
 # Prepare offline builds and manage the cache
 
-Warm `cargo-portable`'s cache ahead of time so cross-builds run without network access in air-gapped environments, Docker image builds, or cached CI jobs, and inspect, verify, or clean cached assets.
+Warm `cargo-portable`'s cache ahead of time so cross-builds run without network access in air-gapped environments, Docker image builds, or cached CI jobs. You can also inspect, verify, prune, or clean cached assets.
 
 For pinned archive URLs and environment variable overrides, see [Offline and custom asset overrides](../reference/environment.md#offline-and-custom-asset-overrides). For how checksum verification and `cache verify` work, see [Trust, verification, and SDK policy](../explanation/trust-and-sdks.md).
 
 ## Warm the cache before going offline
+
+Follow these steps on a connected machine before moving to an offline environment:
 
 1. Fetch Cargo dependencies for your project:
 
@@ -30,13 +32,13 @@ cargo portable prepare \
 cargo portable build --offline --target aarch64-unknown-linux-gnu.2.17
 ```
 
-Additional preparation options:
+Use these options when preparing C++ libraries, SDKs, or Rust-only targets:
 
 - Pass `--cxx` to compile and cache `libc++` and `libc++abi` with Clang or Zig.
 - Pass `--compiler-rt` if linking prebuilt C/C++ objects without compiling sources, or after cleaning the cache while Cargo kept native objects.
-- For Windows MSVC targets, run `cargo portable fetch-msvc-sdk --arch <arch>` separately (or set `CARGO_PORTABLE_MSVC_SDK`).
+- For Windows MSVC targets, run `cargo portable fetch-msvc-sdk --arch <arch>` separately or set `CARGO_PORTABLE_MSVC_SDK`. Online `prepare` also fetches missing MSVC SDKs automatically when you set `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true`.
 - For macOS targets that need a full SDK instead of built-in stubs, run `cargo portable fetch-macos-sdk` (or set `SDKROOT`) before going offline.
-- For Rust-only targets (iOS, freestanding WebAssembly, Fortanix SGX), `prepare` installs only the Rust standard library; omit `--cxx` and `--compiler-rt`.
+- For Rust-only targets (iOS, Mac Catalyst, tvOS, watchOS, visionOS, freestanding WebAssembly, and Fortanix SGX), `prepare` installs only the Rust standard library. Omit `--cxx` and `--compiler-rt`.
 - Because `rustup` installs target standard libraries inside the active toolchain directory, transfer both the Rust toolchain and `cargo-portable`'s cache when provisioning an air-gapped machine.
 
 For a [Linux runtime SBOM](../explanation/trust-and-sdks.md#linux-runtime-provenance), include `--compiler-rt` during online preparation and run `cargo portable sbom --runtime --strict --target <spec>` before transferring the cache. Online preparation collects Rust distribution evidence for prebuilt musl and Vega. `prepare --offline` cannot fill in missing evidence.
@@ -55,23 +57,23 @@ GitHub release binaries embed the Linux and macOS C header packs, so builds usin
 
 Use this example on an x86-64 GNU/Linux host for a locked Rust project with C dependencies and a glibc 2.28 floor. It uses a separate Linux pack so you can check its digest independently. If you use the embedded pack instead, omit the pack download, its checksum line and the `CARGO_PORTABLE_DATA` export.
 
-On a connected host, stage the [release](https://github.com/messense/cargo-portable/releases/tag/v0.11.2) and [header pack](https://github.com/messense/cargo-portable/releases/tag/data-20261224) in an empty directory. Run these commands from the project root.
+On a connected host, stage the release and Linux header pack from the [GitHub Releases page](https://github.com/messense/cargo-portable/releases) in an empty directory. Replace `<version>` and `<pack-date>` with the release tags you want to pin (see [Pinned offline assets](../reference/environment.md#pinned-offline-assets) for target-specific offline archives). Run these commands from the project root:
 
 ```sh
 set -eu
 mkdir inputs
-gh release download v0.11.2 -R messense/cargo-portable -D inputs -p cargo-portable-x86_64-unknown-linux-gnu.tar.xz
-gh release download data-20261224 -R messense/cargo-portable -D inputs -p cross-sysroot-data-20261224-linux.tar.xz
+gh release download v<version> -R messense/cargo-portable -D inputs -p cargo-portable-x86_64-unknown-linux-gnu.tar.xz
+gh release download data-<pack-date> -R messense/cargo-portable -D inputs -p cross-sysroot-data-<pack-date>-linux.tar.xz
 cargo fetch --locked
 ```
 
-Transfer the project, archives, pinned Rust toolchain with target `rust-std` and populated Cargo home to the offline runner. Keep the expected digests in trusted CI configuration. Use a clean project checkout and a trusted `inputs` directory containing only the archives. An unpacked `parts/linux` marker takes precedence over the tarball.
+Transfer the project, archives, pinned Rust toolchain with target `rust-std`, and populated Cargo home to the offline runner. Keep the expected SHA-256 digests from the release `.sha256` sidecars in trusted CI configuration, and replace each `<sha256>` placeholder below with the matching digest. Use a clean project checkout and a trusted `inputs` directory containing only the archives. An unpacked `parts/linux` marker takes precedence over the tarball.
 
 ```sh
 set -eu
 sha256sum -c <<'EOF'
-a56d354731c72855a3da11438e630354d766bdb7895df9973ac574316b5a806a  inputs/cargo-portable-x86_64-unknown-linux-gnu.tar.xz
-bab0fde75e3f73247725cec65f4c015906f071238e0e6164edd2b57b9e3fbced  inputs/cross-sysroot-data-20261224-linux.tar.xz
+<sha256>  inputs/cargo-portable-x86_64-unknown-linux-gnu.tar.xz
+<sha256>  inputs/cross-sysroot-data-<pack-date>-linux.tar.xz
 EOF
 work=$(mktemp -d)
 tar -xJf inputs/cargo-portable-x86_64-unknown-linux-gnu.tar.xz -C "$work"
@@ -91,9 +93,11 @@ Audit the executable with `cargo portable audit --target "$target" target/x86_64
 
 Supply local archives for `prepare --offline`. To use an internal mirror, warm the cache while the mirror is reachable without `--offline`.
 
-- **Local header packs (`CARGO_PORTABLE_DATA`):** Verify local files yourself. The loader accepts custom tarballs and unpacked parts. Pinned tarballs populate the standard cache. Keep `CARGO_PORTABLE_DATA` set when using custom or unpacked packs.
-- **Internal mirror (`CARGO_PORTABLE_DATA_URL`):** Set one or more comma-separated base URLs. `cargo-portable` verifies pinned SHA-256 digests and falls back to the next URL on mismatch. Set `CARGO_PORTABLE_DATA_UNVERIFIED=1` only when hosting custom modified header packs.
-- **Target-specific archives:** For Windows MinGW, source-built musl, OpenHarmony, and portable Android, see [Pinned offline assets](../reference/environment.md#pinned-offline-assets).
+Choose the override that matches how you distribute offline assets:
+
+- **Local header packs (`CARGO_PORTABLE_DATA`).** Verify local files yourself. The loader accepts custom tarballs and unpacked parts. Pinned tarballs populate the standard cache. Keep `CARGO_PORTABLE_DATA` set when using custom or unpacked packs.
+- **Internal mirror (`CARGO_PORTABLE_DATA_URL`).** Set one or more comma-separated base URLs. `cargo-portable` verifies pinned SHA-256 digests and falls back to the next URL on mismatch. Set `CARGO_PORTABLE_DATA_UNVERIFIED=1` only when hosting custom modified header packs.
+- **Target-specific archives.** For Windows MinGW, source-built musl, OpenHarmony, and portable Android, see [Pinned offline assets](../reference/environment.md#pinned-offline-assets).
 
 ## Inspect, verify, and clean the cache
 

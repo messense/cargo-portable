@@ -10,6 +10,8 @@ Per-format validation rules, JSON output schemas, and regression comparison beha
 
 ### glibc version and optional imports
 
+The ELF auditor checks glibc version requirements and optional imports with these rules:
+
 - Without a version suffix, `--target` checks the oldest glibc Rust supports on that architecture.
 - Executables and PIE binaries marked `DF_1_PIE` with `DT_NEEDED` dependencies must declare the standard `PT_INTERP` loader path for the target. Static binaries (including static PIE) and shared libraries may omit `PT_INTERP`.
 - Binaries linked with `-z pack-relative-relocs` require `GLIBC_ABI_DT_RELR`, which counts as glibc 2.36.
@@ -40,7 +42,7 @@ Relocation addends alone do not change `min_glibc`.
 - `audit` fails if a mandatory version need has no loaded provider, if `PT_DYNAMIC` points to different bytes than the loader maps, or if its file range ends before `DT_NULL`.
 - Like glibc, dependency version matching accepts a provider without a version definition table and skips needs marked `VER_FLG_WEAK`. A weak symbol alone does not make its version need weak.
 
-Path search inside `--sysroot`:
+The recursive resolver searches paths inside `--sysroot` in this order:
 
 1. Target absolute paths, including symlink targets, resolve relative to `--sysroot`.
 2. `$ORIGIN` and `${ORIGIN}` resolve to the directory of the object declaring the path. An input outside `--sysroot` has no target origin.
@@ -80,11 +82,15 @@ Expected `PT_INTERP` paths for dynamic executables (static binaries and shared l
 
 ## Mach-O and Apple archive rules
 
+Mach-O binaries and Apple static archives follow these validation rules:
+
 - Mach-O import warnings match exact library install names and symbols against the [built-in macOS stub rules](macos-stubs.md#deployment-floor-checks), including strong loads of `UniformTypeIdentifiers` before macOS 11.0. Warnings do not change the exit status.
-- Coverage is partial: flat-namespace imports, stripped symbol tables, dynamic lookups, and unlisted APIs are not detected.
+- Coverage is partial. Flat-namespace imports, stripped symbol tables, dynamic lookups, and unlisted APIs are not detected.
 - Apple static archives must contain uniform Mach-O members matching the requested architecture and platform (device, simulator, or Mac Catalyst). The highest member minimum version determines the archive minimum.
 
 ## Windows PE limits
+
+Static PE inspection has these limits:
 
 - The declared subsystem version is a header value, not a verified minimum Windows release.
 - Runtime names identify direct DLL imports, not which compiler produced the image.
@@ -112,8 +118,8 @@ Unreadable or unparseable files include only those three fields. Parsed files ad
 | `interpreter`, `min_glibc`, `target` | Interpreter path, minimum glibc version such as `"2.34"`, and checked target; each is a string or `null`. |
 | `needed`, `rpath`, `runpath` | Ordered arrays of direct dependencies and search path entries, empty when absent. |
 | `requirements` | Array of version needs such as `{"library":"libc.so.6","name":"GLIBC_2.39","symbols":["pidfd_spawnp"],"optional":true}`. glibc entries include `optional`. Symbols are sorted and may be empty. |
-| `android` | When detected: `declared_api` from the Android note, `min_api` from strong versioned imports above the ABI baseline (35 for RISC-V, 21 otherwise; each field is `null` if unknown), and `imports` with `symbol`, `library`, `version`, `api`, and `weak`. A `null` version means the provider is uncertain. |
-| `warnings` | Diagnostic strings for optional glibc versions, lazy x86-64 PLT addends, Android API warnings, FreeBSD symbol versions newer than the release, or unverifiable NetBSD and OpenBSD release pins. Empty without `--target`. |
+| `android` | When detected, includes `declared_api` from the Android note, `min_api` from strong versioned imports above the ABI baseline (35 for RISC-V, 21 otherwise; each field is `null` if unknown), and `imports` with `symbol`, `library`, `version`, `api`, and `weak`. A `null` version means the provider is uncertain. |
+| `warnings` | Diagnostic strings for optional glibc versions, sanitizer targets pinned below glibc 2.34, lazy x86-64 PLT addends, Android API or 16 KiB `PT_LOAD` alignment or 32-bit text relocation warnings, FreeBSD symbol versions newer than the release, or unverifiable NetBSD and OpenBSD release pins. Empty without `--target`. |
 | `dependencies` | Present with `--recursive`. Each entry has `chain` (input followed by dependency names), target `path` (`null` if unresolved), `ok`, `errors`, and the ELF fields above on first parse. Later edges with missing versions get separate error entries. |
 
 In recursive mode, `min_glibc` on each object describes that individual file, while the input's top-level `ok` and `errors` reflect the full traversal.
@@ -139,6 +145,7 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 | Fields | Meaning |
 | --- | --- |
 | `format`, `kind`, `machine`, `arch`, `bits`, `endian` | `"pe"`, `"exe"` or `"dll"`, numeric COFF machine code, architecture, `32` or `64`, `"little"`. |
+| `target` | Requested target string (`string` or `null`). |
 | `subsystem`, `subsystem_version` | Subsystem name and declared `major.minor` string (for example `"console"` and `"6.0"`). |
 | `imports`, `delay_imports` | DLL names in import table order, empty arrays when absent. |
 | `runtimes` | Recognized imports from both tables, such as `{"family":"MSVC","library":"VCRUNTIME140.dll"}`. Families include `UCRT` (including `api-ms-win-crt-*`), `MSVCRT`, `MSVC`, and `MinGW`. |
@@ -154,7 +161,7 @@ In recursive mode, `min_glibc` on each object describes that individual file, wh
 | Mach-O | Removed slice, higher or lost macOS minimum, new strong system import above the previous slice's known floor | Added slice, lower or newly known minimum, other known imports including weak imports, dylibs, ordered rpaths |
 | PE | Changed machine or bitness | Direct and delay-loaded DLLs, compared separately and case-insensitively |
 
-Comparison details:
+The `--diff` command applies these per-format comparison rules:
 
 - ELF comparisons group runtime versions by provider and family (so `GLIBCXX_3.4.10` is newer than `GLIBCXX_3.4.9`). Executables and shared libraries are distinct image kinds even when both use `ET_DYN`. Android rules activate when either side has Android metadata or an Android interpreter.
 - Mach-O matches slices by architecture. A higher declared minimum is a regression even if a previous strong import already required that version. For new strong imports, the previous floor includes both the declared minimum and known strong imports. If symbol inspection coverage changes across versions, `symbol_imports_examined` reports the change as informational.
@@ -172,4 +179,4 @@ A `--diff --json` run emits one JSON object:
 | `has_regressions` | boolean | `true` if any entry in `changes` has `regression: true`. |
 | `changes` | array of objects | Entries with `field`, `arch` (Mach-O slice or `null`), `from`, `to`, and `regression`. A `null` endpoint means absent or unknown. |
 
-For CI recipes that fail on `--diff` regressions or compare `GLIBCXX`, `CXXABI`, and `GCC` minimums with `jq`, see [Audit binaries for portability](../guides/auditing.md#detecting-portability-regressions-between-releases).
+For CI recipes that fail on `--diff` regressions or compare `GLIBCXX`, `CXXABI`, and `GCC` minimums with `jq`, see [Audit binaries for portability](../guides/auditing.md#detect-portability-regressions-between-releases).

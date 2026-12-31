@@ -7,7 +7,7 @@ Follow these rules when adding or editing pages under `docs/`. They extend the r
 Every page belongs to one Diátaxis quadrant. Do not mix modes on one page; split content and link between pages instead.
 
 - **Tutorials** (`docs/getting-started/first-steps.md`): learning by doing. State what the reader will build, start from a controlled clean project, follow one branch-free path, and show expected output at every step. Keep explanation to one clause plus a link.
-- **How-to guides** (`docs/getting-started/installation.md`, `docs/guides/`): steps to solve a concrete task. Name pages and headings after the user's goal, assume basic competence, and give direct actions. Link to `docs/reference/` instead of repeating CLI flag tables, host matrices, or pinned asset URLs.
+- **How-to guides** (`docs/getting-started/installation.md`, `docs/guides/`, `docs/integrations/`): steps to solve a concrete task. Name pages and headings after the user's goal, assume basic competence, and give direct actions. Link to `docs/reference/` instead of repeating CLI flag tables, host matrices, or pinned asset URLs.
 - **Reference** (`docs/reference/`): dry, complete, declarative facts for lookup. Mirror the tool's structure (`cli.md` follows `cargo portable --help`), document JSON output schemas with field tables, and keep how-to recipes out of reference pages. Reference must never defer to a guide for authoritative specifications.
 - **Explanation** (`docs/explanation/`): conceptual background, design tradeoffs, and limits. Consolidate recurring mental models and caveats here instead of repeating them across guides.
 - **Development and testing** (`docs/development/`): maintainer runbooks and test suites. Keep each page focused on one mode (usually a concrete procedure).

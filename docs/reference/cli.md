@@ -21,8 +21,8 @@ For `cargo portable metadata --filter-platform`, supported glibc and BSD version
 | --- | --- | --- |
 | `--target <spec>` | All Cargo subcommands | Target triple with optional glibc, BSD, macOS, or Apple platform deployment suffix. Repeatable where Cargo supports multiple targets. [Apple static library targets](targets.md#ios-static-libraries) support `build` with one target only. |
 | `--native-prefix <dir>` | Cargo build subcommands | Add a target dependency prefix (`include`, `lib`, `lib64`, `pkgconfig`) for a single target without replacing the sysroot. |
-| `--isolated` | Cargo build subcommands | Separate artifacts into `target/cargo-portable/isolated/<targets>/` so builds with different version pins do not overwrite one another. |
-| `--audit` | Cargo build subcommands | Audit every executable and shared library reported by Cargo after the build succeeds. Diagnostics go to stderr; returns nonzero if any check fails. |
+| `--isolated` | `build`, `b` | Separate artifacts into `target/cargo-portable/isolated/<targets>/` so builds with different version pins do not overwrite one another. |
+| `--audit` | `build`, `b` | Audit every executable and shared library reported by Cargo after the build succeeds. Diagnostics go to stderr; returns nonzero if any check fails. |
 | `--sbom` | `build`, `b` | Write a [linked runtime SBOM](#cargo-portable-sbom-artifact) beside each Linux GNU or musl executable and shared library linked with rust-lld. |
 | `--runner <qemu\|wine\|wasmtime>` | `run`, `test` | Execute a single target through the named emulator on `PATH`. Existing Cargo runners take precedence. |
 | `--runtime <root>` | `run`, `test` | Target root directory containing loader and shared libraries for QEMU (`QEMU_LD_PREFIX`). |
@@ -47,7 +47,7 @@ cargo portable targets [--json]
 | `installed` | boolean or `null` | Whether every mapped Rust standard library is installed in the active toolchain, or `null` if `rustc` could not be queried. |
 | `mappings` | array of objects | One entry per Rust target (`universal2-apple-darwin` has two entries). |
 | `mappings[].rust` | string | Plain Rust target triple. |
-| `mappings[].clang` | string or `null` | Clang target triple, or `null` for Rust-only targets without native wrappers. |
+| `mappings[].clang` | string or `null` | Clang target triple, or `null` when no Clang triple applies (`wasm32v1-none` and `x86_64-fortanix-unknown-sgx`). Apple static-library targets report their platform Clang triple. |
 | `mappings[].baseline` | string or `null` | Default OS or ABI baseline description, or `null` when none applies. |
 
 ## `cargo portable doctor`
@@ -77,7 +77,7 @@ cargo portable doctor --target <target> [--json] [--project [--manifest-path <pa
 | `checks[].check` | string | Machine identifier such as `"rustc"`, `"rust-lld"`, `"rust-std"`, `"cache"`, `"sdk"`, `"clang"`, `"mold"`, `"ld"`, or `"host-search-path"`. |
 | `checks[].message` | string | Human-readable diagnostic message. |
 
-Diagnostic notes:
+The `doctor` command applies these additional diagnostic rules:
 
 - `host-search-path` warnings flag global compiler, library, `pkg-config`, and CMake variables (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, `LIBRARY_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `PKG_CONFIG_*`, `CMAKE_PREFIX_PATH`, `CMAKE_INCLUDE_PATH`, `CMAKE_LIBRARY_PATH`) that can expose host files to target builds.
 - When the active Rust toolchain lacks a compatible shared LLVM library for bundled Clang, `doctor` emits a warning and reports the fallback to system Clang or Zig. Setting `CLANG` bypasses the bundled compiler check.
@@ -143,36 +143,6 @@ Online `prepare` also caches [Rust distribution provenance](#rust-distribution-p
 
 MSVC targets require an existing SDK unless you accept Microsoft's license with [`CARGO_PORTABLE_ACCEPT_MSVC_LICENSE=true`](environment.md#common-cargo-portable-variables). If any requested MSVC architecture lacks a cached SDK, online `prepare` then fetches all requested MSVC architectures together. `--offline` and a nonempty `CARGO_PORTABLE_MSVC_SDK` each disable this fetch.
 
-## `cargo portable sbom --artifact`
-
-`build --sbom` records native runtime files that contributed sections to a Linux GNU or musl executable or shared library. `sbom --artifact` verifies the output and its adjacent `<file>.cdx.json` offline.
-
-```text
-cargo portable build --sbom --target <spec> [cargo args]
-cargo portable sbom --artifact <file> [--strict] [--offline]
-```
-
-The report uses the [runtime inventory fields](#cargo-portable-sbom-runtime) with these differences:
-
-| JSON field | Contents |
-| --- | --- |
-| `metadata.lifecycles[].phase` | `build` |
-| `metadata.component` | Output filename and SHA-256 |
-| `metadata.properties` | Coverage `linked-runtime-sections`, target spec and a `report_sha256` checksum of the compact document before adding the checksum property |
-| `components[]` | Contributing runtime files and uniquely identified members. Hashes identify whole inputs, not individual byte ranges in the output. |
-
-A file or member contributes when the linker keeps at least one of its nonempty sections other than debug information. The report omits inputs that contribute only `.debug_*` sections.
-
-The report keeps an inventory gap about a runtime file or member only if the output links it. Gaps about the whole inventory always remain.
-
-The report does not list Rust crates, arbitrary third-party libraries or dynamically loaded implementations.
-
-The build captures and discards a private rust-lld map. Do not pass a separate map option. Cargo must report at least one target image. Omit `--message-format` or use JSON. If Cargo reuses a build without a matching report, rebuild with `--sbom` in a new `--target-dir`.
-
-`sbom --artifact` checks both files offline and prints the report to stdout. Stripping or otherwise changing the binary invalidates the report. The checksums detect accidental edits, not malicious replacement. `--strict` rejects gaps without printing JSON.
-
-When archive members share a name, the report identifies each member by its unique nonempty ELF sections. If a contributing section has no unique match, the report keeps the confirmed members and records a gap. Linker scripts, identical code folding and linker-generated LTO objects can also obscure attribution.
-
 ## `cargo portable sbom --runtime`
 
 Print a [CycloneDX 1.6](https://cyclonedx.org/docs/1.6/json/) JSON document to stdout for one prepared target. The inventory covers available native runtime files. It does not identify which files an application linked or generate license notices.
@@ -202,7 +172,7 @@ Use `--strict` in CI to fail on **any inventory gap**. The command lists the gap
 | --- | --- |
 | `bomFormat`, `specVersion`, `version` | `CycloneDX`, `1.6` and document version `1`. |
 | `metadata.lifecycles[].phase` | `pre-build`. The document omits application identity and dependencies. |
-| `metadata.properties` | `coverage` is `runtime-candidates`. Other properties include `target`, `generator`, `rust_release`, and, when known, `glibc_floor`, `rust_commit`, `rustc_llvm_version` and `musl_version`. Each `gap` describes one limitation. |
+| `metadata.properties` | `coverage` is `runtime-candidates`. Other properties include `target`, `target_spec`, `generator`, `rust_release`, and, when known, `glibc_floor`, `rust_commit`, `rustc_llvm_version`, `musl_version`, `rust_std_archive_sha256`, `rust_std_llvm_revision`, `rust_src_archive_sha256`, and `rust_src_llvm_revision`. Each `gap` describes one limitation. |
 | `components[]` | Files in provider-relative path order. Each has `type` set to `file`, a `name`, a stable `bom-ref` and a SHA-256 digest in `hashes`. Link stubs have `scope` set to `excluded`. |
 | `components[].components[]` | Measured archive members in archive order. The zero-based `ordinal` property distinguishes duplicate names. |
 | File and member `properties` | Runtime `role` and any known source `component`, `basis`, `path`, `version`, `upstream_revision`, `upstream_url` and `archive_sha256`. |
@@ -212,12 +182,7 @@ Each property has a `name` with the `cargo-portable:` prefix and a string `value
 
 ### Rust distribution provenance
 
-Run `prepare` online once for the selected Rust compiler and target. Keep the cache for offline export:
-
-```sh
-cargo portable prepare --compiler-rt --target x86_64-unknown-linux-musl
-cargo portable sbom --runtime --strict --target x86_64-unknown-linux-musl > runtime.cdx.json
-```
+Online `prepare` populates the provenance cache used by offline `sbom --runtime` for the selected Rust compiler and target. See [Prepare offline builds and manage the cache](../guides/offline-and-cache.md) for cache preservation steps.
 
 On a cache miss, `prepare` downloads `rust-std` for prebuilt musl or `rust-src` for Vega from `static.rust-lang.org`. It checks the archive SHA-256 against the installed rustup manifest and the archive commit against `rustc`. It trusts the installed manifest without separately verifying a release signature.
 
@@ -225,9 +190,39 @@ For each Rust commit, `prepare` looks up the LLVM submodule revision and, for mu
 
 Export checks every installed musl `self-contained` file and the version embedded in `libc.a`. For Vega it checks the libunwind sources and license recorded at build time. The `rust_std_archive_sha256` and `rust_std_llvm_revision` properties identify the matched archive and LLVM revision for musl. Vega uses `rust_src_archive_sha256` and `rust_src_llvm_revision`.
 
-If evidence cannot be obtained, online `prepare` warns and continues. `prepare --offline` skips the lookup. Missing evidence leaves gaps; a mismatch with cached evidence fails export. Retry `prepare` online to fill missing entries.
+If evidence cannot be obtained, online `prepare` warns and continues. `prepare --offline` skips the lookup. Missing evidence leaves gaps, and a mismatch with cached evidence fails export. Running `prepare` online again fills missing entries.
 
 Matching files use `toolchain_manifest` as their basis. License expressions describe the projects' declared licenses. The musl `COPYRIGHT` file includes additional file-specific terms.
+
+## `cargo portable sbom --artifact`
+
+`build --sbom` records native runtime files that contributed sections to a Linux GNU or musl executable or shared library. `sbom --artifact` verifies the output and its adjacent `<file>.cdx.json` offline.
+
+```text
+cargo portable build --sbom --target <spec> [cargo args]
+cargo portable sbom --artifact <file> [--strict] [--offline]
+```
+
+The report uses the [runtime inventory fields](#cargo-portable-sbom-runtime) with these differences:
+
+| JSON field | Contents |
+| --- | --- |
+| `metadata.lifecycles[].phase` | `build` |
+| `metadata.component` | Output filename and SHA-256 |
+| `metadata.properties` | `coverage` is `linked-runtime-sections`. All other runtime inventory properties carry over, followed by a trailing `report_sha256` checksum of the compact document computed before adding that property. |
+| `components[]` | Contributing runtime files and uniquely identified members. Hashes identify whole inputs, not individual byte ranges in the output. |
+
+A file or member contributes when the linker keeps at least one of its nonempty sections other than debug information. The report omits inputs that contribute only `.debug_*` sections.
+
+The report keeps an inventory gap about a runtime file or member only if the output links it. Gaps about the whole inventory always remain.
+
+The report does not list Rust crates, arbitrary third-party libraries or dynamically loaded implementations.
+
+The build captures and discards a private rust-lld map. Do not pass a separate map option. Cargo must report at least one target image. Omit `--message-format` or use JSON. If Cargo reuses a build without a matching report, rebuild with `--sbom` in a new `--target-dir`.
+
+`sbom --artifact` checks both files offline and prints the report to stdout. Stripping or otherwise changing the binary invalidates the report. The checksums detect accidental edits, not malicious replacement. `--strict` rejects gaps without printing JSON.
+
+When archive members share a name, the report identifies each member by its unique nonempty ELF sections. If a contributing section has no unique match, the report keeps the confirmed members and records a gap. Linker scripts, identical code folding and linker-generated LTO objects can also obscure attribution.
 
 ## `cargo portable cache`
 

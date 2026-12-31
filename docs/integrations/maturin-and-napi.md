@@ -6,7 +6,7 @@ icon: lucide/plug
 
 When an external build tool invokes `cargo` directly, export `cargo-portable`'s target-scoped environment variables with `cargo portable env` instead of wrapping the command with `cargo portable`.
 
-For all `cargo portable env` flags, shell formats, and `--json` output fields, see [`cargo portable env`](../../reference/cli.md#cargo-portable-env). For why wrappers bake compiler and cache paths at export time, see [Wrapper baking in `cargo portable env`](../../explanation/how-it-works.md#wrapper-baking-in-cargo-portable-env).
+For all `cargo portable env` flags, shell formats, and `--json` output fields, see [`cargo portable env`](../reference/cli.md#cargo-portable-env). For why wrappers bake compiler and cache paths at export time, see [Wrapper baking in `cargo portable env`](../explanation/how-it-works.md#wrapper-baking-in-cargo-portable-env).
 
 ## Export environment variables for plain Cargo
 
@@ -17,7 +17,7 @@ eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 cargo build --release --target aarch64-unknown-linux-gnu
 ```
 
-Add `--cmake`, `--bindgen`, or `--native-prefix <dir>` if your project uses CMake, `bindgen`, or prebuilt target libraries, or pass `--shell fish` or `--shell powershell` for non-POSIX shells.
+Add `--cmake`, `--meson`, `--bindgen`, or `--native-prefix <dir>` if your project uses CMake, Meson, `bindgen`, or prebuilt target libraries. Pass `--shell fish` or `--shell powershell` for non-POSIX shells.
 
 After changing `CLANG`, switching Rust toolchains, cleaning the cache, or editing a `--native-prefix` directory, rerun `cargo portable env` in a fresh shell before rebuilding.
 
@@ -49,7 +49,7 @@ subprocess.run(["cargo", "build", "--target", target], env=env, check=True)
 
 ## Build Python wheels with `maturin`
 
-### `manylinux` wheels (glibc)
+### Build manylinux wheels (glibc)
 
 Build a `manylinux2014` (glibc 2.17) wheel for `aarch64` from any host:
 
@@ -58,9 +58,9 @@ eval "$(cargo portable env --target aarch64-unknown-linux-gnu.2.17)"
 maturin build --release --target aarch64-unknown-linux-gnu --compatibility manylinux2014
 ```
 
-### `musllinux` wheels and musl shared libraries
+### Build musllinux wheels and musl shared libraries
 
-On static-default musl targets such as `x86_64`, disable static CRT linking so `rustc` emits a `cdylib` (the [dynamic-default targets](../../reference/targets.md#dynamic-musl-targets) already link dynamically). Dynamic musl links against `libc.musl-<arch>.so.1` while keeping the unwinder static, so wheels need no bundled `libgcc_s`:
+On static-default musl targets such as `x86_64`, disable static CRT linking so `rustc` emits a `cdylib` (the [dynamic-default targets](../reference/targets.md#dynamic-musl-targets) already link dynamically). Dynamic musl links against `libc.musl-<arch>.so.1` while keeping the unwinder static, so wheels need no bundled `libgcc_s`:
 
 ```sh
 eval "$(cargo portable env --target x86_64-unknown-linux-musl)"

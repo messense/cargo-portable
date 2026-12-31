@@ -61,10 +61,12 @@ Append a version suffix to `--target` to target an older OS release:
 # Linux glibc 2.17 (manylinux2014)
 cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 
-# FreeBSD 15, NetBSD 10.1, OpenBSD 7.8
+# FreeBSD 15 and NetBSD 10.1
 cargo portable build --release --target x86_64-unknown-freebsd.15
 cargo portable build --release --target x86_64-unknown-netbsd.10.1
-cargo portable build --release --target x86_64-unknown-openbsd.7.8
+
+# OpenBSD 8.0 (requires nightly and rust-src)
+cargo +nightly portable build --release --target x86_64-unknown-openbsd.8.0
 
 # macOS 13.0
 cargo portable build --release --target aarch64-apple-darwin.13.0
@@ -92,7 +94,7 @@ cargo portable build --isolated --audit --target x86_64-unknown-linux-gnu.2.17
 cargo portable build --isolated --audit --target x86_64-unknown-linux-gnu.2.34
 ```
 
-The first build lands under `target/cargo-portable/isolated/x86_64-unknown-linux-gnu.2.17/x86_64-unknown-linux-gnu/debug/`. `--target-dir` or `CARGO_TARGET_DIR` replaces the leading `target/`. When you pass multiple targets in one command, they share a directory keyed by the sorted set of deployment targets; run separate commands for different version pins of the same triple.
+The first build lands under `target/cargo-portable/isolated/x86_64-unknown-linux-gnu.2.17/x86_64-unknown-linux-gnu/debug/`. `--target-dir` or `CARGO_TARGET_DIR` replaces the leading `target/`. When you pass multiple targets in one command, they share a directory keyed by the sorted set of deployment targets. Run separate commands for different version pins of the same triple.
 
 ## Audit outputs during builds
 
@@ -110,7 +112,7 @@ Diagnostics go to stderr, and failed checks return a nonzero exit status. With `
 
 ## Embed Rust dependencies with `cargo-auditable`
 
-To embed the Rust dependency tree in a cross-compiled binary using [cargo-auditable](https://crates.io/crates/cargo-auditable):
+Install [cargo-auditable](https://crates.io/crates/cargo-auditable) and run `auditable build` to embed the Rust dependency tree in a cross-compiled binary:
 
 ```sh
 cargo install cargo-auditable
@@ -129,10 +131,12 @@ cargo portable audit --target aarch64-unknown-linux-gnu.2.17 \
 `rustc` reports linker wrapper notes through the `linker_messages` lint, so `RUSTFLAGS=-Dlinker-messages` or `CARGO_BUILD_WARNINGS=deny` can fail a build when a wrapper prints a note. Keep `CARGO_PORTABLE_VERBOSE` unset and fix the source of the note:
 
 - **32-bit ARM with glibc before 2.23:** The wrapper rewrites `-z now` to lazy binding to prevent a loader crash. Set `-Crelro-level=partial` and remove explicit `-z now`, or target glibc 2.23 or newer for full RELRO.
-- **MinGW targets:** ELF-only flags (`-z nodelete`, `-z now`, `-z relro`, `-z noexecstack`) are ignored with a warning. Scope them to Linux ELF targets because `cfg(target_env = "gnu")` also matches Windows GNU.
+- **MinGW targets:** The wrapper ignores ELF-only flags (`-z nodelete`, `-z now`, `-z relro`, `-z noexecstack`) with a warning. Scope them to Linux ELF targets because `cfg(target_env = "gnu")` also matches Windows GNU.
 - **Linker fallback notes:** Remove an unsupported `-fuse-ld=` flag or choose a linker supported by that target.
 
 ## Related guides
+
+Continue with these guides to speed up linking or run cross-compiled outputs:
 
 - Speed up linking with `mold` or `wild` or build with PGO in [Use faster linkers and PGO](linkers-and-pgo.md).
 - Execute cross-compiled binaries and tests under QEMU, Wine, or Wasmtime in [Run and test under emulators](emulators.md).

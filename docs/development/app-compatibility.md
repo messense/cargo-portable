@@ -30,6 +30,6 @@ The [case list](https://github.com/messense/cargo-portable/blob/main/scripts/che
 - Linux musl runs execute natively without a target audit.
 - macOS cases run a cross-build and Mach-O audit only.
 
-Default `sqlx` requires a target OpenSSL build. Only its known missing-OpenSSL diagnostic is expected, so a passing default run counts as an improvement. A separate SQLite-only `sqlx` build must pass and does not test TLS, MySQL, or PostgreSQL.
+Default `sqlx` requires a target OpenSSL build. The suite expects only its known missing-OpenSSL diagnostic, so a passing default run counts as an improvement. A separate SQLite-only `sqlx` build must pass and does not test TLS, MySQL, or PostgreSQL.
 
 Unexpected failures mark the affected rows as regressions and fail the workflow after all cases finish. Inspect the command logs for transient network or toolchain errors before attributing a failure to `cargo-portable`. Review version pins, smoke checks, and expected outcomes together when updating `scripts/check-apps.py`.

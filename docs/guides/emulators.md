@@ -16,6 +16,9 @@ Static musl binaries run under QEMU without extra libraries:
 cargo portable test --target armv7-unknown-linux-musleabihf --runner qemu -- --nocapture
 ```
 
+!!! warning
+    Do not pass `cargo-portable`'s generated sysroot to `--runtime`. The generated sysroot contains link-time stubs without executable code. See [Link stubs instead of runtime sysroots](../explanation/how-it-works.md#link-stubs-instead-of-runtime-sysroots).
+
 For glibc or dynamic musl binaries, pass `--runtime <root>` pointing to a directory containing the target dynamic loader and real shared libraries (for example on Debian or Ubuntu, install `qemu-user`, `libc6-arm64-cross`, and `libgcc-s1-arm64-cross`):
 
 ```sh
@@ -24,9 +27,6 @@ cargo portable run --target aarch64-unknown-linux-gnu.2.17 \
 ```
 
 `--runner qemu` selects the matching QEMU user-mode binary (such as `qemu-aarch64`), and `--runtime` sets `QEMU_LD_PREFIX`.
-
-!!! warning
-    Do not pass `cargo-portable`'s generated sysroot to `--runtime`. The generated sysroot contains link-time stubs without executable code. See [Link stubs instead of runtime sysroots](../explanation/how-it-works.md#link-stubs-instead-of-runtime-sysroots).
 
 For dynamic musl targets (`riscv64gc`, `loongarch64`, `powerpc64`) or CPU-specific targets (`riscv64a23`, MIPS Release 6), see the runtime and `QEMU_CPU` notes in [Supported targets](../reference/targets.md).
 

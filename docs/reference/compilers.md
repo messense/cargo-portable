@@ -14,7 +14,7 @@ Prebuilt [GitHub release archives](https://github.com/messense/cargo-portable/re
 | --- | --- | --- |
 | Linux (glibc) | `x86_64`, `i686`, `aarch64`, `armv7` (hard float), `arm` (soft and hard float), `loongarch64`, `powerpc64le`, `riscv64gc`, `s390x` | Requires glibc 2.17 or later, except `riscv64gc` (2.29) and `loongarch64` (2.36). |
 | Linux (static musl) | `x86_64`, `i686`, `aarch64`, `armv7` and `arm` (hard float), `loongarch64`, `powerpc64`, `powerpc64le`, `riscv64gc` | Static binaries. Omit bundled Clang. |
-| macOS | `x86_64`, `aarch64` | Universal or per-arch host binaries. |
+| macOS | `x86_64`, `aarch64` | Per-arch host binaries. |
 | Windows (MSVC) | `x86_64`, `i686`, `aarch64` | Shell/PowerShell and MSI installers available. |
 
 ## Bundled Clang and embedded headers
@@ -66,7 +66,7 @@ Most targets link with `rust-lld` by default.
 | `mold` | All Linux targets except PowerPC profile runtime replacement | Does not link LLVM bitcode (`-Clinker-plugin-lto` requires `rust-lld`). |
 | `wild` | `x86_64`, `aarch64`, `riscv64gc`, `loongarch64` | Does not link LLVM bitcode (`-Clinker-plugin-lto` requires `rust-lld`). |
 
-Flags accepted in `rustflags` or linker arguments: `-fuse-ld=mold`, `-fuse-ld=wild`, `-fuse-ld=/path/to/linker`, and Clang's `--ld-path=/path/to/linker` (`--ld-path=` takes precedence over `-fuse-ld=`). Unsupported linker requests fall back to `rust-lld` with a note.
+The wrapper accepts `-fuse-ld=mold`, `-fuse-ld=wild`, `-fuse-ld=/path/to/linker`, and Clang's `--ld-path=/path/to/linker` in `rustflags` or linker arguments (`--ld-path=` takes precedence over `-fuse-ld=`). Unsupported linker requests fall back to `rust-lld` with a note.
 
 ### Optional linker for macOS
 

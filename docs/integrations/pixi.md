@@ -4,16 +4,20 @@ icon: lucide/package
 
 # Manage native dependencies with Pixi
 
-Use [Pixi](https://pixi.sh/) to install target libraries from conda-forge and pass their installation directory to cargo-portable with [`--native-prefix`](../c-and-cpp.md#link-prebuilt-target-libraries-with-native-prefix). Install Pixi 0.87.0 or later, rustup and [cargo-portable](../../getting-started/installation.md). Pixi supplies Python and `pkgconf` for your host.
+Use [Pixi](https://pixi.sh/) to install target libraries from conda-forge and pass their installation directory to cargo-portable with [`--native-prefix`](../guides/c-and-cpp.md#link-prebuilt-target-libraries-with-native-prefix). Install Pixi 0.87.0 or later, rustup and [cargo-portable](../getting-started/installation.md). Pixi supplies Python and `pkgconf` for your host.
 
-Choose an example by the system that will run your binary. Both examples build for ARM64 and x86-64.
+Choose an example by the system that will run your binary. Both examples build for ARM64 and x86-64:
 
-- [Build for Linux with OpenSSL and ALSA](#separate-host-tools-from-target-libraries) from macOS (Apple Silicon or Intel), x86-64 Linux or x64 Windows.
+- [Build for Linux with OpenSSL and ALSA](#build-for-linux-with-openssl-and-alsa) from macOS (Apple Silicon or Intel), x86-64 Linux or x64 Windows.
 - [Build for macOS with Zstandard](#build-for-macos-with-zstandard) from macOS or x86-64 Linux.
 
-## Separate host tools from target libraries
+## Build for Linux with OpenSSL and ALSA
 
-For the Linux example, start in the directory that contains your project's `Cargo.toml`. Create `pixi.toml` next to it. Replace the packages under `[dependencies]` with the native libraries your project needs. Keep the environment names `x64` and `arm64` aligned with the named platforms so each target gets its own installation directory.
+Start in the directory that contains your project's `Cargo.toml` on macOS (Apple Silicon or Intel), x86-64 Linux, or x64 Windows.
+
+### Separate host tools from target libraries
+
+Create `pixi.toml` next to `Cargo.toml`. Replace the packages under `[dependencies]` with the native libraries your project needs. Keep the environment names `x64` and `arm64` aligned with the named platforms so each target gets its own installation directory.
 
 ```toml
 [workspace]
@@ -43,7 +47,7 @@ dependencies = { python = "3.12.*", pkgconf = "*" }
 build = "python build.py"
 ```
 
-## Build from the host environment
+### Build from the host environment
 
 Run the task in the default environment. Install the Linux target environment without activating it so Linux executables stay off your host's `PATH`.
 
@@ -108,7 +112,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sys.exit(subprocess.call(["cargo", "portable", *args]))
 ```
 
-## Build and audit the Linux binary
+### Build and audit the Linux binary
 
 Install the Rust targets and generate the Pixi lock. If your project has no `Cargo.lock` yet, run `cargo generate-lockfile` first.
 
@@ -124,7 +128,7 @@ pixi run --locked build arm64 --release
 pixi run --locked build x64 --release
 ```
 
-If the task prints a mapping such as `libssl.so -> libssl.so.3`, it uses `cargo portable rustc` to pass the temporary directory to the linker. [Audit the output](../auditing.md) separately in this case. Replace `my-app` with your binary name and use the glibc version from your Pixi platform. When no mappings are necessary, the task runs `cargo portable build --audit` automatically.
+If the task prints a mapping such as `libssl.so -> libssl.so.3`, it uses `cargo portable rustc` to pass the temporary directory to the linker. [Audit the output](../guides/auditing.md) separately in this case. Replace `my-app` with your binary name and use the glibc version from your Pixi platform. When no mappings are necessary, the task runs `cargo portable build --audit` automatically.
 
 ```sh
 cargo portable audit --target aarch64-unknown-linux-gnu.2.17 target/aarch64-unknown-linux-gnu/release/my-app
@@ -133,7 +137,7 @@ cargo portable audit --target x86_64-unknown-linux-gnu.2.17 target/x86_64-unknow
 
 Run `pixi lock` again after changing native dependencies. Review `pixi.lock` and the filenames in `build.py` together before committing them.
 
-## Prepare the runtime
+### Prepare the runtime
 
 `--native-prefix` does not bundle shared libraries with your executable. Provide the matching OpenSSL and ALSA libraries and their dependencies on the target, including `libgcc_s.so.1` if required. Use the target environment from the same `pixi.lock` to reproduce the library versions.
 
@@ -162,7 +166,7 @@ fn main() {
 }
 ```
 
-Save this `pixi.toml` next to `Cargo.toml`. Set `osx` to the [oldest macOS version you support](../macos.md#pin-the-macos-deployment-target). Use a separate environment for each architecture so the linker sees only matching libraries.
+Save this `pixi.toml` next to `Cargo.toml`. Set `osx` to the [oldest macOS version you support](../guides/macos.md#pin-the-macos-deployment-target). Use a separate environment for each architecture so the linker sees only matching libraries.
 
 ```toml
 [workspace]

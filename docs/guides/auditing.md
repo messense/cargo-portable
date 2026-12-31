@@ -33,6 +33,8 @@ $ cargo portable audit --target aarch64-unknown-linux-gnu.2.28 target/aarch64-un
 cargo-portable: error: target/aarch64-unknown-linux-gnu/release/hello needs a newer glibc than aarch64-unknown-linux-gnu.2.28
 ```
 
+Keep these glibc audit behaviors in mind:
+
 - Omit `--target` when inspecting a binary with a custom loader path that you do not want rejected.
 - Optional weak glibc imports above the pin emit warnings rather than failing. Test fallback code paths on your oldest supported glibc.
 
@@ -59,15 +61,15 @@ Relative paths and `$ORIGIN/../lib` pass.
 
 ## Audit deployed Linux libraries recursively
 
+!!! warning
+    Pass a staged target root containing real runtime libraries. Do not pass `cargo-portable`'s generated link-stub sysroot.
+
 To verify an application together with all transitive shared libraries in a staged target filesystem, pass `--recursive --sysroot <root>` with a Linux GNU `--target`:
 
 ```sh
 cargo portable audit --recursive --sysroot ./rootfs \
   --target aarch64-unknown-linux-gnu.2.17 ./rootfs/bin/app
 ```
-
-!!! warning
-    Pass a staged target root containing real runtime libraries. Do not pass `cargo-portable`'s generated link-stub sysroot.
 
 See [Recursive ELF resolution rules](../reference/audit.md#recursive-elf-resolution-rules) for path search order and SONAME matching.
 
@@ -129,7 +131,7 @@ cargo portable audit --json --deny-absolute-rpath \
 
 `audit` exits `0` when every file passes and `1` when any file fails. In JSON mode, it continues inspecting remaining files after a failure. See [JSON output schemas](../reference/audit.md#json-output-schemas).
 
-## Detecting portability regressions between releases
+## Detect portability regressions between releases
 
 Compare a previous release binary (first argument) with a new build of the same format (ELF, Mach-O, or PE) to catch raised OS or runtime baselines:
 
@@ -140,7 +142,7 @@ previous/app -> current/app (elf):
   info: needed: added "libcodec.so"
 ```
 
-Because `--diff` exits `0` even when regressions are found, fail a CI job by checking `--json` with `jq`:
+Because `--diff` exits `0` even when it finds regressions, fail a CI job by checking `--json` with `jq`:
 
 ```bash
 set -o pipefail
@@ -150,9 +152,9 @@ cargo portable audit --json --diff previous/app current/app \
 
 Run a separate `cargo portable audit` command when you also need `--target`, `--deny-absolute-rpath`, or `--recursive`. See [Regression diff rules](../reference/audit.md#regression-diff-rules) for what counts as a regression.
 
-### Fail CI on raised `GLIBCXX`, `CXXABI`, or `GCC` minimums
+### Combine `--target` checks with `GLIBCXX`, `CXXABI`, and `GCC` comparisons
 
-A glibc pin does not catch a higher `libstdc++` or `libgcc` symbol version requirement. To compare all runtime families across two ELF releases (pass the previous binary first):
+`audit --diff` already flags raised `GLIBCXX`, `CXXABI`, and `GCC` minimums as regressions. Use this `jq` recipe when you want to combine `--target` checks, `added_libraries`, and runtime-family comparisons across two ELF releases in one step. Pass the previous binary first:
 
 ```bash
 set -eo pipefail

@@ -47,10 +47,12 @@ Build scripts that look for these libraries (such as `libz-sys`) link against th
 
 ## Deployment floor checks
 
+Deployment floor checks enforce minimum macOS API versions through both link stubs and post-link binary inspection:
+
 - The built-in SDK hides selected newer framework exports below their documented deployment floors, including `kIOMainPortDefault` and `SecTrustCopyCertificateChain` before macOS 12.0 and Core Audio process taps before macOS 14.2.
 - For system libraries including `libSystem`, `cargo-portable` checks the linked binary after every build (even without `--audit`) and rejects strong imports below their deployment floors. Weak references still link on older targets.
 - Setting `SDKROOT` bypasses both stub filtering and the post-link floor check.
-- Coverage is partial: unlisted APIs are not checked. `cargo portable audit` applies the same rules as warnings on existing Mach-O binaries, including binaries linked against a full SDK.
+- Coverage is partial. Unlisted APIs are not checked. `cargo portable audit` applies the same rules as warnings on existing Mach-O binaries, including binaries linked against a full SDK.
 
 ## Linux `xcrun` and `libtool` fallback
 

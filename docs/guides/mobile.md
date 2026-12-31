@@ -8,6 +8,8 @@ Build a Rust library with `cargo-portable`, then let Gradle or Xcode package it 
 
 ## Call Rust from Android
 
+Follow these steps to compile a JNI shared library and bundle it in your Android app:
+
 1. Install Android NDK r28 or newer through Android Studio's SDK Manager. Alternatively, use the [experimental portable backend on Linux](../reference/targets.md#experimental-android-builds-without-an-ndk) and set `CARGO_PORTABLE_ANDROID_BACKEND=portable` instead of `ANDROID_NDK_HOME`.
 
 2. Configure a shared library in `Cargo.toml`:
@@ -31,29 +33,34 @@ pub extern "system" fn Java_org_example_Probe_answer(
 }
 ```
 
-4. Point `ANDROID_NDK_HOME` at your installed NDK, check prerequisites, and build for each Android ABI you ship. Replace `.24` with your app's `minSdk`, not `targetSdk`:
+4. Point `ANDROID_NDK_HOME` at your installed NDK and check prerequisites with `doctor`. Replace `.24` with your app's `minSdk`, not `targetSdk`:
 
 ```sh
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 cargo portable doctor --target aarch64-linux-android.24
+```
+
+5. Build the library for each Android ABI you ship:
+
+```sh
 cargo portable build --release --target aarch64-linux-android.24
 cargo portable build --release --target x86_64-linux-android.24
 ```
 
-5. Copy each `libprobe.so` into your Android app module's `src/main/jniLibs` directory, mapping Rust triples to Android ABI directory names:
+6. Copy each `libprobe.so` into your Android app module's `src/main/jniLibs` directory, mapping Rust triples to Android ABI directory names:
 
 | Cargo output directory | Gradle destination |
 | --- | --- |
 | `target/aarch64-linux-android/release/` | `jniLibs/arm64-v8a/` |
 | `target/x86_64-linux-android/release/` | `jniLibs/x86_64/` |
 
-6. Call `System.loadLibrary("probe")` before invoking `Probe.answer()`.
+7. Call `System.loadLibrary("probe")` before invoking `Probe.answer()`.
 
 If loading fails at runtime, confirm the APK includes the device's ABI. For ABI mappings, API level limits, and RISC-V Android details, see [Android JNI libraries](../reference/targets.md#android-jni-libraries).
 
 ## Call Rust from iOS
 
-Pure Rust iOS static libraries build on Linux, macOS, or Windows without Xcode or an Apple SDK.
+Pure Rust iOS static libraries build on Linux, macOS, or Windows without Xcode or an Apple SDK. Follow these steps to build a static library and call it from Swift:
 
 1. Configure a static library in `Cargo.toml`:
 

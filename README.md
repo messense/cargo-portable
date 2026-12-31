@@ -18,7 +18,7 @@ cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 - Build [C and C++ dependencies](docs/guides/c-and-cpp.md) through `cc-rs`, CMake, `bindgen`, and Autotools using bundled Clang, system Clang, or Zig.
 - Cross-compile [standalone C and C++ projects](docs/guides/standalone-c-and-cpp.md) with `cargo portable cc`, `cargo portable c++`, Make, or CMake.
 - [Audit ELF, Mach-O, and PE binaries](docs/guides/auditing.md) on any host for architecture, minimum glibc or macOS versions, runtime dependencies, and RPATH policies.
-- Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/guides/integration/maturin-and-napi.md).
+- Export target-scoped environments with `cargo portable env` for plain Cargo, [`maturin`, and `napi-rs`](docs/integrations/maturin-and-napi.md).
 - Warm and verify caches with `cargo portable prepare` and `cargo portable cache` for [offline builds](docs/guides/offline-and-cache.md) and CI.
 - Export a [CycloneDX 1.6 runtime SBOM](docs/explanation/trust-and-sdks.md#linux-runtime-provenance) for prepared Linux GNU and musl targets with `cargo portable sbom --runtime`. Use `--strict` to reject inventory gaps in CI.
 
@@ -52,7 +52,7 @@ For GitHub Actions, use [`messense/setup-cargo-portable`](https://github.com/mes
 - run: cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
-See the [installation guide](docs/getting-started/installation.md) for [prerequisites](docs/getting-started/installation.md#prerequisites) and [`cargo portable self update`](docs/getting-started/installation.md#updating-cargo-portable), [supported host platforms](docs/reference/compilers.md#supported-host-platforms) for release architectures, or the [GitHub Actions guide](docs/guides/integration/github-actions.md) for CI workflows.
+See the [installation guide](docs/getting-started/installation.md) for [prerequisites](docs/getting-started/installation.md#prerequisites) and [`cargo portable self update`](docs/getting-started/installation.md#update-cargo-portable), [supported host platforms](docs/reference/compilers.md#supported-host-platforms) for release architectures, or the [GitHub Actions guide](docs/integrations/github-actions.md) for CI workflows.
 
 ## Quick start
 
@@ -78,8 +78,9 @@ maturin build --release --target aarch64-unknown-linux-gnu --compatibility manyl
 Read the full user guide at [cargo-portable.netlify.app](https://cargo-portable.netlify.app/), or browse the Markdown source in [`docs/`](docs/index.md):
 
 - **Tutorials**: [Your first cross-build](docs/getting-started/first-steps.md)
-- **How-to guides**: [Install and update](docs/getting-started/installation.md), [Build and pin targets](docs/guides/building.md), [C and C++ dependencies](docs/guides/c-and-cpp.md), [Standalone C and C++ projects](docs/guides/standalone-c-and-cpp.md), [macOS](docs/guides/macos.md), [Android and iOS](docs/guides/mobile.md), [Windows MSVC](docs/guides/windows-msvc.md), [Emulators](docs/guides/emulators.md), [Auditing binaries](docs/guides/auditing.md), [Faster linkers and PGO](docs/guides/linkers-and-pgo.md), [Cross-language LTO and `build-std`](docs/guides/cross-language-lto.md), [Offline builds and cache](docs/guides/offline-and-cache.md), [GitHub Actions](docs/guides/integration/github-actions.md), [Plain Cargo, maturin, and napi-rs](docs/guides/integration/maturin-and-napi.md)
-- **Reference**: [CLI](docs/reference/cli.md), [Supported targets](docs/reference/targets.md), [Environment variables](docs/reference/environment.md), [Compilers, hosts, and C++ runtimes](docs/reference/compilers.md), [macOS stubs](docs/reference/macos-stubs.md), [Audit output and rules](docs/reference/audit.md), [GitHub Action](docs/reference/github-action.md)
+- **How-to guides**: [Install and update](docs/getting-started/installation.md), [Build and pin targets](docs/guides/building.md), [C and C++ dependencies](docs/guides/c-and-cpp.md), [Standalone C and C++ projects](docs/guides/standalone-c-and-cpp.md), [macOS](docs/guides/macos.md), [Android and iOS](docs/guides/mobile.md), [Windows MSVC](docs/guides/windows-msvc.md), [Emulators](docs/guides/emulators.md), [Auditing binaries](docs/guides/auditing.md), [Faster linkers and PGO](docs/guides/linkers-and-pgo.md), [Cross-language LTO and `build-std`](docs/guides/cross-language-lto.md), [Offline builds and cache](docs/guides/offline-and-cache.md)
+- **Integrations**: [GitHub Actions](docs/integrations/github-actions.md), [Plain Cargo, maturin, and napi-rs](docs/integrations/maturin-and-napi.md), [Pixi](docs/integrations/pixi.md)
+- **Reference**: [CLI](docs/reference/cli.md), [Supported targets](docs/reference/targets.md), [Environment variables](docs/reference/environment.md), [Compilers, hosts, and C++ runtimes](docs/reference/compilers.md), [macOS stubs](docs/reference/macos-stubs.md), [Audit output and rules](docs/reference/audit.md), [CABI v2 file format](docs/reference/cabi.md), [GitHub Action](docs/reference/github-action.md)
 - **Explanation**: [How cargo-portable works](docs/explanation/how-it-works.md), [Portability baselines and audit limits](docs/explanation/portability-and-abi.md), [Trust, verification, and SDK policy](docs/explanation/trust-and-sdks.md)
 - **Development and testing**: [Packaging and releases](docs/development/packaging-and-releases.md), [Application compatibility](docs/development/app-compatibility.md), [SPARC testing with OpenIndiana](docs/development/openindiana.md), [Architecture](ARCHITECTURE.md)
 

@@ -24,28 +24,11 @@ To inspect which compiler and C++ pack `cargo-portable` selects without modifyin
 cargo portable doctor --target aarch64-unknown-linux-gnu.2.17
 ```
 
-To invoke the bundled Clang driver directly without discovery, sysroot setup, or linker configuration:
+Run `cargo portable clang` to invoke the bundled Clang driver directly without discovery, sysroot setup, or linker configuration:
 
 ```sh
 cargo portable clang --version
 cargo portable clang --target=aarch64-linux-musl -ffreestanding -c example.c
-```
-
-## Build a static Hexagon Linux executable
-
-Use Clang with the Hexagon backend and the musl header pack. Standalone `cc` builds static non-PIE C executables only. You need the host `rust-lld` but not target `rust-std` or Zig.
-
-Run the first link online to download and build musl and compiler-rt. Run the result with QEMU.
-
-```sh
-CLANG=clang-20 cargo portable cc -target hexagon-linux-musl hello.c -o hello
-qemu-hexagon ./hello
-```
-
-To compile an object without building the runtime, use `-c`.
-
-```sh
-CLANG=clang-20 cargo portable cc -target hexagon-linux-musl -c hello.c
 ```
 
 ## Use GCC's `libstdc++` on GNU/Linux
@@ -85,7 +68,7 @@ To use `--native-prefix` with plain Cargo in a subshell:
 )
 ```
 
-Behavior and constraints:
+Keep these rules in mind when using `--native-prefix`:
 
 - Pass one prefix and one target per invocation. `--native-prefix` adds `include`, `lib`, and `lib64` to the wrappers and CMake search paths without changing the generated sysroot, glibc version, or host tools. It enables the CMake toolchain file automatically and adds `include` to `bindgen` when enabled.
 - `pkg-config` searches `lib/pkgconfig`, `lib64/pkgconfig`, and `share/pkgconfig` inside the prefix instead of host defaults. Ensure `.pc` files use the actual prefix or `${pcfiledir}`. Prefer target-scoped variables such as `PKG_CONFIG_PATH_aarch64_unknown_linux_gnu` when adding extra paths.
@@ -94,7 +77,9 @@ Behavior and constraints:
 
 ## Configure CMake, `bindgen`, and Autotools
 
-- **CMake (`cmake-rs`):** Build commands export `CMAKE_TOOLCHAIN_FILE_<target>` automatically. For plain Cargo, pass `--cmake` to `cargo portable env`.
+`cargo-portable` configures common native build tools automatically during Cargo builds:
+
+- **CMake (`cmake-rs`):** Build commands export `CMAKE_TOOLCHAIN_FILE_<target>` automatically for all targets except Android. `cargo portable env` exports it automatically for Windows MSVC and when you pass `--native-prefix`. Pass `--cmake` to `cargo portable env` for other targets.
 - **`bindgen`:** Build commands export `BINDGEN_EXTRA_CLANG_ARGS_<target>` automatically for cross targets and host-triple glibc/musl builds when `Cargo.lock` lists `bindgen`, the lockfile is absent, or `--features`, `-F`, or `--all-features` is passed. Override with `CARGO_PORTABLE_BINDGEN=1` (always export) or `CARGO_PORTABLE_BINDGEN=0` (never export). For plain Cargo, pass `--bindgen` to `cargo portable env`.
 - **Autotools (`configure --host=$TARGET`):** Cross builds and `cargo portable env` (except MSVC and WASI) prepend target-prefixed wrappers such as `aarch64-unknown-linux-gnu-gcc` and `aarch64-apple-darwin-nm` to `PATH`. Build scripts can also read `NM_<target>`, and CMake toolchain files set `CMAKE_NM` to the built-in [`cargo portable nm`](../reference/cli.md#cargo-portable-nm).
 - **Direct `pkg-config` calls:** Build scripts that invoke `pkg-config` directly (instead of through the `pkg-config` crate) must configure search paths themselves.
@@ -104,6 +89,8 @@ Behavior and constraints:
 If your project has no Cargo manifest, see [Cross-compile standalone C and C++ projects](standalone-c-and-cpp.md) for direct compiler commands, Make, and CMake.
 
 ## Troubleshoot common native dependency errors
+
+Use these fixes for common native crate build failures:
 
 - **Static linking fails on glibc (`+crt-static`):** The generated glibc sysroot contains no static `libc.a`. Build for the matching `*-unknown-linux-musl` target to produce a static Linux executable.
 - **`openssl-sys` cannot find OpenSSL:** Supply a target OpenSSL installation through `--native-prefix`, or enable the crate's vendored feature (such as `--features vendor-openssl`). Host OS OpenSSL packages do not provide libraries for another architecture.

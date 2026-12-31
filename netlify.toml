@@ -8,3 +8,8 @@
 
 [build.environment]
   PYTHON_VERSION = "3.12"
+
+[[redirects]]
+  from = "/guides/integration/*"
+  to = "/integrations/:splat"
+  status = 301

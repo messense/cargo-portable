@@ -32,11 +32,11 @@ nav = [
     { "Use faster linkers and PGO" = "guides/linkers-and-pgo.md" },
     { "Cross-language LTO and std" = "guides/cross-language-lto.md" },
     { "Offline builds and cache" = "guides/offline-and-cache.md" },
-    { "Integrations" = [
-      { "GitHub Actions" = "guides/integration/github-actions.md" },
-      { "Cargo, maturin, and napi-rs" = "guides/integration/maturin-and-napi.md" },
-      { "Native dependencies with Pixi" = "guides/integration/pixi.md" },
-    ] },
+  ] },
+  { "Integrations" = [
+    { "GitHub Actions" = "integrations/github-actions.md" },
+    { "Cargo, maturin, and napi-rs" = "integrations/maturin-and-napi.md" },
+    { "Native dependencies with Pixi" = "integrations/pixi.md" },
   ] },
   { "Reference" = [
     { "CLI" = "reference/cli.md" },

@@ -29,7 +29,7 @@ When using `cargo-portable`'s default `libc++` or static `libstdc++.a` via `CARG
 
 Some crates and toolchains emit weak imports (`STB_WEAK` with `VER_FLG_WEAK` on ELF, or weak-linked symbols on Mach-O) to probe for newer OS functions at runtime and fall back when they are absent.
 
-`cargo portable audit` treats confirmed weak imports above the baseline as warnings rather than failures, because static binary inspection cannot prove whether the binary checks for `NULL` before calling the function. Test fallback code paths on the oldest OS release you plan to support.
+On ELF targets (glibc and Android), `cargo portable audit` treats confirmed weak imports above the baseline as warnings rather than failures, because static binary inspection cannot prove whether the binary checks for `NULL` before calling the function. On Mach-O targets, `cargo portable audit` records weak imports above the deployment floor in JSON `import_audit.findings` without emitting warnings. Test fallback code paths on the oldest OS release you plan to support.
 
 ### Unversioned C library symbols
 
@@ -37,7 +37,7 @@ Musl, NetBSD, OpenBSD, illumos, Solaris, Haiku, and OpenHarmony do not attach pe
 
 ### Full macOS SDKs and unlisted APIs
 
-Setting `SDKROOT` to a full Apple SDK bypasses `cargo-portable`'s stub filtering and post-link floor checks, because the full SDK exposes every API in that SDK version. Even with built-in stubs, deployment floor coverage is partial. `cargo portable audit` warns about known imports above the deployment target on any Mach-O binary, including binaries linked against a full SDK, but unlisted APIs, dynamic lookups, and stripped symbol tables are not detected.
+Setting `SDKROOT` to a full Apple SDK bypasses `cargo-portable`'s stub filtering and post-link floor checks, because the full SDK exposes every API in that SDK version. Even with built-in stubs, deployment floor coverage is partial. `cargo portable audit` warns about known imports above the deployment target on any Mach-O binary, including binaries linked against a full SDK, but it does not detect unlisted APIs, dynamic lookups, or stripped symbol tables.
 
 ### Windows PE headers and DLLs
 

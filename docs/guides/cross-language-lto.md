@@ -23,7 +23,10 @@ Keep `rust-lld`. Remove `-fuse-ld=mold`, `-fuse-ld=wild` and external linker pat
 
 ## Build with ThinLTO on stable Rust
 
-For a crate that compiles native code with `cc-rs`, run this from the project root. Omit `CXXFLAGS` for a C-only dependency or `CFLAGS` for a C++-only dependency.
+!!! warning
+    Setting `RUSTFLAGS` overrides target `rustflags` in Cargo config. If you already set target `rustflags` in `.cargo/config.toml`, add `-Clinker-plugin-lto` there instead of setting `RUSTFLAGS`.
+
+For a crate that compiles native code with `cc-rs`, run this command from the project root. Omit `CXXFLAGS` for a C-only dependency or `CFLAGS` for a C++-only dependency.
 
 ```sh
 RUSTFLAGS='-Clinker-plugin-lto' \
@@ -32,7 +35,7 @@ CXXFLAGS_aarch64_unknown_linux_gnu=-flto=thin \
   cargo portable build --release --target aarch64-unknown-linux-gnu.2.17
 ```
 
-Use the Rust triple with underscores for `cc-rs` variables. Leave off the `.2.17` baseline. Keep `--target` so host build scripts and procedural macros build without the target's Rust flags. If you already set target `rustflags` in Cargo config, add `-Clinker-plugin-lto` there instead. `RUSTFLAGS` overrides those settings.
+Use the Rust triple with underscores for `cc-rs` variables. Leave off the `.2.17` baseline. Keep `--target` so host build scripts and procedural macros build without the target's Rust flags.
 
 The Rust flag defaults to ThinLTO. If your release profile sets `lto = true` or `"fat"`, switch it to `"thin"` or use `-flto` on the Clang side. For a native build system that ignores `cc-rs` variables, pass the matching flag to its compile steps.
 
@@ -98,9 +101,9 @@ If lines are missing, remove explicit linker stripping (`-s`) and check any cust
 
 ## Diagnose a release build
 
+Use these checks to resolve common cross-language LTO and `-Zbuild-std` build errors:
+
 - If `rust-lld` ignores `+zcm` and `+zcz` on `aarch64-apple-darwin`, check for a `CLANG` override. Clang 20 writes these CPU features into Apple M1 bitcode, but LLVM 23 no longer recognizes them. With an LLVM 23 Rust toolchain and a [release that bundles Clang 23](../reference/compilers.md#compiler-discovery-order), run `unset CLANG` before the build. Otherwise, set `CLANG` to a matching compiler. Check `cargo portable doctor --target aarch64-apple-darwin` and rebuild in a fresh `--target-dir`.
 - If the linker rejects bitcode or reports an unknown LLVM attribute, align Clang with `rustc`'s LLVM version. Rebuild native dependencies in a fresh `--target-dir` to rule out stale archives.
 - If Cargo rejects `-Z`, put `+nightly` before `portable`. If Cargo cannot find the standard library sources, run `rustup component add rust-src --toolchain nightly` for that same toolchain.
 - If the build runs out of memory, try ThinLTO on both sides before you drop cross-language optimization. Compare size and runtime with a non-LTO build on the same target.
-
-The Linux examples ran under QEMU with Rust calling both C and C++ functions. The builds used Clang 20 with Rust 1.100.1 and nightly 2026-12-24, both on LLVM 23.

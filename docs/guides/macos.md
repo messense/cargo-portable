@@ -43,14 +43,19 @@ By default, Darwin builds link against the built-in stub SDK (even on macOS host
 
 When a compile or link fails for a missing SDK symbol or header, `cargo-portable` prints a note suggesting `SDKROOT`.
 
-### On macOS with Xcode or Command Line Tools
+!!! note
+    Setting `SDKROOT` bypasses built-in stub filtering and post-link deployment floor checks. Run `cargo portable audit --target ...` afterward to check known strong imports against your deployment target.
+
+### Use Xcode or Command Line Tools on macOS
+
+Set `SDKROOT` to the active macOS SDK path reported by `xcrun`:
 
 ```sh
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
   cargo portable build --release --target x86_64-apple-darwin
 ```
 
-### On Linux, Windows, or macOS without Xcode
+### Fetch a macOS SDK without Xcode
 
 Download Apple's Command Line Tools macOS SDK from Apple's public Software Update catalog using `cargo portable fetch-macos-sdk`:
 
@@ -68,9 +73,6 @@ SDKROOT="$(cargo portable fetch-macos-sdk --version 15.2)" \
 ```
 
 Pass `--catalog-url <url>` to override Apple's Software Update catalog URL.
-
-!!! note
-    Setting `SDKROOT` bypasses built-in stub filtering and post-link deployment floor checks. Run `cargo portable audit --target ...` afterward to check known strong imports against your deployment target.
 
 ## Archive static libraries with `libtool` on Linux
 
