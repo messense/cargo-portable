@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use lzma_rust2::XzReader;
 
-use crate::{Target, ar, cache, digest, download};
+use crate::{GlibcVersion, Target, ar, cache, digest, download};
 
 const LIBS: &[&str] = &[
     "libc.so.6",
@@ -17,6 +17,7 @@ const LIBS: &[&str] = &[
     "libm.so.6",
     "libdl.so.2",
     "librt.so.1",
+    "libutil.so.1",
     "libresolv.so.2",
     "libnss_files.so.2",
     "libnss_dns.so.2",
@@ -37,7 +38,7 @@ fn manifest() -> Result<BTreeMap<String, Vec<Package>>> {
 fn runtime_key(spec: &str, sources: &[Package]) -> String {
     let pins: String = sources.iter().map(|p| p.sha256.as_str()).collect();
     format!(
-        "{}/{spec}-v1-{}",
+        "{}/{spec}-v2-{}",
         cache::Namespace::GlibcRuntime.as_str(),
         digest::hex_sha256(pins.as_bytes())
     )
@@ -60,6 +61,11 @@ pub fn provision_runtime(target: &Target) -> Result<PathBuf> {
                 "incomplete runtime for {spec}"
             );
             for name in LIBS {
+                // glibc 2.34 folded libutil into libc. Newer ports such as
+                // LoongArch never shipped the compatibility DSO.
+                if *name == "libutil.so.1" && target.glibc() >= Some(GlibcVersion::new(2, 34, 0)) {
+                    continue;
+                }
                 ensure!(
                     root.join("lib").join(name).is_file(),
                     "missing {name} for {spec}"

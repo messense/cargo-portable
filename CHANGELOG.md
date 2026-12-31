@@ -14,6 +14,8 @@
 - Download and cache matching Linux glibc runtimes for supported `run` and
   `test` targets with `--runner qemu`. Pass `--runtime` to override the runtime
   and `--native-prefix` to load additional shared libraries.
+- Preserve Cargo's dynamic library paths under QEMU, keep guest glibc paths
+  out of native child processes and include `libutil` for older glibc targets.
 
 ## 0.11.5
 

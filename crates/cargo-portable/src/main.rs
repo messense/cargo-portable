@@ -48,6 +48,11 @@ fn real_main() -> Result<ExitCode> {
         unsafe { std::env::set_var(env_vars::CARGO_PORTABLE_CACHE_DIR, root) };
     }
     args.extend(std::env::args_os().skip(1));
+    if let [mode, program, paths, guest @ ..] = args.as_slice()
+        && mode == "__qemu-runner"
+    {
+        return runner::launch_qemu(program, paths, guest);
+    }
     let (action, offline_flag) = parse_cli(args)?;
     let mut targets_config_err = None;
     let config = match &action {

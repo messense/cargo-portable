@@ -30,15 +30,30 @@ fn cargo_runner_executes_run_and_test_and_respects_overrides() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("Cargo.toml"),
-        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n",
+        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nplug={path='plug'}\n",
     )
     .unwrap();
+    fs::create_dir_all(dir.join("plug/src")).unwrap();
+    fs::write(
+        dir.join("plug/Cargo.toml"),
+        "[package]\nname='plug'\nversion='0.1.0'\nedition='2024'\n[lib]\ncrate-type=['dylib']\n",
+    )
+    .unwrap();
+    fs::write(dir.join("plug/src/lib.rs"), "pub fn answer() -> u32 { 42 }").unwrap();
     fs::write(dir.join("src/main.rs"), r#"
 fn main() {
     assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), ["two words", "--runner", "--runtime", ""]);
     std::process::exit(37);
 }
-#[test] fn selected() {}
+#[test] fn selected() {
+    assert_eq!(plug::answer(), 42);
+    if let Ok(root) = std::env::var("CHECK_CHILD") {
+        let child = std::process::Command::new("/bin/sh")
+            .args(["-c", "echo $LD_LIBRARY_PATH"]).output().unwrap();
+        assert!(child.status.success());
+        assert!(!String::from_utf8_lossy(&child.stdout).contains(&root));
+    }
+}
 #[test] fn other() { panic!() }
 "#).unwrap();
 
@@ -50,6 +65,9 @@ fn main() {
 test "$QEMU_LD_PREFIX" = "${EXPECTED_ROOT:-/}" || exit 9
 echo via-qemu
 echo "guest=$QEMU_SET_ENV" >&2
+if test -n "$CHECK_CHILD"; then
+    export LD_LIBRARY_PATH="${QEMU_SET_ENV#*LD_LIBRARY_PATH=}"
+fi
 exec "$@"
 "#,
     )
@@ -113,6 +131,7 @@ exec "$@"
     }
     let test = command("test")
         .env("EXPECTED_ROOT", &root)
+        .env("CHECK_CHILD", &root)
         .env_remove("QEMU_UNSET_ENV")
         .env("QEMU_SET_ENV", "FOO=bar")
         .args(["--native-prefix", "native libs"])
@@ -124,9 +143,8 @@ exec "$@"
     assert!(
         stderr.lines().any(|line| {
             line.starts_with("guest=FOO=bar,LD_LIBRARY_PATH=")
-                && line.ends_with(&format!(
-                    ":{0}/lib/x86_64-linux-gnu:{0}/usr/lib/x86_64-linux-gnu:{1}/native libs/lib64",
-                    root.display(),
+                && line.contains(&format!(
+                    ":/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:{}/native libs/lib64:",
                     dir.display()
                 ))
         }),
@@ -233,8 +251,7 @@ esac
     assert!(installed.status.success(), "{installed:?}");
     assert!(
         String::from_utf8_lossy(&installed.stderr).contains(&format!(
-            "guest=LD_LIBRARY_PATH={}/lib64:{}/lib",
-            sysroot.display(),
+            "guest=LD_LIBRARY_PATH=/lib64:{}/lib:",
             prefix.display()
         ))
     );

@@ -45,7 +45,9 @@ For Linux glibc targets, `--runner qemu` selects the first available runtime in 
 | 2.36 | `loongarch64-unknown-linux-gnu` |
 | 2.41 | All targets above plus `{powerpc,powerpc64,riscv32gc}-unknown-linux-gnu` and `arm-unknown-linux-gnueabi` |
 
-Automatic glibc runtimes set the guest's `LD_LIBRARY_PATH` through `QEMU_SET_ENV`. Explicit glibc runtimes do so when the native prefix contains `lib` or `lib64`. The loader searches existing `lib` and `lib64` directories under the runtime root and its `usr` directory, then `lib/<multiarch>` and `usr/lib/<multiarch>` (for example, `usr/lib/aarch64-linux-gnu`), then the native prefix's `lib` and `lib64`. An explicit `LD_LIBRARY_PATH` in `QEMU_SET_ENV` or `QEMU_UNSET_ENV` takes precedence. Generated search paths cannot contain `,`, `:`, `;` or `$`.
+Automatic glibc runtimes set the guest's `LD_LIBRARY_PATH` through `QEMU_SET_ENV`. Explicit glibc runtimes do so when the native prefix contains `lib` or `lib64`. The loader searches existing `lib` and `lib64` directories under the runtime root and its `usr` directory, then `lib/<multiarch>` and `usr/lib/<multiarch>` (for example, `usr/lib/aarch64-linux-gnu`), then the native prefix's `lib` and `lib64`, then Cargo's library paths.
+
+QEMU maps guest paths such as `/lib` to the runtime root. Native child processes resolve those paths on the host. An explicit `LD_LIBRARY_PATH` in `QEMU_SET_ENV` or `QEMU_UNSET_ENV` takes precedence. Native prefix paths cannot contain `,`, `:`, `;` or `$`. Cargo's library paths cannot contain `,` when the runner adds them to `QEMU_SET_ENV`.
 
 ## `cargo portable targets`
 
