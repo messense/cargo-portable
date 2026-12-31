@@ -52,7 +52,7 @@ jobs:
           - {target: x86_64-apple-darwin, runner: macos-15-intel}
           - {target: aarch64-apple-darwin, runner: macos-15}
           - {target: x86_64-pc-windows-msvc, runner: windows-2022}
-          - {target: aarch64-pc-windows-msvc, runner: windows-2022}
+          - {target: aarch64-pc-windows-msvc, runner: windows-11-arm}
     runs-on: ${{ matrix.runner }}
     env:
       TARGET: ${{ matrix.target }}
@@ -60,7 +60,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Build with the native MSVC toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -property installationPath
+          $arch = if ($env:TARGET -like 'aarch64-*') { 'arm64' } else { 'amd64' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch $arch -HostArch $arch
+          mkdir dist
+          cd dist
+          & "$env:ProgramFiles\Git\bin\bash.exe" ../scripts/build-clang.sh $env:TARGET
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item clang.tar.xz "clang-$env:TARGET.tar.xz"
+          ninja -C build llvm-readobj
       - name: Build compiler archive from pinned inputs
+        if: runner.os != 'Windows'
         run: |
           mkdir dist
           cd dist
@@ -80,8 +94,8 @@ jobs:
           test -s lib/clang/*/include/stdarg.h
           case "$TARGET" in
             *-linux-gnu)
-              ../dist/bootstrap/debug/cargo-portable audit --target "$TARGET.2.17" bin/clang
-              if patchelf --print-needed bin/clang | grep -F 'libstdc++.so'; then
+              ../dist/bootstrap/debug/cargo-portable audit --target "$TARGET.2.17" bin/clang lib/libclang.so
+              if patchelf --print-needed bin/clang lib/libclang.so | grep -F 'libstdc++.so'; then
                 echo '::error::Clang requires a system libstdc++'
                 exit 1
               fi
@@ -98,26 +112,42 @@ jobs:
                   cmd == "LC_BUILD_VERSION" && $1 == "minos" { print $2 }'
               }
               expected=$(min_macos lib/libLLVM.dylib)
-              actual=$(min_macos bin/clang)
-              if [[ -z $expected || $actual != "$expected" ]]; then
-                echo "::error::Clang minimum macOS ($actual) must match Rust libLLVM ($expected)"
-                exit 1
-              fi ;;
+              for file in bin/clang lib/libclang.dylib; do
+                actual=$(min_macos "$file")
+                if [[ -z $expected || $actual != "$expected" ]]; then
+                  echo "::error::$file minimum macOS ($actual) must match Rust libLLVM ($expected)"
+                  exit 1
+                fi
+              done ;;
             *-windows-msvc)
               machine=AMD64
               if [[ $TARGET == aarch64-* ]]; then machine=ARM64; fi
-              llvm-readobj --file-headers --coff-imports bin/clang.exe > clang-pe.txt
-              grep -F "Machine: IMAGE_FILE_MACHINE_$machine " clang-pe.txt
-              if grep -Ei 'Name: (VCRUNTIME|MSVCP|libLLVM|libclang).*\.dll' clang-pe.txt; then
-                echo '::error::Clang requires an unbundled runtime DLL'
-                exit 1
-              fi
-              # Exercise the ARM64 archive on a native runner below.
-              if [[ $machine == ARM64 ]]; then exit 0; fi ;;
+              for file in bin/clang.exe bin/libclang.dll; do
+                ../dist/build/bin/llvm-readobj --file-headers --coff-imports "$file" > clang-pe.txt
+                grep -F "Machine: IMAGE_FILE_MACHINE_$machine " clang-pe.txt
+                if grep -Ei 'Name: (VCRUNTIME|MSVCP|libLLVM).*\.dll' clang-pe.txt; then
+                  echo "::error::$file requires an unbundled runtime DLL"
+                  exit 1
+                fi
+              done ;;
           esac
           LD_BIND_NOW=1 ./bin/clang --version
           echo '#include <stddef.h>' | ./bin/clang --target=aarch64-linux-musl -ffreestanding -x c -c - -o probe.o
           test -s probe.o
+      - name: Map the installed Windows SDK for the native fixture
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/msvc-sdk.ps1 -Toolset '14.*' -Arm64:($env:TARGET -like 'aarch64-*')
+      - name: Exercise automatic libclang discovery with bindgen
+        env:
+          CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/dist/clang-${{ matrix.target }}.tar.xz
+          RUSTUP_TOOLCHAIN: 1.100.1-${{ matrix.target }}
+        run: |
+          unset CLANG LIBCLANG_PATH
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo build --locked -p cargo-portable --features embedded-clang
+          EXPECT_BUNDLED_LIBCLANG=1 target/debug/cargo-portable build --locked --target "$TARGET" --manifest-path tests/fixtures/bindgen/Cargo.toml
+          tests/fixtures/bindgen/target/"$TARGET"/debug/bindgen | grep -F 'bindgen sum=5 ptr=8'
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/clang-${{ matrix.target }}.tar.xz
@@ -128,22 +158,8 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  windows-arm64:
-    needs: build
-    runs-on: windows-11-arm
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: clang-aarch64-pc-windows-msvc
-      - name: Run the ARM64 driver and compile with its builtin headers
-        run: |
-          tar -xJf clang-aarch64-pc-windows-msvc.tar.xz
-          ./bin/clang.exe --version
-          echo '#include <stddef.h>' | ./bin/clang.exe --target=aarch64-linux-musl -ffreestanding -x c -c - -o probe.o
-          test -s probe.o
-
   publish:
-    needs: [build, windows-arm64]
+    needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write

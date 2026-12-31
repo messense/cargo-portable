@@ -695,6 +695,51 @@ __int128 value(void) { return convert(0x1p70L); }
 
 #[cfg(feature = "embedded-clang")]
 #[test]
+fn embedded_clang_supplies_bindgen_before_any_wrapper_runs() {
+    let Some(lib) = cross_sysroot::clang::Embedded::LIBRARY else {
+        return;
+    };
+    if !target_installed("wasm32-wasip1") {
+        return;
+    }
+    let tmp = TempDir::new("bindgen cache");
+    fs::create_dir(tmp.path().join("parts")).unwrap();
+    fs::write(tmp.path().join("parts/wasi"), []).unwrap();
+    let mut cmd = Command::new(cargo_portable_bin());
+    cmd.current_dir(tmp.path())
+        .env_remove("CLANG")
+        .env_remove("CARGO_TARGET_DIR")
+        .env("CARGO_PORTABLE_DATA", tmp.path())
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .args([
+            "env",
+            "--json",
+            "--target=wasm32-wasip1",
+            "--offline",
+            "--bindgen",
+        ]);
+    let run = |cmd: &mut Command| {
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let explicit = run(cmd.env("LIBCLANG_PATH", "custom"));
+    assert!(explicit["env"].get("LIBCLANG_PATH").is_none());
+    assert!(!tmp.path().join("clang").exists());
+    let automatic = run(cmd.env_remove("LIBCLANG_PATH"));
+    let dir = Path::new(automatic["env"]["LIBCLANG_PATH"].as_str().unwrap());
+    let library = dir.join(Path::new(lib).file_name().unwrap());
+    assert!(library.starts_with(tmp.path().join("clang")));
+    assert!(automatic["env"]["BINDGEN_EXTRA_CLANG_ARGS_wasm32_wasip1"].is_string());
+    let expected = cross_sysroot::data::hash_file(&library).unwrap();
+    let len = library.metadata().unwrap().len();
+    fs::File::create(&library).unwrap().set_len(len).unwrap();
+    assert_eq!(run(&mut cmd), automatic);
+    assert_eq!(cross_sysroot::data::hash_file(&library).unwrap(), expected);
+}
+
+#[cfg(feature = "embedded-clang")]
+#[test]
 fn embedded_clang_waits_for_native_wrappers() {
     if !target_installed("wasm32-wasip1") {
         return;

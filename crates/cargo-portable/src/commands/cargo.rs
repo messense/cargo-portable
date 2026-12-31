@@ -208,7 +208,14 @@ pub(crate) fn cargo_dirs(
     })
 }
 
-fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> {
+#[derive(Debug, PartialEq, Eq)]
+enum BindgenSetup {
+    Skip,
+    LibraryOnly,
+    Bindgen,
+}
+
+fn bindgen_setup(workspace: Option<&Path>, args: &[OsString]) -> Result<BindgenSetup> {
     // Cargo can enable a dependency's optional build dependencies without
     // ever adding them to the workspace lockfile. Keep the no-download fast
     // path for plain Rust builds that don't select extra features.
@@ -219,18 +226,26 @@ fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> 
             || a.starts_with(b"--features=")
             || a.starts_with(b"-F")
     }) {
-        return Ok(true);
+        return Ok(BindgenSetup::Bindgen);
     }
     let Some(workspace) = workspace else {
-        return Ok(true);
+        return Ok(BindgenSetup::Bindgen);
     };
     let lock = workspace.join("Cargo.lock");
     if !lock.try_exists()? {
-        return Ok(true);
+        return Ok(BindgenSetup::Bindgen);
     }
     let text = std::fs::read_to_string(&lock)
         .with_context(|| format!("failed to read {}", lock.display()))?;
-    Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
+    let mut setup = BindgenSetup::Skip;
+    for line in text.lines() {
+        match line.trim() {
+            "name = \"bindgen\"" => return Ok(BindgenSetup::Bindgen),
+            "name = \"clang-sys\"" => setup = BindgenSetup::LibraryOnly,
+            _ => {}
+        }
+    }
+    Ok(setup)
 }
 
 // rustc supplies the enclave runtime and invokes rust-lld directly.
@@ -382,23 +397,17 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
                 s.env.extend(s.bindgen_env()?);
             }
         }
-        None if targets.iter().any(use_pack) && may_use_bindgen(workspace.as_deref(), &rest)? => {
-            let skip = targets.iter().find(|t| !use_pack(t)).map(|t| {
-                format!(
-                    "BINDGEN_EXTRA_CLANG_ARGS_{}",
-                    env_vars::tool_target_suffix(&t.triple)
-                )
-            });
-            match s.bindgen_env() {
-                Ok(vars) => s
-                    .env
-                    .extend(vars.into_iter().filter(|(k, _)| Some(k) != skip.as_ref())),
-                Err(e) => {
-                    eprintln!("cargo-portable: warning: skipping bindgen header flags: {e:#}")
+        None => {
+            let setup = bindgen_setup(workspace.as_deref(), &rest)?;
+            if setup != BindgenSetup::Skip {
+                match s.bindgen_env_for(|t| setup == BindgenSetup::Bindgen && use_pack(t)) {
+                    Ok(vars) => s.env.extend(vars),
+                    Err(e) => {
+                        eprintln!("cargo-portable: warning: skipping bindgen setup: {e:#}")
+                    }
                 }
             }
         }
-        None => {}
     }
     for target in &targets {
         if !build.audit
@@ -647,14 +656,23 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         std::fs::write(dir.join("Cargo.lock"), "version = 4\n").unwrap();
-        let check = |args: &[&str]| may_use_bindgen(Some(dir), &os(args)).unwrap();
-        assert!(!check(&[]));
-        assert!(!check(&["--", "--features", "foo"]));
-        assert!(check(&["--features", "aws-lc-rs/bindgen"]));
-        assert!(check(&["--features=foo"]));
-        assert!(check(&["-F", "foo"]));
-        assert!(check(&["-Ffoo"]));
-        assert!(check(&["--all-features"]));
+        use BindgenSetup::*;
+        let check = |args: &[&str]| bindgen_setup(Some(dir), &os(args)).unwrap();
+        assert_eq!(check(&[]), Skip);
+        assert_eq!(check(&["--", "--features", "foo"]), Skip);
+        assert_eq!(check(&["--features", "aws-lc-rs/bindgen"]), Bindgen);
+        assert_eq!(check(&["--features=foo"]), Bindgen);
+        assert_eq!(check(&["-F", "foo"]), Bindgen);
+        assert_eq!(check(&["-Ffoo"]), Bindgen);
+        assert_eq!(check(&["--all-features"]), Bindgen);
+        std::fs::write(dir.join("Cargo.lock"), "name = \"clang-sys\"\n").unwrap();
+        assert_eq!(check(&[]), LibraryOnly);
+        std::fs::write(
+            dir.join("Cargo.lock"),
+            "name = \"clang-sys\"\nname = \"bindgen\"\n",
+        )
+        .unwrap();
+        assert_eq!(check(&[]), Bindgen);
     }
 
     #[test]

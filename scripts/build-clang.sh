@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Run in a scratch directory. Only clang.tar.xz is needed by cargo-dist.
 set -euo pipefail
-version=22.1.8
-major=22
-tag=llvmorg-$version
-release=https://github.com/llvm/llvm-project/releases/download/$tag
+here=$(cd "$(dirname "$0")/clang" && pwd)
+jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid parallel build level: $jobs" >&2; exit 1; }
+
+configure() {
+    bash "$here/configure.sh" "$src"
+    cmake -S "$src/llvm" -B build -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+        -DLLVM_ENABLE_PROJECTS=clang -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+        -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_APPEND_VC_REV=OFF \
+        -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_PARALLEL_LINK_JOBS=1 \
+        -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_ENABLE_PLUGINS=OFF -DCLANG_LINK_CLANG_DYLIB=OFF "$@"
+}
 
 fetch() {
     curl -fsSL --retry 3 "$1" -o "$2"
@@ -17,22 +25,23 @@ fetch() {
 
 case "$1" in
     *-windows-msvc)
-        # The official Windows drivers statically link LLVM. Extract the target
-        # architecture, not the runner's (WiX builds both MSIs on x64).
-        if [[ $1 == aarch64-* ]]; then
-            fetch "$release/LLVM-$version-woa64.exe" llvm.exe 76f44ef1ba6eeb5a65904e9500f042f588fade49952778ce48f0374daa934396
-        else
-            fetch "$release/LLVM-$version-win64.exe" llvm.exe 16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c
-        fi
-        7z x -obuild llvm.exe bin/clang.exe 'lib/clang/22/include/*'
-        raw=https://raw.githubusercontent.com/llvm/llvm-project/$tag
-        fetch "$raw/llvm/LICENSE.TXT" build/LICENSE-LLVM.txt 8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee
-        fetch "$raw/clang/LICENSE.TXT" build/LICENSE-Clang.txt ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47
-        driver=bin/clang.exe
+        # Rust does not ship a usable LLVM DLL. Build once with the same
+        # backends as the official Windows driver, and statically link the CRT.
+        major=22
+        tag=llvmorg-22.1.8
+        src=llvm-project-$tag
+        fetch "https://codeload.github.com/llvm/llvm-project/tar.gz/refs/tags/$tag" llvm.tar.gz ad18b70e287954c3d62bc7e0b86e7b7af2adf87bcfce21c15fe717f101d7aace
+        # Skip test trees and utility symlinks that require Windows privileges.
+        tar xf llvm.tar.gz --exclude="$src/clang/test" --exclude="$src/llvm/test" \
+            --exclude="$src/llvm/utils/mlgo-utils/*.py" "$src"/{llvm,clang,cmake,third-party}
+        configure -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl \
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DLLVM_ENABLE_ZLIB=OFF \
+            '-DLLVM_TARGETS_TO_BUILD=AArch64;ARM;BPF;NVPTX;RISCV;WebAssembly;X86'
+        ninja -C build -j "$jobs" portable-clang
+        cp build/bin/portable-clang.exe build/bin/clang.exe
+        driver=(bin/clang.exe bin/libclang.dll)
         ;;
     *-linux-gnu|*-apple-darwin)
-        jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
-        [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "Invalid parallel build level: $jobs" >&2; exit 1; }
         if [[ $1 == *-linux-gnu ]]; then
             # Only extract G++ (for discovery) and the matching headers and
             # static archive. Clang and cargo-portable provide everything else.
@@ -72,8 +81,7 @@ case "$1" in
         fetch "https://codeload.github.com/rust-lang/llvm-project/tar.gz/$rev" llvm.tar.gz 7091936a040073d4ac7d9a150f558c1e488eadd8ae3565b654fed3b7be17a576
         tar xf llvm.tar.gz
         rustlib=$(rustup run --install 1.100.1 rustc --print sysroot)/lib
-        flags=(-G Ninja -DLLVM_LINK_LLVM_DYLIB=ON -DCLANG_LINK_CLANG_DYLIB=OFF
-            -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_UNREACHABLE_OPTIMIZE=OFF -DLLVM_ENABLE_PLUGINS=OFF
+        flags=(-DLLVM_LINK_LLVM_DYLIB=ON -DLLVM_UNREACHABLE_OPTIMIZE=OFF
             '-DLLVM_TARGETS_TO_BUILD=AArch64;AMDGPU;ARM;BPF;Hexagon;LoongArch;MSP430;Mips;NVPTX;PowerPC;RISCV;Sparc;SystemZ;WebAssembly;X86'
             '-DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=AVR;M68k;CSKY;Xtensa'
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_CXX_FLAGS_MINSIZEREL=-Oz -DNDEBUG')
@@ -91,11 +99,7 @@ case "$1" in
             name=libLLVM.so.23.1
             flags+=(-DLLVM_USE_LINKER=lld -DLLVM_ENABLE_ZLIB=OFF)
         fi
-        cmake -S "$src/llvm" -B build -DCMAKE_BUILD_TYPE=MinSizeRel \
-            -DLLVM_ENABLE_PROJECTS=clang -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
-            -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_APPEND_VC_REV=OFF \
-            -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_PARALLEL_LINK_JOBS=1 \
-            "${flags[@]}"
+        configure "${flags[@]}"
         # Use rustc's library as an input instead of rebuilding the entire
         # backend. clang also has an order-only dependency on LLVMCodeGen.
         libs=("$rustlib/$name"*)
@@ -107,7 +111,7 @@ case "$1" in
         grep -Fq "build lib/$name: " build/build.ninja || { echo "Missing Ninja rule for $name" >&2; exit 1; }
         sed -E -e "/^build lib\\/$name: /,/^$/d" -e '/^build .*\|\| /s/(\|\| .*)lib\/libLLVMCodeGen\.a( |$)/\1/' \
             build/build.ninja > build/frontend.ninja
-        ninja -C build -f frontend.ninja -t commands clang > build/clang-commands.txt
+        ninja -C build -f frontend.ninja -t commands portable-clang > build/clang-commands.txt
         if grep -Fq "build lib/$name: " build/frontend.ninja || grep -Fq 'lib/libLLVMCodeGen.a' build/clang-commands.txt; then
             echo 'Clang would rebuild the LLVM backend' >&2
             exit 1
@@ -116,24 +120,17 @@ case "$1" in
         # BackendUtil.cpp to the generated TargetLibraryInfo.inc.
         ninja -C build -f frontend.ninja -j "$jobs" analysis_gen
         test -s build/include/llvm/Analysis/TargetLibraryInfo.inc
-        ninja -C build -f frontend.ninja -j "$jobs" clang
-        driver=bin/clang
-        strip "build/bin/clang-$major"
+        ninja -C build -f frontend.ninja -j "$jobs" portable-clang
+        bash "$here/package.sh" build
         if [[ $1 == *-linux-gnu ]]; then
-            patchelf --replace-needed "${libs[0]##*/}" "$name" \
-                --force-rpath --set-rpath '$ORIGIN/../lib' build/bin/clang-23
-            patchelf --print-needed build/bin/clang-23 | grep -Fx "$name"
-            [[ $(patchelf --print-rpath build/bin/clang-23) == '$ORIGIN/../lib' ]]
-        elif [[ $1 == *-apple-darwin ]]; then
-            otool -L build/bin/clang-23 | grep -F "@rpath/$name "
-            otool -l build/bin/clang-23 | grep -F 'path @loader_path/../lib '
-            codesign --force --sign - build/bin/clang-23
+            driver=(bin/clang lib/libclang.so)
+        else
+            driver=(bin/clang lib/libclang.dylib)
         fi
-        cp "$src/llvm/LICENSE.TXT" build/LICENSE-LLVM.txt
-        cp "$src/clang/LICENSE.TXT" build/LICENSE-Clang.txt
         ;;
     *) echo "Unsupported Clang host: $1" >&2; exit 1 ;;
 esac
 
-# Dereference bin/clang so extraction needs no symlink privileges.
-COPYFILE_DISABLE=1 tar -cJh -f clang.tar.xz -C build "$driver" "lib/clang/$major/include" LICENSE-LLVM.txt LICENSE-Clang.txt
+cp "$src/llvm/LICENSE.TXT" build/LICENSE-LLVM.txt
+cp "$src/clang/LICENSE.TXT" build/LICENSE-Clang.txt
+COPYFILE_DISABLE=1 tar -cJh -f clang.tar.xz -C build "${driver[@]}" "lib/clang/$major/include" LICENSE-LLVM.txt LICENSE-Clang.txt

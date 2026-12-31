@@ -95,7 +95,8 @@ and libraries
 on supported Linux, macOS and MinGW targets
 
 --bindgen also sets BINDGEN_EXTRA_CLANG_ARGS_<target> with the target and
-header pack flags for bindgen
+header pack flags for bindgen, and LIBCLANG_PATH for bundled libclang
+unless already set
 ";
 
 pub(crate) const PREPARE_USAGE: &str = "\

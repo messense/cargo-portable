@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Build Clang and libclang together on GNU/Linux, macOS and Windows. With a
+  combined bundle, builds and `env --bindgen` set `LIBCLANG_PATH` automatically
+  unless the caller already set it.
+
 ## 0.11.5
 
 - Count `GLIBC_ABI_GNU_TLS` and `GLIBC_ABI_GNU2_TLS` as mandatory glibc 2.43

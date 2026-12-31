@@ -10,5 +10,6 @@ path = "src/main.rs"
 [build-dependencies]
 bindgen = "0.72"
 cc = "1"
+clang-sys = { version = "1", features = ["runtime"] }
 
 [workspace]

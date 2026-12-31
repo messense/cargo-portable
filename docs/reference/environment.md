@@ -14,7 +14,7 @@ icon: lucide/sliders-horizontal
 | `CARGO_PORTABLE_ACCEPT_MSVC_LICENSE` | `true`, `yes`, or `1` (case-insensitive) accepts the [Visual Studio Build Tools license](https://go.microsoft.com/fwlink/?LinkId=2327714) and allows online `prepare` to fetch missing MSVC SDKs. Other values give no consent. No other command uses this variable. |
 | `CARGO_PORTABLE_MSVC_SDK` | Path to a Visual C++ runtime and Windows SDK in `xwin splat` layout for `*-pc-windows-msvc`, used instead of `fetch-msvc-sdk`. |
 | `CARGO_PORTABLE_GXX` | Select [GCC `libstdc++`](compilers.md#c-standard-library-selection) on GNU/Linux by pointing at the target `g++` executable. |
-| `CARGO_PORTABLE_BINDGEN` | Override automatic `bindgen` header setup in build commands. Set to `1` to always export `BINDGEN_EXTRA_CLANG_ARGS_<target>` (including host targets), or `0` to never export it. |
+| `CARGO_PORTABLE_BINDGEN` | Set to `1` to force bindgen setup, including header flags for host targets, or `0` to disable automatic library and header setup in build commands. |
 | `CARGO_PORTABLE_ANDROID_BACKEND` | `ndk` (default) or [`portable`](targets.md#experimental-android-builds-without-an-ndk) for NDK-free Android builds. [RISC-V Android](targets.md#risc-v-android) always uses `portable` and rejects `ndk`. |
 | `CARGO_PORTABLE_VERBOSE` | When non-empty, print every linker command line (`rust-lld`, `mold`, `wild`, or GNU `ld`) to stderr. |
 
@@ -52,6 +52,7 @@ For build-time variables used when compiling `cargo-portable` itself with `embed
 | Variable | Effect |
 | --- | --- |
 | `CLANG` | Path or executable name of `clang`, or `zig` to run as `zig clang`. Highest priority except for the Android `ndk` backend, which uses the NDK's Clang. |
+| `LIBCLANG_PATH` | Host libclang file or directory for `bindgen`. An explicit value takes precedence over bundled libclang. |
 | `ANDROID_NDK_HOME` | Root of an installed [Android NDK](targets.md#android-jni-libraries) r28 or newer containing `source.properties`. Required only by the `ndk` backend. |
 | `SDKROOT` | Path to a full macOS SDK instead of the generated stub SDK, or to the matching iPhoneOS or iPhoneSimulator SDK for standalone iOS `cc` and `c++`. |
 | `MACOSX_DEPLOYMENT_TARGET` | Default macOS deployment target when no version suffix is appended to a Darwin `--target`. Overridden by an explicit target suffix. |

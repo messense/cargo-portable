@@ -20,6 +20,17 @@ fn main() {
         .generate()
         .expect("bindgen failed to generate bindings");
 
+    // A system installation on a release runner must not mask a broken bundle.
+    println!("cargo:rerun-if-env-changed=EXPECT_BUNDLED_LIBCLANG");
+    if env::var_os("EXPECT_BUNDLED_LIBCLANG").is_some() {
+        let dir = PathBuf::from(env::var_os("LIBCLANG_PATH").expect("automatic LIBCLANG_PATH"));
+        let loaded = clang_sys::get_library().expect("bindgen loaded libclang");
+        assert_eq!(
+            loaded.path().parent().unwrap().canonicalize().unwrap(),
+            dir.canonicalize().unwrap()
+        );
+    }
+
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     bindings
         .write_to_file(out.join("bindings.rs"))

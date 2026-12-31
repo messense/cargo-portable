@@ -63,26 +63,32 @@ fn main() {
         h.write(&bytes);
         println!("cargo:rustc-env=CLANG_ARCHIVE_HASH={:016x}", h.finish());
 
-        // The cache key identifies the compressed archive. Pin the extracted
-        // executable separately so a warm check need not decompress it.
-        let driver = if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
-            "bin/clang.exe"
-        } else {
-            "bin/clang"
+        // Pin both loadable files. Earlier bundles only have the driver.
+        let (driver, library) = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
+            "windows" => ("bin/clang.exe", "bin/libclang.dll"),
+            "macos" => ("bin/clang", "lib/libclang.dylib"),
+            _ => ("bin/clang", "lib/libclang.so"),
         };
         let mut tar = tar::Archive::new(lzma_rust2::XzReader::new(bytes.as_slice(), false));
-        let exe = tar
-            .entries()
-            .unwrap()
-            .map(Result::unwrap)
-            .find(|e| e.path().unwrap() == Path::new(driver) && e.header().entry_type().is_file())
-            .expect("missing embedded Clang executable");
-        println!("cargo:rustc-env=CLANG_EXE_LEN={}", exe.size());
-        let hash = digest::hash_reader(exe).unwrap();
-        println!(
-            "cargo:rustc-env=CLANG_EXE_SHA256={}",
-            digest::hex_encode(&hash)
-        );
+        let mut files = [None, None];
+        for entry in tar.entries().unwrap().map(Result::unwrap) {
+            let path = entry.path().unwrap();
+            let Some((index, name)) = [driver, library]
+                .into_iter()
+                .enumerate()
+                .find(|(_, name)| path == Path::new(name))
+            else {
+                continue;
+            };
+            assert!(entry.header().entry_type().is_file() && entry.size() > 0);
+            let size = entry.size();
+            let hash = digest::hash_reader(entry).unwrap();
+            files[index] = Some((name, size, digest::hex_encode(&hash)));
+        }
+        assert!(files[0].is_some(), "missing embedded Clang executable");
+        let files: Vec<_> = files.into_iter().flatten().collect();
+        let out = std::env::var_os("OUT_DIR").unwrap();
+        std::fs::write(Path::new(&out).join("clang.rs"), format!("&{files:?}")).unwrap();
     }
     println!("cargo:rerun-if-changed=src");
     let mut h = DefaultHasher::new();

@@ -425,16 +425,60 @@ impl Setup {
         self.env.clone()
     }
 
-    /// `BINDGEN_EXTRA_CLANG_ARGS_<triple>` for each target, computed lazily so
-    /// pure Rust builds do not download header pack parts.
+    /// Host libclang (when bundled) and target-specific bindgen header flags.
     pub fn bindgen_env(&self) -> Result<Vec<(String, String)>> {
-        let mut out = Vec::with_capacity(self.bindgen_targets.len());
+        self.bindgen_env_for(|_| true)
+    }
+
+    /// Native builds can use the host library without downloading target headers.
+    pub fn bindgen_env_for(
+        &self,
+        use_pack: impl Fn(&Target) -> bool,
+    ) -> Result<Vec<(String, String)>> {
+        let mut out = Vec::new();
+        #[cfg(feature = "embedded-clang")]
+        let library = if std::env::var_os(env_vars::LIBCLANG_PATH).is_none()
+            && let Some(bundle) = self.clang.as_ref().and_then(|c| c.embedded.as_ref())
+        {
+            bundle.libclang_dir()?
+        } else {
+            None
+        };
+        #[cfg(feature = "embedded-clang")]
+        if let Some(dir) = &library {
+            out.push((
+                env_vars::LIBCLANG_PATH.into(),
+                dir.to_str()
+                    .context("non-UTF-8 libclang directory")?
+                    .to_owned(),
+            ));
+        }
         for bt in &self.bindgen_targets {
-            let mut args = cross_sysroot::clang::bindgen_args(
+            let mut args = Vec::new();
+            // libclang on Windows can resolve the build script executable
+            // instead of the DLL when locating Clang's builtin headers.
+            #[cfg(all(windows, feature = "embedded-clang"))]
+            if let Some(dir) = &library {
+                let major = cross_sysroot::clang::EMBEDDED_MAJOR;
+                args.push(format!(
+                    "-resource-dir={}",
+                    dir.parent()
+                        .unwrap()
+                        .join(format!("lib/clang/{major}"))
+                        .display()
+                ));
+            }
+            if !use_pack(&bt.target) {
+                if !args.is_empty() {
+                    out.push(format_bindgen_env(&bt.target, &args));
+                }
+                continue;
+            }
+            args.extend(cross_sysroot::clang::bindgen_args(
                 &bt.target,
                 self.clang.as_ref(),
                 bt.sdkroot.as_deref(),
-            )?;
+            )?);
             for dir in &bt.cxx_includes {
                 args.push("-cxx-isystem".into());
                 args.push(dir.display().to_string());
