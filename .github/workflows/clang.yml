@@ -140,7 +140,7 @@ jobs:
           CARGO_PORTABLE_CLANG_ARCHIVE: ${{ github.workspace }}/dist/clang-${{ matrix.target }}.tar.xz
           RUSTUP_TOOLCHAIN: 1.100.1-${{ matrix.target }}
         run: |
-          unset CLANG LIBCLANG_PATH
+          unset CLANG CLANG_PATH LIBCLANG_PATH
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo build --locked -p cargo-portable --features embedded-clang
           EXPECT_BUNDLED_LIBCLANG=1 target/debug/cargo-portable build --locked --target "$TARGET" --manifest-path tests/fixtures/bindgen/Cargo.toml

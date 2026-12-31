@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Build Clang and libclang together on GNU/Linux, macOS and Windows. With a
-  combined bundle, builds and `env --bindgen` set `LIBCLANG_PATH` automatically
-  unless the caller already set it.
+  combined bundle, builds using `clang-sys` runtime loading and `env --bindgen`
+  set `LIBCLANG_PATH` and `CLANG_PATH` together, respecting caller overrides.
 
 ## 0.11.5
 

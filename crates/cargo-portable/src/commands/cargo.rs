@@ -1,5 +1,7 @@
 //! Cargo subcommand execution and wrapper directory selection.
 
+mod libclang;
+
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -413,12 +415,16 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
         None => {
             let setup = bindgen_setup(workspace.as_deref(), &rest, targets.iter().any(use_pack))?;
             if setup != BindgenSetup::Skip {
-                let library = s.libclang_env().unwrap_or_else(|e| {
-                    eprintln!("cargo-portable: warning: skipping bundled libclang: {e:#}");
-                    None
-                });
+                let library = s
+                    .libclang_env(|| {
+                        workspace.is_some() && libclang::uses_runtime(cmd, &targets, &rest)
+                    })
+                    .unwrap_or_else(|e| {
+                        eprintln!("cargo-portable: warning: skipping bundled libclang: {e:#}");
+                        Vec::new()
+                    });
                 if setup == BindgenSetup::Bindgen {
-                    for flags in s.bindgen_flags(use_pack, library.is_some()) {
+                    for flags in s.bindgen_flags(use_pack, !library.is_empty()) {
                         match flags {
                             Ok((key, value)) => {
                                 c.env(key, value);

@@ -84,7 +84,9 @@ Keep these rules in mind when using `--native-prefix`:
 
     With a combined Clang bundle, `LIBCLANG_PATH` stays available even if a target header pack is missing. Native builds that need no pack only unpack Clang automatically when `Cargo.lock` lists `bindgen` or `clang-sys`. Set `CARGO_PORTABLE_BINDGEN=1` if you need bindgen on a first native build without a lockfile. A lockfile listing only `clang-sys` enables library discovery without adding bindgen flags.
 
-    An existing `LIBCLANG_PATH` wins. If you select another compiler with `CLANG`, use an older driver-only bundle, or build without embedded Clang, supply host libclang as usual. Static linking requires separate development libraries.
+    Automatic setup uses `cargo tree` to check that all selected `clang-sys` dependencies enable `runtime` (the default for `bindgen`). It sets `CLANG_PATH` to the matching driver so bindgen finds compatible builtin headers. An existing `LIBCLANG_PATH` disables both defaults. An existing `CLANG_PATH` overrides just the driver.
+
+    Direct dynamic or static linking requires host development libraries. Automatic setup leaves system discovery in place for these builds, when it cannot resolve features, or when you select another compiler with `CLANG`. `env --bindgen` and `CARGO_PORTABLE_BINDGEN=1` explicitly request runtime setup without checking features. Set `LIBCLANG_PATH` yourself if you need only their header flags.
 
 - **Autotools (`configure --host=$TARGET`):** Cross builds and `cargo portable env` (except MSVC and WASI) prepend target-prefixed wrappers such as `aarch64-unknown-linux-gnu-gcc` and `aarch64-apple-darwin-nm` to `PATH`. Build scripts can also read `NM_<target>`, and CMake toolchain files set `CMAKE_NM` to the built-in [`cargo portable nm`](../reference/cli.md#cargo-portable-nm).
 - **Direct `pkg-config` calls:** Build scripts that invoke `pkg-config` directly (instead of through the `pkg-config` crate) must configure search paths themselves.

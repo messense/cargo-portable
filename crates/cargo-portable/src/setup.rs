@@ -427,30 +427,48 @@ impl Setup {
 
     /// Host libclang (when bundled) and target-specific bindgen header flags.
     pub fn bindgen_env(&self) -> Result<Vec<(String, String)>> {
-        let library = self.libclang_env()?;
-        let mut out = Vec::new();
-        for flags in self.bindgen_flags(|_| true, library.is_some()) {
+        let mut out = self.libclang_env(|| true)?;
+        for flags in self.bindgen_flags(|_| true, !out.is_empty()) {
             out.push(flags?);
         }
-        out.extend(library);
         Ok(out)
     }
 
-    /// Runtime library for clang-sys, independent of target header availability.
-    pub fn libclang_env(&self) -> Result<Option<(String, String)>> {
+    /// Only resolve Cargo features when a combined bundle can supply libclang.
+    pub fn libclang_env(
+        &self,
+        uses_runtime: impl FnOnce() -> bool,
+    ) -> Result<Vec<(String, String)>> {
+        #[cfg(not(feature = "embedded-clang"))]
+        let _ = uses_runtime;
         #[cfg(feature = "embedded-clang")]
         if std::env::var_os(env_vars::LIBCLANG_PATH).is_none()
-            && let Some(bundle) = self.clang.as_ref().and_then(|c| c.embedded.as_ref())
+            && let Some(clang) = &self.clang
+            && let Some(bundle) = &clang.embedded
+            && cross_sysroot::clang::Embedded::LIBRARY.is_some()
+            && uses_runtime()
             && let Some(dir) = bundle.libclang_dir()?
         {
-            return Ok(Some((
+            let mut vars = vec![(
                 env_vars::LIBCLANG_PATH.into(),
                 dir.to_str()
                     .context("non-UTF-8 libclang directory")?
                     .to_owned(),
-            )));
+            )];
+            // Bindgen independently queries a driver for builtin include paths.
+            if std::env::var_os(env_vars::CLANG_PATH).is_none() {
+                vars.push((
+                    env_vars::CLANG_PATH.into(),
+                    clang
+                        .exe
+                        .to_str()
+                        .context("non-UTF-8 clang path")?
+                        .to_owned(),
+                ));
+            }
+            return Ok(vars);
         }
-        Ok(None)
+        Ok(Vec::new())
     }
 
     /// Resolve each target separately so one missing pack cannot suppress the others.
@@ -472,13 +490,14 @@ impl Setup {
                     .join(cross_sysroot::clang::EMBEDDED_MAJOR.to_string());
                 Some(format!("-resource-dir={}", dir.display()))
             });
-        let has_resource = resource.is_some();
+        let native_sdk = cfg!(target_os = "macos") && bundled;
+        let native_flags = resource.is_some() || native_sdk;
         self.bindgen_targets
             .iter()
             .filter_map(move |bt| {
                 let pack = use_pack(&bt.target);
                 if !pack
-                    && (!has_resource
+                    && (!native_flags
                         || target_env_keys(env_vars::BINDGEN_EXTRA_CLANG_ARGS, &bt.target, true)
                             .iter()
                             .any(|k| std::env::var_os(k).is_some()))
@@ -489,6 +508,17 @@ impl Setup {
             })
             .map(move |(bt, pack)| {
                 let mut args = resource.iter().cloned().collect::<Vec<_>>();
+                // Unlike Apple's driver, upstream Clang doesn't locate Xcode's SDK.
+                if !pack && native_sdk && bt.sdkroot.is_none() {
+                    let sdk = std::process::Command::new("xcrun")
+                        .args(["--sdk", "macosx", "--show-sdk-path"])
+                        .output()?;
+                    anyhow::ensure!(sdk.status.success(), "xcrun could not locate the macOS SDK");
+                    args.extend([
+                        "-isysroot".into(),
+                        std::str::from_utf8(&sdk.stdout)?.trim().to_owned(),
+                    ]);
+                }
                 if pack {
                     args.extend(cross_sysroot::clang::bindgen_args(
                         &bt.target,

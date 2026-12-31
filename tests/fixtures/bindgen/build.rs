@@ -9,7 +9,22 @@ fn main() {
         .file("src/helper.c")
         .compile("bindgen_helper");
 
-    let bindings = bindgen::Builder::default()
+    let mut builder = bindgen::Builder::default();
+    if env::var_os("EXPECT_BUNDLED_LIBCLANG").is_some() {
+        // Intrinsics depend on the driver's exact builtin header version.
+        builder = builder.header_contents(
+            "builtins.h",
+            r#"
+            #include <stdlib.h>
+            #if defined(__x86_64__)
+            #include <immintrin.h>
+            #elif defined(__aarch64__)
+            #include <arm_neon.h>
+            #endif
+        "#,
+        );
+    }
+    let bindings = builder
         .header("wrapper.h")
         .allowlist_type("BindgenPair")
         .allowlist_type("HeaderProbe")

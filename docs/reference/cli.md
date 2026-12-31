@@ -99,7 +99,7 @@ cargo portable env --target <target> [--native-prefix <dir>] [--shell sh|fish|po
 | `--json` | Write one JSON object to stdout. Cannot be combined with `--shell`. |
 | `--cmake` | Export `CMAKE_TOOLCHAIN_FILE_<target>` for `cmake-rs`. Unsupported for Android targets. |
 | `--meson` | Export `MESON_CROSS_FILE_<target>` for `meson setup --cross-file`. |
-| `--bindgen` | Export `BINDGEN_EXTRA_CLANG_ARGS_<target>` with target and header pack flags, plus `LIBCLANG_PATH` when using bundled libclang and no override is set. |
+| `--bindgen` | Export `BINDGEN_EXTRA_CLANG_ARGS_<target>` with target and header pack flags, plus `LIBCLANG_PATH` and `CLANG_PATH` for bundled runtime loading. Unlike automatic setup, this assumes runtime loading without checking Cargo features. |
 | `--manifest-path <path>` | Locate the Cargo project target directory when run outside the project root. |
 
 `--meson` supports Linux (glibc or musl), macOS, and MinGW on x86, x86-64, Arm, AArch64, RISC-V 64, LoongArch64, PowerPC, PowerPC64, and s390x where the target is available. The cross file selects the target C, C++, archive, and `pkg-config` wrappers without replacing build-machine tools. It excludes host `pkg-config` directories and sets `needs_exe_wrapper = true`.
