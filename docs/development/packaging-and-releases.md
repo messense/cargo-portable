@@ -41,9 +41,9 @@ Each host platform has its own build requirements:
 
 - **Unix**: CMake, Ninja, Python, and a C++ compiler. Shared-LLVM hosts also need `rustup`.
 - **GNU/Linux**: Clang, `patchelf`, `unzip`, and `zstd`. The script first builds `cargo-portable` without embedded Clang, then uses its compiler wrappers targeting glibc 2.17 with checksum-pinned GCC 13.4.0 headers and static `libstdc++` from conda-forge (no Conda installation required). Native `x86_64` and `aarch64` GNU/Linux release builds with `cargo-dist` pin glibc 2.17, audit the ELF output, and verify execution with the CentOS 7 loader. Other GNU/Linux release targets pin glibc 2.17 by default, except `riscv64gc` (glibc 2.29) and `loongarch64` (glibc 2.36).
-- **Windows**: Git Bash and 7-Zip.
+- **Windows**: Run Git Bash from a native x64 or ARM64 Visual Studio developer shell with CMake, Ninja and Python. The build links LLVM and the MSVC runtime statically into `libclang.dll`.
 
-On Unix, Ninja compiles one translation unit per available CPU in parallel and runs one link at a time. Set `CMAKE_BUILD_PARALLEL_LEVEL` to a positive integer to override the compile job limit.
+Ninja compiles one translation unit per available CPU in parallel and runs one link at a time. Set `CMAKE_BUILD_PARALLEL_LEVEL` to a positive integer to override the compile job limit.
 
 Set `CARGO_PORTABLE_CLANG_ARCHIVE` to the absolute path of the resulting `clang.tar.xz` and build with `embedded-clang`:
 
@@ -52,7 +52,7 @@ CARGO_PORTABLE_CLANG_ARCHIVE="/tmp/build-clang/clang.tar.xz" \
   cargo build --release --features embedded-clang
 ```
 
-The archive must contain `bin/clang` (`bin/clang.exe` on Windows) and `lib/clang/<major>/include`.
+The archive contains `bin/clang` (`bin/clang.exe` on Windows), `lib/clang/<major>/include`, and one library shared by the launcher and bindgen: `lib/libclang.so`, `lib/libclang.dylib`, or `bin/libclang.dll`. Older driver-only archives still work but cannot supply libclang to bindgen.
 
 ## Updating the release compilers
 
@@ -69,7 +69,7 @@ Test the new driver with beta on GNU/Linux and macOS, and plan the application r
 Follow these steps to publish a new bundled compiler revision:
 
 1. Land the build recipe on `main`.
-2. Trigger the [Clang workflow](https://github.com/messense/cargo-portable/blob/main/.github/workflows/clang.yml) on `main` with a new positive revision number. The workflow builds the Clang frontend for Unix hosts and extracts the official LLVM driver for Windows hosts, then publishes `clang-<revision>` as a prerelease without changing the latest application release.
+2. Trigger the [Clang workflow](https://github.com/messense/cargo-portable/blob/main/.github/workflows/clang.yml) on `main` with a new positive revision number. The workflow builds the combined library and launcher, tests both with the bindgen fixture, then publishes `clang-<revision>` as a prerelease without changing the latest application release.
 3. Download `clang-manifest.json` from that prerelease into `scripts/`.
 4. Verify the manifest's `source` commit against the workflow run and check the target list and hashes.
 5. Submit the manifest change for review. Packaging verifies each archive against the pinned commit, `refs/heads/main`, and `.github/workflows/clang.yml` on GitHub-hosted runners.

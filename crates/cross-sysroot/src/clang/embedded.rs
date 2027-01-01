@@ -94,10 +94,10 @@ fn check_archive() -> Result<()> {
     static CHECK: OnceLock<Result<(), String>> = OnceLock::new();
     fn inspect() -> Result<()> {
         let mut required = vec![
-            format!("bin/clang{}", std::env::consts::EXE_SUFFIX),
             format!("lib/clang/{EMBEDDED_MAJOR}/include/stddef.h"),
             format!("lib/clang/{EMBEDDED_MAJOR}/include/stdarg.h"),
         ];
+        required.extend(Embedded::FILES.iter().map(|&(name, _, _)| name.to_owned()));
         let mut tar = archive();
         for file in tar.entries()? {
             let file = file?;
@@ -167,6 +167,9 @@ impl Embedded {
             return None;
         }
         let mut id = cache::file_id(exe)?;
+        if let Some(lib) = Self::LIBRARY {
+            id.push_str(&cache::file_id(&self.root.join(self.key()).join(lib))?);
+        }
         if let Some(llvm) = &self.llvm {
             id.push_str(&cache::file_id(llvm)?);
         }
@@ -182,29 +185,49 @@ impl Embedded {
         }
     }
 
-    const EXE: &str = if cfg!(windows) {
-        "bin/clang.exe"
-    } else {
-        "bin/clang"
-    };
+    // build.rs records the driver first, followed by libclang when present.
+    const FILES: &'static [(&'static str, u64, &'static str)] =
+        include!(concat!(env!("OUT_DIR"), "/clang.rs"));
+    const EXE: &str = Self::FILES[0].0;
     const LLVM: &str = if cfg!(target_os = "macos") {
         "lib/libLLVM.dylib"
     } else {
         "lib/libLLVM.so.23.1"
     };
 
+    /// Relative path in combined bundles. Older archives only ship a driver.
+    pub const LIBRARY: Option<&'static str> = match Self::FILES {
+        [_, (name, _, _)] => Some(name),
+        _ => None,
+    };
+
+    /// A build script may load libclang before any compiler wrapper runs.
+    pub fn libclang_dir(&self) -> Result<Option<PathBuf>> {
+        let Some(lib) = Self::LIBRARY else {
+            return Ok(None);
+        };
+        // Setup already verified warm entries. Extraction verifies cold ones.
+        self.extract(false)?;
+        Ok(Some(
+            self.root
+                .join(self.key())
+                .join(Path::new(lib).parent().unwrap()),
+        ))
+    }
+
     fn check(&self, dir: &Path, verify_digest: bool) -> Result<()> {
-        let exe = dir.join(Self::EXE);
-        let meta = exe.symlink_metadata()?;
-        anyhow::ensure!(
-            dir.join("bin").symlink_metadata()?.is_dir()
-                && meta.is_file()
-                && meta.len() == env!("CLANG_EXE_LEN").parse::<u64>()?
-                && (!verify_digest
-                    || crate::digest::hex_sha256_file(&exe)? == env!("CLANG_EXE_SHA256")),
-            "invalid embedded Clang executable at {}",
-            exe.display()
-        );
+        for &(name, len, digest) in Self::FILES {
+            let path = dir.join(name);
+            let meta = path.symlink_metadata()?;
+            anyhow::ensure!(
+                path.parent().unwrap().symlink_metadata()?.is_dir()
+                    && meta.is_file()
+                    && meta.len() == len
+                    && (!verify_digest || crate::digest::hex_sha256_file(&path)? == digest),
+                "invalid embedded Clang file at {}",
+                path.display()
+            );
+        }
         let include = dir.join(format!("lib/clang/{EMBEDDED_MAJOR}/include"));
         for header in ["stddef.h", "stdarg.h"] {
             anyhow::ensure!(

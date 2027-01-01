@@ -19,6 +19,7 @@ pub const LIBRARY_PATH: &str = "LIBRARY_PATH";
 pub const COMPILER_PATH: &str = "COMPILER_PATH";
 pub const GCC_EXEC_PREFIX: &str = "GCC_EXEC_PREFIX";
 pub const LIBCLANG_PATH: &str = "LIBCLANG_PATH";
+pub const CLANG_PATH: &str = "CLANG_PATH";
 pub const BINDGEN_EXTRA_CLANG_ARGS: &str = "BINDGEN_EXTRA_CLANG_ARGS";
 pub const PKG_CONFIG: &str = "PKG_CONFIG";
 pub const PKG_CONFIG_PATH: &str = "PKG_CONFIG_PATH";

@@ -1,5 +1,7 @@
 //! Cargo subcommand execution and wrapper directory selection.
 
+mod libclang;
+
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -208,29 +210,57 @@ pub(crate) fn cargo_dirs(
     })
 }
 
-fn may_use_bindgen(workspace: Option<&Path>, args: &[OsString]) -> Result<bool> {
+#[derive(Debug, PartialEq, Eq)]
+enum BindgenSetup {
+    Skip,
+    LibraryOnly,
+    Bindgen,
+}
+
+fn bindgen_setup(
+    workspace: Option<&Path>,
+    args: &[OsString],
+    needs_pack: bool,
+) -> Result<BindgenSetup> {
     // Cargo can enable a dependency's optional build dependencies without
     // ever adding them to the workspace lockfile. Keep the no-download fast
     // path for plain Rust builds that don't select extra features.
-    if args.iter().take_while(|a| *a != "--").any(|a| {
+    let features = args.iter().take_while(|a| *a != "--").any(|a| {
         let a = a.as_encoded_bytes();
         a == b"--all-features"
             || a == b"--features"
             || a.starts_with(b"--features=")
             || a.starts_with(b"-F")
-    }) {
-        return Ok(true);
-    }
+    });
+    // Native builds without pack headers should only extract the compiler
+    // when the lockfile actually names a consumer of libclang.
+    let unknown = if needs_pack {
+        BindgenSetup::Bindgen
+    } else {
+        BindgenSetup::Skip
+    };
     let Some(workspace) = workspace else {
-        return Ok(true);
+        return Ok(unknown);
     };
     let lock = workspace.join("Cargo.lock");
     if !lock.try_exists()? {
-        return Ok(true);
+        return Ok(unknown);
     }
     let text = std::fs::read_to_string(&lock)
         .with_context(|| format!("failed to read {}", lock.display()))?;
-    Ok(text.lines().any(|l| l.trim() == "name = \"bindgen\""))
+    let mut setup = if features {
+        unknown
+    } else {
+        BindgenSetup::Skip
+    };
+    for line in text.lines() {
+        match line.trim() {
+            "name = \"bindgen\"" => return Ok(BindgenSetup::Bindgen),
+            "name = \"clang-sys\"" => setup = BindgenSetup::LibraryOnly,
+            _ => {}
+        }
+    }
+    Ok(setup)
 }
 
 // rustc supplies the enclave runtime and invokes rust-lld directly.
@@ -379,26 +409,41 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     match std::env::var_os(env_vars::CARGO_PORTABLE_BINDGEN) {
         Some(v) => {
             if env_vars::parse_flag(Some(&v)) {
-                s.env.extend(s.bindgen_env()?);
+                s.env.extend(s.bindgen_env_with(|key| config.has_env(key))?);
             }
         }
-        None if targets.iter().any(use_pack) && may_use_bindgen(workspace.as_deref(), &rest)? => {
-            let skip = targets.iter().find(|t| !use_pack(t)).map(|t| {
-                format!(
-                    "BINDGEN_EXTRA_CLANG_ARGS_{}",
-                    env_vars::tool_target_suffix(&t.triple)
-                )
-            });
-            match s.bindgen_env() {
-                Ok(vars) => s
-                    .env
-                    .extend(vars.into_iter().filter(|(k, _)| Some(k) != skip.as_ref())),
-                Err(e) => {
-                    eprintln!("cargo-portable: warning: skipping bindgen header flags: {e:#}")
+        None => {
+            let needs_pack = targets.iter().any(use_pack);
+            let setup = bindgen_setup(workspace.as_deref(), &rest, needs_pack)?;
+            if setup != BindgenSetup::Skip {
+                // Direct clang-sys users don't receive bindgen's -isysroot.
+                // Let them find Xcode's SDK-aware driver on native macOS.
+                let keep_driver =
+                    cfg!(target_os = "macos") && !needs_pack && setup == BindgenSetup::LibraryOnly;
+                let library = s
+                    .libclang_env(
+                        |key| config.has_env(key) || (keep_driver && key == env_vars::CLANG_PATH),
+                        || workspace.is_some() && libclang::uses_runtime(cmd, &targets, &rest),
+                    )
+                    .unwrap_or_else(|e| {
+                        eprintln!("cargo-portable: warning: skipping bundled libclang: {e:#}");
+                        Vec::new()
+                    });
+                if setup == BindgenSetup::Bindgen {
+                    for flags in s.bindgen_flags(use_pack, !library.is_empty()) {
+                        match flags {
+                            Ok((key, value)) => {
+                                c.env(key, value);
+                            }
+                            Err(e) => eprintln!(
+                                "cargo-portable: warning: skipping bindgen header flags: {e:#}"
+                            ),
+                        }
+                    }
                 }
+                c.envs(library);
             }
         }
-        None => {}
     }
     for target in &targets {
         if !build.audit
@@ -439,7 +484,7 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     if !status.success()
         && env_vars::is_offline()
         && targets.iter().any(use_pack)
-        && let Err(err) = s.bindgen_env()
+        && let Some(Err(err)) = s.bindgen_flags(use_pack, false).find(Result::is_err)
     {
         eprintln!("cargo-portable: note: if this build needs native headers: {err:#}");
     }
@@ -646,15 +691,32 @@ mod tests {
     fn features_can_enable_bindgen_outside_the_lockfile() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
+        use BindgenSetup::*;
+        let check = |args: &[&str]| bindgen_setup(Some(dir), &os(args), true).unwrap();
+        let native = |args: &[&str]| bindgen_setup(Some(dir), &os(args), false).unwrap();
+        assert_eq!(check(&[]), Bindgen);
+        assert_eq!(native(&[]), Skip);
         std::fs::write(dir.join("Cargo.lock"), "version = 4\n").unwrap();
-        let check = |args: &[&str]| may_use_bindgen(Some(dir), &os(args)).unwrap();
-        assert!(!check(&[]));
-        assert!(!check(&["--", "--features", "foo"]));
-        assert!(check(&["--features", "aws-lc-rs/bindgen"]));
-        assert!(check(&["--features=foo"]));
-        assert!(check(&["-F", "foo"]));
-        assert!(check(&["-Ffoo"]));
-        assert!(check(&["--all-features"]));
+        assert_eq!(native(&["--all-features"]), Skip);
+        assert_eq!(native(&["-Ffoo"]), Skip);
+        assert_eq!(check(&[]), Skip);
+        assert_eq!(check(&["--", "--features", "foo"]), Skip);
+        assert_eq!(check(&["--features", "aws-lc-rs/bindgen"]), Bindgen);
+        assert_eq!(check(&["--features=foo"]), Bindgen);
+        assert_eq!(check(&["-F", "foo"]), Bindgen);
+        assert_eq!(check(&["-Ffoo"]), Bindgen);
+        assert_eq!(check(&["--all-features"]), Bindgen);
+        std::fs::write(dir.join("Cargo.lock"), "name = \"clang-sys\"\n").unwrap();
+        assert_eq!(check(&[]), LibraryOnly);
+        assert_eq!(check(&["--all-features"]), LibraryOnly);
+        assert_eq!(native(&["--features=foo"]), LibraryOnly);
+        std::fs::write(
+            dir.join("Cargo.lock"),
+            "name = \"clang-sys\"\nname = \"bindgen\"\n",
+        )
+        .unwrap();
+        assert_eq!(check(&[]), Bindgen);
+        assert_eq!(native(&[]), Bindgen);
     }
 
     #[test]

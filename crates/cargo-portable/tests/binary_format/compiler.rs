@@ -695,6 +695,137 @@ __int128 value(void) { return convert(0x1p70L); }
 
 #[cfg(feature = "embedded-clang")]
 #[test]
+fn embedded_clang_supplies_bindgen_before_any_wrapper_runs() {
+    let Some(lib) = cross_sysroot::clang::Embedded::LIBRARY else {
+        return;
+    };
+    if !target_installed("wasm32-wasip1") {
+        return;
+    }
+    let tmp = TempDir::new("bindgen cache");
+    fs::create_dir(tmp.path().join("parts")).unwrap();
+    fs::write(tmp.path().join("parts/wasi"), []).unwrap();
+    let mut cmd = Command::new(cargo_portable_bin());
+    cmd.current_dir(tmp.path())
+        .env_remove("CLANG")
+        .env_remove("CARGO_TARGET_DIR")
+        .env("CARGO_PORTABLE_DATA", tmp.path())
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .args([
+            "env",
+            "--json",
+            "--target=wasm32-wasip1",
+            "--offline",
+            "--bindgen",
+        ]);
+    let run = |cmd: &mut Command| {
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let explicit = run(cmd.env("LIBCLANG_PATH", "custom"));
+    assert!(explicit["env"].get("LIBCLANG_PATH").is_none());
+    assert!(explicit["env"].get("CLANG_PATH").is_none());
+    assert!(!tmp.path().join("clang").exists());
+    let custom = run(cmd.env_remove("LIBCLANG_PATH").env("CLANG_PATH", "custom"));
+    assert!(custom["env"].get("CLANG_PATH").is_none());
+    let automatic = run(cmd.env_remove("CLANG_PATH"));
+    let driver = Path::new(automatic["env"]["CLANG_PATH"].as_str().unwrap());
+    assert!(driver.is_file() && driver.starts_with(tmp.path().join("clang")));
+    let dir = Path::new(automatic["env"]["LIBCLANG_PATH"].as_str().unwrap());
+    let library = dir.join(Path::new(lib).file_name().unwrap());
+    assert!(library.starts_with(tmp.path().join("clang")));
+    assert!(automatic["env"]["BINDGEN_EXTRA_CLANG_ARGS_wasm32_wasip1"].is_string());
+    let expected = cross_sysroot::data::hash_file(&library).unwrap();
+    let len = library.metadata().unwrap().len();
+    fs::File::create(&library).unwrap().set_len(len).unwrap();
+    assert_eq!(run(&mut cmd), automatic);
+    assert_eq!(cross_sysroot::data::hash_file(&library).unwrap(), expected);
+
+    // A missing header pack must not hide the local library from build.rs.
+    fs::remove_file(tmp.path().join("parts/wasi")).unwrap();
+    fs::write(
+        tmp.path().join("Cargo.toml"),
+        r#"
+        [package]
+        name = "bindgen"
+        version = "0.1.0"
+        edition = "2024"
+        [lib]
+        path = "lib.rs"
+        [build-dependencies]
+        clang-sys = { path = "dep" }
+        [features]
+        load = ["clang-sys/runtime"]
+        [workspace]
+    "#,
+    )
+    .unwrap();
+    let dep = tmp.path().join("dep");
+    fs::create_dir_all(dep.join("src")).unwrap();
+    fs::write(dep.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname='clang-sys'\nversion='1.0.0'\nedition='2024'\n[features]\nruntime=[]\n",
+    )
+    .unwrap();
+    fs::write(tmp.path().join("lib.rs"), "").unwrap();
+    fs::write(
+        tmp.path().join("build.rs"),
+        r#"
+        fn main() {
+            for (key, expected) in [("LIBCLANG_PATH", "EXPECTED_DIR"), ("CLANG_PATH", "EXPECTED_DRIVER")] {
+                println!("cargo:rerun-if-env-changed={expected}");
+                assert_eq!(std::env::var_os(key), if cfg!(feature = "load") { std::env::var_os(expected) } else { None });
+            }
+            assert!(std::env::var_os("BINDGEN_EXTRA_CLANG_ARGS_wasm32_wasip1").is_none());
+        }
+    "#,
+    )
+    .unwrap();
+    let mut check = Command::new(cargo_portable_bin());
+    check
+        .current_dir(tmp.path())
+        .env_remove("CLANG")
+        .env_remove("CLANG_PATH")
+        .env_remove("LIBCLANG_PATH")
+        .env_remove("CARGO_PORTABLE_BINDGEN")
+        .env_remove("BINDGEN_EXTRA_CLANG_ARGS_wasm32_wasip1")
+        .env_remove("CARGO_TARGET_DIR")
+        .env("EXPECTED_DIR", dir)
+        .env("EXPECTED_DRIVER", driver)
+        .env("CARGO_PORTABLE_DATA", tmp.path())
+        .env("CARGO_PORTABLE_CACHE_DIR", tmp.path())
+        .args(["check", "--offline", "--target=wasm32-wasip1"]);
+    let out = check.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = check.arg("-Fload").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    // Cargo's [env] defaults would lose to any values exported by the wrapper.
+    let cargo = tmp.path().join(".cargo");
+    fs::create_dir_all(&cargo).unwrap();
+    let config = cargo.join("config.toml");
+    fs::write(&config, "[env]\nLIBCLANG_PATH = { value = 'local-lib' }\n").unwrap();
+    let out = check
+        .env("EXPECTED_DIR", "local-lib")
+        .env_remove("EXPECTED_DRIVER")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    fs::remove_file(config).unwrap();
+    let out = check
+        .args(["--config", "env.CLANG_PATH='local-driver'"])
+        .env("EXPECTED_DIR", dir)
+        .env("EXPECTED_DRIVER", "local-driver")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[cfg(feature = "embedded-clang")]
+#[test]
 fn embedded_clang_waits_for_native_wrappers() {
     if !target_installed("wasm32-wasip1") {
         return;

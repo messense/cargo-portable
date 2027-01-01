@@ -334,7 +334,7 @@ fn check_bindgen(t: &Target, native: bool, prefix: bool, report: &mut Report) {
         report.add(
             Level::Info,
             "bindgen",
-            "bindgen needs host libclang; set LIBCLANG_PATH if it is not discoverable",
+            "bindgen uses bundled libclang when available with embedded Clang; otherwise set LIBCLANG_PATH if host libclang is not discoverable",
         );
     }
 }

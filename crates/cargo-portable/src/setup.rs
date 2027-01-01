@@ -425,27 +425,128 @@ impl Setup {
         self.env.clone()
     }
 
-    /// `BINDGEN_EXTRA_CLANG_ARGS_<triple>` for each target, computed lazily so
-    /// pure Rust builds do not download header pack parts.
+    /// Host libclang (when bundled) and target-specific bindgen header flags.
     pub fn bindgen_env(&self) -> Result<Vec<(String, String)>> {
-        let mut out = Vec::with_capacity(self.bindgen_targets.len());
-        for bt in &self.bindgen_targets {
-            let mut args = cross_sysroot::clang::bindgen_args(
-                &bt.target,
-                self.clang.as_ref(),
-                bt.sdkroot.as_deref(),
-            )?;
-            for dir in &bt.cxx_includes {
-                args.push("-cxx-isystem".into());
-                args.push(dir.display().to_string());
-            }
-            if let Some(prefix) = &bt.native_prefix {
-                args.push("-isystem".into());
-                args.push(prefix.join("include").display().to_string());
-            }
-            out.push(format_bindgen_env(&bt.target, &args));
+        self.bindgen_env_with(|_| false)
+    }
+
+    /// As [`Self::bindgen_env`], preserving variables supplied by Cargo configuration.
+    pub fn bindgen_env_with(
+        &self,
+        configured: impl Fn(&str) -> bool,
+    ) -> Result<Vec<(String, String)>> {
+        let mut out = self.libclang_env(configured, || true)?;
+        for flags in self.bindgen_flags(|_| true, !out.is_empty()) {
+            out.push(flags?);
         }
         Ok(out)
+    }
+
+    /// Only resolve Cargo features when a combined bundle can supply libclang.
+    pub fn libclang_env(
+        &self,
+        configured: impl Fn(&str) -> bool,
+        uses_runtime: impl FnOnce() -> bool,
+    ) -> Result<Vec<(String, String)>> {
+        #[cfg(not(feature = "embedded-clang"))]
+        let _ = (configured, uses_runtime);
+        #[cfg(feature = "embedded-clang")]
+        if std::env::var_os(env_vars::LIBCLANG_PATH).is_none()
+            && !configured(env_vars::LIBCLANG_PATH)
+            && let Some(clang) = &self.clang
+            && let Some(bundle) = &clang.embedded
+            && cross_sysroot::clang::Embedded::LIBRARY.is_some()
+            && uses_runtime()
+            && let Some(dir) = bundle.libclang_dir()?
+        {
+            let mut vars = vec![(
+                env_vars::LIBCLANG_PATH.into(),
+                dir.to_str()
+                    .context("non-UTF-8 libclang directory")?
+                    .to_owned(),
+            )];
+            // Bindgen independently queries a driver for builtin include paths.
+            if std::env::var_os(env_vars::CLANG_PATH).is_none() && !configured(env_vars::CLANG_PATH)
+            {
+                vars.push((
+                    env_vars::CLANG_PATH.into(),
+                    clang
+                        .exe
+                        .to_str()
+                        .context("non-UTF-8 clang path")?
+                        .to_owned(),
+                ));
+            }
+            return Ok(vars);
+        }
+        Ok(Vec::new())
+    }
+
+    /// Resolve each target separately so one missing pack cannot suppress the others.
+    pub fn bindgen_flags(
+        &self,
+        use_pack: impl Fn(&Target) -> bool,
+        bundled: bool,
+    ) -> impl Iterator<Item = Result<(String, String)>> {
+        // Windows libclang may look for builtin headers next to the build script.
+        let resource = self
+            .clang
+            .as_ref()
+            .filter(|_| cfg!(windows) && bundled)
+            .and_then(|c| {
+                let root = c.exe.parent()?.parent()?;
+                let dir = root
+                    .join("lib")
+                    .join("clang")
+                    .join(cross_sysroot::clang::EMBEDDED_MAJOR.to_string());
+                Some(format!("-resource-dir={}", dir.display()))
+            });
+        let native_sdk = cfg!(target_os = "macos") && bundled;
+        let native_flags = resource.is_some() || native_sdk;
+        self.bindgen_targets
+            .iter()
+            .filter_map(move |bt| {
+                let pack = use_pack(&bt.target);
+                if !pack
+                    && (!native_flags
+                        || target_env_keys(env_vars::BINDGEN_EXTRA_CLANG_ARGS, &bt.target, true)
+                            .iter()
+                            .any(|k| std::env::var_os(k).is_some()))
+                {
+                    return None;
+                }
+                Some((bt, pack))
+            })
+            .map(move |(bt, pack)| {
+                let mut args = resource.iter().cloned().collect::<Vec<_>>();
+                // Unlike Apple's driver, upstream Clang doesn't locate Xcode's SDK.
+                if !pack && native_sdk && bt.sdkroot.is_none() {
+                    let sdk = std::process::Command::new("xcrun")
+                        .args(["--sdk", "macosx", "--show-sdk-path"])
+                        .output()?;
+                    anyhow::ensure!(sdk.status.success(), "xcrun could not locate the macOS SDK");
+                    args.extend([
+                        "-isysroot".into(),
+                        std::str::from_utf8(&sdk.stdout)?.trim().to_owned(),
+                    ]);
+                }
+                if pack {
+                    args.extend(cross_sysroot::clang::bindgen_args(
+                        &bt.target,
+                        self.clang.as_ref(),
+                        bt.sdkroot.as_deref(),
+                    )?);
+                    for dir in &bt.cxx_includes {
+                        args.push("-cxx-isystem".into());
+                        args.push(dir.display().to_string());
+                    }
+                    if let Some(prefix) = &bt.native_prefix {
+                        args.push("-isystem".into());
+                        args.push(prefix.join("include").display().to_string());
+                    }
+                }
+                Ok(format_bindgen_env(&bt.target, &args))
+            })
     }
 
     /// Apply this setup's environment variables to a command.

@@ -246,6 +246,17 @@ impl CargoConfig {
         flags
     }
 
+    /// Leave Cargo to apply [env] values, including `relative` and `force`.
+    pub fn has_env(&self, key: &str) -> bool {
+        self.files.iter().chain(&self.cli).any(|layer| {
+            layer
+                .value
+                .get("env")
+                .and_then(|env| env.get(key))
+                .is_some()
+        })
+    }
+
     pub fn has_target_setting(&self, rustc: &Path, triple: &str, field: &str) -> Result<bool> {
         let prefix = env_vars::cargo_target_prefix(triple);
         if std::env::var_os(format!("{prefix}_{}", field.to_ascii_uppercase())).is_some()
