@@ -21,11 +21,33 @@ For `cargo portable metadata --filter-platform`, supported glibc and BSD version
 | --- | --- | --- |
 | `--target <spec>` | All Cargo subcommands | Target triple with optional glibc, BSD, macOS, or Apple platform deployment suffix. Repeatable where Cargo supports multiple targets. [Apple static library targets](targets.md#ios-static-libraries) support `build` with one target only. |
 | `--native-prefix <dir>` | Cargo build subcommands | Add a target dependency prefix (`include`, `lib`, `lib64`, `pkgconfig`) for a single target without replacing the sysroot. |
+| `--pixi[=<environment>]` | `run`, `test` | Install a locked Pixi environment as the native prefix for one Linux glibc target listed below. Mutually exclusive with `--native-prefix`. |
 | `--isolated` | `build`, `b` | Separate artifacts into `target/cargo-portable/isolated/<targets>/` so builds with different version pins do not overwrite one another. |
 | `--audit` | `build`, `b` | Audit every executable and shared library reported by Cargo after the build succeeds. Diagnostics go to stderr; returns nonzero if any check fails. |
 | `--sbom` | `build`, `b` | Write a [linked runtime SBOM](#cargo-portable-sbom-artifact) beside each Linux GNU or musl executable and shared library linked with rust-lld. |
 | `--runner <qemu\|wine\|wasmtime>` | `run`, `test` | Execute a single target through the named emulator on `PATH`. Existing Cargo runners take precedence. |
-| `--runtime <root>` | `run`, `test` | Target root directory containing loader and shared libraries for QEMU (`QEMU_LD_PREFIX`). |
+| `--runtime <root>` | `run`, `test` | Target root directory containing loader and shared libraries for QEMU (`QEMU_LD_PREFIX`). Overrides automatic glibc runtime selection. |
+
+`--pixi` searches upward from the Cargo manifest directory or the working directory for `pixi.toml`. It requires an adjacent `pixi.lock` and Pixi 0.87 or later (`PIXI_EXE` or `pixi` on `PATH`). It matches the target's Pixi platform subdirectory, preferring single-platform environments, then environments named after their platform. Ties require an explicit environment. The target's glibc version selects the QEMU runtime independently of Pixi's virtual packages.
+
+`pixi install --locked` rejects stale locks. Cargo offline mode also sets `PIXI_OFFLINE=true` for Pixi. The environment stays inactive. Its prefix supplies target headers and libraries, without changing the host's `PATH`.
+
+For Linux glibc targets, `--runner qemu` selects the first available runtime in this order. QEMU itself must be on `PATH`.
+
+1. An explicit `--runtime` overrides discovery. An invalid root causes an error.
+2. With `--pixi`, the selected environment's `sysroot_<subdir>` package must match the target's exact glibc version and contain the target loader and `libc.so.6`. The sysroot or the environment must provide `libgcc_s.so.1`. A virtual `glibc` constraint alone does not install these files.
+3. If the Pixi runtime is absent, incomplete or mismatched, cargo-portable uses the pinned packages below. It verifies their SHA-256 digests and caches the loader, glibc libraries and `libgcc_s`. `--offline` requires a cache hit for this fallback.
+
+| glibc | Pinned runtime targets |
+| --- | --- |
+| 2.17 | `{aarch64,i686,powerpc64le,s390x,x86_64}-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` |
+| 2.29 | `riscv64gc-unknown-linux-gnu` |
+| 2.36 | `loongarch64-unknown-linux-gnu` |
+| 2.41 | All targets above plus `{powerpc,powerpc64,riscv32gc}-unknown-linux-gnu` and `arm-unknown-linux-gnueabi` |
+
+Automatic glibc runtimes set the guest's `LD_LIBRARY_PATH` through `QEMU_SET_ENV`. Explicit glibc runtimes do so when the native prefix contains `lib` or `lib64`. The loader searches a private directory of runtime libraries such as glibc and `libgcc_s` first, then the native prefix's `lib` and `lib64`, then Cargo's library paths. The runner finds runtime libraries in `lib` and `lib64` under the runtime root and its `usr` directory, then in `lib/<multiarch>` and `usr/lib/<multiarch>`.
+
+The runner creates the private directory under `/tmp` for the duration of the Cargo command. Native child processes see an empty directory. An explicit `LD_LIBRARY_PATH` in `QEMU_SET_ENV` or `QEMU_UNSET_ENV` takes precedence, including settings from Cargo's `[env]` table. Native prefix paths cannot contain `,`, `:`, `;` or `$`. Cargo target directories can contain commas.
 
 ## `cargo portable targets`
 

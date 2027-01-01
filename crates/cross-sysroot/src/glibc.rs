@@ -4,6 +4,10 @@
 
 mod hurd;
 mod nonshared;
+mod runtime;
+
+#[doc(hidden)]
+pub use runtime::{RUNTIME_LIBS, provision_runtime};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -456,6 +460,19 @@ pub(crate) const ARM_EH_PERSONALITY: &str = "#![no_std]\ncore::arch::global_asm!
 /// The dynamic linker path executables for `target` request.
 pub fn ldso(target: &Target) -> Result<&'static str> {
     Ok(target.gnu_arch()?.ldso)
+}
+
+/// Debian multiarch directories mostly follow the GNU ABI name, not Rust's ISA.
+#[doc(hidden)]
+pub fn multiarch(target: &Target) -> Result<&'static str> {
+    Ok(match target.gnu_arch()?.abilists {
+        "x86-linux-gnu" => "i386-linux-gnu",
+        "powerpc-linux-gnueabihf" => "powerpc-linux-gnu",
+        "powerpc64le-linux-gnu" if target.arch() == "powerpc64" => "powerpc64-linux-gnu",
+        "mips-linux-gnueabihf" => "mips-linux-gnu",
+        "mipsel-linux-gnueabihf" => "mipsel-linux-gnu",
+        abi => abi,
+    })
 }
 
 #[cfg(test)]

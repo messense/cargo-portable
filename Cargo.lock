@@ -238,6 +238,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
+name = "cpio"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3bfdf1dadda207c0072e8b481246f3822dc3ee649a7bdb94e10af2e15e6b5b2"
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -262,8 +268,10 @@ dependencies = [
  "anyhow",
  "ar_archive_writer",
  "base64",
+ "cpio",
  "dirs",
  "flate2",
+ "goblin",
  "libc",
  "lzma-rust2",
  "memmap2",

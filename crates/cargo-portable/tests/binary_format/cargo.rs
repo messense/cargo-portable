@@ -30,15 +30,30 @@ fn cargo_runner_executes_run_and_test_and_respects_overrides() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(
         dir.join("Cargo.toml"),
-        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n",
+        "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nplug={path='plug'}\n",
     )
     .unwrap();
+    fs::create_dir_all(dir.join("plug/src")).unwrap();
+    fs::write(
+        dir.join("plug/Cargo.toml"),
+        "[package]\nname='plug'\nversion='0.1.0'\nedition='2024'\n[lib]\ncrate-type=['dylib']\n",
+    )
+    .unwrap();
+    fs::write(dir.join("plug/src/lib.rs"), "pub fn answer() -> u32 { 42 }").unwrap();
     fs::write(dir.join("src/main.rs"), r#"
 fn main() {
     assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), ["two words", "--runner", "--runtime", ""]);
     std::process::exit(37);
 }
-#[test] fn selected() {}
+#[test] fn selected() {
+    assert_eq!(plug::answer(), 42);
+    if let Ok(root) = std::env::var("CHECK_CHILD") {
+        let child = std::process::Command::new("/bin/sh")
+            .args(["-c", "echo $LD_LIBRARY_PATH"]).output().unwrap();
+        assert!(child.status.success());
+        assert!(!String::from_utf8_lossy(&child.stdout).contains(&root));
+    }
+}
 #[test] fn other() { panic!() }
 "#).unwrap();
 
@@ -46,7 +61,21 @@ fn main() {
     let shim = dir.join("qemu-x86_64");
     fs::write(
         &shim,
-        "#!/bin/sh\ntest \"$QEMU_LD_PREFIX\" = / || exit 9\necho via-qemu\nexec \"$@\"\n",
+        r#"#!/bin/sh
+test "$QEMU_LD_PREFIX/lib64/ld-linux-x86-64.so.2" -ef "${EXPECTED_ROOT:-/}/lib64/ld-linux-x86-64.so.2" || exit 9
+echo via-qemu
+echo "guest=$QEMU_SET_ENV" >&2
+if test -n "$CHECK_CHILD"; then
+    paths=${QEMU_SET_ENV#*LD_LIBRARY_PATH=}
+    first=${paths%%:*}
+    test -d "$first" && test ! -e "$first/libgcc_s.so.1" || exit 10
+    case "$paths" in *,*) exit 13;; esac
+    test "$QEMU_LD_PREFIX$first/libgcc_s.so.1" -ef "$CHECK_CHILD/lib/x86_64-linux-gnu/libgcc_s.so.1" || exit 11
+    test ! -e "$QEMU_LD_PREFIX$first/libz.so.1" || exit 12
+    export LD_LIBRARY_PATH="$paths"
+fi
+exec "$@"
+"#,
     )
     .unwrap();
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
@@ -68,9 +97,19 @@ fn main() {
             ]);
         c
     };
-    let missing = command("run").output().unwrap();
+    let missing = command("run")
+        .env("CARGO_PORTABLE_CACHE_DIR", dir.join("empty cache"))
+        .arg("--offline")
+        .output()
+        .unwrap();
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("--runtime"));
+    let error = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        error.contains("offline")
+            && error.contains("--runtime")
+            && error.contains("x86_64-unknown-linux-gnu.2.17"),
+        "{error}"
+    );
     let invalid = command("run").arg("--runtime=src").output().unwrap();
     assert!(!invalid.status.success());
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("ld-linux-x86-64.so.2"));
@@ -89,16 +128,196 @@ fn main() {
         .unwrap();
     assert_eq!(run.status.code(), Some(37), "{run:?}");
     assert_eq!(run.stdout, b"via-qemu\n");
+    fs::create_dir_all(dir.join("native libs/lib64")).unwrap();
+    let root = dir.join("root");
+    fs::create_dir_all(root.join("lib64")).unwrap();
+    fs::write(root.join("lib64/ld-linux-x86-64.so.2"), "").unwrap();
+    for base in ["lib", "usr/lib"] {
+        fs::create_dir_all(root.join(base).join("x86_64-linux-gnu")).unwrap();
+    }
+    for name in ["libgcc_s.so.1", "libz.so.1"] {
+        fs::write(root.join("lib/x86_64-linux-gnu").join(name), "").unwrap();
+    }
     let test = command("test")
-        .args(["--runtime", "/", "--", "--exact", "selected"])
+        .env("EXPECTED_ROOT", &root)
+        .env("CHECK_CHILD", &root)
+        .env_remove("QEMU_UNSET_ENV")
+        .env("QEMU_SET_ENV", "FOO=bar")
+        .arg("--target-dir=target,comma")
+        .args(["--native-prefix", "native libs"])
+        .args(["--runtime", "root", "--", "--exact", "selected"])
         .output()
         .unwrap();
     assert!(test.status.success(), "{test:?}");
+    let stderr = String::from_utf8_lossy(&test.stderr);
+    assert!(
+        stderr.lines().any(|line| {
+            line.strip_prefix("guest=FOO=bar,LD_LIBRARY_PATH=")
+                .and_then(|paths| paths.split(':').nth(1))
+                .is_some_and(|path| Path::new(path) == dir.join("native libs/lib64"))
+        }),
+        "{stderr}"
+    );
     let stdout = String::from_utf8_lossy(&test.stdout);
     assert!(
         stdout.contains("via-qemu") && stdout.contains("1 passed"),
         "{stdout}"
     );
+
+    let configured = command("test")
+        .env_remove("QEMU_SET_ENV")
+        .env_remove("QEMU_UNSET_ENV")
+        .args([
+            "--runtime=/",
+            "--native-prefix=native libs",
+            "--config=env.QEMU_SET_ENV='LD_LIBRARY_PATH=/custom'",
+            "--",
+            "--exact",
+            "selected",
+        ])
+        .output()
+        .unwrap();
+    assert!(configured.status.success(), "{configured:?}");
+    assert!(
+        String::from_utf8_lossy(&configured.stderr)
+            .lines()
+            .any(|line| line == "guest=LD_LIBRARY_PATH=/custom")
+    );
+
+    fs::create_dir_all(dir.join("bad,prefix/lib")).unwrap();
+    let mut custom = command("test");
+    custom
+        .args([
+            "--runtime=/",
+            "--native-prefix=bad,prefix",
+            "--",
+            "--exact",
+            "selected",
+        ])
+        .env_remove("QEMU_SET_ENV")
+        .env_remove("QEMU_UNSET_ENV");
+    let invalid = custom.output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr)
+            .contains("unsupported character in QEMU library path")
+    );
+    for (set, unset) in [
+        ("LD_LIBRARY_PATH=/custom", "OTHER"),
+        ("FOO=bar", "LD_LIBRARY_PATH"),
+    ] {
+        let output = custom
+            .env("QEMU_SET_ENV", set)
+            .env("QEMU_UNSET_ENV", unset)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .any(|line| line == format!("guest={set}"))
+        );
+    }
+
+    // A lexical parent of the manifest path need not be an ancestor of the crate.
+    fs::write(dir.join("src/pixi.toml"), "").unwrap();
+    let missing = command("test")
+        .args([
+            "--pixi",
+            "--manifest-path=src/../Cargo.toml",
+            "--runtime=/",
+            "--offline",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr)
+            .trim_end()
+            .ends_with(&format!("no pixi.toml at or above {}", dir.display())),
+        "{missing:?}"
+    );
+
+    // A detached Pixi prefix need not live under .pixi/envs or have the platform's name.
+    fs::write(dir.join("pixi.toml"), "").unwrap();
+    fs::write(dir.join("pixi.lock"), "").unwrap();
+    let pixi = dir.join("pixi");
+    fs::write(&pixi, r#"#!/bin/sh
+set -eu
+test "$PIXI_OFFLINE" = true
+case "$1" in
+info) echo '{"environments_info":[{"name":"default","prefix":"host","platforms":[{"name":"host","subdir":"linux-64"},{"name":"arm","subdir":"linux-aarch64"}]},{"name":"deps","prefix":"detached prefix","platforms":[{"name":"x64","subdir":"linux-64"}]}]}' ;;
+install)
+    case " $* " in *' --locked '*) ;; *) exit 1;; esac
+    case " $* " in *' --environment deps '*) ;; *) exit 2;; esac
+    case " $* " in *' --platform x64 '*) ;; *) exit 3;; esac
+    mkdir -p 'detached prefix/lib' ;;
+*) exit 4;;
+esac
+"#).unwrap();
+    fs::set_permissions(&pixi, fs::Permissions::from_mode(0o755)).unwrap();
+    let prefix = dir.join("detached prefix");
+    let sysroot = prefix.join("x86_64-conda-linux-gnu/sysroot");
+    fs::create_dir_all(sysroot.join("lib64")).unwrap();
+    fs::create_dir_all(prefix.join("conda-meta")).unwrap();
+    fs::create_dir_all(prefix.join("lib")).unwrap();
+    fs::write(sysroot.join("lib64/ld-linux-x86-64.so.2"), "").unwrap();
+    fs::write(sysroot.join("lib64/libc.so.6"), "").unwrap();
+    fs::write(prefix.join("lib/libgcc_s.so.1"), "").unwrap();
+    let record = prefix.join("conda-meta/sysroot_linux-64-2.17-build.json");
+    let metadata = r#"{"name":"sysroot_linux-64","version":"2.17","files":["x86_64-conda-linux-gnu/sysroot/lib64/libc.so.6"]}"#;
+    fs::write(&record, metadata).unwrap();
+    let mut discovered = command("test");
+    discovered
+        .env("PIXI_EXE", &pixi)
+        .env("EXPECTED_ROOT", &sysroot)
+        .env("CARGO_PORTABLE_CACHE_DIR", dir.join("empty cache"))
+        .env_remove("QEMU_SET_ENV")
+        .env_remove("QEMU_UNSET_ENV")
+        .args(["--pixi", "--offline", "--", "--exact", "selected"]);
+    let installed = discovered.output().unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    assert!(
+        String::from_utf8_lossy(&installed.stderr).contains(&format!(":{}/lib:", prefix.display()))
+    );
+
+    // An explicit root still wins over a complete installed sysroot.
+    let auto = command("test")
+        .env("PIXI_EXE", pixi)
+        .env_remove("QEMU_SET_ENV")
+        .env_remove("QEMU_UNSET_ENV")
+        .args([
+            "--pixi",
+            "--offline",
+            "--runtime=/",
+            "--",
+            "--exact",
+            "selected",
+        ])
+        .output()
+        .unwrap();
+    assert!(auto.status.success(), "{auto:?}");
+    assert!(
+        String::from_utf8_lossy(&auto.stderr)
+            .contains(&format!(":{}/detached prefix/lib", dir.display())),
+        "{auto:?}"
+    );
+
+    // Neither an incompatible nor an incomplete package may mask a cache miss.
+    let check_fallback = |cmd: &mut Command| {
+        let fallback = cmd.output().unwrap();
+        assert!(!fallback.status.success());
+        assert!(
+            String::from_utf8_lossy(&fallback.stderr)
+                .contains("cannot provision QEMU runtime for x86_64-unknown-linux-gnu.2.17"),
+            "{fallback:?}"
+        );
+    };
+    fs::write(&record, metadata.replace("2.17", "2.28")).unwrap();
+    check_fallback(&mut discovered);
+    fs::write(&record, metadata).unwrap();
+    fs::remove_file(prefix.join("lib/libgcc_s.so.1")).unwrap();
+    check_fallback(&mut discovered);
 
     let env = command("r")
         .env(

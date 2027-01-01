@@ -42,6 +42,7 @@ fn source_cache_commands_require_matching_receipts() {
     };
     let empty_digest = cross_sysroot::data::hex_sha256(&[]);
     let keys = [
+        "glibc-runtime/test",
         "mingw/dxguid/test",
         "mingw/implib/i686/test",
         "mingw/implib/x86_64/test",

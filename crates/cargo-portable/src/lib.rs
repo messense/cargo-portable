@@ -47,6 +47,8 @@ pub use libstdcxx::Libstdcxx;
 #[doc(hidden)]
 pub use link::run_ld_cli;
 #[doc(hidden)]
+pub use native_prefix::lib_dirs as native_lib_dirs;
+#[doc(hidden)]
 pub use objcopy::standalone as run_objcopy_cli;
 pub use pkg_config::{find_real as find_pkg_config, libdir as pkg_config_libdir};
 pub use setup::{RustTarget, Setup, expand_targets, target_env_keys};

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 type Manifest = HashMap<String, [u8; 32]>;
 
-pub(crate) fn lib_dirs(prefix: Option<&Path>) -> impl Iterator<Item = PathBuf> {
+pub fn lib_dirs(prefix: Option<&Path>) -> impl Iterator<Item = PathBuf> {
     prefix
         .into_iter()
         .flat_map(|p| [p.join("lib"), p.join("lib64")])
