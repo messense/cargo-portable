@@ -72,7 +72,7 @@ pub(crate) fn run(
         }
     }
     if extras.bindgen {
-        vars.extend(s.bindgen_env()?);
+        vars.extend(s.bindgen_env_with(|key| config.has_env(key))?);
     }
     let EnvFormat::Shell(shell) = format else {
         let env: std::collections::BTreeMap<_, _> = vars.into_iter().collect();

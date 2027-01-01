@@ -84,7 +84,9 @@ Keep these rules in mind when using `--native-prefix`:
 
     With a combined Clang bundle, `LIBCLANG_PATH` stays available even if a target header pack is missing. Native builds that need no pack only unpack Clang automatically when `Cargo.lock` lists `bindgen` or `clang-sys`. Set `CARGO_PORTABLE_BINDGEN=1` if you need bindgen on a first native build without a lockfile. A lockfile listing only `clang-sys` enables library discovery without adding bindgen flags.
 
-    Automatic setup uses `cargo tree` to check that all selected `clang-sys` dependencies enable `runtime` (the default for `bindgen`). It sets `CLANG_PATH` to the matching driver so bindgen finds compatible builtin headers. An existing `LIBCLANG_PATH` disables both defaults. An existing `CLANG_PATH` overrides just the driver.
+    Automatic setup uses `cargo tree` to check that all selected `clang-sys` dependencies enable `runtime` (the default for `bindgen`). It sets `CLANG_PATH` to the matching driver so bindgen finds compatible builtin headers. Native macOS builds using only `clang-sys` keep Xcode's driver discovery for SDK headers while loading bundled libclang.
+
+    You can override these paths in the shell, Cargo's `[env]` table, or `--config`. Setting `LIBCLANG_PATH` disables both defaults. Setting `CLANG_PATH` overrides just the driver.
 
     Direct dynamic or static linking requires host development libraries. Automatic setup leaves system discovery in place for these builds, when it cannot resolve features, or when you select another compiler with `CLANG`. `env --bindgen` and `CARGO_PORTABLE_BINDGEN=1` explicitly request runtime setup without checking features. Set `LIBCLANG_PATH` yourself if you need only their header flags.
 

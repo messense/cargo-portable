@@ -53,7 +53,7 @@ For build-time variables used when compiling `cargo-portable` itself with `embed
 | --- | --- |
 | `CLANG` | Path or executable name of `clang`, or `zig` to run as `zig clang`. Highest priority except for the Android `ndk` backend, which uses the NDK's Clang. |
 | `LIBCLANG_PATH` | Host libclang file or directory for `bindgen`. An explicit value takes precedence over bundled libclang. |
-| `CLANG_PATH` | Clang executable that `bindgen` queries for include paths. Defaults to the matching driver when cargo-portable supplies bundled libclang. |
+| `CLANG_PATH` | Clang executable that `bindgen` queries for include paths. Defaults to the matching bundled driver, except for native macOS builds using `clang-sys` without `bindgen`, which keep Xcode driver discovery. |
 | `ANDROID_NDK_HOME` | Root of an installed [Android NDK](targets.md#android-jni-libraries) r28 or newer containing `source.properties`. Required only by the `ndk` backend. |
 | `SDKROOT` | Path to a full macOS SDK instead of the generated stub SDK, or to the matching iPhoneOS or iPhoneSimulator SDK for standalone iOS `cc` and `c++`. |
 | `MACOSX_DEPLOYMENT_TARGET` | Default macOS deployment target when no version suffix is appended to a Darwin `--target`. Overridden by an explicit target suffix. |

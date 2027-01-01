@@ -409,16 +409,22 @@ pub(crate) fn run(args: CargoArgs, config: &CargoConfig) -> Result<ExitCode> {
     match std::env::var_os(env_vars::CARGO_PORTABLE_BINDGEN) {
         Some(v) => {
             if env_vars::parse_flag(Some(&v)) {
-                s.env.extend(s.bindgen_env()?);
+                s.env.extend(s.bindgen_env_with(|key| config.has_env(key))?);
             }
         }
         None => {
-            let setup = bindgen_setup(workspace.as_deref(), &rest, targets.iter().any(use_pack))?;
+            let needs_pack = targets.iter().any(use_pack);
+            let setup = bindgen_setup(workspace.as_deref(), &rest, needs_pack)?;
             if setup != BindgenSetup::Skip {
+                // Direct clang-sys users don't receive bindgen's -isysroot.
+                // Let them find Xcode's SDK-aware driver on native macOS.
+                let keep_driver =
+                    cfg!(target_os = "macos") && !needs_pack && setup == BindgenSetup::LibraryOnly;
                 let library = s
-                    .libclang_env(|| {
-                        workspace.is_some() && libclang::uses_runtime(cmd, &targets, &rest)
-                    })
+                    .libclang_env(
+                        |key| config.has_env(key) || (keep_driver && key == env_vars::CLANG_PATH),
+                        || workspace.is_some() && libclang::uses_runtime(cmd, &targets, &rest),
+                    )
                     .unwrap_or_else(|e| {
                         eprintln!("cargo-portable: warning: skipping bundled libclang: {e:#}");
                         Vec::new()

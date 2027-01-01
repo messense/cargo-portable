@@ -775,6 +775,7 @@ fn embedded_clang_supplies_bindgen_before_any_wrapper_runs() {
         r#"
         fn main() {
             for (key, expected) in [("LIBCLANG_PATH", "EXPECTED_DIR"), ("CLANG_PATH", "EXPECTED_DRIVER")] {
+                println!("cargo:rerun-if-env-changed={expected}");
                 assert_eq!(std::env::var_os(key), if cfg!(feature = "load") { std::env::var_os(expected) } else { None });
             }
             assert!(std::env::var_os("BINDGEN_EXTRA_CLANG_ARGS_wasm32_wasip1").is_none());
@@ -799,6 +800,27 @@ fn embedded_clang_supplies_bindgen_before_any_wrapper_runs() {
     let out = check.output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let out = check.arg("-Fload").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    // Cargo's [env] defaults would lose to any values exported by the wrapper.
+    let cargo = tmp.path().join(".cargo");
+    fs::create_dir_all(&cargo).unwrap();
+    let config = cargo.join("config.toml");
+    fs::write(&config, "[env]\nLIBCLANG_PATH = { value = 'local-lib' }\n").unwrap();
+    let out = check
+        .env("EXPECTED_DIR", "local-lib")
+        .env_remove("EXPECTED_DRIVER")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+
+    fs::remove_file(config).unwrap();
+    let out = check
+        .args(["--config", "env.CLANG_PATH='local-driver'"])
+        .env("EXPECTED_DIR", dir)
+        .env("EXPECTED_DRIVER", "local-driver")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
 }
 

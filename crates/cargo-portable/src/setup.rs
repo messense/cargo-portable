@@ -427,7 +427,15 @@ impl Setup {
 
     /// Host libclang (when bundled) and target-specific bindgen header flags.
     pub fn bindgen_env(&self) -> Result<Vec<(String, String)>> {
-        let mut out = self.libclang_env(|| true)?;
+        self.bindgen_env_with(|_| false)
+    }
+
+    /// As [`Self::bindgen_env`], preserving variables supplied by Cargo configuration.
+    pub fn bindgen_env_with(
+        &self,
+        configured: impl Fn(&str) -> bool,
+    ) -> Result<Vec<(String, String)>> {
+        let mut out = self.libclang_env(configured, || true)?;
         for flags in self.bindgen_flags(|_| true, !out.is_empty()) {
             out.push(flags?);
         }
@@ -437,12 +445,14 @@ impl Setup {
     /// Only resolve Cargo features when a combined bundle can supply libclang.
     pub fn libclang_env(
         &self,
+        configured: impl Fn(&str) -> bool,
         uses_runtime: impl FnOnce() -> bool,
     ) -> Result<Vec<(String, String)>> {
         #[cfg(not(feature = "embedded-clang"))]
-        let _ = uses_runtime;
+        let _ = (configured, uses_runtime);
         #[cfg(feature = "embedded-clang")]
         if std::env::var_os(env_vars::LIBCLANG_PATH).is_none()
+            && !configured(env_vars::LIBCLANG_PATH)
             && let Some(clang) = &self.clang
             && let Some(bundle) = &clang.embedded
             && cross_sysroot::clang::Embedded::LIBRARY.is_some()
@@ -456,7 +466,8 @@ impl Setup {
                     .to_owned(),
             )];
             // Bindgen independently queries a driver for builtin include paths.
-            if std::env::var_os(env_vars::CLANG_PATH).is_none() {
+            if std::env::var_os(env_vars::CLANG_PATH).is_none() && !configured(env_vars::CLANG_PATH)
+            {
                 vars.push((
                     env_vars::CLANG_PATH.into(),
                     clang

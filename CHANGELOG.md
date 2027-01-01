@@ -4,7 +4,9 @@
 
 - Build Clang and libclang together on GNU/Linux, macOS and Windows. With a
   combined bundle, builds using `clang-sys` runtime loading and `env --bindgen`
-  set `LIBCLANG_PATH` and `CLANG_PATH` together, respecting caller overrides.
+  set `LIBCLANG_PATH` and select the matching driver for bindgen. Shell and Cargo
+  `[env]` overrides take precedence. Native macOS builds using only `clang-sys`
+  keep Xcode driver discovery for SDK headers.
 
 ## 0.11.5
 

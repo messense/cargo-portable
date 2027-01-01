@@ -1,7 +1,7 @@
 //! Cargo.lock records packages, but not whether clang-sys links or loads libclang.
 
 use std::ffi::OsString;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use cargo_portable::Target;
 
@@ -31,6 +31,8 @@ pub(super) fn uses_runtime(cmd: &str, targets: &[Target], args: &[OsString]) -> 
                 }
             }
             b"--all-features"
+            | b"--quiet"
+            | b"-q"
             | b"--no-default-features"
             | b"--workspace"
             | b"--locked"
@@ -52,7 +54,10 @@ pub(super) fn uses_runtime(cmd: &str, targets: &[Target], args: &[OsString]) -> 
     if !dev {
         tree.arg("--edges=normal,build");
     }
-    let Ok(out) = tree.output() else { return false };
+    // Cargo may fetch dependencies here. Keep progress and errors visible.
+    let Ok(out) = tree.stderr(Stdio::inherit()).output() else {
+        return false;
+    };
     if !out.status.success() {
         return false;
     }
